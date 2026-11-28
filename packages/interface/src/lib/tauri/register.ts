@@ -39,26 +39,30 @@ const loadSessionSecret = async (): Promise<string | null> => {
   }
 };
 
-const installLocalApiSessionHeader = (): void => {
-  const originalFetch = window.fetch.bind(window);
+const resolveLocalApiBase = (): string | null => {
+  try {
+    return buildUrl("localUrl", "").replace(/\/+$/, "");
+  } catch {
+    return null;
+  }
+};
 
-  let cachedLocalApiBase: string | null | undefined;
-  const localApiBase = (): string | null => {
-    if (cachedLocalApiBase === undefined) {
-      try {
-        cachedLocalApiBase = buildUrl("localUrl", "").replace(/\/+$/, "");
-      } catch {
-        cachedLocalApiBase = null;
-      }
-    }
-    return cachedLocalApiBase;
-  };
+export type FetchFn = (
+  input: RequestInfo | URL,
+  init?: RequestInit,
+) => Promise<Response>;
 
-  window.fetch = async (
+/** Wrap fetch to attach `x-koma-local-session` for requests targeting the dynamic local API base URL. */
+export const createLocalApiSessionFetch = (
+  originalFetch: FetchFn,
+  getLocalApiBase: () => string | null,
+  loadSecret: () => Promise<string | null>,
+): FetchFn => {
+  return async (
     input: RequestInfo | URL,
     init?: RequestInit,
   ): Promise<Response> => {
-    const base = localApiBase();
+    const base = getLocalApiBase();
     const url =
       typeof input === "string"
         ? input
@@ -66,7 +70,7 @@ const installLocalApiSessionHeader = (): void => {
           ? input.href
           : input.url;
     if (base && (url === base || url.startsWith(`${base}/`))) {
-      const secret = await loadSessionSecret();
+      const secret = await loadSecret();
       if (secret) {
         const headers = new Headers(
           init?.headers ?? (input instanceof Request ? input.headers : undefined),
@@ -77,6 +81,15 @@ const installLocalApiSessionHeader = (): void => {
     }
     return originalFetch(input, init);
   };
+};
+
+const installLocalApiSessionHeader = (): void => {
+  const originalFetch = window.fetch.bind(window);
+  window.fetch = createLocalApiSessionFetch(
+    originalFetch,
+    resolveLocalApiBase,
+    loadSessionSecret,
+  );
 };
 
 installLocalApiSessionHeader();

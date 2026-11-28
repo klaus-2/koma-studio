@@ -1,4 +1,4 @@
-import React, { memo, useContext, useEffect, useMemo, useState } from 'react';
+import React, { memo, useContext, useEffect, useState } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import DashboardFooterClassic from './DashboardFooterClassic';
 import DashboardFooterNoir from './noir/DashboardFooterNoir';
@@ -32,14 +32,14 @@ const DashboardFooter = (props: FooterProps): React.JSX.Element => {
   useCacheLimitEnforcement();
   const [polledStats, setPolledStats] = useState<FooterMemoryMeterData | null>(null);
   const hasQueryClient = useContext(QueryClientContext) !== undefined;
-  const localApiUrl = useMemo(() => {
-    if (!hasQueryClient) return null;
+  let localApiUrl: string | null = null;
+  if (hasQueryClient) {
     try {
-      return getApiConfig().localUrl;
+      localApiUrl = getApiConfig().localUrl;
     } catch {
-      return null;
+      localApiUrl = null;
     }
-  }, [hasQueryClient]);
+  }
   return (
     <>
       {localApiUrl !== null && (
