@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-11-28
+
+7 commits since v1.4.0. This UI OTA release makes first-run onboarding skippable and dismissible from any step so users are never trapped, alongside Windows runtime and release pipeline fixes.
+
+### Changed
+
+- **First-run setup can now be skipped or closed from any step.** Decoupled dismissal (`canDismiss`) from the interactive-tools forward gate (`canBypassToolsGate`) in `useOnboardingModalController` and `OnboardingRail`, keeping the footer skip button, header close button, and `Escape` shortcut enabled on initial onboarding so users are never trapped at step 5 (`tools-healing`), with wrapping footer layout support on narrow viewports.
+  ([`1f564f35`](https://github.com/klaus-2/koma-studio/commit/1f564f35))
+
+### Fixed
+
+- **Windows Layer-1 runtime builds and release publishing reliability.** Pinned the valid `onnxruntime-directml==1.22.0` wheel in `requirements-windows-directml.txt`, resolved Windows 8.3 short paths (`RUNNER~1`) during standalone Python provisioning, switched Windows desktop CI bundling to NSIS while awaiting smoke child exit before cleanup, and avoided downloading multi-gigabyte engine shards in `sign-and-publish.mjs` when `--skip-attestation` is used.
+  ([`d30c5d8b`](https://github.com/klaus-2/koma-studio/commit/d30c5d8b),
+  [`be25402c`](https://github.com/klaus-2/koma-studio/commit/be25402c),
+  [`2426883b`](https://github.com/klaus-2/koma-studio/commit/2426883b),
+  [`67fbc08c`](https://github.com/klaus-2/koma-studio/commit/67fbc08c),
+  [`e348c9bc`](https://github.com/klaus-2/koma-studio/commit/e348c9bc),
+  [`fbcd66e1`](https://github.com/klaus-2/koma-studio/commit/fbcd66e1))
+
 ## [1.4.0] - 2026-11-28
 
 330 commits since v1.3.1. This release introduces the hybrid Tauri v2 updater with UI OTA hotswap and Zstd binary deltas, replaces PyInstaller runtime bundles with a 2-layer relocatable Python 3.12 engine and hot-reconcilable backend overlay, adds AIO AI image editing with local Hugging Face models, and brings a mandatory setup wizard with interactive tool labs, Koma Neeko animations, bilingual sheet workflows, and major inference and UI performance upgrades.
