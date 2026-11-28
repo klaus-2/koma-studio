@@ -243,10 +243,23 @@ const smokeRelocatedEngine = async ({
         throw new Error(`Relocated engine /health timeout on port ${port}: ${stderr}`);
       }
     } finally {
-      child.kill("SIGKILL");
+      if (child.exitCode === null) {
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, 5_000);
+          child.once("close", () => {
+            clearTimeout(timer);
+            resolve();
+          });
+          child.kill("SIGKILL");
+        });
+      }
     }
   } finally {
-    fs.rmSync(smokeRoot, { recursive: true, force: true });
+    try {
+      fs.rmSync(smokeRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
+    } catch {
+      console.warn(`[release:engine] warning: could not remove temp smoke dir ${smokeRoot}`);
+    }
   }
 };
 

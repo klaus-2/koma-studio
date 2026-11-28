@@ -229,7 +229,7 @@ jobs:
         include:
           - os: windows-latest
             platform: win
-            bundles: "msi nsis"
+            bundles: "nsis"
             artifact: koma-tauri-windows-x64
           - os: ubuntu-22.04
             platform: linux
