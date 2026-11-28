@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-11-28
+
+1 commit since v1.4.1. This native updater release migrates v1.3.x installations automatically to the Layer-1 Python runtime engine on startup and fixes sidecar port detection fallback for legacy binaries.
+
+### Fixed
+
+- **Legacy v1.3.x upgrades now migrate automatically to Layer-1 Python runtimes instead of stalling on startup.** Updated `ensure_startup_runtime` to install the layered runtime engine before falling back to any pre-existing PyInstaller `mini-backend.exe` binary (preserving offline fallback when layered downloads cannot complete), extended `parse_listening_port` to detect Uvicorn stderr and JSON `msg` bind lines when `{"event":"listening"}` is absent, and updated `release-desktop.yml` to pick the latest release containing native installers as the delta baseline after OTA-only releases.
+  ([`8514c87c`](https://github.com/klaus-2/koma-studio/commit/8514c87c))
+
 ## [1.4.1] - 2026-11-28
 
 7 commits since v1.4.0. This UI OTA release makes first-run onboarding skippable and dismissible from any step so users are never trapped, alongside Windows runtime and release pipeline fixes.
