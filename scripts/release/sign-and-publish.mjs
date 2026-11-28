@@ -73,6 +73,22 @@ const runGh = (args, { capture = false, allowFailure = false } = {}) => {
   return res.stdout ?? "";
 };
 
+const runGhDownloadWithRetry = (args, attempts = 5) => {
+  const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
+  let lastError = null;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return runGh([...args, "--clobber"]);
+    } catch (error) {
+      lastError = error;
+      if (attempt < attempts) {
+        Atomics.wait(sleepBuf, 0, 0, 1500 * attempt);
+      }
+    }
+  }
+  throw lastError;
+};
+
 const ghApiJsonOptional = (endpoint) => {
   const out = runGh(["api", endpoint], { capture: true, allowFailure: true });
   if (!out) {
@@ -204,7 +220,7 @@ export const signAndPublishRelease = async ({
 
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), `koma-sign-${version}-`));
   try {
-    runGh(["release", "download", tag, "--repo", repoSlug, "--dir", workDir]);
+    runGhDownloadWithRetry(["release", "download", tag, "--repo", repoSlug, "--dir", workDir]);
 
     const files = fs.readdirSync(workDir);
     if (!skipAttestation) {
@@ -272,7 +288,7 @@ export const signAndPublishRelease = async ({
       if (latestAssets.has("latest.json") && latestAssets.has("latest.json.sig")) {
         const carryDir = path.join(workDir, "_carry_latest");
         fs.mkdirSync(carryDir, { recursive: true });
-        runGh([
+        runGhDownloadWithRetry([
           "release",
           "download",
           latestPublished.tag_name,
@@ -384,7 +400,7 @@ export const signAndPublishRelease = async ({
       if (latestRuntimeNames.length > 0) {
         const runtimeCarryDir = path.join(workDir, "_carry_runtime");
         fs.mkdirSync(runtimeCarryDir, { recursive: true });
-        runGh([
+        runGhDownloadWithRetry([
           "release",
           "download",
           latestPublished.tag_name,
