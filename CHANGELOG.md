@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.4] - 2026-11-28
+
+1 commit since v1.4.3. This native updater release fixes UI OTA bundle loading in Tauri so staged updates and the v1.4.3 dynamic sidecar session fix take effect.
+
+### Fixed
+
+- **UI OTA bundles now load in the desktop WebView, resolving instant AIO and footer 403 failures.** `apps/tauri/src-tauri/src/lib.rs` registered `HotswapAssets` on a local `context` variable before calling `.build(tauri::generate_context!())`, causing installed builds to discard the hotswap asset provider, ignore downloaded UI bundles such as v1.4.3, and continue serving embedded v1.4.2 assets whose stale sidecar base URL omitted `x-koma-local-session`. Passing that configured `context` into `.build(context)` and calling idempotent `HotswapHandle::resolve_startup_if_needed` before `app.run(...)` activates staged UI bundles prior to main window creation, while requiring native v1.4.4 upgrades installed binaries with both the working hotswap loader and the embedded dynamic `localApiUrl` fix.
+  ([`9c251a9c`](https://github.com/klaus-2/koma-studio/commit/9c251a9c))
+
 ## [1.4.3] - 2026-11-28
 
 1 commit since v1.4.2. This UI OTA release fixes AIO pipeline and footer memory requests failing with HTTP 403 when the local sidecar binds to an ephemeral port after initial boot.
