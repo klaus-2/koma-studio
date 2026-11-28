@@ -74,9 +74,10 @@ pub(crate) async fn ensure_startup_runtime<R: Runtime>(
         return Ok(true);
     }
 
-    if resolve_selected_runtime_binary_path(app)?.is_some() {
-        return Ok(true);
-    }
+    let Some(_install_guard) = store.try_begin_install(None) else {
+        log::info!("mini-backend-runtime: another install is already in progress");
+        return Ok(false);
+    };
 
     let profile = resolve_runtime_profile(app, store, false, false)?;
     if install_startup_runtime_selection(app, store, &profile).await? {
@@ -84,6 +85,15 @@ pub(crate) async fn ensure_startup_runtime<R: Runtime>(
     }
 
     if profile != "cpu" && install_startup_runtime_selection(app, store, "cpu").await? {
+        return Ok(true);
+    }
+
+    // Only fall back to a pre-1.4.0 legacy PyInstaller runtime if layered installation could
+    // not complete (for example, an offline first boot immediately after upgrading).
+    if resolve_selected_runtime_binary_path(app)?.is_some() {
+        log::warn!(
+            "mini-backend-runtime: layered runtime unavailable; falling back to legacy selected runtime binary"
+        );
         return Ok(true);
     }
 

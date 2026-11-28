@@ -192,5 +192,15 @@ fn parses_listening_handshake_from_stdout() {
         parse_listening_port(r#"{"event":"ready","port":54321}"#),
         None
     );
+    assert_eq!(
+        parse_listening_port(
+            r#"{"ts":"2026-11-28T18:21:13-0300","level":"INFO","logger":"uvicorn.error","msg":"Uvicorn running on http://127.0.0.1:50975 (Press CTRL+C to quit)"}"#
+        ),
+        Some(50975)
+    );
+    assert_eq!(
+        parse_listening_port("INFO: Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)"),
+        Some(8001)
+    );
     assert_eq!(parse_listening_port("INFO: Started server process"), None);
 }

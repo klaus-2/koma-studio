@@ -101,13 +101,31 @@ jobs:
 
           const releasesRes = run("gh", ["api", `repos/${process.env.GITHUB_REPOSITORY}/releases?per_page=30`]);
           const releases = JSON.parse(releasesRes.stdout || "[]");
-          const prevRelease = releases.find(
-            (r) =>
-              !r.draft &&
-              r.tag_name !== tag &&
-              /^v\d+\.\d+\.\d+(-beta\.\d+)?$/.test(r.tag_name) &&
-              (isBeta || !r.prerelease),
-          );
+          const hasNativeInstaller = (r) =>
+            Array.isArray(r.assets) &&
+            r.assets.some(
+              (a) =>
+                a.name.endsWith("-setup-tauri.exe") ||
+                a.name.endsWith("-tauri.msi") ||
+                a.name.endsWith(".AppImage") ||
+                a.name.endsWith(".app.tar.gz"),
+            );
+          const prevRelease =
+            releases.find(
+              (r) =>
+                !r.draft &&
+                r.tag_name !== tag &&
+                /^v\d+\.\d+\.\d+(-beta\.\d+)?$/.test(r.tag_name) &&
+                (isBeta || !r.prerelease) &&
+                hasNativeInstaller(r),
+            ) ??
+            releases.find(
+              (r) =>
+                !r.draft &&
+                r.tag_name !== tag &&
+                /^v\d+\.\d+\.\d+(-beta\.\d+)?$/.test(r.tag_name) &&
+                (isBeta || !r.prerelease),
+            );
           const prevTag = prevRelease ? prevRelease.tag_name : "";
           const prevVersion = prevTag ? prevTag.replace(/^v/, "") : "";
 

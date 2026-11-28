@@ -21,17 +21,41 @@ pub(crate) enum BackendLogLevel {
     Error,
 }
 
+fn parse_uvicorn_running_port(text: &str) -> Option<u16> {
+    let marker = "Uvicorn running on http://";
+    let start = text.find(marker)? + marker.len();
+    let rest = &text[start..];
+    let host_port = rest.split_whitespace().next()?;
+    let (_, port_str) = host_port.rsplit_once(':')?;
+    port_str
+        .trim_end_matches(|ch: char| !ch.is_ascii_digit())
+        .parse::<u16>()
+        .ok()
+        .filter(|value| *value > 0)
+}
+
 pub(crate) fn parse_listening_port(raw_text: &str) -> Option<u16> {
     let trimmed = raw_text.trim();
-    if !trimmed.starts_with('{') {
-        return None;
+    if trimmed.starts_with('{') {
+        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            if parsed.get("event").and_then(serde_json::Value::as_str) == Some("listening") {
+                if let Some(port) = parsed
+                    .get("port")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|value| u16::try_from(value).ok())
+                    .filter(|value| *value > 0)
+                {
+                    return Some(port);
+                }
+            }
+            if let Some(msg) = parsed.get("msg").and_then(serde_json::Value::as_str) {
+                if let Some(port) = parse_uvicorn_running_port(msg) {
+                    return Some(port);
+                }
+            }
+        }
     }
-    let parsed: serde_json::Value = serde_json::from_str(trimmed).ok()?;
-    if parsed.get("event")?.as_str()? != "listening" {
-        return None;
-    }
-    let port = parsed.get("port")?.as_u64()?;
-    u16::try_from(port).ok().filter(|value| *value > 0)
+    parse_uvicorn_running_port(trimmed)
 }
 
 pub(crate) fn decode_output(bytes: &[u8]) -> String {
@@ -118,6 +142,11 @@ pub(crate) async fn handle_command_event<R: Runtime + 'static>(
         }
         CommandEvent::Stderr(line) => {
             let text = decode_output(&line);
+            if let Some(port) = parse_listening_port(&text) {
+                if let Some(sender) = port_tx.take() {
+                    let _ = sender.send(port);
+                }
+            }
             if !should_ignore_progress_noise(&text) {
                 sync_runtime_state_from_log(app, &text);
                 {
