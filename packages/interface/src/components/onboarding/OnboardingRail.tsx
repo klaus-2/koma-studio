@@ -84,7 +84,7 @@ export function OnboardingRail({ ctrl }: { ctrl: OnboardingController }) {
             const active = index === ctrl.stepIndex;
             const done = index < ctrl.stepIndex;
             const toolsGateIdx = ONBOARDING_STEPS.findIndex((s) => s.id === 'tools-healing');
-            const lockedForward = !ctrl.canDismiss && !ctrl.toolsComplete && index > toolsGateIdx;
+            const lockedForward = !ctrl.canBypassToolsGate && !ctrl.toolsComplete && index > toolsGateIdx;
             return (
               <li key={step.id}>
                 <button
@@ -141,7 +141,7 @@ export function OnboardingStepStrip({ ctrl }: { ctrl: OnboardingController }) {
           const active = index === ctrl.stepIndex;
           const reached = index <= ctrl.stepIndex;
           const toolsGateIdx = ONBOARDING_STEPS.findIndex((s) => s.id === 'tools-healing');
-          const lockedForward = !ctrl.canDismiss && !ctrl.toolsComplete && index > toolsGateIdx;
+          const lockedForward = !ctrl.canBypassToolsGate && !ctrl.toolsComplete && index > toolsGateIdx;
           return (
             <li key={step.id} className="flex-1">
               <button

@@ -280,14 +280,15 @@ describe('OnboardingModal', () => {
     expect(shouldAutoOpenOnboarding('user-77', false)).toBe(false);
   });
 
-  it('cannot be closed, skipped, or escaped on the mandatory first-run flow', () => {
+  it('allows skipping, closing, or escaping during the first-run flow so users are never trapped', () => {
     const onClose = vi.fn();
+    clearOnboardingState('user-first-run');
 
-    render(
+    const { unmount } = render(
       <I18nProvider>
         <OnboardingModal
           open
-          userId="user-mandatory"
+          userId="user-first-run"
           onClose={onClose}
           onStartTour={vi.fn()}
           onOpenSettingsTab={vi.fn()}
@@ -296,11 +297,64 @@ describe('OnboardingModal', () => {
       </I18nProvider>,
     );
 
-    expect(screen.queryByText(enMessages['onboarding.actions.skip'])).toBeNull();
-    expect(screen.getByLabelText(enMessages['onboarding.actions.closeAria'])).not.toBeVisible();
+    const nextText = enMessages['onboarding.actions.next'];
+    for (let i = 0; i < 4; i += 1) {
+      fireEvent.click(screen.getByText(nextText));
+    }
+    expect(screen.getByText('5 / 7')).toBeTruthy();
+    expect(screen.getByText(nextText).closest('button')?.disabled).toBe(true);
 
+    const closeBtn = screen.getByLabelText(enMessages['onboarding.actions.closeAria']);
+    expect(closeBtn).not.toHaveAttribute('hidden');
+
+    const skipBtn = screen.getByRole('button', { name: enMessages['onboarding.actions.skip'] });
+    expect(skipBtn).not.toHaveAttribute('hidden');
+    expect(skipBtn).toBeEnabled();
+    fireEvent.click(skipBtn);
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(readOnboardingState('user-first-run')?.status).toBe('dismissed');
+    expect(readOnboardingState('user-first-run')?.lastStepId).toBe('tools-healing');
+    expect(shouldAutoOpenOnboarding('user-first-run', false)).toBe(false);
+
+    unmount();
+
+    const onCloseBtn = vi.fn();
+    clearOnboardingState('user-first-run-close');
+    const closeRender = render(
+      <I18nProvider>
+        <OnboardingModal
+          open
+          userId="user-first-run-close"
+          onClose={onCloseBtn}
+          onStartTour={vi.fn()}
+          onOpenSettingsTab={vi.fn()}
+          onOpenExternalUrl={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByLabelText(enMessages['onboarding.actions.closeAria']));
+    expect(onCloseBtn).toHaveBeenCalledTimes(1);
+    expect(readOnboardingState('user-first-run-close')?.status).toBe('dismissed');
+    closeRender.unmount();
+
+    const onCloseEsc = vi.fn();
+    clearOnboardingState('user-first-run-esc');
+    render(
+      <I18nProvider>
+        <OnboardingModal
+          open
+          userId="user-first-run-esc"
+          onClose={onCloseEsc}
+          onStartTour={vi.fn()}
+          onOpenSettingsTab={vi.fn()}
+          onOpenExternalUrl={vi.fn()}
+        />
+      </I18nProvider>,
+    );
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(onClose).not.toHaveBeenCalled();
+    expect(onCloseEsc).toHaveBeenCalledTimes(1);
+    expect(readOnboardingState('user-first-run-esc')?.status).toBe('dismissed');
   });
 
   it('navigates directly to a Settings tab from Step 6 and dismisses onboarding safely', () => {

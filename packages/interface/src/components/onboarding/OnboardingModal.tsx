@@ -173,7 +173,7 @@ export function OnboardingModal(props: OnboardingModalProps) {
             </m.div>
           </div>
 
-          <footer className={cx('flex items-center justify-between gap-3 px-5 py-3 sm:px-7', skin.footer)}>
+          <footer className={cx('flex flex-wrap items-center justify-between gap-3 px-5 py-3 sm:px-7', skin.footer)}>
             <div className="flex min-w-0 items-center gap-3">
               <button type="button" className={skin.btnGhost} disabled={ctrl.isFirst} onClick={ctrl.goPrev}>
                 <ChevronLeft size={13} aria-hidden="true" />

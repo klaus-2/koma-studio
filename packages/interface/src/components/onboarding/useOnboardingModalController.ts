@@ -88,6 +88,7 @@ export interface OnboardingController {
   komaPetting: boolean;
   githubUrl: string;
   canDismiss: boolean;
+  canBypassToolsGate: boolean;
   goToStep: (stepId: OnboardingStepId) => void;
   handleDismiss: () => void;
   handleCompleteOnly: () => void;
@@ -104,7 +105,8 @@ export function useOnboardingModalController({
   onStartTour,
   onOpenSettingsTab,
 }: OnboardingModalProps): OnboardingController {
-  const canDismiss = isReviewing;
+  const canDismiss = true;
+  const canBypassToolsGate = isReviewing;
   const [stepIndex, setStepIndexState] = useState(0);
   const [toolsCompletion, setToolsCompletion] = useState<InteractiveToolsCompletion>(() =>
     createInitialCompletion(false),
@@ -145,7 +147,7 @@ export function useOnboardingModalController({
 
   const toolsCompletedCount = countCompletedMissions(toolsCompletion);
   const toolsComplete = areAllMissionsComplete(toolsCompletion);
-  const isNextLocked = !canDismiss && currentStepId === 'tools-healing' && !toolsComplete;
+  const isNextLocked = !canBypassToolsGate && currentStepId === 'tools-healing' && !toolsComplete;
 
   const completeToolsMission = useCallback((mission: InteractiveMissionId) => {
     setToolsCompletion((prev) => (prev[mission] ? prev : { ...prev, [mission]: true }));
@@ -154,12 +156,12 @@ export function useOnboardingModalController({
   const setStepIndex = useCallback(
     (nextIndex: number) => {
       const bounded = Math.max(0, Math.min(ONBOARDING_STEPS.length - 1, nextIndex));
-      if (!canDismiss && !toolsComplete && bounded > TOOLS_STEP_INDEX) {
+      if (!canBypassToolsGate && !toolsComplete && bounded > TOOLS_STEP_INDEX) {
         return;
       }
       setStepIndexState(bounded);
     },
-    [canDismiss, toolsComplete],
+    [canBypassToolsGate, toolsComplete],
   );
 
   const activeDownloadCount = useMemo(
@@ -215,18 +217,17 @@ export function useOnboardingModalController({
   const goNext = useCallback(() => {
     setStepIndexState((prev) => {
       const next = Math.min(ONBOARDING_STEPS.length - 1, prev + 1);
-      if (!canDismiss && !toolsComplete && next > TOOLS_STEP_INDEX) {
+      if (!canBypassToolsGate && !toolsComplete && next > TOOLS_STEP_INDEX) {
         return prev;
       }
       return next;
     });
-  }, [canDismiss, toolsComplete]);
+  }, [canBypassToolsGate, toolsComplete]);
 
   const handleDismiss = useCallback(() => {
-    if (!canDismiss) return;
     writeOnboardingState(userId, 'dismissed', currentStepId);
     onClose();
-  }, [canDismiss, currentStepId, onClose, userId]);
+  }, [currentStepId, onClose, userId]);
 
   const handleCompleteOnly = useCallback(() => {
     writeOnboardingState(userId, 'completed', 'finish');
@@ -304,6 +305,7 @@ export function useOnboardingModalController({
     komaPetting,
     githubUrl,
     canDismiss,
+    canBypassToolsGate,
     goToStep,
     handleDismiss,
     handleCompleteOnly,
