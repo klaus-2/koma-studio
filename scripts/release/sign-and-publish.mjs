@@ -466,13 +466,41 @@ export const publishRuntimeEngineRelease = async ({
 
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), `koma-sign-engine-${engineVersion}-`));
   try {
-    runGh(["release", "download", tag, "--repo", repoSlug, "--dir", workDir]);
+    runGh(["release", "download", tag, "--repo", repoSlug, "--dir", workDir, "--pattern", "koma-runtime-*.json"]);
     const files = fs.readdirSync(workDir);
 
     if (!skipAttestation) {
-      for (const fileName of files) {
-        if (!fileName.endsWith(".tar.zst")) continue;
-        runGh(["attestation", "verify", path.join(workDir, fileName), "--repo", repoSlug]);
+      const tarAssets = (releaseJson.assets ?? []).filter((a) => a.name.endsWith(".tar.zst"));
+      for (const asset of tarAssets) {
+        const assetPath = path.join(workDir, asset.name);
+        let downloaded = false;
+        let lastErr = null;
+        for (let attempt = 1; attempt <= 3; attempt += 1) {
+          try {
+            runGh([
+              "release",
+              "download",
+              tag,
+              "--repo",
+              repoSlug,
+              "--dir",
+              workDir,
+              "--pattern",
+              asset.name,
+              "--skip-existing",
+            ]);
+            downloaded = true;
+            break;
+          } catch (err) {
+            lastErr = err;
+            fs.rmSync(assetPath, { force: true });
+          }
+        }
+        if (!downloaded) {
+          throw lastErr;
+        }
+        runGh(["attestation", "verify", assetPath, "--repo", repoSlug]);
+        fs.rmSync(assetPath, { force: true });
       }
     }
 
