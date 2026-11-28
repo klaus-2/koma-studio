@@ -25,7 +25,7 @@ pub fn run() {
         hotswap_handle.clone(),
     )));
 
-    protocol::media::register(tauri::Builder::default())
+    let app = protocol::media::register(tauri::Builder::default())
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
                 log::info!("single-instance: focusing existing window");
                 if let Some(url) =
@@ -96,7 +96,7 @@ pub fn run() {
         .manage(commands::api::auth::DesktopAuthStore::default())
         .manage(commands::logging::SessionLogSink::default())
         .manage(commands::desktop_updater::InstallerUpdaterStore::default())
-        .manage(hotswap_handle)
+        .manage(hotswap_handle.clone())
         .manage(
             commands::discord::DiscordPresence::spawn(commands::discord::resolve_client_id())
             .unwrap_or_else(|error| {
@@ -258,9 +258,12 @@ pub fn run() {
                 _ => {}
             }
         })
-        .build(tauri::generate_context!())
-        .expect("error while building KŌMA Studio")
-        .run(|app_handle, event| {
+        .build(context)
+        .expect("error while building KŌMA Studio");
+
+    hotswap_handle.resolve_startup_if_needed(app.handle());
+
+    app.run(|app_handle, event| {
             match event {
                 tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
                     let _ = app_handle

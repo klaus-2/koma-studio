@@ -56,6 +56,7 @@ struct HotswapInner {
     active_bundle_dir: Option<PathBuf>,
     active_version: Option<String>,
     app_data_dir: Option<PathBuf>,
+    startup_resolved: bool,
 }
 
 #[derive(Clone, Default)]
@@ -64,12 +65,6 @@ pub struct HotswapHandle {
 }
 
 impl HotswapHandle {
-    pub fn set_app_data_dir(&self, dir: PathBuf) {
-        if let Ok(mut guard) = self.inner.write() {
-            guard.app_data_dir = Some(dir);
-        }
-    }
-
     pub fn set_active(&self, version: Option<String>, bundle_dir: Option<PathBuf>) {
         if let Ok(mut guard) = self.inner.write() {
             guard.active_version = version;
@@ -89,6 +84,63 @@ impl HotswapHandle {
             .read()
             .ok()
             .and_then(|guard| guard.active_bundle_dir.clone())
+    }
+
+    /// Resolve any staged UI OTA bundle once on startup (before the main window loads).
+    pub fn resolve_startup_if_needed<R: Runtime>(&self, app: &AppHandle<R>) {
+        let Ok(app_data_dir) = app.path().app_data_dir() else {
+            return;
+        };
+        if cfg!(dev) {
+            if let Ok(mut guard) = self.inner.write() {
+                guard.app_data_dir = Some(app_data_dir);
+                guard.startup_resolved = true;
+            }
+            return;
+        }
+        let native_version = app.package_info().version.to_string();
+        let abi = current_native_abi_version();
+        self.resolve_startup_in_dir(app_data_dir, &native_version, abi);
+    }
+
+    pub fn resolve_startup_in_dir(&self, app_data_dir: PathBuf, native_version: &str, abi: u32) {
+        let root = app_data_dir.join("ui-bundles");
+        if let Ok(mut guard) = self.inner.write() {
+            if guard.startup_resolved {
+                return;
+            }
+            guard.startup_resolved = true;
+            guard.app_data_dir = Some(app_data_dir);
+        } else {
+            return;
+        }
+
+        let bundles_root = root.join("bundles");
+        let mut state = read_ui_state(&root).unwrap_or_default();
+
+        match resolve_startup_decision(&mut state, &bundles_root, native_version, abi) {
+            StartupDecision::UseBundle {
+                version,
+                dir,
+                state_changed,
+            } => {
+                if state_changed {
+                    let _ = write_ui_state(&root, &state);
+                }
+                self.set_active(Some(version.clone()), Some(dir.clone()));
+                log::info!(
+                    "ui-hotswap: serving staged UI bundle v{version} from {}",
+                    dir.display()
+                );
+            }
+            StartupDecision::UseEmbedded { state_changed } => {
+                if state_changed {
+                    let _ = write_ui_state(&root, &state);
+                }
+                self.set_active(None, None);
+                log::info!("ui-hotswap: serving embedded UI (native v{native_version})");
+            }
+        }
     }
 }
 
@@ -122,38 +174,7 @@ impl<R: Runtime> HotswapAssets<R> {
 impl<R: Runtime> tauri::Assets<R> for HotswapAssets<R> {
     fn setup(&self, app: &App<R>) {
         self.embedded.setup(app);
-        let Ok(app_data_dir) = app.path().app_data_dir() else {
-            return;
-        };
-        self.handle.set_app_data_dir(app_data_dir.clone());
-        if cfg!(dev) {
-            return;
-        }
-
-        let root = app_data_dir.join("ui-bundles");
-        let bundles_root = root.join("bundles");
-        let mut state = read_ui_state(&root).unwrap_or_default();
-        let native_version = app.package_info().version.to_string();
-        let abi = current_native_abi_version();
-
-        match resolve_startup_decision(&mut state, &bundles_root, &native_version, abi) {
-            StartupDecision::UseBundle {
-                version,
-                dir,
-                state_changed,
-            } => {
-                if state_changed {
-                    let _ = write_ui_state(&root, &state);
-                }
-                self.handle.set_active(Some(version), Some(dir));
-            }
-            StartupDecision::UseEmbedded { state_changed } => {
-                if state_changed {
-                    let _ = write_ui_state(&root, &state);
-                }
-                self.handle.set_active(None, None);
-            }
-        }
+        self.handle.resolve_startup_if_needed(app.handle());
     }
 
     fn get(&self, key: &AssetKey) -> Option<Cow<'_, [u8]>> {
@@ -612,5 +633,38 @@ mod tests {
         assert_eq!(sanitize_asset_key(""), Some(PathBuf::from("index.html")));
         assert_eq!(sanitize_asset_key("/../etc/passwd"), None);
         assert_eq!(sanitize_asset_key("C:\\Windows\\win.ini"), None);
+    }
+
+    #[test]
+    fn startup_resolution_is_idempotent_and_does_not_double_count_boot_failures() {
+        let temp = tempfile::tempdir().unwrap();
+        let ui_root = temp.path().join("ui-bundles");
+        let bundles = ui_root.join("bundles");
+        fs::create_dir_all(bundles.join("1.4.5")).unwrap();
+        fs::write(bundles.join("1.4.5/index.html"), "<html>ok</html>").unwrap();
+
+        let initial_state = UiHotswapStateFile {
+            active_version: Some("1.4.5".to_string()),
+            previous_version: None,
+            pending_ack: true,
+            boot_failures: 0,
+            native_abi_version: 2,
+        };
+        write_ui_state(&ui_root, &initial_state).unwrap();
+
+        let handle = HotswapHandle::default();
+        handle.resolve_startup_in_dir(temp.path().to_path_buf(), "1.4.4", 2);
+        handle.resolve_startup_in_dir(temp.path().to_path_buf(), "1.4.4", 2);
+
+        assert_eq!(handle.active_version().as_deref(), Some("1.4.5"));
+        let persisted = read_ui_state(&ui_root).unwrap();
+        assert_eq!(persisted.boot_failures, 1);
+    }
+
+    #[test]
+    fn lib_rs_wires_hotswap_context_into_builder() {
+        let lib_rs = include_str!("../lib.rs");
+        assert!(lib_rs.contains(".build(context)"));
+        assert_eq!(lib_rs.matches("tauri::generate_context!()").count(), 1);
     }
 }
