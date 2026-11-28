@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.3] - 2026-11-28
+
+1 commit since v1.4.2. This UI OTA release fixes AIO pipeline and footer memory requests failing with HTTP 403 when the local sidecar binds to an ephemeral port after initial boot.
+
+### Fixed
+
+- **AIO pipeline and footer requests now attach `x-koma-local-session` against dynamic sidecar ports.** Removed permanent `cachedLocalApiBase` memoization in `register.ts` so `window.fetch` resolves the live `localUrl` after `desktop:runtime-config:updated` updates the ephemeral sidecar port, and removed the stale `useMemo` in `DashboardFooter` so the memory stats meter tracks the active backend URL.
+  ([`5553fdce`](https://github.com/klaus-2/koma-studio/commit/5553fdce))
+
 ## [1.4.2] - 2026-11-28
 
 1 commit since v1.4.1. This native updater release migrates v1.3.x installations automatically to the Layer-1 Python runtime engine on startup and fixes sidecar port detection fallback for legacy binaries.
