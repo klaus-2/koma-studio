@@ -148,6 +148,7 @@ LOCAL_IMAGE_EDIT_SPECS: Final[dict[str, LocalImageEditModelSpec]] = {
                 hf_repo="timbrooks/instruct-pix2pix",
                 files=(
                     "model_index.json",
+                    "feature_extractor/preprocessor_config.json",
                     "scheduler/scheduler_config.json",
                     "text_encoder/config.json",
                     "text_encoder/model.fp16.safetensors",

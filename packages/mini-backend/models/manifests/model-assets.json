@@ -793,6 +793,11 @@
           "size": 616
         },
         {
+          "path": "feature_extractor/preprocessor_config.json",
+          "sha256": "4db495644e3e5bd8fcac52f70e7fc0b413c911086021acf73ac30e5911166e95",
+          "size": 518
+        },
+        {
           "path": "scheduler/scheduler_config.json",
           "sha256": "81fe3f35ef35556fed140f94a61fbefcb3982cbd771686014c9be00435c3bbcc",
           "size": 569
@@ -848,7 +853,7 @@
           "size": 167335342
         }
       ],
-      "totalBytes": 2134217785
+      "totalBytes": 2134218303
     },
     "lama_fp32": {
       "assets": [
