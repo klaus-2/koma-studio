@@ -31,6 +31,7 @@ try:
     from models.ocr.pororo import storage as pororo_storage
     from models.ocr.transformers_vlm import storage as vlm_storage
     from models.enhance import storage as enhance_storage
+    from models.image_edit import registry as image_edit_registry
     from models.translation import local_storage as translation_storage
 except Exception as exc:  # pragma: no cover - optional runtime deps
     IMPORT_ERROR = exc
@@ -475,13 +476,46 @@ class ManagedFamilyManifestPinTests(unittest.TestCase):
             for asset in group.values():
                 self.assertTrue(manifests.manifest_asset_is_valid(asset))
 
+    def test_local_image_edit_specs_are_fully_manifested(self) -> None:
+        """Every local image-edit asset must resolve against the real manifest.
+
+        The installers look assets up by the path they write to disk, so an
+        asset installed under a different name or subdirectory (the GGUF
+        bundles under "gguf/") must be reachable by that local target too.
+        """
+        for model_id, spec in image_edit_registry.LOCAL_IMAGE_EDIT_SPECS.items():
+            assets = manifests.manifest_assets_by_path(model_id)
+            required = spec.required_local_paths()
+            missing = [path for path in required if path not in assets]
+            self.assertEqual(missing, [], f"{model_id} assets missing from the manifest")
+            for path in required:
+                self.assertTrue(
+                    manifests.manifest_asset_is_valid(assets[path]), f"{model_id}:{path}"
+                )
+
+    def test_manifest_resolves_local_targets_for_gguf_bundles(self) -> None:
+        """A "target" asset must resolve under both its source and local path."""
+        for model_id in ("flux2_klein_4b_gguf_q4", "qwen_image_edit_2511_gguf_q4"):
+            entry = manifests.model_entry(model_id)
+            assert entry is not None
+            for asset in entry["assets"]:
+                target = asset.get("target")
+                if not target:
+                    continue
+                assets = manifests.manifest_assets_by_path(model_id)
+                self.assertIn(target, assets, f"{model_id} target {target} did not resolve")
+                self.assertIs(assets[target], asset, f"{model_id} target {target} resolved wrong")
+                self.assertIn(asset["path"], assets, f"{model_id} source path drifted")
+
     def test_enhance_managed_specs_are_fully_manifested(self) -> None:
         for model_id, spec in enhance_storage.ENHANCE_MODEL_SPECS.items():
             if str(spec.get("install_strategy")) != "backend_managed":
                 continue
             assets = manifests.manifest_assets_by_path(model_id)
             self.assertEqual(
-                sorted(assets), [str(spec["source_path"])], f"{model_id} asset join drifted"
+                sorted(assets),
+                sorted([str(spec["source_path"]), str(spec["target"])]),
+                f"{model_id} asset join drifted",
             )
             for asset in assets.values():
                 self.assertTrue(manifests.manifest_asset_is_valid(asset), model_id)
