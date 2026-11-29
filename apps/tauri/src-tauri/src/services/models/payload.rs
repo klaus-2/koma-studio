@@ -248,6 +248,7 @@ pub fn is_installed_payload_present(model_id: &str, directory: &Path) -> AppResu
         ]),
         "instruct_pix2pix" => has_files(&[
             "model_index.json",
+            "feature_extractor/preprocessor_config.json",
             "unet/diffusion_pytorch_model.fp16.safetensors",
             "vae/diffusion_pytorch_model.fp16.safetensors",
             "text_encoder/model.fp16.safetensors",

@@ -15,6 +15,7 @@ const LOCAL_IMAGE_EDIT_CASES: ReadonlyArray<{
     id: "instruct_pix2pix",
     requiredFiles: [
       "model_index.json",
+      "feature_extractor/preprocessor_config.json",
       "unet/diffusion_pytorch_model.fp16.safetensors",
       "vae/diffusion_pytorch_model.fp16.safetensors",
       "text_encoder/model.fp16.safetensors",

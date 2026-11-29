@@ -375,6 +375,7 @@ const isInstalledPayloadPresent = (modelId: string, modelDir: string): boolean =
   if (normalizedModelId === "instruct_pix2pix") {
     return hasRequiredFiles([
       "model_index.json",
+      "feature_extractor/preprocessor_config.json",
       "unet/diffusion_pytorch_model.fp16.safetensors",
       "vae/diffusion_pytorch_model.fp16.safetensors",
       "text_encoder/model.fp16.safetensors",
