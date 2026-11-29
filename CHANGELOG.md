@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.5] - 2026-11-28
+
+1 commit since v1.4.4. This OTA release polishes the Noir updater modal and download progress bar, fixes low-VRAM CUDA exhaustion with LaMa Manga Dynamic, and keeps AIO stage pills and progress tracking accurate during live runs.
+
+### Fixed
+
+- **Noir updater modal and download progress bar follow Noir design primitives without duplicate percentages.** Split `UpdaterDownloadProgress` via `createFamilyComponent` into `UpdaterDownloadProgressNoir` and `UpdaterDownloadProgressClassic`, using Noir's cut panel and crimson striped progress bar with speed readout, added `update.modal.downloadingProgress` in `en.ts` and `ptBR.ts` to eliminate the `0%0%` duplicate percentage, and updated `UpdateModalNoir`, `SyncPanelNoir`, and `SettingsRuntimeTabNoir` to use `<KomaDialog>`, column footer layout, Noir alerts, and `koma-noir-scrollbar`.
+- **Low-VRAM (`<= 6.0 GB`) CUDA GPUs avoid silent WDDM shared-memory thrashing during LaMa Manga Dynamic inpainting.** Added `LOW_VRAM_THRESHOLD_GB` / `is_low_vram_gpu` in `core/device.py` with `arena_extend_strategy: "kSameAsRequested"` for CUDA sessions and `release_onnx_gpu_memory(exclude=...)` stage cache eviction before `clean` and before page 2+ `segment` in `models/inpainting/factory.py`, `pipelines/batch/stages.py`, and `pipelines/batch/orchestrator.py`.
+- **AIO live stage pills update as stages complete and progress no longer stalls at `99%` entering the last stage.** Updated `StageGrid.tsx`, `stageItemRenderer.tsx`, `aio-live-stage-advance.ts`, `aio-pipeline.ts`, `Dashboard.tsx`, and `local-aio-batch.ts` to sync active and non-active page snapshot indices and completed stage statuses across `StageGrid`, remove the `economic.hidden` early return blocking stage updates, and hold unfinished `stageUnitsStarted` 0.5 unit short until final stage completion.
+  ([`1eff2812`](https://github.com/klaus-2/koma-studio/commit/1eff2812))
+
 ## [1.4.4] - 2026-11-28
 
 1 commit since v1.4.3. This native updater release fixes UI OTA bundle loading in Tauri so staged updates and the v1.4.3 dynamic sidecar session fix take effect.
