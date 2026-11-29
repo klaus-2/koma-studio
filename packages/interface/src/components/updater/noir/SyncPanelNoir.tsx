@@ -102,7 +102,7 @@ export const SyncPanelNoir = () => {
             role="log"
             aria-live="polite"
             aria-label={t("update.sync.logTitle")}
-            className="panel-cut-sm max-h-40 overflow-y-auto border border-paper/8 bg-ink/60 p-2.5 font-mono text-[10px] leading-relaxed text-paper/60"
+            className="panel-cut-sm koma-noir-scrollbar max-h-40 overflow-y-auto border border-paper/8 bg-ink/60 p-2.5 font-mono text-[10px] leading-relaxed text-paper/60"
           >
             {state.logLines.map((line, index) => (
               <div key={`${index}:${line}`} className="whitespace-pre-wrap break-all">

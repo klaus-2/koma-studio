@@ -112,7 +112,52 @@ class DeviceInfoTests(unittest.TestCase):
         self.assertIsInstance(cuda_entry, tuple)
         self.assertEqual(cuda_entry[0], "CUDAExecutionProvider")
         self.assertEqual(cuda_entry[1]["cudnn_conv_algo_search"], "HEURISTIC")
+        self.assertEqual(cuda_entry[1]["arena_extend_strategy"], "kSameAsRequested")
         self.assertEqual(providers[1], "CPUExecutionProvider")
+
+    @patch.object(
+        device_module, "_detect_torch_device", return_value=(True, "GTX 1650", 4.0)
+    )
+    @patch.object(
+        device_module,
+        "_detect_onnx_providers",
+        return_value=(("CUDAExecutionProvider", "CPUExecutionProvider"), True),
+    )
+    def test_low_vram_modern_cuda_sets_same_as_requested_arena_strategy(
+        self, *_mocks: object
+    ) -> None:
+        info = device_module.get_device_info()
+
+        self.assertEqual(info.acceleration_profile, "nvidia-cuda")
+        self.assertTrue(device_module.is_low_vram_gpu(info))
+        providers = device_module.get_onnx_execution_providers(info)
+        self.assertEqual(
+            providers,
+            [
+                ("CUDAExecutionProvider", {"arena_extend_strategy": "kSameAsRequested"}),
+                "CPUExecutionProvider",
+            ],
+        )
+
+    @patch.object(
+        device_module, "_detect_torch_device", return_value=(True, "RTX 4090", 24.0)
+    )
+    @patch.object(
+        device_module,
+        "_detect_onnx_providers",
+        return_value=(("CUDAExecutionProvider", "CPUExecutionProvider"), True),
+    )
+    def test_high_vram_modern_cuda_keeps_plain_provider_name(
+        self, *_mocks: object
+    ) -> None:
+        info = device_module.get_device_info()
+
+        self.assertEqual(info.acceleration_profile, "nvidia-cuda")
+        self.assertFalse(device_module.is_low_vram_gpu(info))
+        self.assertEqual(
+            device_module.get_onnx_execution_providers(info),
+            ["CUDAExecutionProvider", "CPUExecutionProvider"],
+        )
 
     @patch.object(
         device_module, "_detect_torch_device", return_value=(True, "RTX 4090", 24.0)
@@ -469,6 +514,25 @@ class GpuMemoryLeaseTests(unittest.TestCase):
                 device_module.unregister_gpu_cache_releaser(token)
         finally:
             device_module.release_gpu_memory_lease()
+
+    def test_release_onnx_gpu_memory_respects_exclude(self) -> None:
+        called: list[str] = []
+
+        def keep_me() -> None:
+            called.append("keep")
+
+        def evict_me() -> None:
+            called.append("evict")
+
+        token_keep = device_module.register_gpu_cache_releaser(keep_me)
+        token_evict = device_module.register_gpu_cache_releaser(evict_me)
+        try:
+            with patch.object(device_module, "gc"):
+                device_module.release_onnx_gpu_memory(exclude=(keep_me,))
+                self.assertEqual(called, ["evict"])
+        finally:
+            device_module.unregister_gpu_cache_releaser(token_keep)
+            device_module.unregister_gpu_cache_releaser(token_evict)
 
 
 if __name__ == "__main__":

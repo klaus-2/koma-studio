@@ -453,6 +453,7 @@ export const ptBrMessages: TranslationCatalog = {
   'update.modal.laterAction': 'Depois',
   'update.modal.openReleasePage': 'Abrir página da release',
   'update.modal.updateNow': 'Atualizar agora',
+  'update.modal.downloadingProgress': 'Baixando atualização…',
   'update.modal.downloading': 'Baixando atualização… {percent}%',
   'update.modal.restartToUpdate': 'Reiniciar e instalar',
   'update.modal.retryUpdate': 'Tentar novamente',

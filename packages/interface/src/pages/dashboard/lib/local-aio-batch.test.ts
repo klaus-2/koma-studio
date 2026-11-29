@@ -1092,7 +1092,7 @@ describe('batch progress units', () => {
 
     await vi.advanceTimersByTimeAsync(BATCH_PROGRESS_POLL_INTERVAL_MS);
 
-    expect(onProgress).toHaveBeenCalledWith(1, 2);
+    expect(onProgress).toHaveBeenCalledWith(0.5, 2);
     expect(onChunkState).toHaveBeenLastCalledWith({
       chunkNumber: 1,
       chunkCount: 1,
@@ -1103,6 +1103,57 @@ describe('batch progress units', () => {
 
     post.resolve(jsonResponse(reportForChunk(2, 0)));
     await runPromise;
+    vi.useRealTimers();
+  });
+
+  it('holds progress short of 99% when entering the final unfinished stage', async () => {
+    vi.useFakeTimers();
+    const post = deferred<Response>();
+    const onProgress = vi.fn();
+    const controller = new AbortController();
+
+    mockedFetch.mockImplementation((url) => {
+      if (url.includes('/pipeline/batch/progress')) {
+        return Promise.resolve(
+          jsonResponse(
+            makeProgress({
+              total: 1,
+              completed: 0,
+              stageUnitsStarted: 5,
+              currentIndex: 0,
+              currentName: 'page-0.png',
+              currentStage: 'clean',
+              finished: false,
+            }),
+          ),
+        );
+      }
+
+      return post.promise;
+    });
+
+    const runPromise = runLocalAioBatchChunks({
+      localApiUrl: localBatchUrl,
+      images: makeImages(1),
+      options: makeOptions(),
+      capacity: makeCapacity(),
+      signal: controller.signal,
+      onProgress,
+    });
+
+    await vi.advanceTimersByTimeAsync(BATCH_PROGRESS_POLL_INTERVAL_MS);
+
+    // 1 image × 5 stages = 5 units; entering clean (started=5, finished=false)
+    // must report 4.5/5 (90%) rather than 5/5 (99%).
+    expect(onProgress).toHaveBeenCalledWith(4.5, 5);
+
+    const zip = zipSync({
+      'batch_report.json': strToU8(JSON.stringify(reportForChunk(1, 0))),
+      'cleaned/000-page-0.png': new Uint8Array([1, 2, 3]),
+    });
+    post.resolve(new Response(new Uint8Array(zip), { status: 200 }));
+    await runPromise;
+    expect(onProgress).toHaveBeenLastCalledWith(5, 5);
     vi.useRealTimers();
   });
 });

@@ -146,7 +146,7 @@ export const renderSettingsRuntimeTabNoir = (a: SettingsRuntimeTabArgs): React.R
       {/* ═══ RELEASE NOTES ═══ */}
       <Sec icon={<FileText size={14} />} title={t("update.modal.releaseNotes")}>
         {updater.releaseNotes ? (
-          <div className="panel-cut-sm max-h-64 overflow-y-auto border border-paper/8 bg-ink/60 p-4">
+          <div className="panel-cut-sm koma-noir-scrollbar max-h-64 overflow-y-auto border border-paper/8 bg-ink/60 p-4">
             <ReleaseNotesMarkdown markdown={updater.releaseNotes} className="prose prose-invert prose-sm max-w-none" />
           </div>
         ) : (

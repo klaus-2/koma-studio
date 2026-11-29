@@ -71,6 +71,7 @@ logs/
 *.log
 
 # ── AI/dev tooling (not published) ───────────────────────
+/AGENTS.md
 .devflow/
 .agents/
 .claude/

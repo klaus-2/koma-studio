@@ -794,11 +794,21 @@ export async function runLocalAioBatchChunks({
         onWireProgress?.(progress);
         // Units, not finished images: a 20-page run with one slow translation
         // would otherwise sit at 0% until the first page fully completes.
-        const chunkUnits = Math.min(
-          progress.stageUnitsStarted ??
-            progress.completed * stageUnitsPerImage,
-          chunk.length * stageUnitsPerImage,
-        );
+        // Hold started stages 0.5 units short of completion while finished is
+        // false so entering the final stage does not jump straight to 99%.
+        const totalChunkUnits = chunk.length * stageUnitsPerImage;
+        const completedChunkUnits = progress.completed * stageUnitsPerImage;
+        const chunkUnits = progress.finished
+          ? totalChunkUnits
+          : progress.stageUnitsStarted !== null
+            ? Math.min(
+                Math.max(
+                  completedChunkUnits,
+                  Math.max(0, progress.stageUnitsStarted - 0.5),
+                ),
+                Math.max(0, totalChunkUnits - 0.5),
+              )
+            : Math.min(completedChunkUnits, Math.max(0, totalChunkUnits - 0.5));
         onProgress?.(offset * stageUnitsPerImage + chunkUnits, totalUnits);
         if (progress.currentName.length > 0) {
           lastPolledIndex = offset + progress.currentIndex;

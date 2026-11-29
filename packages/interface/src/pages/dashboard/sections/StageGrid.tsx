@@ -174,6 +174,15 @@ function DashboardStageSection({
   const aioPipelineSnapshots = useAioPipelineStore(
     (s) => s.aioPipelineSnapshots,
   );
+  const aioPipelineSnapshotIndex = useAioPipelineStore(
+    (s) => s.aioPipelineSnapshotIndex,
+  );
+  const aioImageSnapshotIndexById = useAioPipelineStore(
+    (s) => s.aioImageSnapshotIndexById,
+  );
+  const aioManualProgressByImage = useAioPipelineStore(
+    (s) => s.aioManualProgressByImage,
+  );
   const aioManualHealingBusyByImage = useManualToolsStore(
     (s) => s.aioManualHealingBusyByImage,
   );
@@ -491,7 +500,10 @@ function DashboardStageSection({
   );
   const stageItemBodyDeps = useShallowStableObject({
     aioDetectionsByImage,
+    aioImageSnapshotIndexById,
     aioManualImageEditsByImage,
+    aioManualProgressByImage,
+    aioPipelineSnapshotIndex,
     aioPipelineSnapshots,
     aioSelectedRegionByImage,
     applyAutoDetectedShapeToActiveRegion,

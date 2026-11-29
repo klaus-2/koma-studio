@@ -569,7 +569,7 @@ export const DashboardPage = ({
         capitalizeStageLabel(aioPipelineStageProgressLabels[stageKey]),
       );
     },
-    [],
+    [aioPipelineStageProgressLabels],
   );
 
   const stopAioExecution = useCallback(() => {

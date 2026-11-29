@@ -15,11 +15,15 @@ from numpy.typing import NDArray
 from PIL import Image
 
 from core.config import LLMRequestSettings, get_config
-from core.device import DeviceInfo, release_gpu_memory
+from core.device import DeviceInfo, release_gpu_memory, release_onnx_gpu_memory
 from models.detection.base_detector import TextDetection
 from models.detection.factory import get_detector
 from models.inpainting.base_inpainter import HDStrategy, InpaintConfig
-from models.inpainting.factory import get_inpainter
+from models.inpainting.factory import (
+    clear_inpainter_cache,
+    get_inpainter,
+    get_inpainter_cache_size,
+)
 from pipelines.ocr_stage import CachedOcrRequest, run_cached_ocr
 from pipelines.detection_seeds import (
     detect_text_seeds,
@@ -516,6 +520,18 @@ def _resize_to_page(rgb: RGBArray, width: int, height: int) -> RGBArray:
     return cast(
         RGBArray, cv2.resize(rgb, (width, height), interpolation=cv2.INTER_CUBIC)
     )
+
+
+def release_gpu_caches_for_clean() -> None:
+    """Evict non-inpainting GPU sessions on low-VRAM cards before cleaning."""
+    release_onnx_gpu_memory(exclude=(clear_inpainter_cache,))
+
+
+def release_inpainting_gpu_cache_if_loaded() -> None:
+    """Free a cached inpainting session before segmenting on low-VRAM cards."""
+    if get_inpainter_cache_size() > 0:
+        clear_inpainter_cache()
+        release_gpu_memory(force=True)
 
 
 async def run_clean_stage(

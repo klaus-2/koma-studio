@@ -528,9 +528,9 @@ export function useAioPipelineExecution(
           const economic = useEconomicUiStore.getState();
           if (economic.hidden) {
             economic.stageStatusMessage(chunkMessage);
-            return;
+          } else {
+            useStatusStore.getState().setStatusMessage(chunkMessage);
           }
-          useStatusStore.getState().setStatusMessage(chunkMessage);
 
           const stageKey = aioStageKeyForBatchStage(state.stage);
           if (stageKey !== null) {

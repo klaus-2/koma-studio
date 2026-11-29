@@ -8,7 +8,9 @@ from core.device import (
     DeviceInfo,
     build_cpu_device_info,
     get_device_info,
+    is_low_vram_gpu,
     register_gpu_cache_releaser,
+    release_onnx_gpu_memory,
     get_provider_specs,
     OnnxProviderSpec,
     freeze_provider_specs,
@@ -225,10 +227,12 @@ def get_inpainter(
         stat.st_mtime_ns,
         stat.st_size,
     )
-    return _cache.get_or_build(
-        cache_key,
-        lambda: _build(spec, resolved_path, providers),
-    )
+    def build_inpainter() -> BaseInpainter:
+        if device.has_gpu and not spec.cpu_only and is_low_vram_gpu(device):
+            release_onnx_gpu_memory(exclude=(clear_inpainter_cache,))
+        return _build(spec, resolved_path, providers)
+
+    return _cache.get_or_build(cache_key, build_inpainter)
 
 
 @register_gpu_cache_releaser

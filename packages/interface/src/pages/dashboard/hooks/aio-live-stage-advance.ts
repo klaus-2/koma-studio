@@ -69,25 +69,48 @@ export function advanceLiveStageView(
     cloneAioRegions(stageRegions, cloneRenderStyle),
     download ?? undefined,
   );
-  const canvasImageId = useImageCollectionStore.getState().activeId;
+  const { activeId, images } = useImageCollectionStore.getState();
+  const canvasImageId = activeId ?? images[0]?.id ?? null;
   if (canvasImageId === image.id) {
     applyAioPipelineSnapshotToImage(canvasImageId, stageIndex);
+    useAioPipelineStore.setState((state) =>
+      state.aioPipelineSnapshotIndex === stageIndex
+        ? state
+        : { aioPipelineSnapshotIndex: stageIndex },
+    );
+  } else {
+    useAioPipelineStore.setState((state) =>
+      state.aioImageSnapshotIndexById[image.id] === stageIndex
+        ? state
+        : {
+            aioImageSnapshotIndexById: {
+              ...state.aioImageSnapshotIndexById,
+              [image.id]: stageIndex,
+            },
+          },
+    );
   }
   pipelineState.setAioManualProgressByImage((prev) => {
     const current = prev[image.id] ?? createAioManualProgressForIndex(0);
+    const nextStatusByStage = { ...current.statusByStage };
+    for (let index = 0; index < stageIndex; index += 1) {
+      const priorKey = AIO_MANUAL_STAGE_ORDER[index];
+      if (!priorKey || !pipelineState.aioSteps[priorKey]) {
+        continue;
+      }
+      const existing = nextStatusByStage[priorKey];
+      if (existing === 'locked' || existing === 'pending') {
+        nextStatusByStage[priorKey] = 'done';
+      }
+    }
+    nextStatusByStage[stageKey] = regions !== null ? 'done' : 'pending';
     return {
       ...prev,
       [image.id]: {
         ...current,
         currentIndex: stageIndex,
-        unlockedMaxIndex:
-          regions !== null
-            ? Math.max(current.unlockedMaxIndex, stageIndex)
-            : current.unlockedMaxIndex,
-        statusByStage: {
-          ...current.statusByStage,
-          [stageKey]: regions !== null ? 'done' : 'pending',
-        },
+        unlockedMaxIndex: Math.max(current.unlockedMaxIndex, stageIndex),
+        statusByStage: nextStatusByStage,
       },
     };
   });

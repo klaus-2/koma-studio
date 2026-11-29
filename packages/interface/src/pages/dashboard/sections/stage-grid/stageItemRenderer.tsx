@@ -35,7 +35,10 @@ type TextFillSwatches = string[];
  */
 export interface StageItemDeps {
   aioDetectionsByImage: RegionEditorState['aioDetectionsByImage'] | typeof EMPTY_REGION_MAP;
+  aioImageSnapshotIndexById: AioPipelineState['aioImageSnapshotIndexById'];
   aioManualImageEditsByImage: ManualToolsState['aioManualImageEditsByImage'] | typeof EMPTY_REGION_MAP;
+  aioManualProgressByImage: AioPipelineState['aioManualProgressByImage'];
+  aioPipelineSnapshotIndex: AioPipelineState['aioPipelineSnapshotIndex'];
   aioPipelineSnapshots: AioPipelineState['aioPipelineSnapshots'];
   aioSelectedRegionByImage: RegionEditorState['aioSelectedRegionByImage'] | typeof EMPTY_REGION_MAP;
   applyAutoDetectedShapeToActiveRegion: DashboardStageSectionProps['applyAutoDetectedShapeToActiveRegion'];
@@ -128,7 +131,10 @@ export interface StageItemDeps {
 export function renderStageItemBody(
   {
     aioDetectionsByImage,
+    aioImageSnapshotIndexById,
     aioManualImageEditsByImage,
+    aioManualProgressByImage,
+    aioPipelineSnapshotIndex,
     aioPipelineSnapshots,
     aioSelectedRegionByImage,
     applyAutoDetectedShapeToActiveRegion,
@@ -203,7 +209,10 @@ export function renderStageItemBody(
     !cleanerManualImageEditsByImage &&
     !cleanerProcessedBaseByImage &&
     !translatorProcessedBaseByImage &&
-    !downloadItems
+    !downloadItems &&
+    !aioImageSnapshotIndexById &&
+    !aioManualProgressByImage &&
+    !Number.isFinite(aioPipelineSnapshotIndex)
   ) {
     return null;
   }

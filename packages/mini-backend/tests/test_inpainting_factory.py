@@ -100,6 +100,44 @@ class InpaintingFactoryTests(unittest.TestCase):
             INPAINT_MODEL_SPECS["lama_fp32"].output_range,
         )
 
+    def test_low_vram_gpu_evicts_other_caches_before_building_inpainter(self) -> None:
+        fake_low_vram = SimpleNamespace(
+            name="GTX 1050 Ti",
+            has_gpu=True,
+            onnx_provider="CUDAExecutionProvider",
+            available_onnx_providers=("CUDAExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=4.0,
+            acceleration_profile="nvidia-cuda-legacy",
+        )
+        fake_high_vram = SimpleNamespace(
+            name="RTX 4090",
+            has_gpu=True,
+            onnx_provider="CUDAExecutionProvider",
+            available_onnx_providers=("CUDAExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=24.0,
+            acceleration_profile="nvidia-cuda",
+        )
+
+        with (
+            patch.object(inpainting_factory, "_is_available", return_value=True),
+            patch.object(inpainting_factory, "resolve_inpainting_model_path", return_value=Path(__file__)),
+            patch.object(inpainting_factory, "LaMaInpainter"),
+            patch.object(inpainting_factory, "release_onnx_gpu_memory") as mock_release,
+        ):
+            inpainting_factory.get_inpainter(
+                True, model_key="lama_manga", device_info=fake_low_vram  # type: ignore[arg-type]
+            )
+            mock_release.assert_called_once_with(
+                exclude=(inpainting_factory.clear_inpainter_cache,)
+            )
+
+            mock_release.reset_mock()
+            inpainting_factory.clear_inpainter_cache()
+            inpainting_factory.get_inpainter(
+                True, model_key="lama_manga", device_info=fake_high_vram  # type: ignore[arg-type]
+            )
+            mock_release.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

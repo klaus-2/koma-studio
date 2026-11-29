@@ -476,6 +476,7 @@ export const enMessages = {
   'update.modal.laterAction': 'Later',
   'update.modal.openReleasePage': 'Open release page',
   'update.modal.updateNow': 'Update now',
+  'update.modal.downloadingProgress': 'Downloading update…',
   'update.modal.downloading': 'Downloading update… {percent}%',
   'update.modal.restartToUpdate': 'Restart & install',
   'update.modal.retryUpdate': 'Try again',

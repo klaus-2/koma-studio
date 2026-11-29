@@ -36,7 +36,7 @@ from schemas.pipeline_batch import (
     BatchReport,
     BatchStageConfig,
 )
-from core.device import get_device_info
+from core.device import get_device_info, is_low_vram_gpu
 from services.device_fallback import ExecutionOutcome, run_with_cpu_fallback
 
 logger = logging.getLogger(__name__)
@@ -599,6 +599,8 @@ class BatchOrchestrator:
             else:
                 state.fail("segment", "No regions to segment for this image.")
             return
+        if cfg.gpu.segment and is_low_vram_gpu(self._device):
+            await asyncio.to_thread(stages.release_inpainting_gpu_cache_if_loaded)
         try:
             async def run_segment(use_gpu: bool) -> StageOutput[SegmentRecord]:
                 return await stages.run_segment_stage(
@@ -638,6 +640,8 @@ class BatchOrchestrator:
             state.fail("clean", f"Invalid image for the clean stage: {exc}")
             return
         try:
+            if cfg.gpu.clean and is_low_vram_gpu(self._device):
+                await asyncio.to_thread(stages.release_gpu_caches_for_clean)
             execution = await self._run_gpu_stage(
                 state,
                 "clean",

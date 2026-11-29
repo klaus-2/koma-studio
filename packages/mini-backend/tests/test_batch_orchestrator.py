@@ -502,5 +502,68 @@ class GpuLeaseBehaviorTests(unittest.TestCase):
         self.assertEqual(observed_idle, [0], "lease must drop after completion")
 
 
+@unittest.skipIf(IMPORT_ERROR is not None, f"optional runtime dependencies missing: {IMPORT_ERROR}")
+class LowVramStageEvictionTests(unittest.TestCase):
+    def _run_clean_only(self, vram_gb: float) -> list[str]:
+        calls: list[str] = []
+        original_release = stages.release_gpu_caches_for_clean
+        original_clean = stages.run_clean_stage
+
+        def fake_release() -> None:
+            calls.append("release")
+
+        async def fake_clean(**_kwargs: object) -> CleanStageResult:
+            calls.append("clean")
+            return CleanStageResult("lama_manga", _png_bytes(), "crop")
+
+        fake_device = SimpleNamespace(
+            name="Test GPU",
+            has_gpu=True,
+            onnx_provider="CUDAExecutionProvider",
+            available_onnx_providers=("CUDAExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=vram_gb,
+            acceleration_profile="nvidia-cuda",
+            fallback_reason=None,
+            supported_model_families=("inpainting",),
+        )
+        cfg = BatchRunConfig(
+            stages=BatchStageConfig(
+                detect=False, ocr=False, translation=False, segment=False, clean=True
+            ),
+            source_language="ja",
+            target_language="en",
+            llm_settings=_settings(neighbor=False),
+            extra_context="",
+            custom_llm=None,
+            default_detection_model="det",
+            concurrency=1,
+            detect_model_key=None,
+            ocr_model_key=None,
+            translation_model_key=None,
+            segment_model_key=None,
+            clean=CleanSettings("lama_manga", 5, None, 960, 192, 512),
+            gpu=GpuFlags(detect=True, ocr=True, segment=True, clean=True),
+        )
+        stages.release_gpu_caches_for_clean = fake_release
+        stages.run_clean_stage = fake_clean
+        try:
+            with patch.object(orchestrator, "get_device_info", return_value=fake_device):
+                _run(
+                    BatchOrchestrator(cfg, asyncio.Event()).run(
+                        [BatchImageTask(0, "p.png", str(_spool(_png_bytes())))]
+                    )
+                )
+        finally:
+            stages.release_gpu_caches_for_clean = original_release
+            stages.run_clean_stage = original_clean
+        return calls
+
+    def test_low_vram_gpu_evicts_other_caches_before_clean(self) -> None:
+        self.assertEqual(self._run_clean_only(4.0), ["release", "clean"])
+
+    def test_high_vram_gpu_skips_cache_eviction_before_clean(self) -> None:
+        self.assertEqual(self._run_clean_only(24.0), ["clean"])
+
+
 if __name__ == "__main__":
     unittest.main()

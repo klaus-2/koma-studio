@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 import ctypes
-from collections.abc import Callable
-from collections.abc import Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 import gc
@@ -16,7 +15,7 @@ import subprocess
 import sys
 import sysconfig
 import threading
-from typing import Any
+from typing import Any, Final
 
 LOGGER = logging.getLogger("mini-backend")
 
@@ -807,10 +806,26 @@ def get_device_info() -> DeviceInfo:
     )
 
 
+LOW_VRAM_THRESHOLD_GB: Final[float] = 6.0
+
 _CUDA_LEGACY_PROVIDER_OPTIONS: dict[str, str] = {
     "cudnn_conv_algo_search": "HEURISTIC",
     "cudnn_conv_use_max_workspace": "0",
+    "arena_extend_strategy": "kSameAsRequested",
 }
+
+_LOW_VRAM_CUDA_PROVIDER_OPTIONS: dict[str, str] = {
+    "arena_extend_strategy": "kSameAsRequested",
+}
+
+
+def is_low_vram_gpu(device_info: DeviceInfo) -> bool:
+    """Return True when the active GPU has at most 6 GB of VRAM."""
+    return (
+        device_info.has_gpu
+        and device_info.vram_gb is not None
+        and device_info.vram_gb <= LOW_VRAM_THRESHOLD_GB
+    )
 
 
 def get_onnx_execution_providers(
@@ -832,7 +847,9 @@ def get_onnx_execution_providers(
             continue
         if provider in available_set and provider not in seen:
             if is_legacy and provider == "CUDAExecutionProvider":
-                ordered.append((provider, _CUDA_LEGACY_PROVIDER_OPTIONS))
+                ordered.append((provider, dict(_CUDA_LEGACY_PROVIDER_OPTIONS)))
+            elif provider == "CUDAExecutionProvider" and is_low_vram_gpu(device_info):
+                ordered.append((provider, dict(_LOW_VRAM_CUDA_PROVIDER_OPTIONS)))
             else:
                 ordered.append(provider)
             seen.add(provider)
@@ -1002,7 +1019,10 @@ def release_gpu_memory(*, force: bool = False) -> None:
         LOGGER.debug("torch CUDA cache release failed", exc_info=True)
 
 
-def release_onnx_gpu_memory() -> None:
+def release_onnx_gpu_memory(
+    *,
+    exclude: Collection[Callable[[], None]] = (),
+) -> None:
     """Release ONNX Runtime GPU memory by clearing registered model caches.
 
     ONNX Runtime holds GPU memory in its CUDA allocator even after
@@ -1010,9 +1030,12 @@ def release_onnx_gpu_memory() -> None:
     register their clear function via ``register_gpu_cache_releaser``, so
     this function clears every cache without importing models/* or routers/*.
     """
+    excluded = set(exclude)
     with _gpu_cache_releasers_lock:
         releasers = tuple(_gpu_cache_releasers)
     for release in releasers:
+        if release in excluded:
+            continue
         try:
             release()
         except Exception:  # noqa: BLE001 - one broken cache must not block the others
