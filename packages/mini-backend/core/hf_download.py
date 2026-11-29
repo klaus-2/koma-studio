@@ -282,6 +282,7 @@ def _sleep_cancellable(delay: float, bridge: DownloadProgressBridge | None) -> N
 
 
 def _response_total(response, *, requested_offset: int) -> int | None:
+    """Total size of the whole file, not of the remaining range."""
     headers = getattr(response, "headers", None)
     if headers is None:
         return None
@@ -292,7 +293,10 @@ def _response_total(response, *, requested_offset: int) -> int | None:
             return int(total)
     length = headers.get("Content-Length")
     if length and length.isdigit():
-        return int(length)
+        length_value = int(length)
+        if requested_offset > 0:
+            return requested_offset + length_value
+        return length_value
     return None
 
 
@@ -339,6 +343,19 @@ def _download_once(
             logger.info("Server ignored Range header; restarting from scratch: %s", url)
             if bridge is not None:
                 bridge.report_download(url, -existing_bytes)
+            start = 0
+        if total_size is not None and existing_bytes > 0 and total_size < existing_bytes:
+            logger.warning(
+                "Remote file is smaller than the local partial (%d < %d); "
+                "discarding the partial: %s",
+                total_size,
+                existing_bytes,
+                url,
+            )
+            if bridge is not None:
+                bridge.report_download(url, -existing_bytes)
+            temp_path.unlink(missing_ok=True)
+            existing_bytes = 0
             start = 0
         with temp_path.open("ab" if start == existing_bytes > 0 else "wb") as handle:
             written = 0
@@ -421,6 +438,16 @@ def download_file(
             expected=str(expected_size),
             got=str(total_size),
         )
+
+    if total_size is None:
+        actual_size = temp_path.stat().st_size if temp_path.exists() else 0
+        if expected_size is not None and actual_size != expected_size:
+            raise ChecksumMismatchError(
+                f"Size mismatch for '{target_path.name}'. "
+                f"Expected: {expected_size} | Got: {actual_size}",
+                expected=str(expected_size),
+                got=str(actual_size),
+            )
 
     if expected_sha256:
         if bridge is not None:
