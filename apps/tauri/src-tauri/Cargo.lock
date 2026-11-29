@@ -2851,7 +2851,7 @@ dependencies = [
 
 [[package]]
 name = "koma-studio-v2"
-version = "1.4.5"
+version = "1.4.6"
 dependencies = [
  "base64 0.22.1",
  "chrono",

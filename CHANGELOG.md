@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.6] - 2026-11-29
+
+5 commits since v1.4.5. This release unblocks the local image-edit model installs that failed on the first click, and stops the model downloads that stalled midway or finished with a truncated file.
+
+### Fixed
+
+- **Local image-edit models install again instead of failing on the first click.** The FLUX.2 Klein 4B and Qwen-Image-Edit 2511 GGUF bundles were looked up in the model asset manifest by the name they have in the upstream repository, while the installer looks them up by the path they are written to, so the install failed before any byte was downloaded. The manifest now resolves every asset under both names. ([`c74b81b4`](https://github.com/klaus-2/koma-studio/commit/c74b81b4))
+- **Model downloads no longer stall or finish with a truncated file.** A server that answers a resumed request without a total size made a half-received body pass as a finished download, and a server that ignores the resume request made every retry start over from the first byte, so the transfer never moved forward. The total size now accounts for the resumed offset, the bytes on disk are checked when the server announces no length, and a partial that no longer matches the remote file is discarded. ([`17ab9eba`](https://github.com/klaus-2/koma-studio/commit/17ab9eba))
+- **InstructPix2Pix runs AI Clean instead of failing to load its image processor.** The bundle never shipped the `feature_extractor` folder the pipeline builds its image processor from, so the first inference failed even though the install reported success. The desktop shells now check for that file before reporting the model as installed, and existing installs are repaired with a 518 byte download instead of a full reinstall. ([`e3a674bc`](https://github.com/klaus-2/koma-studio/commit/e3a674bc), [`c514571b`](https://github.com/klaus-2/koma-studio/commit/c514571b))
+
 ## [1.4.5] - 2026-11-28
 
 1 commit since v1.4.4. This OTA release polishes the Noir updater modal and download progress bar, fixes low-VRAM CUDA exhaustion with LaMa Manga Dynamic, and keeps AIO stage pills and progress tracking accurate during live runs.
