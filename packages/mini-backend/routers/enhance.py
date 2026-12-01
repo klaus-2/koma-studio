@@ -9,9 +9,10 @@ from typing import Annotated, Final, Literal
 import cv2
 import numpy as np
 import onnxruntime as ort
-from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile, status
 from pydantic import BaseModel
 
+from core.cancellation import run_cancellable_request
 from core.device import DeviceInfo, build_device_payload, get_device_info
 from models.enhance.factory import get_enhancer, list_enhancement_models
 from routers._boundary import execution_error_to_http, read_rgb_upload, read_upload_bytes
@@ -32,7 +33,6 @@ _ENCODE_PARAMS: Final[dict[OutputFormat, list[int]]] = {
     "png": [],
     "webp": [cv2.IMWRITE_WEBP_QUALITY, 95],
 }
-# swin-unet 4x weights exceed 100MB; this endpoint only introspects, it never keeps the session.
 _ONNX_UPLOAD_LIMIT_BYTES: Final = 512 * 1024 * 1024
 _ONNX_ERROR_PREVIEW_CHARS: Final = 500
 
@@ -77,6 +77,7 @@ async def enhance_models() -> dict[str, object]:
     responses={200: {"content": {"image/png": {}, "image/webp": {}}}},
 )
 async def enhance(
+    request: Request,
     file: Annotated[UploadFile, File()],
     model_key: Annotated[str | None, Form()] = None,
     output_format: Annotated[OutputFormat, Form()] = "png",
@@ -91,14 +92,17 @@ async def enhance(
         return enhanced, enhancer.key, enhancer.scale
 
     try:
-        outcome = await run_with_cpu_fallback(
-            run, device=device, use_gpu=resolve_use_gpu(device, use_gpu), stage=STAGE
+        outcome = await run_cancellable_request(
+            request,
+            stage=STAGE,
+            model_key=model_key,
+            operation=lambda: run_with_cpu_fallback(
+                run, device=device, use_gpu=resolve_use_gpu(device, use_gpu), stage=STAGE
+            ),
         )
     except FileNotFoundError as exc:
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
     except ExecutionError as exc:
-        # Enhancers reject unsupported inputs (tile size, channel layout) with
-        # RuntimeError; the existing client contract surfaces those as 400.
         if isinstance(exc, ExecutionFailedError) and isinstance(exc.original, RuntimeError):
             raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc.original)) from exc
         raise execution_error_to_http(exc, model_key=model_key) from exc
@@ -136,9 +140,6 @@ async def validate_enhance_model(file: Annotated[UploadFile, File()]) -> OnnxMod
         session = await asyncio.to_thread(
             ort.InferenceSession, payload, providers=["CPUExecutionProvider"]
         )
-    # onnxruntime raises pybind-generated types (InvalidProtobuf, InvalidGraph,
-    # Fail, ...) that share no importable base; the message is the user's only
-    # diagnostic for a malformed model, so it is forwarded truncated.
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,

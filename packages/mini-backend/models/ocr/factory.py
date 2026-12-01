@@ -75,7 +75,6 @@ _LATIN_LANGUAGE_CODES: tuple[str, ...] = (
 
 @cache
 def _module_importable(name: str) -> bool:
-    # find_spec is microseconds; importing torch to "check" it costs seconds per call.
     return find_spec(name) is not None
 
 
@@ -211,13 +210,11 @@ class _OcrModelsMapping(Mapping[str, dict[str, Any]]):
 
 OCR_MODELS: Mapping[str, dict[str, Any]] = _OcrModelsMapping()
 
-# `OCR_MODELS` keeps its historical shape (snapshot-tested); the VRAM
-# declaration is surfaced through `list_ocr_models` only.
 _SPEC_MIN_VRAM_GB: Mapping[str, float | None] = {
     spec.key: spec.min_vram_gb for spec in _SPECS
 }
 
-_OCR_CACHE: LruEngineCache[tuple[str, str, str], BaseOCR] = LruEngineCache(6)
+_OCR_CACHE: LruEngineCache[tuple[str, str, str], BaseOCR] = LruEngineCache(6, exempt_mru=False)
 
 
 def _model_supports_language(
@@ -301,8 +298,6 @@ def _cache_key(model_key: str, device_info: DeviceInfo, language: str) -> tuple[
 
 
 def _plain_providers(device: DeviceInfo) -> list[OnnxProviderSpec]:
-    # Includes the (CUDAExecutionProvider, options) tuple form on the
-    # CUDA-legacy profile — str() would mangle it into a garbage name.
     return list(get_provider_specs(device))
 
 

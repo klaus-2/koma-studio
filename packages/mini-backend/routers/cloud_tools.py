@@ -7,9 +7,10 @@ from collections.abc import Mapping
 from typing import Annotated, Final, cast
 
 import httpx
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
+from core.cancellation import run_cancellable_request
 from models.errors import GpuOutOfMemoryError
 from models.image_edit import LocalImageEditError
 from models.ocr.common import ModelFilesMissingError, RuntimeDependencyMissingError
@@ -615,6 +616,7 @@ def _provider_http_error(
 
 @router.post("/sfx/classify", response_model=SfxClassificationResponse)
 async def classify_sfx(
+    request: Request,
     file: Annotated[UploadFile, File()],
     model_key: Annotated[str | None, Form()] = None,
     regions: Annotated[str | None, Form()] = None,
@@ -628,13 +630,21 @@ async def classify_sfx(
     )
     resolved_model_key = model_key or ""
 
-    try:
-        model_used, decisions = await classify_sfx_regions(
+    async def _run() -> tuple[str, list[dict[str, object]]]:
+        return await classify_sfx_regions(
             image_bytes=image_bytes,
             model_key=resolved_model_key,
             regions_payload=[region.model_dump() for region in parsed_regions],
             additional_instructions=additional_instructions,
             custom_llm=parsed_custom_llm,
+        )
+
+    try:
+        model_used, decisions = await run_cancellable_request(
+            request,
+            stage="sfx_classify",
+            model_key=resolved_model_key,
+            operation=_run,
         )
     except httpx.HTTPStatusError as exc:
         raise _provider_http_error(exc, model_key=resolved_model_key, custom_llm=parsed_custom_llm) from exc
@@ -657,6 +667,7 @@ async def classify_sfx(
     responses={200: {"content": {"image/png": {}}}},
 )
 async def clean_ai(
+    request: Request,
     file: Annotated[UploadFile, File()],
     model_key: Annotated[str | None, Form()] = None,
     regions: Annotated[str | None, Form()] = None,
@@ -674,14 +685,22 @@ async def clean_ai(
     )
     resolved_model_key = model_key or ""
 
-    try:
-        model_used, cleaned_png = await clean_image_with_ai(
+    async def _run() -> tuple[str, bytes]:
+        return await clean_image_with_ai(
             image_bytes=image_bytes,
             model_key=resolved_model_key,
             regions_payload=parsed_regions,
             additional_instructions=additional_instructions,
             custom_llm=parsed_custom_llm,
             model_config=parsed_model_config,
+        )
+
+    try:
+        model_used, cleaned_png = await run_cancellable_request(
+            request,
+            stage="clean_ai",
+            model_key=resolved_model_key,
+            operation=_run,
         )
     except httpx.HTTPStatusError as exc:
         raise _provider_http_error(exc, model_key=resolved_model_key, custom_llm=parsed_custom_llm) from exc
@@ -722,6 +741,7 @@ async def clean_ai(
     responses={200: {"content": {"image/png": {}}}},
 )
 async def aio_ai_edit(
+    request: Request,
     file: Annotated[UploadFile, File()],
     model_key: Annotated[str | None, Form()] = None,
     source_language: Annotated[str, Form()] = "ja",
@@ -752,8 +772,8 @@ async def aio_ai_edit(
     )
     resolved_model_key = model_key or ""
 
-    try:
-        _model_used, edited_png, extra_headers = await run_aio_ai_image_edit(
+    async def _run() -> tuple[str, bytes, dict[str, str]]:
+        return await run_aio_ai_image_edit(
             image_bytes=image_bytes,
             model_key=resolved_model_key,
             source_language=source_language,
@@ -765,6 +785,14 @@ async def aio_ai_edit(
             custom_llm=parsed_custom_llm,
             glossary=parsed_glossary,
             previous_page_context=previous_page_context,
+        )
+
+    try:
+        _model_used, edited_png, extra_headers = await run_cancellable_request(
+            request,
+            stage="aio_ai",
+            model_key=resolved_model_key,
+            operation=_run,
         )
     except httpx.HTTPStatusError as exc:
         raise _provider_http_error(exc, model_key=resolved_model_key, custom_llm=parsed_custom_llm) from exc

@@ -13,6 +13,7 @@ import httpx
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, UnidentifiedImageError
 
+from core.cancellation import raise_if_cancelled
 from core.http_retry import post_with_retry
 from schemas.image_edit import AioAiOptions, ImageEditModelConfig
 from services.openai_compatible import (
@@ -536,6 +537,7 @@ async def run_local_segmented_image_edit(
     edited_segments: list[Image.Image] = []
 
     for window in windows:
+        raise_if_cancelled()
         seg_crop = image.crop((0, window.start_y, width, window.end_y))
         seg_size = seg_crop.size
         if use_pad_unpad:

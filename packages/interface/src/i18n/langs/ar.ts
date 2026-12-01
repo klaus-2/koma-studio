@@ -3350,6 +3350,7 @@ export const arMessages: TranslationCatalog = {
   'dashboard.status.renderCanvasInitFailed': 'فشل تهيئة لوحة العرض.',
   'dashboard.status.aioCompleteAdjust': '{message} عدّل يدويًا إذا لزم الأمر.',
   'dashboard.status.aioAborted': 'تم إلغاء تشغيل AIO.',
+  'dashboard.status.backendRestartedGpuReleased': 'تمت إعادة تشغيل الخادم المحلي لإيقاف مهمة GPU العالقة وتحرير VRAM.',
   'dashboard.alert.importWorkspaceConfirm':
     'استيراد هذه المساحة سيستبدل مساحة العمل الحالية في الذاكرة. هل تريد المتابعة؟',
   'dashboard.alert.clearAutosaveConfirm':

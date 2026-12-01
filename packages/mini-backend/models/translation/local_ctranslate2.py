@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol, cast
 
+from core.cancellation import raise_if_cancelled
 from models.translation.base_translator import TranslationRequest, TranslationTextResult
 from models.translation.errors import LocalModelError, UnsupportedLanguagePairError
 from models.translation.local_base import LocalTranslatorBase, normalize_output_whitespace
@@ -106,8 +107,8 @@ class SugoiLocalTranslator(LocalTranslatorBase):
         return self._translator, self._tokenizer
 
     def _infer(self, request: TranslationRequest) -> list[TranslationTextResult]:
+        raise_if_cancelled()
         translator, tokenizer = self._runtime()
-        # Sugoi's SentencePiece model mistreats periods; the upstream recipe swaps them around inference.
         normalized = [region.text.replace(".", "@").replace("．", "@") for region in request.regions]
         tokenized = tokenizer.encode(
             normalized, out_type=str, enable_sampling=True, alpha=0.1, nbest_size=-1
@@ -163,6 +164,7 @@ class M2M100LocalTranslator(LocalTranslatorBase):
         return self._translator, self._tokenizer
 
     def _infer(self, request: TranslationRequest) -> list[TranslationTextResult]:
+        raise_if_cancelled()
         translator, tokenizer = self._runtime()
         target_token = tokenizer.lang_code_to_token.get(request.target_language)
         if target_token is None:
@@ -260,6 +262,7 @@ class NllbCt2LocalTranslator(LocalTranslatorBase):
         return self._translator, self._tokenizer
 
     def _infer(self, request: TranslationRequest) -> list[TranslationTextResult]:
+        raise_if_cancelled()
         translator, tokenizer = self._runtime()
         tokenizer.src_lang = self._nllb_code(request.source_language, request)
         target_code = self._nllb_code(request.target_language, request)

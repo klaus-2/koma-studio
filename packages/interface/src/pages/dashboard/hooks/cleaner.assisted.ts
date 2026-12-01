@@ -21,6 +21,10 @@ import {
 } from '../../../utils/dashboard.utils';
 import { runConcurrentBatch } from '../../../utils/concurrentBatch';
 import {
+  releaseBackendExecutionResources,
+  type BackendCleanupReason,
+} from '../../../utils/backendExecutionGuard';
+import {
   materializePageForProcessing,
   releasePage,
 } from '../../../utils/page-source';
@@ -158,6 +162,8 @@ export async function runAssistedCleanerWorkflow(ctx: CleanerRunContext): Promis
     state: t('discord.presence.cleaner.state.basic'),
   });
 
+  let cleanupReason: BackendCleanupReason = 'completed';
+
   try {
     const results = await runConcurrentBatch({
       items: images,
@@ -168,8 +174,6 @@ export async function runAssistedCleanerWorkflow(ctx: CleanerRunContext): Promis
           state: t('discord.presence.batch.state', { current: index + 1, total: images.length }),
         });
 
-        // The signal comes from the shared AIO pipeline AbortController so a
-        // stop request aborts in-flight cleaner stage fetches.
         const session = createAioStageRunSession({
           localApiUrl,
           signal: useAioPipelineStore.getState().getActiveAioAbortSignal(),
@@ -180,8 +184,6 @@ export async function runAssistedCleanerWorkflow(ctx: CleanerRunContext): Promis
 
         session.assertNotAborted();
         try {
-          // One page's bytes live only for this run: materialized on demand,
-          // released in `finally` even when a stage throws.
           const stageImage = await materializePageForProcessing(imgData);
           const detectDone = await runDetectTextStage(
             {
@@ -367,6 +369,19 @@ export async function runAssistedCleanerWorkflow(ctx: CleanerRunContext): Promis
       scheduleNoticeClear(() => setRuntimeExecutionNotice(null));
     }
   } catch (error) {
+    if (
+      (error instanceof DOMException && error.name === 'AbortError')
+      || (error instanceof Error && error.name === 'AbortError')
+    ) {
+      cleanupReason = 'abort';
+    } else if (
+      (error instanceof DOMException && error.name === 'TimeoutError')
+      || (error instanceof Error && error.name === 'TimeoutError')
+    ) {
+      cleanupReason = 'timeout';
+    } else {
+      cleanupReason = 'error';
+    }
     emitProcessErrorWebhook('Cleaner Assistido', images.length, error, {
       threads: effectiveBatchConcurrency,
     });
@@ -383,6 +398,13 @@ export async function runAssistedCleanerWorkflow(ctx: CleanerRunContext): Promis
     setProcessing(false);
     setProgress(0);
     void syncDiscordForTab();
+    void releaseBackendExecutionResources({
+      localApiUrl,
+      reason: cleanupReason,
+      onBackendRestarted: () => {
+        setStatusMessage(t('dashboard.status.backendRestartedGpuReleased'));
+      },
+    });
   }
 }
 

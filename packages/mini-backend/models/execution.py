@@ -7,6 +7,7 @@ The application lifespan must await shutdown_inference_workers() at shutdown.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import os
 import threading
@@ -15,6 +16,11 @@ from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Final
 
+from core.cancellation import (
+    get_current_cancel_event,
+    get_current_execution_id,
+    get_execution_registry,
+)
 from core.denormals import flush_denormals_on_current_thread
 from core.device import acquire_gpu_memory_lease, release_gpu_memory_lease
 from models.errors import InferenceError
@@ -23,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 _MAX_WORKERS: Final[int] = min(4, os.cpu_count() or 1)
 _MAX_OUTSTANDING: Final[int] = _MAX_WORKERS * 2
+_COOPERATIVE_CANCEL_WAIT_SECONDS: Final[float] = 2.0
 
 
 def get_inference_worker_capacity() -> int:
@@ -59,9 +66,11 @@ def _get_executor() -> ThreadPoolExecutor:
         return _executor
 
 
-def _execute[T](operation: Callable[[], T]) -> T:
+def _execute[T](operation: Callable[[], T], execution_id: str | None = None) -> T:
     started_at = time.perf_counter()
     succeeded = False
+    registry = get_execution_registry()
+    registry.enter_worker(execution_id)
     acquire_gpu_memory_lease()
     try:
         result = operation()
@@ -69,6 +78,7 @@ def _execute[T](operation: Callable[[], T]) -> T:
         return result
     finally:
         release_gpu_memory_lease()
+        registry.exit_worker(execution_id)
         logger.info(
             "inference.completed",
             extra={
@@ -86,11 +96,15 @@ async def run_inference[T](operation: Callable[[], T]) -> T:
     if not _admission.acquire(blocking=False):
         raise InferenceBusyError("Inference capacity is exhausted")
 
+    cancel_event = get_current_cancel_event()
+    execution_id = get_current_execution_id()
+    ctx = contextvars.copy_context()
+
     submitted = False
     try:
         executor = _get_executor()
         try:
-            future = executor.submit(_execute, operation)
+            future = executor.submit(ctx.run, _execute, operation, execution_id)
         except RuntimeError as exc:
             raise InferenceExecutorClosedError(
                 "Inference workers are unavailable"
@@ -106,14 +120,15 @@ async def run_inference[T](operation: Callable[[], T]) -> T:
     try:
         return await asyncio.shield(wrapped)
     except asyncio.CancelledError:
-        # Cancelling an await cannot stop an ONNX/OpenCV call already running.
-        while not wrapped.done():
+        if cancel_event is not None:
+            cancel_event.set()
+        future.cancel()
+        if not wrapped.done():
             try:
-                await asyncio.wait((wrapped,))
+                await asyncio.wait((wrapped,), timeout=_COOPERATIVE_CANCEL_WAIT_SECONDS)
             except asyncio.CancelledError:
-                continue
-
-        if not wrapped.cancelled():
+                pass
+        if wrapped.done() and not wrapped.cancelled():
             wrapped.exception()
         raise
 

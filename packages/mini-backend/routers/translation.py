@@ -6,9 +6,10 @@ import json
 import logging
 from typing import Annotated, Final
 
-from fastapi import APIRouter, Form, HTTPException
+from fastapi import APIRouter, Form, HTTPException, Request
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from core.cancellation import run_cancellable_request
 from core.config import clamp_llm_request_settings
 from core.languages import normalize_language_code
 from core.logging_setup import get_log_file_path
@@ -47,7 +48,6 @@ from schemas.translation import (
 router = APIRouter(tags=["translation"])
 logger = logging.getLogger(__name__)
 
-# Kept as a module attribute for existing importers; the instance is process-wide.
 CACHE_MANAGER = get_pipeline_cache()
 
 _REGIONS_ADAPTER: TypeAdapter[list[TranslationRegionRequest]] = TypeAdapter(
@@ -143,14 +143,13 @@ async def put_translation_provider_config(
             deepl_api_key=payload.deepl_api_key or None,
         )
     )
-    # Cached engines hold the previous credentials/URL: drop them so the next
-    # request rebuilds with the saved configuration.
     clear_translator_cache()
     return {"providerConfig": _provider_config_payload(load_provider_config())}
 
 
 @router.post("/translate", response_model=TranslationResponse)
 async def translate_text(
+    request: Request,
     model_key: Annotated[str | None, Form()] = None,
     source_language: Annotated[str, Form()] = "auto",
     target_language: Annotated[str, Form()] = "en",
@@ -173,18 +172,29 @@ async def translate_text(
     settings = clamp_llm_request_settings(settings_payload)
     parsed_custom_llm = _parse_json_object(custom_llm, field="custom_llm")
 
+    def _on_cancel() -> None:
+        from models.translation.llama_server import shutdown_llama_server
+
+        shutdown_llama_server()
+
     try:
-        result = await run_cached_translation(
-            CachedTranslationRequest(
-                model_key=model_key,
-                source_language=src_lang,
-                target_language=tgt_lang,
-                seeds=seeds,
-                translation_mode=translation_mode,
-                settings=settings,
-                custom_llm=parsed_custom_llm,
+        result = await run_cancellable_request(
+            request,
+            stage=REFUSAL_STAGE,
+            model_key=model_key,
+            on_cancel=_on_cancel,
+            operation=lambda: run_cached_translation(
+                CachedTranslationRequest(
+                    model_key=model_key,
+                    source_language=src_lang,
+                    target_language=tgt_lang,
+                    seeds=seeds,
+                    translation_mode=translation_mode,
+                    settings=settings,
+                    custom_llm=parsed_custom_llm,
+                ),
+                cache=CACHE_MANAGER,
             ),
-            cache=CACHE_MANAGER,
         )
     except _CLIENT_FIXABLE_MODEL_ERRORS as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -194,7 +204,6 @@ async def translate_text(
     except translation_errors.InvalidModelSelectionError as exc:
         raise HTTPException(status_code=400, detail=_refusal_detail(exc)) from exc
     except RuntimeError as exc:
-        # Third-party provider errors that are not ModelError subclasses.
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001 — HTTP boundary
         logger.exception("translation failed unexpectedly", extra={"model_key": model_key})

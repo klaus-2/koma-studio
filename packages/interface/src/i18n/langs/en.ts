@@ -3281,6 +3281,7 @@ export const enMessages = {
     'Failed to initialize render canvas.',
   'dashboard.status.aioCompleteAdjust': '{message} Switched to AIO manual so you can adjust.',
   'dashboard.status.aioAborted': 'AIO run aborted.',
+  'dashboard.status.backendRestartedGpuReleased': 'Local backend restarted to stop stuck GPU work and free VRAM.',
   'dashboard.alert.importWorkspaceConfirm':
     'Importing this workspace will replace the current in-memory workspace. Do you want to continue?',
   'dashboard.alert.clearAutosaveConfirm':

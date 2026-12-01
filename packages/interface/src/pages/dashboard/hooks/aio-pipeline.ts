@@ -24,6 +24,10 @@ import { useAioAiPipelineExecution } from '@/pages/dashboard/hooks/aio-pipeline.
 import { useCommittedAsyncAction } from '@/pages/dashboard/hooks/use-committed-async-action';
 import { enforceCacheLimitAfterRun } from '@/pages/dashboard/hooks/use-cache-limit-enforcement';
 import {
+  releaseBackendExecutionResources,
+  type BackendCleanupReason,
+} from '@/utils/backendExecutionGuard';
+import {
   estimateRemainingSeconds,
   type AioBatchProgress,
 } from '@/pages/dashboard/lib/aio-batch-progress';
@@ -326,6 +330,7 @@ export function useAioPipelineExecution(
       let runCompleted = false;
       let publishedBatchRunning = false;
       let publishedTerminalBatchState = false;
+      let cleanupReason: BackendCleanupReason = 'completed';
 
     try {
       useStatusStore.getState().setRuntimeExecutionNotice(null);
@@ -852,6 +857,14 @@ export function useAioPipelineExecution(
       void runAioNotification(args.tryShowHealingHint);
       runCompleted = true;
     } catch (error: unknown) {
+      if (isAbortError(error)) {
+        cleanupReason = 'abort';
+      } else if (isTimeoutError(error)) {
+        cleanupReason = 'timeout';
+      } else {
+        cleanupReason = 'error';
+      }
+
       if (!mountedRef.current) {
         return;
       }
@@ -926,6 +939,16 @@ export function useAioPipelineExecution(
       if (controller && mountedRef.current) {
         void runAioNotification(args.syncDiscordForTab);
       }
+
+      void releaseBackendExecutionResources({
+        localApiUrl: args.localApiUrl,
+        reason: cleanupReason,
+        onBackendRestarted: () => {
+          useStatusStore
+            .getState()
+            .setTonedStatus(t('dashboard.status.backendRestartedGpuReleased'), 'warning');
+        },
+      });
     }
   });
 

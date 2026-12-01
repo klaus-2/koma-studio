@@ -6,10 +6,11 @@ from collections.abc import Sequence
 from typing import Annotated
 
 import cv2
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
 from PIL import Image
 from pydantic import ValidationError
 
+from core.cancellation import run_cancellable_request
 from core.config import get_config
 from core.device import DeviceInfo, build_device_payload, get_device_info
 from core.logging_setup import get_log_file_path
@@ -289,6 +290,7 @@ async def inpaint_models() -> dict[str, object]:
     responses={200: {"content": {PNG_MEDIA_TYPE: {}}}},
 )
 async def inpaint(
+    request: Request,
     file: Annotated[UploadFile, File()],
     options: Annotated[InpaintRegionsForm, Depends(parse_inpaint_regions_form)],
     brush_mask: Annotated[UploadFile | None, File()] = None,
@@ -299,32 +301,42 @@ async def inpaint(
 
     regions = _parse_regions(options.regions)
     has_brush = brush_mask is not None and bool(brush_mask.filename)
-    if regions is None and not has_brush:
-        try:
-            regions = await _auto_detect_regions(
-                image_bytes=image_bytes,
-                rgb_image=rgb_image,
-                has_gpu=resolve_has_gpu(device, options.use_gpu),
-            )
-        except InferenceBusyError as exc:
-            raise inference_busy_to_http(exc, stage="detect", model_key=None) from exc
-    region_list = regions or []
-    if not region_list and not has_brush:
-        return await _png_response(rgb_image)
 
-    mask = await asyncio.to_thread(
-        generate_baka_style_mask,
-        image_width=target_shape[1],
-        image_height=target_shape[0],
-        regions=_to_mask_regions(region_list),
-        mask_dilation=options.mask_dilation,
-    )
-    if has_brush and brush_mask is not None:
-        brush = await _read_mask(brush_mask, target_shape=target_shape)
-        mask = cv2.bitwise_or(mask, brush)
+    async def _run() -> Response:
+        nonlocal regions
+        if regions is None and not has_brush:
+            try:
+                regions = await _auto_detect_regions(
+                    image_bytes=image_bytes,
+                    rgb_image=rgb_image,
+                    has_gpu=resolve_has_gpu(device, options.use_gpu),
+                )
+            except InferenceBusyError as exc:
+                raise inference_busy_to_http(exc, stage="detect", model_key=None) from exc
+        region_list = regions or []
+        if not region_list and not has_brush:
+            return await _png_response(rgb_image)
 
-    return await _inpaint_and_respond(
-        rgb_image=rgb_image, mask=mask, options=options, device=device
+        mask = await asyncio.to_thread(
+            generate_baka_style_mask,
+            image_width=target_shape[1],
+            image_height=target_shape[0],
+            regions=_to_mask_regions(region_list),
+            mask_dilation=options.mask_dilation,
+        )
+        if has_brush and brush_mask is not None:
+            brush = await _read_mask(brush_mask, target_shape=target_shape)
+            mask = cv2.bitwise_or(mask, brush)
+
+        return await _inpaint_and_respond(
+            rgb_image=rgb_image, mask=mask, options=options, device=device
+        )
+
+    return await run_cancellable_request(
+        request,
+        stage=STAGE,
+        model_key=options.model_key,
+        operation=_run,
     )
 
 
@@ -334,6 +346,7 @@ async def inpaint(
     responses={200: {"content": {PNG_MEDIA_TYPE: {}}}},
 )
 async def inpaint_with_mask(
+    request: Request,
     file: Annotated[UploadFile, File()],
     mask: Annotated[UploadFile, File()],
     options: Annotated[InpaintMaskForm, Depends(parse_inpaint_mask_form)],
@@ -346,6 +359,11 @@ async def inpaint_with_mask(
     dilated = await asyncio.to_thread(
         dilate_mask, binary_mask, radius=options.mask_dilation
     )
-    return await _inpaint_and_respond(
-        rgb_image=rgb_image, mask=dilated, options=options, device=device
+    return await run_cancellable_request(
+        request,
+        stage=STAGE,
+        model_key=options.model_key,
+        operation=lambda: _inpaint_and_respond(
+            rgb_image=rgb_image, mask=dilated, options=options, device=device
+        ),
     )

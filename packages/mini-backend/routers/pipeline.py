@@ -15,6 +15,11 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
+from core.cancellation import (
+    _current_cancel_event,
+    _current_execution_id,
+    get_execution_registry,
+)
 from core.config import clamp_llm_request_settings, get_config
 from core.device import build_device_payload, get_device_info, release_onnx_gpu_memory
 from core.languages import (
@@ -363,6 +368,15 @@ async def pipeline_batch(  # noqa: PLR0913
     tasks = await _spool_uploads(files, limit_bytes=_MAX_IMAGE_BYTES)
 
     cancellation_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    registry = get_execution_registry()
+    reg_entry = registry.register(
+        "pipeline_batch",
+        execution_id=resolved_batch_id,
+        on_cancel=lambda: loop.call_soon_threadsafe(cancellation_event.set),
+    )
+    event_token = _current_cancel_event.set(reg_entry.cancel_event)
+    id_token = _current_execution_id.set(reg_entry.execution_id)
     progress = get_batch_progress_registry()
     progress.start(resolved_batch_id, len(tasks))
     monitor = asyncio.create_task(_monitor_client_disconnect(request, cancellation_event))
@@ -374,9 +388,13 @@ async def pipeline_batch(  # noqa: PLR0913
         progress.cancel(resolved_batch_id)
         raise
     finally:
+        reg_entry.cancel_event.set()
         cancellation_event.set()
         monitor.cancel()
         await asyncio.gather(monitor, return_exceptions=True)
+        _current_execution_id.reset(id_token)
+        _current_cancel_event.reset(event_token)
+        registry.finish_request(reg_entry.execution_id)
         release_onnx_gpu_memory()
         spool_dir = Path(tasks[0].image_path).parent if tasks else None
         if spool_dir is not None:

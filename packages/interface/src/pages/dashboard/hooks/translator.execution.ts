@@ -1,9 +1,3 @@
-/**
- * Translator execution — translation/OCR pre-flight resolvers, the free-text
- * translation run, and the retranslate-existing-regions run. Split out of
- * translator.ts (T10); the entry file keeps the visual batch run and
- * re-exports this module.
- */
 import { useCallback } from 'react';
 
 import { useI18n } from '../../../i18n';
@@ -36,6 +30,10 @@ import {
   materializePageForProcessing,
   releasePage,
 } from '../../../utils/page-source';
+import {
+  releaseBackendExecutionResources,
+  type BackendCleanupReason,
+} from '../../../utils/backendExecutionGuard';
 import type {
   AioTextRegion,
   LoadedImage,
@@ -50,16 +48,6 @@ import { useTranslatorStore } from '../stores/translator-store';
 import { useUiShellStore } from '../stores/ui-shell-store';
 import { useWorksStore } from '../stores/works-store';
 
-/**
- * Request-local LLM settings for ONE chapter: the chapter label selects a
- * work in the works registry, and that work's glossary is merged over the
- * global one (work wins on NFKC-duplicate source, one clamp pass). The
- * persisted store state is never mutated — a shallow copy carries the merged
- * glossary only for this request. A blank label resolves the shared
- * direct-images group. Used per-image AND per-chapter (chapter-queue sidecar
- * batches send one llm_settings blob per chapter, so one merge covers the
- * chapter's whole batch).
- */
 export const resolveWorkGlossaryForChapter = (
   chapterLabel: string,
   llmSettings: LlmRequestSettings,
@@ -81,21 +69,11 @@ export const resolveWorkGlossaryForChapter = (
   };
 };
 
-/**
- * Request-local LLM settings for an image: the chapter the image belongs to
- * (chapter label, with the shared direct-images group as fallback) selects a
- * work via `resolveWorkGlossaryForChapter`. Called at EVERY image-scoped
- * translation request-build site (retranslate, visual batch, AIO
- * single-image processor, AIO manual stage executor); the free-text path has
- * no image context and stays unmerged.
- */
 export const resolveWorkGlossarySettings = (
   image: LoadedImage,
   llmSettings: LlmRequestSettings,
 ): LlmRequestSettings =>
   resolveWorkGlossaryForChapter(image.chapterLabel ?? '', llmSettings);
-
-/* ── Execution resolvers (translation/OCR pre-flight validation) ── */
 
 interface ModelManagerEntryLike {
   status: string;
@@ -106,7 +84,6 @@ interface ModelManagerEntryLike {
 }
 
 interface UseTranslatorExecutionResolversArgs {
-  /* Cross-domain values (aio memos, model manager, page callback) */
   modelEntries: Record<string, ModelManagerEntryLike | undefined>;
   translationStageOptionsForSelect: AioStageOption[];
   translatorOcrStageOptionsForSelect: AioStageOption[];
@@ -223,8 +200,6 @@ export function useTranslatorExecutionResolvers({
   };
 }
 
-/* ── Free-text translation run ── */
-
 export interface TranslationExecutionResult {
   selectedTranslationKey: string;
   useCloudTranslation: boolean;
@@ -232,7 +207,6 @@ export interface TranslationExecutionResult {
 }
 
 interface UseTranslatorTextActionsArgs {
-  /* Cross-domain values (api config, page memos & callbacks, export-download T10) */
   localApiUrl: string;
   selectedCustomTranslationProfile: CustomLlmProfile | null;
   ensureVerifiedEmailOrNotify: () => boolean;
@@ -274,7 +248,6 @@ export function useTranslatorTextActions({
   const setTranslatorTextDirty = useTranslatorStore(
     (s) => s.setTranslatorTextDirty,
   );
-  // Store is typed as LlmRequestSettings — no cast.
   const setProcessing = useUiShellStore((s) => s.setProcessing);
   const setProgress = useUiShellStore((s) => s.setProgress);
   const setStatusMessage = useStatusStore((s) => s.setStatusMessage);
@@ -296,6 +269,8 @@ export function useTranslatorTextActions({
       idioma_origem: srcLang,
       idioma_destino: tgtLang,
     });
+
+    let cleanupReason: BackendCleanupReason = 'completed';
 
     try {
       const {
@@ -364,6 +339,19 @@ export function useTranslatorTextActions({
       });
       setStatusMessage(t('translatorText.done'));
     } catch (error) {
+      if (
+        (error instanceof DOMException && error.name === 'AbortError')
+        || (error instanceof Error && error.name === 'AbortError')
+      ) {
+        cleanupReason = 'abort';
+      } else if (
+        (error instanceof DOMException && error.name === 'TimeoutError')
+        || (error instanceof Error && error.name === 'TimeoutError')
+      ) {
+        cleanupReason = 'timeout';
+      } else {
+        cleanupReason = 'error';
+      }
       emitProcessErrorWebhook('Tradutor Texto', 1, error, {
         idioma_origem: srcLang,
         idioma_destino: tgtLang,
@@ -375,6 +363,13 @@ export function useTranslatorTextActions({
       setProcessing(false);
       setProgress(0);
       void syncDiscordForTab();
+      void releaseBackendExecutionResources({
+        localApiUrl,
+        reason: cleanupReason,
+        onBackendRestarted: () => {
+          setStatusMessage(t('dashboard.status.backendRestartedGpuReleased'));
+        },
+      });
     }
   }, [
     emitProcessCompleteWebhook,
@@ -402,8 +397,6 @@ export function useTranslatorTextActions({
   ]);
 }
 
-/* ── Retranslate existing regions of an image ── */
-
 interface CustomProfileLike {
   apiBase: string;
   apiKey: string;
@@ -411,7 +404,6 @@ interface CustomProfileLike {
 }
 
 interface UseTranslatorRetranslateArgs {
-  /* Cross-domain values (image-collection, page memos & callbacks, export-download T10) */
   images: LoadedImage[];
   localApiUrl: string;
   selectedCustomTranslationProfile: CustomProfileLike | null;
@@ -420,7 +412,6 @@ interface UseTranslatorRetranslateArgs {
   setDiscordTranslating: (targetLabel: string, sourceLanguage: string, targetLanguage: string) => Promise<void>;
   syncDiscordForTab: () => Promise<void> | void;
   recordProcessedPages: (pages: number) => void;
-  /* Translator region callback (useTranslatorRegionEditing) */
   updateTranslatorRegionsForImage: (imageId: string, nextRegions: AioTextRegion[], nextSelectedRegionId?: string | null) => void;
   setLastActionScope: (value: 'translator') => void;
 }
@@ -461,7 +452,6 @@ export function useTranslatorRetranslate({
   const setTranslatorVisualRunning = useTranslatorStore(
     (s) => s.setTranslatorVisualRunning,
   );
-  // Store is typed as LlmRequestSettings — no cast.
   const setProcessing = useUiShellStore((s) => s.setProcessing);
   const setProgress = useUiShellStore((s) => s.setProgress);
   const setStatusMessage = useStatusStore((s) => s.setStatusMessage);
@@ -493,6 +483,8 @@ export function useTranslatorRetranslate({
     setProcessing(true);
     setTranslatorVisualRunning(true);
     setProgress(15);
+    let cleanupReason: BackendCleanupReason = 'completed';
+
     try {
       const {
         selectedTranslationKey,
@@ -570,6 +562,19 @@ export function useTranslatorRetranslate({
         ? t('translatorRetranslate.regionRetranslated')
         : 'Active image retranslated successfully.');
     } catch (error) {
+      if (
+        (error instanceof DOMException && error.name === 'AbortError')
+        || (error instanceof Error && error.name === 'AbortError')
+      ) {
+        cleanupReason = 'abort';
+      } else if (
+        (error instanceof DOMException && error.name === 'TimeoutError')
+        || (error instanceof Error && error.name === 'TimeoutError')
+      ) {
+        cleanupReason = 'timeout';
+      } else {
+        cleanupReason = 'error';
+      }
       const noticeDetail = stageTransportNoticeDetail(error);
       setStatusMessage(error instanceof Error ? `${error.message}${noticeDetail}` : 'Failed to retranslate in the visual Translator.');
     } finally {
@@ -578,6 +583,13 @@ export function useTranslatorRetranslate({
       setProcessing(false);
       setProgress(0);
       void syncDiscordForTab();
+      void releaseBackendExecutionResources({
+        localApiUrl,
+        reason: cleanupReason,
+        onBackendRestarted: () => {
+          setStatusMessage(t('dashboard.status.backendRestartedGpuReleased'));
+        },
+      });
     }
   }, [
     detectSelectionKey,

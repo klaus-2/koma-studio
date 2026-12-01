@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from typing import Protocol, cast
 
+from core.cancellation import raise_if_cancelled
 from core.languages import get_language_label
 from core.threads import INTRA_OP_THREADS_ENV, env_thread_limit
 from models.translation.base_translator import (
@@ -89,7 +90,6 @@ def _parse_block_translations(
     results = {match.group(1): match.group(2).strip() for match in _BLOCK_PATTERN.finditer(raw)}
     if results or not regions:
         return results
-    # Small models sometimes drop the tags; fall back to one line per region.
     lines = [line.strip() for line in raw.splitlines() if line.strip()]
     return {region.id: line for region, line in zip(regions, lines, strict=False)}
 
@@ -221,9 +221,13 @@ class GGUFLocalTranslator(LocalTranslatorBase):
         self._llm = self._build_llama_cpp(gguf_path, n_threads)
 
     def close(self) -> None:
-        with self._inference_lock:
+        acquired = self._inference_lock.acquire(timeout=0.5)
+        try:
             llm = self._llm
             self._llm = None
+        finally:
+            if acquired:
+                self._inference_lock.release()
         if llm is None:
             return
         close_fn = getattr(llm, "close", None)
@@ -251,6 +255,7 @@ class GGUFLocalTranslator(LocalTranslatorBase):
         )
         translations: dict[str, str] = {}
         for chunk in chunks:
+            raise_if_cancelled()
             output = self._llm.create_chat_completion(
                 messages=[
                     {"role": "system", "content": system_prompt},

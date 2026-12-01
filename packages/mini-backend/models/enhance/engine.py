@@ -8,6 +8,7 @@ from typing import Sequence
 import numpy as np
 import onnxruntime as ort
 
+from core.cancellation import raise_if_cancelled
 from models.onnx_utils import build_default_session_options, create_session_with_trt_fallback
 
 from .base_engine import BaseEnhancer
@@ -24,7 +25,6 @@ def _freeze_provider_entry(entry: str | tuple) -> str | tuple[str, tuple[tuple[s
     """Convert a provider entry to a fully hashable form for lru_cache."""
     if isinstance(entry, str):
         return entry
-    # (provider_name, {option_key: option_value, ...})
     name, opts = entry
     return (name, tuple(sorted(opts.items())) if isinstance(opts, dict) else opts)
 
@@ -43,7 +43,6 @@ def _freeze_providers(providers: tuple) -> tuple:
 
 @lru_cache(maxsize=16)
 def _create_session(model_path: str, providers_key: tuple) -> ort.InferenceSession:
-    # Thread limits from the shared builder + the enhance-specific extras.
     session_options = build_default_session_options()
     session_options.enable_cpu_mem_arena = True
     session_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
@@ -51,6 +50,10 @@ def _create_session(model_path: str, providers_key: tuple) -> ort.InferenceSessi
     return create_session_with_trt_fallback(
         model_path, ort_providers, sess_options=session_options
     )
+
+
+def clear_enhancer_sessions() -> None:
+    _create_session.cache_clear()
 
 
 class OnnxImageEnhancer(BaseEnhancer):
@@ -131,6 +134,7 @@ class OnnxImageEnhancer(BaseEnhancer):
         left_positions = self._tile_positions(width)
         for top in top_positions:
             for left in left_positions:
+                raise_if_cancelled()
                 bottom = min(height, top + tile_size)
                 right = min(width, left + tile_size)
                 tile = image[top:bottom, left:right]

@@ -3464,6 +3464,7 @@ export const jaMessages: TranslationCatalog = {
   'dashboard.status.aioCompleteAdjust':
     '{message} 必要に応じて手動で調整してください。',
   'dashboard.status.aioAborted': 'AIO実行が中止されました。',
+  'dashboard.status.backendRestartedGpuReleased': '停止したGPU処理を終了してVRAMを解放するため、ローカルバックエンドを再起動しました。',
   'dashboard.alert.importWorkspaceConfirm':
     'このワークスペースをインポートすると、現在のメモリ内ワークスペースが置き換えられます。続行しますか？',
   'dashboard.alert.clearAutosaveConfirm':

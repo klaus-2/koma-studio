@@ -11,10 +11,11 @@ from collections.abc import Mapping, Sequence
 from typing import Annotated
 
 import httpx
-from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
 from PIL import Image, UnidentifiedImageError
 from pydantic import TypeAdapter, ValidationError
 
+from core.cancellation import run_cancellable_request
 from core.cloud_registry import get_ocr_model_spec, list_cloud_ocr_models
 from core.config import get_config, normalize_stage_model_key
 from core.device import (
@@ -56,7 +57,6 @@ from services.device_fallback import ExecutionError, run_with_cpu_fallback
 router = APIRouter(tags=["ocr"])
 logger = logging.getLogger(__name__)
 
-# Kept as a module attribute for existing importers; the instance is process-wide.
 CACHE_MANAGER = get_pipeline_cache()
 
 _REGIONS_ADAPTER: TypeAdapter[list[OCRRegionRequest]] = TypeAdapter(list[OCRRegionRequest])
@@ -70,8 +70,6 @@ _CLIENT_FIXABLE_MODEL_ERRORS = (
     MissingDependencyError,
 )
 
-
-# ------------------------------------------------------------------ parsing
 
 
 def _parse_regions(raw: str | None) -> list[OCRRegionRequest]:
@@ -117,8 +115,6 @@ def _is_cloud_ocr_model(model_key: str | None) -> bool:
     return get_ocr_model_spec(normalize_stage_model_key("ocr", model_key or "")) is not None
 
 
-# ----------------------------------------------------------------- records
-
 
 def _to_region_result(record: OCRRecord) -> OCRRegionResult:
     gradient = record.get("foreground_gradient")
@@ -136,8 +132,6 @@ def _to_region_result(record: OCRRecord) -> OCRRegionResult:
     )
 
 
-
-# -------------------------------------------------------------------- cloud
 
 
 def _cloud_item_to_record(item: Mapping[str, object], engine_key: str) -> OCRRecord:
@@ -205,8 +199,6 @@ async def _recognize_cloud(
     )
 
 
-# ---------------------------------------------------------------- endpoints
-
 
 @router.get("/ocr/models")
 async def ocr_models(language: str | None = None) -> dict[str, object]:
@@ -222,6 +214,7 @@ async def ocr_models(language: str | None = None) -> dict[str, object]:
 
 @router.post("/ocr", response_model=OCRResponse)
 async def recognize_text(
+    request: Request,
     response: Response,
     file: Annotated[UploadFile, File()],
     model_key: Annotated[str | None, Form()] = None,
@@ -242,52 +235,74 @@ async def recognize_text(
     seeds = [_seed_from_request(region) for region in _parse_regions(regions)]
 
     if _is_cloud_ocr_model(model_key):
-        return await _recognize_cloud(
-            image=image,
-            model_key=model_key or "",
-            language=source_language,
-            seeds=seeds,
-            llm_settings=llm_settings,
-            custom_llm=_parse_optional_json_object(custom_llm, field="custom_llm"),
-        )
-
-    if not seeds:
-        try:
-            seeds = await detect_text_seeds(
-                image, has_gpu=effective_has_gpu, model_key=config.default_detection_model
-            )
-        except InferenceBusyError as exc:
-            raise inference_busy_to_http(
-                exc, stage="ocr", model_key=model_key
-            ) from exc
-        except Exception as exc:  # noqa: BLE001 — HTTP boundary; detector backends raise heterogeneous errors
-            raise HTTPException(
-                status_code=500, detail=f"Failed to detect regions for OCR: {exc}"
-            ) from exc
-
-    async def _run_with_device(
-        op_device: DeviceInfo,
-        use_gpu_flag: bool,
-    ) -> CachedOcrResult:
-        return await run_cached_ocr(
-            CachedOcrRequest(
+        return await run_cancellable_request(
+            request,
+            stage="ocr",
+            model_key=model_key,
+            operation=lambda: _recognize_cloud(
                 image=image,
-                image_bytes=image_bytes,
-                seeds=tuple(seeds),
+                model_key=model_key or "",
                 language=source_language,
-                model_key=model_key,
-                has_gpu=use_gpu_flag,
-                device_info=op_device,
+                seeds=seeds,
+                llm_settings=llm_settings,
+                custom_llm=_parse_optional_json_object(custom_llm, field="custom_llm"),
             ),
-            cache=CACHE_MANAGER,
         )
 
-    try:
-        execution = await run_with_cpu_fallback(
+    cancel_async_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def _on_cancel() -> None:
+        loop.call_soon_threadsafe(cancel_async_event.set)
+
+    async def _run_ocr_pipeline() -> object:
+        nonlocal seeds
+        if not seeds:
+            try:
+                seeds = await detect_text_seeds(
+                    image, has_gpu=effective_has_gpu, model_key=config.default_detection_model
+                )
+            except InferenceBusyError as exc:
+                raise inference_busy_to_http(
+                    exc, stage="ocr", model_key=model_key
+                ) from exc
+            except Exception as exc:  # noqa: BLE001 — HTTP boundary; detector backends raise heterogeneous errors
+                raise HTTPException(
+                    status_code=500, detail=f"Failed to detect regions for OCR: {exc}"
+                ) from exc
+
+        async def _run_with_device(
+            op_device: DeviceInfo,
+            use_gpu_flag: bool,
+        ) -> CachedOcrResult:
+            return await run_cached_ocr(
+                CachedOcrRequest(
+                    image=image,
+                    image_bytes=image_bytes,
+                    seeds=tuple(seeds),
+                    language=source_language,
+                    model_key=model_key,
+                    has_gpu=use_gpu_flag,
+                    device_info=op_device,
+                    cancellation_event=cancel_async_event,
+                ),
+                cache=CACHE_MANAGER,
+            )
+
+        return await run_with_cpu_fallback(
             _run_with_device,
             device=device,
             use_gpu=effective_has_gpu,
             stage="ocr",
+        )
+
+    try:
+        execution = await run_cancellable_request(
+            request,
+            stage="ocr",
+            model_key=model_key,
+            on_cancel=_on_cancel,
+            operation=_run_ocr_pipeline,
         )
     except InferenceBusyError as exc:
         raise inference_busy_to_http(exc, stage="ocr", model_key=model_key) from exc

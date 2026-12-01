@@ -3467,6 +3467,7 @@ export const itMessages: TranslationCatalog = {
   'dashboard.status.aioCompleteAdjust':
     '{message} Regola manualmente se necessario.',
   'dashboard.status.aioAborted': 'Esecuzione AIO interrotta.',
+  'dashboard.status.backendRestartedGpuReleased': 'Backend locale riavviato per interrompere il lavoro GPU bloccato e liberare VRAM.',
   'dashboard.alert.importWorkspaceConfirm':
     "L'importazione di questo spazio di lavoro sostituirà quello attualmente in memoria. Vuoi continuare?",
   'dashboard.alert.clearAutosaveConfirm':

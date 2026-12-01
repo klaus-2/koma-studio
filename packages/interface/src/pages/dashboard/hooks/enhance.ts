@@ -5,14 +5,16 @@ import type { useModelManager } from '../../../hooks/useModelManager';
 import { ENHANCE_IMAGE_MODELS_REGISTRY } from '../../../models/translation-models-registry';
 import type { WebhookMetrics } from '../../../types/dashboard.types';
 import { runConcurrentBatch } from '../../../utils/concurrentBatch';
+import {
+  releaseBackendExecutionResources,
+  type BackendCleanupReason,
+} from '../../../utils/backendExecutionGuard';
 import { fetchWithTimeoutAndRetry } from '../../../utils/http';
 import { releasePage } from '../../../utils/page-source';
 import { useEnhanceStore } from '../stores/enhance-store';
 import { useImageCollectionStore } from '../stores/image-collection-store';
 import { useStatusStore } from '../stores/status-store';
 import { useUiShellStore } from '../stores/ui-shell-store';
-
-/* ── Model catalog memos + selected-model reconciliation ── */
 
 interface UseEnhanceModelSelectionArgs {
   modelManagerState: ReturnType<typeof useModelManager>['state'];
@@ -86,8 +88,6 @@ export function useEnhanceModelSelection({
   };
 }
 
-/* ── Install action (model manager install flow) ── */
-
 interface EnhanceModelLike {
   id: string;
   name: string;
@@ -127,8 +127,6 @@ export function useEnhanceInstallAction({
     setStatusMessage,
   ]);
 }
-
-/* ── ONNX import + enhance execution (desktop local API) ── */
 
 interface UseDashboardEnhanceActionsArgs {
   isDesktopRuntime: boolean;
@@ -220,6 +218,8 @@ export function useDashboardEnhanceActions({
       threads: effectiveBatchConcurrency,
     });
 
+    let cleanupReason: BackendCleanupReason = 'completed';
+
     try {
       const results = await runConcurrentBatch({
         items: images,
@@ -271,6 +271,19 @@ export function useDashboardEnhanceActions({
       });
       setStatusMessage(t('enhanceActions.done'));
     } catch (error) {
+      if (
+        (error instanceof DOMException && error.name === 'AbortError')
+        || (error instanceof Error && error.name === 'AbortError')
+      ) {
+        cleanupReason = 'abort';
+      } else if (
+        (error instanceof DOMException && error.name === 'TimeoutError')
+        || (error instanceof Error && error.name === 'TimeoutError')
+      ) {
+        cleanupReason = 'timeout';
+      } else {
+        cleanupReason = 'error';
+      }
       emitProcessErrorWebhook('Enhance', images.length, error, {
         escala: enhanceScale,
         modelo: selectedEnhanceModel?.id,
@@ -288,6 +301,13 @@ export function useDashboardEnhanceActions({
       setProcessing(false);
       setProgress(0);
       void syncDiscordForTab();
+      void releaseBackendExecutionResources({
+        localApiUrl,
+        reason: cleanupReason,
+        onBackendRestarted: () => {
+          setStatusMessage(t('dashboard.status.backendRestartedGpuReleased'));
+        },
+      });
     }
   }, [
     discord,

@@ -9,7 +9,12 @@ from typing import TYPE_CHECKING, Final, Protocol, cast
 
 from PIL import Image
 
-from core.device import get_device_info
+from core.cancellation import (
+    ExecutionCancelledError,
+    get_current_cancel_event,
+    raise_if_cancelled,
+)
+from core.device import get_device_info, release_gpu_memory
 from models.errors import GpuOutOfMemoryError
 from models.ocr.base_ocr import BaseOCR, OCRInputRegion, OCRTextResult
 from models.ocr.common import (
@@ -31,9 +36,6 @@ logger = logging.getLogger(__name__)
 type PromptBuilder = Callable[[str], str]  # language -> prompt
 
 _MIN_NEW_TOKENS: Final = 32
-# Ordered by specificity; transformers raises ValueError when a config is not
-# registered for a given auto-class, which is the only signal that we should
-# try the next one.
 _AUTO_MODEL_CLASSES: Final[tuple[str, ...]] = (
     "AutoModelForImageTextToText",
     "AutoModelForVision2Seq",
@@ -85,7 +87,6 @@ class VlmProcessor(Protocol):
 class VlmProfile:
     prompt: PromptBuilder
     trust_remote_code: bool = False
-    # GOT-OCR2's processor renders its own prompt and rejects `text=`.
     image_only_inputs: bool = False
     stop_strings: tuple[str, ...] = ()
 
@@ -172,7 +173,6 @@ class TransformersVlmOcrEngine(BaseOCR):
         self.profile: VlmProfile = profile or VLM_PROFILES.get(key, _DEFAULT_PROFILE)
         self._use_gpu = use_gpu
         self._runtime: LazyRuntime[_LoadedRuntime] = LazyRuntime(self._load_runtime)
-        # torch models are not reentrant: one generate at a time per engine.
         self._generate_lock = threading.Lock()
         self._device_decision_reason: str | None = None
 
@@ -199,7 +199,6 @@ class TransformersVlmOcrEngine(BaseOCR):
             try:
                 free_vram_bytes, total_vram_bytes = torch.cuda.mem_get_info()
             except Exception:
-                # Best-effort probe: an unavailable driver keeps the GPU choice.
                 logger.warning("vlm_vram_probe_failed", extra={"engine": self.key})
             else:
                 if free_vram_bytes < required_vram_bytes:
@@ -299,6 +298,10 @@ class TransformersVlmOcrEngine(BaseOCR):
         try:
             with self._generate_lock:
                 return self._generate_locked(runtime, crop, prompt)
+        except ExecutionCancelledError:
+            self.release()
+            release_gpu_memory(force=True)
+            raise
         except GpuOutOfMemoryError:
             raise
         except torch.cuda.OutOfMemoryError as exc:
@@ -335,8 +338,24 @@ class TransformersVlmOcrEngine(BaseOCR):
             generation_kwargs["stop_strings"] = list(self.profile.stop_strings)
             generation_kwargs["tokenizer"] = runtime.processor.tokenizer
 
+        cancel_event = get_current_cancel_event()
+        if cancel_event is not None:
+            try:
+                from transformers import StoppingCriteria, StoppingCriteriaList
+
+                class _CancelStoppingCriteria(StoppingCriteria):
+                    def __call__(self, input_ids: object, scores: object, **kwargs: object) -> bool:
+                        return cancel_event.is_set()
+
+                generation_kwargs["stopping_criteria"] = StoppingCriteriaList(
+                    [_CancelStoppingCriteria()]
+                )
+            except ImportError:
+                pass
+
         with torch.inference_mode():
             output = runtime.model.generate(**generation_kwargs)
+            raise_if_cancelled(cancel_event)
             new_tokens = output.sequences[:, input_length:]
             confidence = 0.0
             if output.scores:
@@ -357,13 +376,14 @@ class TransformersVlmOcrEngine(BaseOCR):
         regions: Sequence[OCRInputRegion],
         language: str = "en",
     ) -> list[OCRTextResult]:
+        raise_if_cancelled()
         prompt = self.profile.prompt(language)
         runtime = self._runtime.get()
         results: list[OCRTextResult] = []
         for region in regions:
+            raise_if_cancelled()
             crop = crop_region(image, region)
             if crop is None:
-                # Degenerate region: empty result, no inference on fake pixels.
                 results.append(build_result(region, model_key=self.key))
                 continue
             text, score = self._generate(runtime, crop, prompt)

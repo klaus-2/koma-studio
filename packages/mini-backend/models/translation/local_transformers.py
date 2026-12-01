@@ -11,6 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol, cast
 
+from core.cancellation import get_current_cancel_event, raise_if_cancelled
 from models.translation.base_translator import (
     TranslationRequest,
     TranslationTextResult,
@@ -125,8 +126,6 @@ class LocalTransformersTranslator(LocalTranslatorBase):
                 f"missing {', '.join(missing)}"
             )
 
-        # Auto classes resolve to the Marian/NLLB classes named in the local
-        # config.json; the directory path is the only source, never the repo id.
         tokenizer = cast(
             _TransformersTokenizer,
             tokenizer_factory.from_pretrained(str(self.model_dir)),
@@ -134,8 +133,6 @@ class LocalTransformersTranslator(LocalTranslatorBase):
         model = cast(
             _TransformersModel, model_factory.from_pretrained(str(self.model_dir))
         )
-        # CPU fp32 unconditionally: 3.3B needs ~13 GB of weights, so a GPU path
-        # would need a VRAM check this runtime does not implement.
         self._model = model.to(torch.device(_DEVICE)).float().eval()
         self._tokenizer = tokenizer
 
@@ -152,14 +149,31 @@ class LocalTransformersTranslator(LocalTranslatorBase):
         *,
         forced_bos_token_id: int | None,
     ) -> str:
+        cancel_event = get_current_cancel_event()
+        raise_if_cancelled(cancel_event)
         encoded = tokenizer(text, return_tensors="pt")
-        output = model.generate(
-            input_ids=encoded["input_ids"],
-            attention_mask=encoded["attention_mask"],
-            forced_bos_token_id=forced_bos_token_id,
-            max_new_tokens=MAX_NEW_TOKENS,
-            do_sample=False,
-        )
+        generate_kwargs: dict[str, object] = {
+            "input_ids": encoded["input_ids"],
+            "attention_mask": encoded["attention_mask"],
+            "forced_bos_token_id": forced_bos_token_id,
+            "max_new_tokens": MAX_NEW_TOKENS,
+            "do_sample": False,
+        }
+        if cancel_event is not None:
+            try:
+                from transformers import StoppingCriteria, StoppingCriteriaList
+
+                class _CancelStoppingCriteria(StoppingCriteria):
+                    def __call__(self, input_ids: object, scores: object, **kwargs: object) -> bool:
+                        return cancel_event.is_set()
+
+                generate_kwargs["stopping_criteria"] = StoppingCriteriaList(
+                    [_CancelStoppingCriteria()]
+                )
+            except ImportError:
+                pass
+        output = model.generate(**generate_kwargs)  # type: ignore[arg-type]
+        raise_if_cancelled(cancel_event)
         decoded = tokenizer.batch_decode(output, skip_special_tokens=True)
         return normalize_output_whitespace(decoded[0]) if decoded else ""
 

@@ -3488,6 +3488,7 @@ export const esMessages: TranslationCatalog = {
   'dashboard.status.aioCompleteAdjust':
     '{message} Ajusta manualmente si es necesario.',
   'dashboard.status.aioAborted': 'Ejecución de AIO cancelada.',
+  'dashboard.status.backendRestartedGpuReleased': 'Backend local reiniciado para detener la tarea bloqueada en la GPU y liberar VRAM.',
   'dashboard.alert.importWorkspaceConfirm':
     'Importar este espacio de trabajo reemplazará el actual en memoria. ¿Deseas continuar?',
   'dashboard.alert.clearAutosaveConfirm':

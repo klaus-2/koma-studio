@@ -3641,6 +3641,7 @@ export const ptBrMessages: TranslationCatalog = {
   'dashboard.status.aioCompleteAdjust':
     '{message} Alternado para AIO manual para você ajustar.',
   'dashboard.status.aioAborted': 'Execução do AIO interrompida.',
+  'dashboard.status.backendRestartedGpuReleased': 'Backend local reiniciado para encerrar tarefa travada na GPU e liberar VRAM.',
   'dashboard.alert.importWorkspaceConfirm':
     'Importar este workspace vai substituir o workspace atual em memória. Deseja continuar?',
   'dashboard.alert.clearAutosaveConfirm':

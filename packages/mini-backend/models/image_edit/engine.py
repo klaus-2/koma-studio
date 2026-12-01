@@ -8,6 +8,11 @@ from typing import Any, Sequence
 
 from PIL import Image
 
+from core.cancellation import (
+    ExecutionCancelledError,
+    get_current_cancel_event,
+    raise_if_cancelled,
+)
 from core.device import release_gpu_memory
 from models.errors import GpuOutOfMemoryError, InferenceError
 from models.execution import run_inference
@@ -606,16 +611,35 @@ class LocalImageEditEngine:
         if seed is not None:
             candidate["generator"] = torch_mod.Generator(device="cpu").manual_seed(int(seed))
 
+        cancel_event = get_current_cancel_event()
+        accepts_step_callback = True
+        accepts_tensor_inputs = False
         try:
             sig = inspect.signature(pipe.__call__)
             params = sig.parameters
             accepts_var_kw = any(
                 p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
             )
+            accepts_step_callback = accepts_var_kw or "callback_on_step_end" in params
+            accepts_tensor_inputs = accepts_var_kw or "callback_on_step_end_tensor_inputs" in params
             if not accepts_var_kw:
                 candidate = {k: v for k, v in candidate.items() if k in params}
         except (TypeError, ValueError):
             pass
+
+        if cancel_event is not None and accepts_step_callback:
+            def _on_step_end(pipe_arg: Any, _step: int, _timestep: Any, callback_kwargs: dict[str, Any]) -> dict[str, Any]:
+                if cancel_event.is_set():
+                    try:
+                        pipe_arg._interrupt = True  # noqa: SLF001
+                    except Exception:
+                        pass
+                    raise ExecutionCancelledError("Image-edit inference cancelled during denoising.")
+                return callback_kwargs
+
+            candidate["callback_on_step_end"] = _on_step_end
+            if accepts_tensor_inputs:
+                candidate["callback_on_step_end_tensor_inputs"] = []
 
         return candidate
 
@@ -644,7 +668,9 @@ class LocalImageEditEngine:
             image,
             max_edge_px=self.spec.max_edge_px,
         )
+        raise_if_cancelled()
         pipe, torch_mod, _device = self._runtime.get()
+        raise_if_cancelled()
         call_kwargs = self._build_call_kwargs(
             pipe=pipe,
             torch_mod=torch_mod,
@@ -656,8 +682,19 @@ class LocalImageEditEngine:
         try:
             with torch_mod.inference_mode():
                 result = pipe(**call_kwargs)
+            raise_if_cancelled()
+        except ExecutionCancelledError:
+            self.close()
+            from models.image_edit.factory import clear_image_edit_cache
+
+            clear_image_edit_cache()
+            raise
         except Exception as exc:  # noqa: BLE001
             logger.exception("Local image-edit inference failed for %s", self.spec.key)
+            self.close()
+            from models.image_edit.factory import clear_image_edit_cache
+
+            clear_image_edit_cache()
             if _is_oom_exception(exc):
                 raise GpuOutOfMemoryError(
                     f"Out of GPU memory during {self.spec.name} inference. Enable segmentation or "

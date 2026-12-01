@@ -131,7 +131,7 @@ _BUILDERS: Mapping[str, SegmenterBuilder] = MappingProxyType(
 
 type SegmentationCacheKey = tuple[str, tuple[FrozenOnnxProviderSpec, ...]]
 
-_CACHE: LruEngineCache[SegmentationCacheKey, BaseSegmenter] = LruEngineCache(max_size=4)
+_CACHE: LruEngineCache[SegmentationCacheKey, BaseSegmenter] = LruEngineCache(max_size=4, exempt_mru=False)
 
 
 class SegmentationModelOption(TypedDict):

@@ -3442,6 +3442,7 @@ export const frMessages: TranslationCatalog = {
   'dashboard.status.aioCompleteAdjust':
     '{message} Ajustez manuellement si nécessaire.',
   'dashboard.status.aioAborted': 'Exécution AIO annulée.',
+  'dashboard.status.backendRestartedGpuReleased': 'Backend local redémarré pour arrêter la tâche GPU bloquée et libérer la VRAM.',
   'dashboard.alert.importWorkspaceConfirm':
     "L'importation de cet espace de travail remplacera l'espace de travail actuel en mémoire. Voulez-vous continuer ?",
   'dashboard.alert.clearAutosaveConfirm':

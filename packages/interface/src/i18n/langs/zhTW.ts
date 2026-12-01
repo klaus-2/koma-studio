@@ -3224,6 +3224,7 @@ export const zhMessages: TranslationCatalog = {
   'dashboard.status.renderCanvasInitFailed': '渲染畫布初始化失敗。',
   'dashboard.status.aioCompleteAdjust': '{message} 如有需要請手動調整。',
   'dashboard.status.aioAborted': 'AIO 執行已中止。',
+  'dashboard.status.backendRestartedGpuReleased': '已重啟本地後端以終止卡住的 GPU 工作並釋放 VRAM。',
   'dashboard.alert.importWorkspaceConfirm':
     '匯入此工作區將��代目前記憶體中的工作區。是否要繼續？',
   'dashboard.alert.clearAutosaveConfirm':

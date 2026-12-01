@@ -28,6 +28,10 @@ import {
   type StageReadinessReady,
 } from '../aio-stages';
 import { clamp } from '../utils/dashboard.utils';
+import {
+  releaseBackendExecutionResources,
+  type BackendCleanupReason,
+} from '../utils/backendExecutionGuard';
 import { applyModePresetBindingsToRegions } from '../typography/autoModeApply';
 import { normalizeManualRegions } from '../utils/detectTextRegions';
 import {
@@ -558,6 +562,8 @@ export function useAioManualStageExecutor({
       return { refused: false, notice: executionNotice };
     };
 
+    let cleanupReason: BackendCleanupReason = 'completed';
+
     try {
       const stageImage = await materializePageForProcessing(activeImageData);
       const stageBodyResult = await runStageBody(stageImage);
@@ -583,13 +589,16 @@ export function useAioManualStageExecutor({
         (error instanceof DOMException && error.name === 'AbortError')
         || (error instanceof Error && error.name === 'AbortError')
       ) {
+        cleanupReason = 'abort';
         setStatusMessage(t('aioManual.executionAborted'));
       } else if (
         (error instanceof DOMException && error.name === 'TimeoutError')
         || (error instanceof Error && error.name === 'TimeoutError')
       ) {
+        cleanupReason = 'timeout';
         setStatusMessage(`Timed out during the "${stageLabel}" stage. The local backend took too long to respond.`);
       } else {
+        cleanupReason = 'error';
         recordStageModelRefusal(error);
         setStatusMessage(error instanceof Error ? `${error.message}${stageTransportNoticeDetail(error)}` : t('aioManual.stageFailed', { stageLabel }));
       }
@@ -598,6 +607,13 @@ export function useAioManualStageExecutor({
       setProcessing(false);
       setProgress(0);
       void syncDiscordForTab();
+      void releaseBackendExecutionResources({
+        localApiUrl,
+        reason: cleanupReason,
+        onBackendRestarted: () => {
+          setStatusMessage(t('dashboard.status.backendRestartedGpuReleased'));
+        },
+      });
     }
   }, [
     activeId,

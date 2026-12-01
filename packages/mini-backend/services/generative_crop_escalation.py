@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from core.cancellation import ExecutionCancelledError, raise_if_cancelled
 from core.models_store import model_is_installed
 from models.errors import GpuOutOfMemoryError
 from models.image_edit.factory import get_local_image_edit_engine
@@ -242,6 +243,7 @@ async def escalate_complex_clusters(
     escalated_count = 0
 
     for x1, y1, x2, y2 in candidates:
+        raise_if_cancelled()
         bw, bh = x2 - x1, y2 - y1
         pad = max(64, int(round(max(bw, bh) * 0.65)))
         cx1 = max(0, x1 - pad)
@@ -278,6 +280,8 @@ async def escalate_complex_clusters(
                         (crop_w, crop_h), Image.Resampling.LANCZOS
                     )
                 edited_crop = np.asarray(edited_rgb_pil, dtype=np.uint8)
+        except ExecutionCancelledError:
+            raise
         except GpuOutOfMemoryError:
             logger.warning(
                 "inpainting.escalation_gpu_oom",

@@ -416,10 +416,8 @@ if _unbuildable:
     )
 
 _TRANSLATOR_MAX_SIZE = 4
-# LRU eviction dereferences and drops the engine (plain popitem before); GPU
-# memory is released via the core releasers on explicit cache clear only.
 _TRANSLATOR_CACHE: LruEngineCache[str, BaseTranslator] = LruEngineCache(
-    max_size=_TRANSLATOR_MAX_SIZE
+    max_size=_TRANSLATOR_MAX_SIZE, exempt_mru=False
 )
 
 
@@ -535,8 +533,6 @@ def get_translation_engine(model_key: str | None = None) -> BaseTranslator:
 
 
 def list_translation_models() -> list[TranslationModelOption]:
-    # Re-read the user manifest first: registration is otherwise frozen at
-    # import time, and availability alone cannot surface a newly added entry.
     refresh_custom_gguf_models()
     options: list[TranslationModelOption] = []
     for key, meta in TRANSLATION_MODELS.items():

@@ -29,6 +29,10 @@ import {
 import type { UseAioPipelineExecutionArgs } from '@/pages/dashboard/hooks/aio-pipeline.execution.types';
 import { useCommittedAsyncAction } from '@/pages/dashboard/hooks/use-committed-async-action';
 import { enforceCacheLimitAfterRun } from '@/pages/dashboard/hooks/use-cache-limit-enforcement';
+import {
+  releaseBackendExecutionResources,
+  type BackendCleanupReason,
+} from '@/utils/backendExecutionGuard';
 import { createBatchPauseGate } from '@/pages/dashboard/lib/batch-pause-gate';
 import { runBatchPauseBoundary } from '@/pages/dashboard/lib/batch-pause-boundary';
 import {
@@ -304,6 +308,8 @@ export function useAioAiPipelineExecution(
     let unsubscribeImages: (() => void) | null = null;
     let publishedBatchRunning = false;
     let publishedTerminalBatchState = false;
+    let cleanupReason: BackendCleanupReason = 'completed';
+    let itemTimedOut = false;
 
     try {
       pipeline.invalidateAioPipelineHistory();
@@ -451,6 +457,9 @@ export function useAioAiPipelineExecution(
           return outcome;
         },
         onItemError: (error, item) => {
+          if (isTimeoutError(error)) {
+            itemTimedOut = true;
+          }
           recordStageModelRefusal(error);
           return buildFailedBatchResult(item, error, itemBusyMessage(error, t));
         },
@@ -582,8 +591,22 @@ export function useAioAiPipelineExecution(
         });
       }
 
+      if (itemTimedOut) {
+        cleanupReason = 'timeout';
+      } else if (allFailed) {
+        cleanupReason = 'error';
+      }
+
       void enforceCacheLimitAfterRun();
     } catch (error: unknown) {
+      if (isAbortError(error)) {
+        cleanupReason = 'abort';
+      } else if (isTimeoutError(error) || itemTimedOut) {
+        cleanupReason = 'timeout';
+      } else {
+        cleanupReason = 'error';
+      }
+
       if (!mountedRef.current) {
         return;
       }
@@ -642,6 +665,16 @@ export function useAioAiPipelineExecution(
       if (controller && mountedRef.current) {
         void runAioNotification(args.syncDiscordForTab);
       }
+
+      void releaseBackendExecutionResources({
+        localApiUrl: args.localApiUrl,
+        reason: cleanupReason,
+        onBackendRestarted: () => {
+          useStatusStore
+            .getState()
+            .setTonedStatus(t('dashboard.status.backendRestartedGpuReleased'), 'warning');
+        },
+      });
     }
   });
 

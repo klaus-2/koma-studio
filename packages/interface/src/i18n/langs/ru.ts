@@ -3490,6 +3490,7 @@ export const ruMessages: TranslationCatalog = {
   'dashboard.status.aioCompleteAdjust':
     '{message} При необходимости скорректируйте вручную.',
   'dashboard.status.aioAborted': 'Запуск AIO прерван.',
+  'dashboard.status.backendRestartedGpuReleased': 'Локальный бэкенд перезапущен, чтобы остановить зависшую задачу GPU и освободить VRAM.',
   'dashboard.alert.importWorkspaceConfirm':
     'Импорт этой рабочей области заменит текущую в памяти. Продолжить?',
   'dashboard.alert.clearAutosaveConfirm':

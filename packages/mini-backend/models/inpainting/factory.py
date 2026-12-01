@@ -44,7 +44,7 @@ type CacheKey = tuple[
     int,
 ]
 
-_cache: LruEngineCache[CacheKey, BaseInpainter] = LruEngineCache(4)
+_cache: LruEngineCache[CacheKey, BaseInpainter] = LruEngineCache(4, exempt_mru=False)
 
 
 class InpaintingModelOption(TypedDict):

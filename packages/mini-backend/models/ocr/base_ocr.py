@@ -19,6 +19,7 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
+from core.cancellation import is_current_execution_cancelled
 from models.errors import GpuOutOfMemoryError, InferenceError
 from models.execution import run_inference
 from models.geometry import expand_bbox
@@ -117,7 +118,9 @@ class BaseOCR(ABC):
         logger.info("ocr started", extra={"model_key": self.key, "regions": total})
 
         for start in range(0, total, self.batch_size):
-            if cancellation_event is not None and cancellation_event.is_set():
+            if (
+                cancellation_event is not None and cancellation_event.is_set()
+            ) or is_current_execution_cancelled():
                 results.extend(
                     OCRTextResult.empty(region, model_key=self.key) for region in regions[start:]
                 )

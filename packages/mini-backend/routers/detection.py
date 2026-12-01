@@ -5,9 +5,10 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Final, cast
 
-from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile, status
 from PIL import Image
 
+from core.cancellation import run_cancellable_request
 from core.config import get_config
 from core.device import DeviceInfo, build_device_payload, get_device_info
 from core.warmup_state import await_startup_warmup
@@ -38,6 +39,7 @@ async def detect_models() -> dict[str, object]:
 
 @router.post("/detect", response_model=DetectionResponse)
 async def detect_text(
+    request: Request,
     response: Response,
     file: Annotated[UploadFile, File()],
     model_key: Annotated[str | None, Form()] = None,
@@ -63,12 +65,16 @@ async def detect_text(
             return list(await detector.detect(variant_image))
 
         detections, variant = await detect_with_fallbacks(image, run_detection)
-        # detection_fallback's runner alias is list[object]; narrow at this boundary.
         return list(cast("list[TextDetection]", detections)), variant, detector.key
 
     try:
-        outcome = await run_with_cpu_fallback(
-            run, device=device, use_gpu=resolve_use_gpu(device, use_gpu), stage=STAGE
+        outcome = await run_cancellable_request(
+            request,
+            stage=STAGE,
+            model_key=model_key,
+            operation=lambda: run_with_cpu_fallback(
+                run, device=device, use_gpu=resolve_use_gpu(device, use_gpu), stage=STAGE
+            ),
         )
     except FileNotFoundError as exc:
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc

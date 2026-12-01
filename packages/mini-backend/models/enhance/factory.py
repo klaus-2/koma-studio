@@ -14,7 +14,7 @@ from core.models_store import model_is_installed
 from models.engine_cache import LruEngineCache
 
 from .base_engine import BaseEnhancer
-from .engine import OnnxImageEnhancer
+from .engine import OnnxImageEnhancer, clear_enhancer_sessions
 from .storage import (
     enhance_runtime_ready,
     get_enhance_model_spec,
@@ -23,15 +23,15 @@ from .storage import (
 )
 
 
-# (model key, ONNX provider) → enhancer. max_size 4 ≈ a couple of models × 2
-# providers; the enhancer holds CUDAExecutionProvider ONNX sessions, so the
-# cache registers a GPU releaser like every other factory.
-_ENHANCER_CACHE: LruEngineCache[tuple[str, str], BaseEnhancer] = LruEngineCache(max_size=4)
+_ENHANCER_CACHE: LruEngineCache[tuple[str, str], BaseEnhancer] = LruEngineCache(
+    max_size=4, exempt_mru=False
+)
 
 
 @register_gpu_cache_releaser
 def clear_enhancer_cache() -> None:
     _ENHANCER_CACHE.clear()
+    clear_enhancer_sessions()
 
 
 register_idle_cache("enhancer", _ENHANCER_CACHE)

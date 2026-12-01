@@ -3387,6 +3387,7 @@ export const koMessages: TranslationCatalog = {
     '렌더 캔버스를 초기화하지 못했습니다.',
   'dashboard.status.aioCompleteAdjust': '{message} 필요시 수동으로 조정하세요.',
   'dashboard.status.aioAborted': 'AIO 실행이 중단되었습니다.',
+  'dashboard.status.backendRestartedGpuReleased': '멈춘 GPU 작업을 중지하고 VRAM을 해제하기 위해 로컬 백엔드를 다시 시작했습니다.',
   'dashboard.alert.importWorkspaceConfirm':
     '이 작업 공간을 가져오면 현재 메모리의 작업 공간이 대체됩니다. 계속하시겠습니까?',
   'dashboard.alert.clearAutosaveConfirm':

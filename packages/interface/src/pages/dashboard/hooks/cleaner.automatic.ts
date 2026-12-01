@@ -16,6 +16,10 @@ import {
 } from '../../../utils/dashboard.utils';
 import { runConcurrentBatch } from '../../../utils/concurrentBatch';
 import {
+  releaseBackendExecutionResources,
+  type BackendCleanupReason,
+} from '../../../utils/backendExecutionGuard';
+import {
   materializePageForProcessing,
   releasePage,
 } from '../../../utils/page-source';
@@ -136,6 +140,8 @@ export async function runAutomaticCleanerWorkflow(
       details: translate('discord.presence.cleaner.details'),
       state: translate('discord.presence.cleaner.state.advanced'),
     });
+
+    let cleanupReason: BackendCleanupReason = 'completed';
 
     try {
       const results = await runConcurrentBatch({
@@ -370,6 +376,19 @@ export async function runAutomaticCleanerWorkflow(
       );
       onRunComplete?.();
     } catch (error) {
+      if (
+        (error instanceof DOMException && error.name === 'AbortError')
+        || (error instanceof Error && error.name === 'AbortError')
+      ) {
+        cleanupReason = 'abort';
+      } else if (
+        (error instanceof DOMException && error.name === 'TimeoutError')
+        || (error instanceof Error && error.name === 'TimeoutError')
+      ) {
+        cleanupReason = 'timeout';
+      } else {
+        cleanupReason = 'error';
+      }
       emitProcessErrorWebhook(isAiSfxMode ? 'AI SFX Cleaner' : 'Automatic AI Clean', images.length, error, {
         threads: effectiveBatchConcurrency,
         modelo_ai: cleanerAiModelKey,
@@ -384,6 +403,13 @@ export async function runAutomaticCleanerWorkflow(
       setProcessing(false);
       setProgress(0);
       void syncDiscordForTab();
+      void releaseBackendExecutionResources({
+        localApiUrl,
+        reason: cleanupReason,
+        onBackendRestarted: () => {
+          setStatusMessage(t('dashboard.status.backendRestartedGpuReleased'));
+        },
+      });
     }
 
     return;

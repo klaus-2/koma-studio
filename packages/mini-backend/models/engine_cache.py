@@ -37,21 +37,34 @@ class _Build[V]:
     generation: int
 
 
+def _dispose_engine(engine: object) -> None:
+    for method_name in ("close", "release"):
+        method = getattr(engine, method_name, None)
+        if callable(method):
+            try:
+                method()
+            except Exception:
+                logger.warning("engine_cache.dispose_failed", exc_info=True)
+            return
+
+
 class LruEngineCache[K: Hashable, V]:
     __slots__ = (
         "_builds",
         "_entries",
+        "_exempt_mru",
         "_generation",
         "_last_used",
         "_lock",
         "_max_size",
     )
 
-    def __init__(self, max_size: int) -> None:
+    def __init__(self, max_size: int, *, exempt_mru: bool = True) -> None:
         if max_size < 1:
             raise ValueError("max_size must be positive")
 
         self._max_size = max_size
+        self._exempt_mru = exempt_mru
         self._entries: OrderedDict[K, V] = OrderedDict()
         self._last_used: OrderedDict[K, float] = OrderedDict()
         self._builds: dict[K, _Build[V]] = {}
@@ -93,7 +106,6 @@ class LruEngineCache[K: Hashable, V]:
         try:
             engine = build()
         except BaseException as exc:
-            # This is the builder boundary: every waiter must be completed.
             with self._lock:
                 if self._builds.get(key) is pending:
                     del self._builds[key]
@@ -126,21 +138,17 @@ class LruEngineCache[K: Hashable, V]:
                 extra={"entries": len(evicted)},
             )
 
-        # Drop cache references outside the mutex; destructors may be expensive.
+        for item in evicted:
+            _dispose_engine(item)
         evicted.clear()
         return engine
 
     def evict_idle(self, idle_seconds: float) -> list[V]:
-        """Pop entries whose last use is older than idle_seconds; the
-        most-recently-used entry is always exempt, entries with pending
-        builds untouched. Returns evicted values; the caller drops
-        references outside the lock (same contract as get_or_build
-        eviction).
-        """
         now = time.monotonic()
         evicted: list[V] = []
         with self._lock:
-            stale_keys = list(self._entries)[:-1]
+            keys = list(self._entries)
+            stale_keys = keys[:-1] if self._exempt_mru else keys
             for key in stale_keys:
                 if key in self._builds:
                     continue
@@ -149,6 +157,8 @@ class LruEngineCache[K: Hashable, V]:
                     continue
                 evicted.append(self._entries.pop(key))
                 del self._last_used[key]
+        for item in evicted:
+            _dispose_engine(item)
         return evicted
 
     def clear(self) -> None:
@@ -159,5 +169,7 @@ class LruEngineCache[K: Hashable, V]:
             self._last_used.clear()
             self._builds.clear()
 
+        for item in previous_entries.values():
+            _dispose_engine(item)
         previous_entries.clear()
         logger.info("engine_cache.cleared")

@@ -3439,6 +3439,7 @@ export const hiMessages: TranslationCatalog = {
   'dashboard.status.aioCompleteAdjust':
     '{message} Sesuaikan secara manual jika diperlukan.',
   'dashboard.status.aioAborted': 'Proses AIO dibatalkan.',
+  'dashboard.status.backendRestartedGpuReleased': 'अटके हुए GPU कार्य को रोकने और VRAM मुक्त करने के लिए लोकल बैकएंड पुनरारंभ किया गया।',
   'dashboard.alert.importWorkspaceConfirm':
     'Mengimpor workspace ini akan menggantikan workspace yang ada di memori. Apakah Anda ingin melanjutkan?',
   'dashboard.alert.clearAutosaveConfirm':

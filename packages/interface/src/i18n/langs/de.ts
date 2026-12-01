@@ -3534,6 +3534,7 @@ export const deMessages: TranslationCatalog = {
   'dashboard.status.aioCompleteAdjust':
     '{message} Bei Bedarf manuell anpassen.',
   'dashboard.status.aioAborted': 'AIO-Durchlauf abgebrochen.',
+  'dashboard.status.backendRestartedGpuReleased': 'Lokales Backend neu gestartet, um die blockierte GPU-Aufgabe zu beenden und VRAM freizugeben.',
   'dashboard.alert.importWorkspaceConfirm':
     'Das Importieren dieses Arbeitsbereichs ersetzt den aktuellen Arbeitsbereich im Speicher. Möchtest du fortfahren?',
   'dashboard.alert.clearAutosaveConfirm':

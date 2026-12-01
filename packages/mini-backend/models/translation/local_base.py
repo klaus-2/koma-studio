@@ -1,8 +1,8 @@
-import asyncio
 import threading
 from abc import abstractmethod
 from pathlib import Path
 
+from models.execution import run_inference
 from models.translation.base_translator import (
     BaseTranslator,
     TranslationRequest,
@@ -53,4 +53,4 @@ class LocalTranslatorBase(BaseTranslator):
         if not request.regions:
             return []
         self._validate_language_pair(request)
-        return await asyncio.to_thread(self._translate_blocking, request)
+        return await run_inference(lambda: self._translate_blocking(request))

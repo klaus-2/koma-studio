@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from typing import Final, TypedDict
 
-from core.device import register_gpu_cache_releaser, release_gpu_memory
+from core.device import register_gpu_cache_releaser
 from core.engine_idle import register_idle_cache
 from core.models_store import model_is_installed
 from models.engine_cache import LruEngineCache
@@ -34,14 +34,15 @@ class LocalImageEditOption(TypedDict):
     default_guidance_scale: float
 
 
-_ENGINE_CACHE: Final[LruEngineCache[LocalImageEditEngine]] = LruEngineCache(max_size=1)
+_ENGINE_CACHE: Final[LruEngineCache[str, LocalImageEditEngine]] = LruEngineCache(
+    max_size=1, exempt_mru=False
+)
 register_idle_cache("image_edit", _ENGINE_CACHE)
 
 
 @register_gpu_cache_releaser
 def clear_image_edit_cache() -> None:
     _ENGINE_CACHE.clear()
-    release_gpu_memory(force=True)
 
 
 def get_local_image_edit_cache_size() -> int:

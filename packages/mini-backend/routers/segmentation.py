@@ -4,10 +4,11 @@ import asyncio
 import json
 from io import BytesIO
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from PIL import Image, UnidentifiedImageError
 from pydantic import ValidationError
 
+from core.cancellation import run_cancellable_request
 from core.device import build_device_payload, get_device_info, release_gpu_memory
 from models.errors import UnimplementedModelSelectionError
 from models.execution import InferenceBusyError
@@ -65,6 +66,7 @@ def _decode_rgb_image(payload: bytes) -> Image.Image:
 
 @router.post("/segment", response_model=SegmentResponse)
 async def segment_text(
+    request: Request,
     file: UploadFile = File(...),
     model_key: str | None = Form(None),
     regions: str | None = Form(None),
@@ -107,20 +109,26 @@ async def segment_text(
         for region in parsed_regions
     ]
 
-    try:
-        segmenter = await asyncio.to_thread(
+    async def _run() -> tuple[object, object]:
+        seg = await asyncio.to_thread(
             get_segmenter,
             has_gpu=effective_has_gpu,
             model_key=model_key,
         )
-        segment_results = await segmenter.segment(
+        results = await seg.segment(
             image_bytes=payload,
             regions=input_regions,
         )
+        return seg, results
+
+    try:
+        segmenter, segment_results = await run_cancellable_request(
+            request,
+            stage="segment",
+            model_key=model_key,
+            operation=_run,
+        )
     except InferenceBusyError as exc:
-        # Admission saturation: named 503 refusal, not a 400 client error.
-        # Busy holds no device memory, so unlike the runtime branches below
-        # there is nothing to release here.
         raise inference_busy_to_http(exc, stage="segment", model_key=model_key) from exc
     except UnimplementedModelSelectionError as exc:
         if not should_skip_gpu_release():

@@ -32,6 +32,7 @@ from starlette.middleware.base import RequestResponseEndpoint
 
 BaseModel.model_config["protected_namespaces"] = ()
 
+from core.cancellation import get_execution_registry
 from core.config import get_config
 from core.runtime_errors import build_runtime_error_detail
 from core.threads import INTRA_OP_THREADS_ENV, env_thread_limit
@@ -39,6 +40,7 @@ from core.version import APP_VERSION
 from core.device import (
     build_device_payload,
     get_device_info,
+    release_gpu_memory,
     release_onnx_gpu_memory,
     repair_profile_dlls,
     reset_device_runtime_cache,
@@ -59,11 +61,13 @@ from core.warmup_state import (
 )
 from models.detection.errors import DetectionModelCorruptedError, DetectionModelNotInstalledError
 from models.detection.factory import clear_detector_cache, get_detector, get_detector_cache_size
+from models.enhance.factory import clear_enhancer_cache
 from models.image_edit.factory import clear_image_edit_cache
 from models.inpainting.factory import clear_inpainter_cache, get_inpainter_cache_size
 from models.ocr.factory import clear_ocr_cache, get_ocr_cache_size
 from models.segmentation.factory import clear_segmenter_cache, get_segmenter_cache_size
 from models.translation.factory import clear_translator_cache, get_translator_cache_size
+from pipelines.batch.font_style import clear_font_style_detector
 from utils.temp_sweeper import run_startup_sweep, temp_sweeper_loop
 from routers.cache import router as cache_router
 from routers.calibration import router as calibration_router
@@ -407,6 +411,8 @@ _MODEL_CACHE_CLEARERS: Final[tuple[Callable[[], None], ...]] = (
     clear_segmenter_cache,
     clear_translator_cache,
     clear_image_edit_cache,
+    clear_enhancer_cache,
+    clear_font_style_detector,
 )
 _REQUEST_CACHE_MANAGERS: Final[tuple[_CacheManager, ...]] = (
     OCR_CACHE_MANAGER,
@@ -415,13 +421,18 @@ _REQUEST_CACHE_MANAGERS: Final[tuple[_CacheManager, ...]] = (
 
 
 def _clear_all_caches() -> int:
+    from models.translation.llama_server import shutdown_llama_server
+
     for clear in _MODEL_CACHE_CLEARERS:
         clear()
     for manager in _REQUEST_CACHE_MANAGERS:
         manager.clear()
     get_ocr_region_dedup_cache().clear()
+    shutdown_llama_server()
     release_onnx_gpu_memory()
-    return gc.collect()
+    collected = gc.collect()
+    release_gpu_memory(force=True)
+    return collected
 
 
 def _configure_stdio_utf8() -> None:
@@ -705,9 +716,37 @@ def create_app(settings: LocalApiSettings) -> FastAPI:
         return await asyncio.to_thread(_collect_memory_stats)
 
     @app.post("/memory/clear-caches")
-    async def clear_all_caches() -> dict[str, str | int]:
+    async def clear_all_caches(only_if_idle: bool = False) -> dict[str, str | int]:
+        if only_if_idle:
+            active_count = get_execution_registry().active_count()
+            if active_count > 0:
+                return {
+                    "status": "skipped_busy",
+                    "collected_objects": 0,
+                    "active_count": active_count,
+                }
         collected = await asyncio.to_thread(_clear_all_caches)
         return {"status": "all_caches_cleared", "collected_objects": collected}
+
+    @app.get("/execution/active")
+    async def list_active_executions() -> dict[str, object]:
+        executions = get_execution_registry().active_snapshots()
+        return {
+            "activeCount": len(executions),
+            "executions": executions,
+        }
+
+    @app.post("/execution/cancel")
+    async def cancel_active_executions(execution_id: str | None = None) -> dict[str, int]:
+        from models.translation.llama_server import shutdown_llama_server
+
+        signalled, remaining = get_execution_registry().cancel(execution_id)
+        if execution_id is None:
+            await asyncio.to_thread(shutdown_llama_server)
+        return {
+            "cancelled": signalled,
+            "activeRemaining": remaining,
+        }
 
     routers: tuple[APIRouter, ...] = (
         detection_router,
