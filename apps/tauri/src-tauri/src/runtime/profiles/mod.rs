@@ -158,6 +158,7 @@ pub async fn sync_runtime_state_from_api<R: Runtime>(
     let response = match crate::sidecar::mini_backend::with_local_api_session(
         app,
         reqwest::Client::builder()
+            .no_proxy()
             .timeout(Duration::from_secs(10))
             .build()?
             .get(endpoint),

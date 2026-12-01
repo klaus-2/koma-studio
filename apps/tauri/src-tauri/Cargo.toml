@@ -104,7 +104,7 @@ default = ["discord-rpc"]
 discord-rpc = ["dep:discord-rich-presence"]
 
 [profile.release]
-panic = "abort"
+panic = "unwind"
 codegen-units = 16
 lto = "thin"
 incremental = false

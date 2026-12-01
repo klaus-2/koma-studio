@@ -1,16 +1,3 @@
-//! Custom URI schemes that serve image/font bytes straight from disk.
-//!
-//! Security model (all enforced here, never in JS):
-//!   1. path is percent-decoded and must be absolute,
-//!   2. `fs::canonicalize` resolves `..`, symlinks and junctions,
-//!   3. the canonical path must be inside a `MediaScope` root (component-wise
-//!      `Path::starts_with`, so `/a/bc` is not inside `/a/b`),
-//!   4. the extension must be in the per-scheme allowlist,
-//!   5. cross-origin `fetch` is only honoured for the webview's own origin.
-//!
-//! Scope roots are canonicalized on insertion so both sides compare equal
-//! (on Windows both carry the `\\?\` verbatim prefix).
-
 use std::{
     borrow::Cow,
     collections::{BTreeSet, HashMap},
@@ -34,16 +21,11 @@ use crate::{error::AppError, services::fonts::fonts_dir as service_fonts_dir};
 pub const IMAGE_SCHEME: &str = "koma-image";
 pub const FONT_SCHEME: &str = "koma-font";
 
-/// Max bytes returned for one `Range` response. Larger requests get a valid
-/// `206` with a shorter range; browsers keep paging. Bounds per-response RAM.
 const MAX_RANGE_BYTES: u64 = 8 * 1024 * 1024;
 const CACHE_CONTROL_VALUE: &str = "private, max-age=0, must-revalidate";
 
 type Body = Cow<'static, [u8]>;
 
-/// Build a `koma-image`/`koma-font` URL for a path, matching the webview's
-/// scheme form (`http://{scheme}.localhost` on Windows, `{scheme}://localhost`
-/// elsewhere — the same rule Tauri's `convertFileSrc` applies).
 pub fn media_url(scheme: &str, path: &Path) -> String {
     let encoded = utf8_percent_encode(&path.to_string_lossy(), NON_ALPHANUMERIC).to_string();
     if cfg!(windows) {
@@ -52,10 +34,6 @@ pub fn media_url(scheme: &str, path: &Path) -> String {
         format!("{scheme}://localhost/{encoded}")
     }
 }
-
-// ---------------------------------------------------------------------------
-// Media kinds
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaKind {
@@ -105,10 +83,6 @@ fn lower_extension(path: &Path) -> Option<String> {
         .map(|ext| ext.to_ascii_lowercase())
 }
 
-// ---------------------------------------------------------------------------
-// Scope (allowlist)
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Default)]
 pub struct MediaScope {
     dirs: RwLock<BTreeSet<PathBuf>>,
@@ -116,13 +90,11 @@ pub struct MediaScope {
 }
 
 impl MediaScope {
-    /// Allow a whole directory tree. Returns the canonical root.
     pub fn allow_dir(&self, dir: impl AsRef<Path>) -> Result<PathBuf, AppError> {
         let canonical = fs::canonicalize(dir.as_ref())?;
         if !canonical.is_dir() {
             return Err(AppError::NotADirectory(canonical));
         }
-        // Never allow a filesystem root (`/`, `C:\`) — that would disable the scope.
         if canonical.parent().is_none() {
             return Err(AppError::PathNotAllowed(canonical));
         }
@@ -133,7 +105,6 @@ impl MediaScope {
         Ok(canonical)
     }
 
-    /// Allow exactly one file. Returns the canonical path.
     pub fn allow_file(&self, file: impl AsRef<Path>) -> Result<PathBuf, AppError> {
         let canonical = fs::canonicalize(file.as_ref())?;
         if !canonical.is_file() {
@@ -146,7 +117,6 @@ impl MediaScope {
         Ok(canonical)
     }
 
-    /// Directory → `allow_dir`, otherwise `allow_file`.
     pub fn allow_path(&self, path: impl AsRef<Path>) -> Result<PathBuf, AppError> {
         if path.as_ref().is_dir() {
             self.allow_dir(path)
@@ -155,7 +125,6 @@ impl MediaScope {
         }
     }
 
-    /// `canonical` must already be the output of `fs::canonicalize`.
     pub fn is_allowed(&self, canonical: &Path) -> bool {
         let Ok(files) = self.files.read() else {
             return false;
@@ -167,7 +136,6 @@ impl MediaScope {
         self.contains_dir(canonical)
     }
 
-    /// True if `canonical` is one of the allowed roots or below one of them.
     pub fn contains_dir(&self, canonical: &Path) -> bool {
         let Ok(dirs) = self.dirs.read() else {
             return false;
@@ -180,12 +148,10 @@ fn poisoned() -> AppError {
     AppError::Internal("media scope lock poisoned".to_string())
 }
 
-/// Managed state. One instance per app; shared by all windows.
 #[derive(Debug, Default)]
 pub struct MediaScopes {
     pub images: MediaScope,
     pub fonts: MediaScope,
-    /// webview label → origin pinned at first sight (the app's own origin).
     origins: RwLock<HashMap<String, String>>,
 }
 
@@ -198,11 +164,6 @@ impl MediaScopes {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Registration / lifecycle hooks
-// ---------------------------------------------------------------------------
-
-/// Registers both schemes and the managed scope state.
 pub fn register<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     builder
         .manage(MediaScopes::default())
@@ -216,8 +177,6 @@ pub fn register<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         )
 }
 
-/// Static roots: fonts dir for `koma-font`, app data dir for `koma-image`
-/// (autosave thumbnails/exports). User folders are added dynamically.
 pub fn init_static_roots<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError> {
     let scopes = app
         .try_state::<MediaScopes>()
@@ -234,8 +193,6 @@ pub fn init_static_roots<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError>
     Ok(())
 }
 
-/// Files/folders dropped onto a window become servable (user gesture observed
-/// in Rust, not trusted from JS).
 pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event else {
         return;
@@ -250,10 +207,6 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Request handling
-// ---------------------------------------------------------------------------
-
 fn handle<R: Runtime>(
     ctx: UriSchemeContext<'_, R>,
     request: Request<Vec<u8>>,
@@ -263,12 +216,13 @@ fn handle<R: Runtime>(
     let app = ctx.app_handle().clone();
     let label = ctx.webview_label().to_string();
 
-    // File IO off the webview thread; the responder may be called from anywhere.
     let _join = tauri::async_runtime::spawn_blocking(move || {
         let Some(scopes) = app.try_state::<MediaScopes>() else {
-            responder.respond(error_response(&AppError::Internal(
-                "MediaScopes not managed".to_string(),
-            )));
+            respond_safely(
+                &app,
+                responder,
+                error_response(&AppError::Internal("MediaScopes not managed".to_string())),
+            );
             return;
         };
         let origin = pinned_origin(&app, &scopes, &label);
@@ -278,11 +232,30 @@ fn handle<R: Runtime>(
                 serve_with_cache(scopes.for_kind(kind), kind, &request, cache_dir.as_deref())
             })
             .unwrap_or_else(|error| error_response(&error));
-        responder.respond(with_cors(response, origin.as_deref()));
+        respond_safely(&app, responder, with_cors(response, origin.as_deref()));
     });
 }
 
-/// Pure, testable core: no AppHandle.
+fn respond_safely<R: Runtime>(
+    app: &AppHandle<R>,
+    responder: UriSchemeResponder,
+    response: Response<Body>,
+) {
+    #[cfg(target_os = "macos")]
+    {
+        if let Err(error) = app.run_on_main_thread(move || {
+            responder.respond(response);
+        }) {
+            log::warn!("media protocol: failed to dispatch response to main thread: {error}");
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        responder.respond(response);
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn serve(
     scope: &MediaScope,
@@ -383,7 +356,6 @@ pub(crate) fn serve_with_cache(
     finish(builder.status(status), body)
 }
 
-/// Decode → absolute → canonicalize → scope → extension.
 fn resolve_request_path(
     scope: &MediaScope,
     kind: MediaKind,
@@ -408,8 +380,6 @@ fn resolve_request_path(
     let canonical = match fs::canonicalize(&requested) {
         Ok(canonical) => canonical,
         Err(error) => {
-            // Avoid an existence oracle: only report 404 when the *parent*
-            // directory canonicalizes into the scope; everything else is 403.
             let parent_allowed = requested
                 .parent()
                 .and_then(|parent| fs::canonicalize(parent).ok())
@@ -435,8 +405,6 @@ fn resolve_request_path(
     Ok(canonical)
 }
 
-/// Single-range parser (`bytes=a-b`, `bytes=a-`, `bytes=-n`). Multipart ranges
-/// are deliberately unsupported. Returns inclusive `(start, end)`.
 fn parse_range(header: Option<&HeaderValue>, total: u64) -> Result<Option<(u64, u64)>, AppError> {
     let Some(header) = header else {
         return Ok(None);
@@ -513,10 +481,6 @@ fn etag_matches(request: &Request<Vec<u8>>, etag: &str) -> bool {
         })
 }
 
-// ---------------------------------------------------------------------------
-// Origin pinning / CORS
-// ---------------------------------------------------------------------------
-
 fn pinned_origin<R: Runtime>(
     app: &AppHandle<R>,
     scopes: &MediaScopes,
@@ -525,7 +489,6 @@ fn pinned_origin<R: Runtime>(
     if let Some(origin) = scopes.origins.read().ok()?.get(label).cloned() {
         return Some(origin);
     }
-    // First request from a webview: its URL is still the app's own page.
     let url = app.get_webview_window(label)?.url().ok()?;
     let host = url.host_str()?;
     let port = url
@@ -542,9 +505,6 @@ fn pinned_origin<R: Runtime>(
     Some(origin)
 }
 
-/// `<img>`/`@font-face` loads carry no `Origin`; `fetch` does. Reject fetches
-/// from anything that is not the pinned app origin (e.g. a remote page loaded
-/// into the same webview).
 fn check_origin(request: &Request<Vec<u8>>, pinned: Option<&str>) -> Result<(), AppError> {
     match request
         .headers()
@@ -581,10 +541,6 @@ fn preflight() -> Result<Response<Body>, AppError> {
     )
 }
 
-// ---------------------------------------------------------------------------
-// Errors → HTTP
-// ---------------------------------------------------------------------------
-
 fn status_for(error: &AppError) -> StatusCode {
     match error {
         AppError::InvalidPath(_) | AppError::InvalidInput(_) => StatusCode::BAD_REQUEST,
@@ -612,7 +568,6 @@ fn error_response(error: &AppError) -> Response<Body> {
     if let AppError::RangeNotSatisfiable { size } = error {
         builder = builder.header(header::CONTENT_RANGE, format!("bytes */{size}"));
     }
-    // Don't leak OS error text on 5xx.
     let text = if status.is_server_error() {
         "internal error".to_string()
     } else {
@@ -635,10 +590,6 @@ fn finish(
         .body(Cow::Owned(body))
         .map_err(|error| AppError::Internal(error.to_string()))
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
