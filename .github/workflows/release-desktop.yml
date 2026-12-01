@@ -291,6 +291,13 @@ jobs:
         run: |
           echo "CARGO_PROFILE_RELEASE_DEBUG=line-tables-only" >> "$GITHUB_ENV"
           echo "CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed" >> "$GITHUB_ENV"
+      - name: Configure macOS signing identity
+        if: matrix.platform == 'mac'
+        shell: bash
+        run: |
+          if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
+          fi
       - name: Build Tauri installers
         working-directory: apps/tauri
         shell: bash
@@ -301,6 +308,21 @@ jobs:
           export PATH="$PWD/node_modules/.bin:$PWD/../../node_modules/.bin:$PATH"
           node scripts/with-signing-key.mjs tauri build --bundles ${{ matrix.bundles }}
           node scripts/rename-tauri-installers.mjs
+      - name: Verify macOS bundle code signature
+        if: matrix.platform == 'mac'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_BUNDLE="$(find apps/tauri/src-tauri/target/release/bundle/macos -maxdepth 1 -type d -name '*.app' | head -n 1 || true)"
+          if [ -z "$APP_BUNDLE" ] || [ ! -d "$APP_BUNDLE" ]; then
+            echo "::error::No .app bundle found under apps/tauri/src-tauri/target/release/bundle/macos"
+            exit 1
+          fi
+          if [ ! -f "$APP_BUNDLE/Contents/_CodeSignature/CodeResources" ]; then
+            echo "::error::Missing Contents/_CodeSignature/CodeResources in $APP_BUNDLE"
+            exit 1
+          fi
+          codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
       - name: Package macOS dSYM (crash symbolication)
         if: matrix.platform == 'mac'
         env:
