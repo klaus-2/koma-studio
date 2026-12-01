@@ -17,8 +17,6 @@ const SESSION_USER: AuthUser = {
   emailVerified: true,
 };
 
-// A fresh, deep-equal snapshot per call — exactly what a session endpoint
-// returns: same fields, new object identities every time.
 const sessionEnvelope = (
   accessToken: string,
 ): DesktopApiEnvelope<DesktopAuthSessionSnapshot | null> => ({
@@ -52,10 +50,13 @@ const buildDesktopAuthApi = (
   signOut: async () => undefined,
 });
 
-const buildAdapter = (desktopAuthApi: DesktopAuthApiPort): KomaRuntimeAdapter => ({
+const buildAdapter = (
+  desktopAuthApi: DesktopAuthApiPort,
+  options?: { authDisabled?: boolean },
+): KomaRuntimeAdapter => ({
   isDesktopRuntime: () => true,
   getDesktopAuthApi: () => desktopAuthApi,
-  isAuthDisabled: () => false,
+  isAuthDisabled: () => options?.authDisabled ?? false,
   buildUrl: (_base, routePath) => `https://auth.test${routePath}`,
   getDesktopUpdatePolicyHeaders: () => ({}),
   useUpdaterBlocking: () => false,
@@ -65,18 +66,28 @@ let probeRenders = 0;
 let latestUser: AuthUser | null = null;
 let latestRefresh: (() => Promise<string | null>) | null = null;
 let latestGetToken: (() => string | null) | null = null;
+let latestAuthenticated = false;
+let latestAuthDisabled = false;
+let latestLoading = false;
 
 const Probe = () => {
   probeRenders += 1;
-  const { user, refreshSession, getAuthToken } = useAuthContext();
+  const { user, refreshSession, getAuthToken, isAuthenticated, isAuthDisabled, isLoading } =
+    useAuthContext();
   latestUser = user;
   latestRefresh = refreshSession;
   latestGetToken = getAuthToken;
+  latestAuthenticated = isAuthenticated;
+  latestAuthDisabled = isAuthDisabled;
+  latestLoading = isLoading;
   return null;
 };
 
-const renderProbe = (sessionImpl: () => Promise<DesktopApiEnvelope<DesktopAuthSessionSnapshot | null>>) => {
-  setRuntimeAdapter(buildAdapter(buildDesktopAuthApi(sessionImpl)));
+const renderProbe = (
+  sessionImpl: () => Promise<DesktopApiEnvelope<DesktopAuthSessionSnapshot | null>>,
+  options?: { authDisabled?: boolean },
+) => {
+  setRuntimeAdapter(buildAdapter(buildDesktopAuthApi(sessionImpl), options));
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -96,6 +107,9 @@ describe("AuthProvider session snapshot identity", () => {
     latestUser = null;
     latestRefresh = null;
     latestGetToken = null;
+    latestAuthenticated = false;
+    latestAuthDisabled = false;
+    latestLoading = false;
   });
 
   it("keeps the user identity across structurally equal refreshes", async () => {
@@ -130,5 +144,20 @@ describe("AuthProvider session snapshot identity", () => {
 
     await waitFor(() => expect(latestGetToken?.()).toBe("token-2"));
     expect(latestUser).toBe(firstUser);
+  });
+
+  it("skips desktop session fetch on mount when auth is disabled", async () => {
+    const sessionImpl = vi.fn(async () => sessionEnvelope("token-1"));
+    renderProbe(sessionImpl, { authDisabled: true });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(sessionImpl).not.toHaveBeenCalled();
+    expect(latestAuthenticated).toBe(true);
+    expect(latestAuthDisabled).toBe(true);
+    expect(latestLoading).toBe(false);
+    expect(latestUser).toBeNull();
   });
 });

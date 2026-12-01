@@ -169,7 +169,6 @@ const parseError = async (response: Response, t: TranslationFn): Promise<AuthErr
       };
     }
   } catch {
-    // fallthrough to default message
   }
 
   return { message: t('auth.error.generic', { status: response.status }) };
@@ -282,13 +281,11 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
             return null;
           }
 
-          // Keep the current desktop session during transient bridge/auth hiccups.
           return currentSnapshot;
         }
 
         const payload = envelope.payload;
         if (!payload?.user || !payload?.accessToken) {
-          // Avoid forcing logout on malformed/transient desktop payloads.
           return currentSnapshot;
         }
 
@@ -333,7 +330,6 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           return null;
         }
 
-        // Keep the current session during transient server hiccups (500, 502, 429, etc.).
         return currentSnapshot;
       }
 
@@ -348,7 +344,6 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         accessToken: payload.accessToken,
       };
     } catch {
-      // Keep the current session during transient network errors.
       return currentSnapshot;
     }
   }, [clearLocalSession, isDesktopRuntime, locale, queryClient]);
@@ -356,6 +351,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const sessionQuery = useQuery({
     queryKey: appQueryKeys.auth.session,
     queryFn: fetchSessionSnapshot,
+    enabled: !authDisabled,
     retry: false,
     refetchOnWindowFocus: false,
     staleTime: 60_000,
@@ -540,9 +536,6 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     };
   }, [refreshSession, user]);
 
-  // Ban state is checked naturally during session refresh (every keepalive cycle)
-  // and on visibility/focus changes — no separate heartbeat needed.
-
   const login = useCallback(
     async (
       email: string,
@@ -582,16 +575,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           throw authErrorFrom(payload);
         }
 
-        // Seed the session snapshot directly from the login envelope so
-        // we do not depend on the follow-up `session()` Tauri command
-        // (which also re-runs `refresh_session_token` / device registration
-        // and can fail with a transient 5xx that the frontend would
-        // otherwise mis-translate as "Internet access is required").
         const loginPayload = envelope.payload;
         if (loginPayload?.user && loginPayload.accessToken) {
           setActiveBan(null);
-          // Typed local first: react-query's deferred InferDataFromTag/NoInfer
-          // updater type mis-rejects fresh object literals here.
           const snapshot: AuthSessionSnapshot = {
             user: loginPayload.user,
             accessToken: loginPayload.accessToken,
@@ -852,10 +838,6 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   }, [clearBanState, clearLocalSession, isDesktopRuntime]);
 
   const markEmailVerified = useCallback(() => {
-    // Optimistic update after a successful confirm-email: the server state is
-    // known-good, but the follow-up session refresh can fail transiently (see
-    // fetchSessionSnapshot), which left the dashboard banner claiming
-    // verification was still pending until a full reload.
     queryClient.setQueryData<AuthSessionSnapshot | null>(
       appQueryKeys.auth.session,
       (current) =>
