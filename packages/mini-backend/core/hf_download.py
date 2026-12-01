@@ -294,7 +294,7 @@ def _response_total(response, *, requested_offset: int) -> int | None:
     length = headers.get("Content-Length")
     if length and length.isdigit():
         length_value = int(length)
-        if requested_offset > 0:
+        if requested_offset > 0 and getattr(response, "status", None) == 206:
             return requested_offset + length_value
         return length_value
     return None
@@ -313,6 +313,22 @@ def _response_start(response, *, requested_offset: int) -> int:
     if getattr(response, "status", None) == 206:
         return requested_offset
     return 0
+
+
+def _open_fresh_stream(
+    url: str,
+    temp_path: Path,
+    existing_bytes: int,
+    bridge: DownloadProgressBridge | None,
+) -> tuple[HTTPResponse, int | None]:
+    if bridge is not None and existing_bytes > 0:
+        bridge.report_download(url, -existing_bytes)
+    temp_path.unlink(missing_ok=True)
+    response = _open(Request(url, headers={"User-Agent": _USER_AGENT}))
+    total_size = _response_total(response, requested_offset=0)
+    if bridge is not None and total_size is not None and total_size > 0:
+        bridge.declare_total(total_size)
+    return response, total_size
 
 
 def _download_once(
@@ -334,16 +350,31 @@ def _download_once(
             raise
         return _response_total(exc, requested_offset=existing_bytes), True
 
-    with response:
+    try:
         total_size = _response_total(response, requested_offset=existing_bytes)
         if bridge is not None and total_size is not None and total_size > 0:
             bridge.declare_total(total_size)
         start = _response_start(response, requested_offset=existing_bytes)
         if existing_bytes > 0 and start != existing_bytes:
-            logger.info("Server ignored Range header; restarting from scratch: %s", url)
-            if bridge is not None:
-                bridge.report_download(url, -existing_bytes)
-            start = 0
+            if start == 0:
+                logger.info("Server ignored Range header; restarting from scratch: %s", url)
+                if bridge is not None:
+                    bridge.report_download(url, -existing_bytes)
+                existing_bytes = 0
+            else:
+                logger.warning(
+                    "Server returned unexpected Range start (%d != %d); "
+                    "restarting from scratch: %s",
+                    start,
+                    existing_bytes,
+                    url,
+                )
+                response.close()
+                response, total_size = _open_fresh_stream(
+                    url, temp_path, existing_bytes, bridge
+                )
+                existing_bytes = 0
+                start = 0
         if total_size is not None and existing_bytes > 0 and total_size < existing_bytes:
             logger.warning(
                 "Remote file is smaller than the local partial (%d < %d); "
@@ -352,9 +383,15 @@ def _download_once(
                 existing_bytes,
                 url,
             )
-            if bridge is not None:
-                bridge.report_download(url, -existing_bytes)
-            temp_path.unlink(missing_ok=True)
+            if start == 0:
+                if bridge is not None:
+                    bridge.report_download(url, -existing_bytes)
+                temp_path.unlink(missing_ok=True)
+            else:
+                response.close()
+                response, total_size = _open_fresh_stream(
+                    url, temp_path, existing_bytes, bridge
+                )
             existing_bytes = 0
             start = 0
         with temp_path.open("ab" if start == existing_bytes > 0 else "wb") as handle:
@@ -372,7 +409,124 @@ def _download_once(
                     bridge.report_download(url, len(chunk))
         if total_size is not None and start + written < total_size:
             raise IncompleteRead(b"", total_size - start - written)
+    finally:
+        response.close()
     return total_size, False
+
+
+def _download_with_resumes(
+    url: str,
+    temp_path: Path,
+    max_retries: int,
+    bridge: DownloadProgressBridge | None,
+    max_bytes: int | None,
+) -> int | None:
+    max_stalled_attempts = max(1, max_retries)
+    max_total_attempts = max(max_stalled_attempts, 50)
+    stalled_attempts = 0
+    total_attempts = 0
+    resume_reported = False
+    total_size: int | None = None
+
+    while True:
+        total_attempts += 1
+        existing_bytes = temp_path.stat().st_size if temp_path.exists() else 0
+        if bridge is not None:
+            bridge.raise_if_cancelled()
+            if not resume_reported:
+                bridge.report_download(url, existing_bytes)
+                resume_reported = True
+        try:
+            total_size, range_satisfied = _download_once(
+                url, temp_path, existing_bytes, bridge, max_bytes
+            )
+        except DownloadCancelled:
+            raise
+        except (OSError, HTTPException) as exc:
+            post_bytes = temp_path.stat().st_size if temp_path.exists() else 0
+            if post_bytes > existing_bytes:
+                stalled_attempts = 0
+            else:
+                stalled_attempts += 1
+            retryable = _is_retryable(exc)
+            if (
+                retryable
+                and stalled_attempts < max_stalled_attempts
+                and total_attempts < max_total_attempts
+            ):
+                delay = _retry_delay_seconds(exc, max(1, stalled_attempts))
+                logger.warning(
+                    "Download attempt %d (stalled %d/%d) failed; resuming in %.1fs: %s",
+                    total_attempts,
+                    stalled_attempts,
+                    max_stalled_attempts,
+                    delay,
+                    exc,
+                )
+                _sleep_cancellable(delay, bridge)
+                continue
+            if not retryable:
+                temp_path.unlink(missing_ok=True)
+            raise _translate_failure(exc, url) from exc
+
+        if range_satisfied:
+            if total_size is not None and total_size == existing_bytes:
+                break
+            temp_path.unlink(missing_ok=True)
+            if bridge is not None and existing_bytes > 0:
+                bridge.report_download(url, -existing_bytes)
+            if total_attempts >= max_total_attempts:
+                raise NetworkDownloadError(
+                    f"Download failed after {total_attempts} Range attempts: {url}"
+                )
+            continue
+        break
+
+    return total_size
+
+
+def _verify_downloaded_part(
+    temp_path: Path,
+    target_name: str,
+    total_size: int | None,
+    expected_size: int | None,
+    expected_sha256: str | None,
+    bridge: DownloadProgressBridge | None,
+) -> None:
+    actual_size = temp_path.stat().st_size if temp_path.exists() else 0
+    if expected_size is not None and total_size is not None and total_size != expected_size:
+        raise ChecksumMismatchError(
+            f"Size mismatch for '{target_name}'. "
+            f"Expected: {expected_size} | Got: {total_size}",
+            expected=str(expected_size),
+            got=str(total_size),
+        )
+    if expected_size is not None and actual_size != expected_size:
+        raise ChecksumMismatchError(
+            f"Size mismatch for '{target_name}'. "
+            f"Expected: {expected_size} | Got: {actual_size}",
+            expected=str(expected_size),
+            got=str(actual_size),
+        )
+    if total_size is not None and actual_size != total_size:
+        raise ChecksumMismatchError(
+            f"Size mismatch for '{target_name}'. "
+            f"Expected: {total_size} | Got: {actual_size}",
+            expected=str(total_size),
+            got=str(actual_size),
+        )
+    if expected_sha256:
+        if bridge is not None:
+            bridge.report_phase("verifying")
+            bridge.raise_if_cancelled()
+        digest = sha256_file(temp_path).lower()
+        if digest != expected_sha256.lower():
+            raise ChecksumMismatchError(
+                f"Invalid SHA256 checksum for '{target_name}'. "
+                f"Expected: {expected_sha256} | Got: {digest}",
+                expected=expected_sha256,
+                got=digest,
+            )
 
 
 def download_file(
@@ -387,81 +541,39 @@ def download_file(
     target_path.parent.mkdir(parents=True, exist_ok=True)
 
     bridge = _active_bridge()
-    if bridge is not None:
-        bridge.report_phase("downloading")
+    had_initial_partial = temp_path.exists() and temp_path.stat().st_size > 0
+    recovered_corrupt_partial = False
 
-    attempts = max(1, max_retries)
-    resume_reported = False
-    total_size: int | None = None
-
-    for attempt in range(1, attempts + 1):
-        existing_bytes = temp_path.stat().st_size if temp_path.exists() else 0
+    while True:
         if bridge is not None:
-            bridge.raise_if_cancelled()
-            if not resume_reported:
-                bridge.report_download(url, existing_bytes)
-                resume_reported = True
-        try:
-            total_size, range_satisfied = _download_once(
-                url, temp_path, existing_bytes, bridge, max_bytes
-            )
-        except DownloadCancelled:
-            raise
-        except (OSError, HTTPException) as exc:
-            retryable = _is_retryable(exc)
-            if retryable and attempt < attempts:
-                delay = _retry_delay_seconds(exc, attempt)
-                logger.warning(
-                    "Download attempt %d/%d failed; resuming in %.1fs: %s",
-                    attempt, attempts, delay, exc,
-                )
-                _sleep_cancellable(delay, bridge)
-                continue
-            if not retryable:
-                temp_path.unlink(missing_ok=True)
-            raise _translate_failure(exc, url) from exc
-
-        if range_satisfied:
-            if total_size is not None and total_size == existing_bytes:
-                break
-            temp_path.unlink(missing_ok=True)
-            if bridge is not None and existing_bytes > 0:
-                bridge.report_download(url, -existing_bytes)
-            continue
-        break
-
-    if expected_size is not None and total_size is not None and total_size != expected_size:
-        temp_path.unlink(missing_ok=True)
-        raise ChecksumMismatchError(
-            f"Size mismatch for '{target_path.name}'. "
-            f"Expected: {expected_size} | Got: {total_size}",
-            expected=str(expected_size),
-            got=str(total_size),
+            bridge.report_phase("downloading")
+        total_size = _download_with_resumes(
+            url, temp_path, max_retries, bridge, max_bytes
         )
-
-    if total_size is None:
-        actual_size = temp_path.stat().st_size if temp_path.exists() else 0
-        if expected_size is not None and actual_size != expected_size:
-            raise ChecksumMismatchError(
-                f"Size mismatch for '{target_path.name}'. "
-                f"Expected: {expected_size} | Got: {actual_size}",
-                expected=str(expected_size),
-                got=str(actual_size),
+        try:
+            _verify_downloaded_part(
+                temp_path,
+                target_path.name,
+                total_size,
+                expected_size,
+                expected_sha256,
+                bridge,
             )
-
-    if expected_sha256:
-        if bridge is not None:
-            bridge.report_phase("verifying")
-            bridge.raise_if_cancelled()
-        digest = sha256_file(temp_path).lower()
-        if digest != expected_sha256.lower():
+            break
+        except ChecksumMismatchError:
+            corrupt_bytes = temp_path.stat().st_size if temp_path.exists() else 0
             temp_path.unlink(missing_ok=True)
-            raise ChecksumMismatchError(
-                f"Invalid SHA256 checksum for '{target_path.name}'. "
-                f"Expected: {expected_sha256} | Got: {digest}",
-                expected=expected_sha256,
-                got=digest,
-            )
+            if had_initial_partial and not recovered_corrupt_partial:
+                logger.warning(
+                    "Resumed partial failed verification for '%s'; retrying once from scratch.",
+                    target_path.name,
+                )
+                if bridge is not None and corrupt_bytes > 0:
+                    bridge.report_download(url, -corrupt_bytes)
+                had_initial_partial = False
+                recovered_corrupt_partial = True
+                continue
+            raise
 
     temp_path.replace(target_path)
 

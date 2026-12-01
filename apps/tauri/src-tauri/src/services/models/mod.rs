@@ -85,12 +85,18 @@ const BACKEND_MANAGED_MODEL_IDS: &[&str] = &[
     "font_rtdetr_v2",
     "pp_doclayout_v3",
     "instruct_pix2pix",
+    "magicbrush_lcm",
+    "hq_edit",
     "sdxl_instruct_pix2pix",
+    "flux2_klein_4b_gguf_q2",
     "flux2_klein_4b_gguf_q4",
+    "flux2_klein_4b_gguf_q8",
     "flux2_klein_4b",
     "longcat_image_edit_turbo",
+    "qwen_image_edit_2511_gguf_q2",
     "qwen_image_edit_2511_gguf_q4",
     "qwen_image_edit_2511",
+    "firered_image_edit_1_1_gguf_q3",
     "firered_image_edit_1_1",
 ];
 
@@ -271,6 +277,7 @@ pub async fn download_and_install(
         interval.tick().await;
 
         if started_at.elapsed() > MAX_JOB_DURATION {
+            let _ = context.backend.cancel(&job_id).await;
             return Err(DownloadTaskError {
                 message: "Model download exceeded the maximum execution time.".to_string(),
                 code: CODE_NETWORK.to_string(),
@@ -319,6 +326,7 @@ pub async fn download_and_install(
                 );
 
                 if consecutive_failures >= MAX_CONSECUTIVE_POLL_FAILURES {
+                    let _ = context.backend.cancel(&job_id).await;
                     return Err(DownloadTaskError::from(error));
                 }
 

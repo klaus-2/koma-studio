@@ -62,7 +62,7 @@ def _clean_prompt_for_local_model(
     additional_instructions: str,
 ) -> str:
     extra = " ".join(additional_instructions.split())
-    if spec.pipeline_kind in {"sd15_instruct_pix2pix", "sdxl_instruct_pix2pix"}:
+    if spec.pipeline_kind in {"sd15_instruct_pix2pix", "sd15_instruct_pix2pix_lcm", "sdxl_instruct_pix2pix"}:
         base = (
             "Remove all comic text and sound effects inside speech balloons cleanly "
             "while keeping characters, artwork, line art, and bubble borders unchanged."
@@ -102,8 +102,8 @@ def _aio_ai_prompt_for_local_model(
     if spec.compatibility == "clean_only":
         raise LocalImageEditError(
             f"Local model '{spec.name}' ({spec.key}) supports AI Clean only and cannot perform "
-            "full AIO IA OCR, translation, and typesetting. Choose FLUX.2 Klein 4B, "
-            "LongCat-Image-Edit Turbo, Qwen-Image-Edit 2511, or FireRed-Image-Edit 1.1."
+            "full AIO IA OCR, translation, and typesetting. Choose FLUX.2 Klein 4B (GGUF Q2_K / Q4_K_M), "
+            "Qwen-Image-Edit 2511 (GGUF Q2_K / Q4_K_M), FireRed-Image-Edit 1.1, or LongCat-Image-Edit Turbo."
         )
 
     source_lang = (source_language or "").strip() or "auto"
@@ -271,7 +271,7 @@ def _select_device_and_dtype(
 ) -> tuple[str, Any, int | None]:
     if torch_mod.cuda.is_available():
         free_vram = _detect_free_vram_bytes(torch_mod)
-        if spec.pipeline_kind == "sd15_instruct_pix2pix":
+        if spec.pipeline_kind in {"sd15_instruct_pix2pix", "sd15_instruct_pix2pix_lcm"}:
             return "cuda", torch_mod.float16, free_vram
         bf16_ok = False
         try:
@@ -298,8 +298,11 @@ def _apply_memory_optimizations(
     vae_slicing = getattr(pipe, "enable_vae_slicing", None)
     if callable(vae_slicing):
         vae_slicing()
+    free_gb = (free_vram_bytes / (1024**3)) if free_vram_bytes is not None else 0.0
     vae_tiling = getattr(pipe, "enable_vae_tiling", None)
-    if callable(vae_tiling) and spec.min_vram_gb >= 8:
+    if callable(vae_tiling) and (
+        spec.min_vram_gb >= 8 or (free_vram_bytes is not None and free_gb < 10.0)
+    ):
         vae_tiling()
 
     if device != "cuda":
@@ -308,8 +311,14 @@ def _apply_memory_optimizations(
             to_fn(device)
         return
 
-    free_gb = (free_vram_bytes / (1024**3)) if free_vram_bytes is not None else 0.0
-    if spec.pipeline_kind in {"qwen_image_edit_plus", "longcat_image_edit"} and free_gb < spec.min_vram_gb:
+    seq_threshold_gb = (
+        10.0
+        if spec.pipeline_kind in {"flux2_klein", "flux2_klein_gguf"}
+        else 16.0
+        if spec.pipeline_kind in {"qwen_image_edit_plus", "qwen_image_edit_plus_gguf", "longcat_image_edit"}
+        else 0.0
+    )
+    if seq_threshold_gb > 0.0 and (free_vram_bytes is None or free_gb < seq_threshold_gb):
         seq_offload = getattr(pipe, "enable_sequential_cpu_offload", None)
         if callable(seq_offload):
             seq_offload()
@@ -321,7 +330,7 @@ def _apply_memory_optimizations(
             model_offload()
             return
 
-    if spec.pipeline_kind in {"sd15_instruct_pix2pix", "sdxl_instruct_pix2pix"} and (
+    if spec.pipeline_kind in {"sd15_instruct_pix2pix", "sd15_instruct_pix2pix_lcm", "sdxl_instruct_pix2pix"} and (
         free_vram_bytes is not None and free_vram_bytes < _LOW_VRAM_THRESHOLD_BYTES
     ):
         attn_slicing = getattr(pipe, "enable_attention_slicing", None)
@@ -357,23 +366,34 @@ def _load_diffusers_pipeline(spec: LocalImageEditModelSpec, model_dir: Path) -> 
 
     try:
         if kind == "sd15_instruct_pix2pix":
+            load_kwargs: dict[str, Any] = {
+                "torch_dtype": dtype,
+                "safety_checker": None,
+                "requires_safety_checker": False,
+                "local_files_only": True,
+            }
+            if spec.key == "instruct_pix2pix":
+                load_kwargs["variant"] = "fp16"
             pipe = diffusers.StableDiffusionInstructPix2PixPipeline.from_pretrained(
                 str(model_dir),
-                torch_dtype=dtype,
-                variant="fp16",
-                safety_checker=None,
-                requires_safety_checker=False,
-                local_files_only=True,
+                **load_kwargs,
             )
             pipe.scheduler = diffusers.EulerAncestralDiscreteScheduler.from_config(
                 pipe.scheduler.config
             )
-        elif kind == "sdxl_instruct_pix2pix":
-            pipe = diffusers.StableDiffusionXLInstructPix2PixPipeline.from_pretrained(
+        elif kind == "sd15_instruct_pix2pix_lcm":
+            pipe = diffusers.StableDiffusionInstructPix2PixPipeline.from_pretrained(
                 str(model_dir),
                 torch_dtype=dtype,
                 safety_checker=None,
                 requires_safety_checker=False,
+                local_files_only=True,
+            )
+            pipe.scheduler = diffusers.LCMScheduler.from_config(pipe.scheduler.config)
+        elif kind == "sdxl_instruct_pix2pix":
+            pipe = diffusers.StableDiffusionXLInstructPix2PixPipeline.from_pretrained(
+                str(model_dir),
+                torch_dtype=dtype,
                 local_files_only=True,
             )
         elif kind == "flux2_klein":

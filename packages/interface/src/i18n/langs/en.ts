@@ -4255,7 +4255,7 @@ export const enMessages = {
     'Excellent for multilingual projects where quality is a priority',
 
   'model.tooltip.font_rtdetr_v2.highlights':
-    'Detects bubbles, narration boxes, and free text in one pass\nPairs automatically with KOMA geometric/spectral shape classification\nComputes safe inner_box typography bounds (~160.7 MB)',
+    'Detects bubbles, narration boxes, and free text in one pass\nPairs automatically with KŌMA geometric/spectral shape classification\nComputes safe inner_box typography bounds (~160.7 MB)',
   'model.tooltip.font_rtdetr_v2.unique':
     'Separates inside-bubble dialogue from free SFX and pairs with contour/spectral analysis to classify speech, thought, scream, whisper, narration, and HUD boxes.',
   'model.tooltip.font_rtdetr_v2.bestFor':
@@ -4296,7 +4296,7 @@ export const enMessages = {
   'model.tooltip.yolo_bubble.performance':
     'Very fast and lightweight (~11.3 MB ONNX) on CPU and GPU.',
   'model.tooltip.yolo_bubble.notes':
-    'KOMA can also fuse YOLO Bubble contours with RT-DETR v2 text detections automatically when installed.',
+    'KŌMA can also fuse YOLO Bubble contours with RT-DETR v2 text detections automatically when installed.',
 
   'model.tooltip.manga_ocr.highlights':
     'Reads Japanese text in manga\nWorks with both vertical and horizontal text\nThe most recommended for Japanese manga',
@@ -4628,7 +4628,7 @@ export const enMessages = {
   'model.tooltip.baka_content_cc.highlights':
     'Zero-download built-in heuristic mask\nUses Otsu thresholding and connected components\nInstant startup with no extra model weights',
   'model.tooltip.baka_content_cc.unique':
-    'Built directly into KOMA as the instant offline fallback when neural segmentation models are not installed.',
+    'Built directly into KŌMA as the instant offline fallback when neural segmentation models are not installed.',
   'model.tooltip.baka_content_cc.bestFor':
     'Clean black-text-on-white-bubble manga when you want instant setup without extra downloads.',
   'model.tooltip.baka_content_cc.performance':
@@ -4664,7 +4664,7 @@ export const enMessages = {
   'settings.tooltips.enableDesc':
     'Displays animated tips the first time you use each tool per session.',
   'settings.customCursor.title': 'Custom cursor',
-  'settings.customCursor.description': 'Replace the system pointer with the animated Koma cursor.',
+  'settings.customCursor.description': 'Replace the system pointer with the animated KŌMA cursor.',
   'settings.customCursor.enableTitle': 'Use custom cursor',
   'settings.customCursor.enableDesc': 'Shows the animated cursor overlay. Turn off to use your system pointer.',
   'settings.backdropVideo.title': 'Background video',
@@ -5327,7 +5327,7 @@ export const enMessages = {
   'onboarding.aio.detect.title': 'Detect Text Stage',
   'onboarding.aio.detect.body': 'Locates speech bubbles, narration boxes, and SFX regions across each manga page before OCR runs.',
   'onboarding.aio.detect.paramModelTitle': 'Detector Engine',
-  'onboarding.aio.detect.paramModelDesc': 'RT-DETR v2 detects bubbles/text and feeds KOMA bubble shape classification; YOLO Bubble Seg adds pixel bubble polygons; PP-DocLayout V3 excels on skewed scans.',
+  'onboarding.aio.detect.paramModelDesc': 'RT-DETR v2 detects bubbles/text and feeds KŌMA bubble shape classification; YOLO Bubble Seg adds pixel bubble polygons; PP-DocLayout V3 excels on skewed scans.',
   'onboarding.aio.detect.paramTipTitle': 'Missed Regions Tip',
   'onboarding.aio.detect.paramTipDesc': 'In Manual mode, use Area Select from the dock to draw boxes over tiny SFX or tilted text the detector skipped.',
   'onboarding.aio.ocr.title': 'Recognize Text (OCR)',
@@ -5643,6 +5643,18 @@ export const enMessages = {
   'modelManager.stage.imageEdit': 'Image Edit (AI Clean / AIO AI)',
   'model.instruct_pix2pix.description': 'Lightweight Stable Diffusion 1.5 FP16 instruction editor for AI Clean (4 GB VRAM).',
   'model.tooltip.instruct_pix2pix': 'Fast offline AI Clean model on 4 GB+ GPUs. Supports text removal (AI Clean), not full AIO AI typesetting.',
+  'model.magicbrush_lcm.description': 'Ultra-fast 8-step LCM SD 1.5 editor for AI Clean (4 GB VRAM).',
+  'model.tooltip.magicbrush_lcm': 'Distilled MagicBrush SD 1.5 model with LCMScheduler; ideal for fast text removal on 4 GB GPUs.',
+  'model.hq_edit.description': 'High-quality MIT-licensed SD 1.5 instruction editor for AI Clean (4 GB VRAM).',
+  'model.tooltip.hq_edit': 'HQ-Edit fine-tuned SD 1.5 model for cleaner AI Clean background reconstruction on 4 GB GPUs.',
+  'model.flux2_klein_4b_gguf_q2.description': 'Recommended ultra-compact 4-step FLUX.2 Klein 4B GGUF Q2_K for AI Clean & AIO AI (4 GB VRAM).',
+  'model.tooltip.flux2_klein_4b_gguf_q2': '2-bit GGUF quantization with sequential CPU offload; runs full AIO AI and AI Clean on 4 GB GPUs.',
+  'model.flux2_klein_4b_gguf_q8.description': 'High-precision 4-step FLUX.2 Klein 4B GGUF Q8_0 for AI Clean & AIO AI (8 GB VRAM).',
+  'model.tooltip.flux2_klein_4b_gguf_q8': 'Near-lossless 8-bit GGUF quantization with sequential CPU offload for 8 GB GPUs.',
+  'model.qwen_image_edit_2511_gguf_q2.description': 'Lightweight Qwen-Image-Edit 2511 GGUF Q2_K for AI Clean & AIO AI (8 GB VRAM).',
+  'model.tooltip.qwen_image_edit_2511_gguf_q2': '2-bit quantized Qwen-Image-Edit 2511 with sequential CPU offload; brings strong typography to 8 GB GPUs.',
+  'model.firered_image_edit_1_1_gguf_q3.description': 'Quantized FireRed-Image-Edit 1.1 GGUF Q3_K_S for AI Clean & AIO AI (8 GB VRAM).',
+  'model.tooltip.firered_image_edit_1_1_gguf_q3': '3-bit quantized FireRed-Image-Edit 1.1 with sequential CPU offload for 8 GB GPUs.',
   'model.sdxl_instruct_pix2pix.description': 'SDXL 768 instruction editor for higher-detail AI Clean (8 GB VRAM).',
   'model.tooltip.sdxl_instruct_pix2pix': 'Higher-resolution offline AI Clean model (8 GB+ VRAM). Optimized for clean-only passes.',
   'model.flux2_klein_4b_gguf_q4.description': 'Recommended 4-step quantized FLUX.2 Klein 4B GGUF editor for AI Clean & AIO AI (8 GB VRAM).',
@@ -5676,7 +5688,7 @@ export const enMessages = {
   'dashboard.stageModelGuide.badge.complexLayout': 'Complex Layout',
   'dashboard.stageModelGuide.badge.legacyOrAi': 'Legacy / Heavy SFX',
   'dashboard.stageModelGuide.detectText.rtdetr.title': 'RT-DETR v2 (~160.7 MB)',
-  'dashboard.stageModelGuide.detectText.rtdetr.desc': 'Best all-around single-pass detector. Pairs with KOMA contour/spectral shape classification (speech, thought, scream, whisper, narration, HUD box) and safe inner framing.',
+  'dashboard.stageModelGuide.detectText.rtdetr.desc': 'Best all-around single-pass detector. Pairs with KŌMA contour/spectral shape classification (speech, thought, scream, whisper, narration, HUD box) and safe inner framing.',
   'dashboard.stageModelGuide.detectText.ctd.title': 'Comic Text Detector (~90.3 MB)',
   'dashboard.stageModelGuide.detectText.ctd.desc': 'Fast classic manga text box detector. Shares the exact weights file used by CTD Text Mask in Segment.',
   'dashboard.stageModelGuide.detectText.yoloBubble.title': 'YOLO Bubble Seg (~11.3 MB)',

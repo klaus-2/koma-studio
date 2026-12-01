@@ -4,6 +4,10 @@ import { useI18n } from '../../../i18n';
 import { getFreeProvidersForStage } from '../../../models/freeAiProviderCatalog';
 import { toCustomModelSelectionKey } from '../../../utils/customLlm';
 import {
+  filterFreeProvidersForImageEditTarget,
+  isCustomProfileCompatibleWithTarget,
+} from '../../../utils/imageEditModelCompatibility';
+import {
   applyImageEditModelKeyForTarget,
   type useCleanerAiDraftProfileActions,
   type useCleanerAiStageOptions,
@@ -454,7 +458,21 @@ export function CleanerAiFreeProviderManagerSection({
         ? aioCleanAiModelKey
         : cleanerAiModelKey;
   const setStatusMessage = useStatusStore((s) => s.setStatusMessage);
-  const cleanFreeProviders = useMemo(() => getFreeProvidersForStage('clean'), []);
+  const cleanFreeProviders = useMemo(
+    () =>
+      filterFreeProvidersForImageEditTarget(
+        getFreeProvidersForStage('clean'),
+        target,
+      ),
+    [target],
+  );
+  const visibleStandaloneProfiles = useMemo(
+    () =>
+      cleanStandaloneCustomProfiles.filter((profile) =>
+        isCustomProfileCompatibleWithTarget(profile, target),
+      ),
+    [cleanStandaloneCustomProfiles, target],
+  );
   const cleanerAiFreeProviderManagerSection = useMemo(
     () => (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
@@ -465,7 +483,7 @@ export function CleanerAiFreeProviderManagerSection({
         <FreeProviderManagerSection
           stage="clean"
           providers={cleanFreeProviders}
-          standaloneProfiles={cleanStandaloneCustomProfiles}
+          standaloneProfiles={visibleStandaloneProfiles}
           selectedModelKey={selectedModelKey}
           getDraft={getFreeProviderDraft}
           getSelectedProfileLabel={getSelectedFreeProviderProfileLabel}
@@ -497,7 +515,7 @@ export function CleanerAiFreeProviderManagerSection({
     ),
     [
       cleanFreeProviders,
-      cleanStandaloneCustomProfiles,
+      visibleStandaloneProfiles,
       getFreeProviderDraft,
       getSelectedFreeProviderProfileLabel,
       removeCustomLlmProfileById,

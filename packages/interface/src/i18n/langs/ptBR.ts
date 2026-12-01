@@ -4632,7 +4632,7 @@ export const ptBrMessages: TranslationCatalog = {
     'Excelente para projetos multilíngues onde qualidade é prioridade',
 
   'model.tooltip.font_rtdetr_v2.highlights':
-    'Detecta balões, caixas de narração e texto solto em uma passagem\nCombina automaticamente com a classificação geométrica/espectral do KOMA\nCalcula inner_box segura para tipografia (~160,7 MB)',
+    'Detecta balões, caixas de narração e texto solto em uma passagem\nCombina automaticamente com a classificação geométrica/espectral do KŌMA\nCalcula inner_box segura para tipografia (~160,7 MB)',
   'model.tooltip.font_rtdetr_v2.unique':
     'Separa diálogos dentro de balões de SFX livres e classifica automaticamente falas, pensamentos, gritos, sussurros, narração e painéis HUD.',
   'model.tooltip.font_rtdetr_v2.bestFor':
@@ -4673,7 +4673,7 @@ export const ptBrMessages: TranslationCatalog = {
   'model.tooltip.yolo_bubble.performance':
     'Muito rápido e leve (~11,3 MB ONNX) em CPU e GPU.',
   'model.tooltip.yolo_bubble.notes':
-    'Quando instalado, o KOMA também pode combinar contornos do YOLO Bubble com detecções do RT-DETR v2.',
+    'Quando instalado, o KŌMA também pode combinar contornos do YOLO Bubble com detecções do RT-DETR v2.',
 
   'model.tooltip.manga_ocr.highlights':
     'Lê texto japonês em mangá\nFunciona com texto vertical e horizontal\nO mais recomendado para mangá japonês',
@@ -5006,7 +5006,7 @@ export const ptBrMessages: TranslationCatalog = {
   'model.tooltip.baka_content_cc.highlights':
     'Heurística embutida sem download adicional\nUsa limiarização de Otsu e componentes conexos\nExecução imediata sem baixar pesos',
   'model.tooltip.baka_content_cc.unique':
-    'Integrado diretamente ao KOMA como fallback instantâneo offline quando modelos neurais não estão instalados.',
+    'Integrado diretamente ao KŌMA como fallback instantâneo offline quando modelos neurais não estão instalados.',
   'model.tooltip.baka_content_cc.bestFor':
     'Mangás P&B limpos com texto preto em balão branco quando se quer uso imediato sem downloads extras.',
   'model.tooltip.baka_content_cc.performance':
@@ -5042,7 +5042,7 @@ export const ptBrMessages: TranslationCatalog = {
   'settings.tooltips.enableDesc':
     'Exibe dicas animadas na primeira vez que você usa cada ferramenta por sessão.',
   'settings.customCursor.title': 'Cursor personalizado',
-  'settings.customCursor.description': 'Substitui o ponteiro do sistema pelo cursor animado do Koma.',
+  'settings.customCursor.description': 'Substitui o ponteiro do sistema pelo cursor animado do KŌMA.',
   'settings.customCursor.enableTitle': 'Usar cursor personalizado',
   'settings.customCursor.enableDesc': 'Exibe o cursor animado sobreposto. Desative para usar o ponteiro do sistema.',
   'settings.backdropVideo.title': 'Vídeo de fundo',
@@ -5618,6 +5618,18 @@ export const ptBrMessages: TranslationCatalog = {
   'modelManager.stage.imageEdit': 'Edição de Imagem (AI Clean / AIO IA)',
   'model.instruct_pix2pix.description': 'Editor leve Stable Diffusion 1.5 FP16 por instrução para AI Clean (4 GB VRAM).',
   'model.tooltip.instruct_pix2pix': 'Modelo offline rápido para AI Clean em GPUs de 4 GB+. Suporta apenas remoção de texto (AI Clean), não AIO IA completo.',
+  'model.magicbrush_lcm.description': 'Editor SD 1.5 LCM ultrarrápido de 8 passos para AI Clean (4 GB VRAM).',
+  'model.tooltip.magicbrush_lcm': 'Modelo MagicBrush SD 1.5 destilado com LCMScheduler; ideal para remoção rápida de texto em GPUs de 4 GB.',
+  'model.hq_edit.description': 'Editor SD 1.5 sob licença MIT de alta qualidade para AI Clean (4 GB VRAM).',
+  'model.tooltip.hq_edit': 'Modelo HQ-Edit baseado em SD 1.5 para reconstrução mais limpa no AI Clean em GPUs de 4 GB.',
+  'model.flux2_klein_4b_gguf_q2.description': 'Recomendado: FLUX.2 Klein 4B GGUF Q2_K ultracompacto em 4 passos para AI Clean e AIO IA (4 GB VRAM).',
+  'model.tooltip.flux2_klein_4b_gguf_q2': 'Quantização GGUF de 2 bits com CPU offload sequencial; executa AIO IA completo e AI Clean em GPUs de 4 GB.',
+  'model.flux2_klein_4b_gguf_q8.description': 'FLUX.2 Klein 4B GGUF Q8_0 de alta precisão em 4 passos para AI Clean e AIO IA (8 GB VRAM).',
+  'model.tooltip.flux2_klein_4b_gguf_q8': 'Quantização GGUF de 8 bits quase sem perdas com CPU offload sequencial para GPUs de 8 GB.',
+  'model.qwen_image_edit_2511_gguf_q2.description': 'Qwen-Image-Edit 2511 GGUF Q2_K leve para AI Clean e AIO IA (8 GB VRAM).',
+  'model.tooltip.qwen_image_edit_2511_gguf_q2': 'Qwen-Image-Edit 2511 em 2 bits com CPU offload sequencial; leva tipografia avançada a GPUs de 8 GB.',
+  'model.firered_image_edit_1_1_gguf_q3.description': 'FireRed-Image-Edit 1.1 GGUF Q3_K_S quantizado para AI Clean e AIO IA (8 GB VRAM).',
+  'model.tooltip.firered_image_edit_1_1_gguf_q3': 'FireRed-Image-Edit 1.1 em 3 bits com CPU offload sequencial para GPUs de 8 GB.',
   'model.sdxl_instruct_pix2pix.description': 'Editor SDXL 768 por instrução com maior detalhe para AI Clean (8 GB VRAM).',
   'model.tooltip.sdxl_instruct_pix2pix': 'Modelo offline de maior resolução para AI Clean (8 GB+ VRAM). Indicado apenas para limpeza.',
   'model.flux2_klein_4b_gguf_q4.description': 'Recomendado: FLUX.2 Klein 4B GGUF Q4_K_M em 4 passos para AI Clean e AIO IA (8 GB VRAM).',
@@ -5651,7 +5663,7 @@ export const ptBrMessages: TranslationCatalog = {
   'dashboard.stageModelGuide.badge.complexLayout': 'Layout Complexo',
   'dashboard.stageModelGuide.badge.legacyOrAi': 'Legado / SFX Pesado',
   'dashboard.stageModelGuide.detectText.rtdetr.title': 'RT-DETR v2 (~160,7 MB)',
-  'dashboard.stageModelGuide.detectText.rtdetr.desc': 'Melhor detector geral em passagem única. Integra classificação automática de formas do KOMA (fala, pensamento, grito, sussurro, narração, caixa HUD) e inner_box segura.',
+  'dashboard.stageModelGuide.detectText.rtdetr.desc': 'Melhor detector geral em passagem única. Integra classificação automática de formas do KŌMA (fala, pensamento, grito, sussurro, narração, caixa HUD) e inner_box segura.',
   'dashboard.stageModelGuide.detectText.ctd.title': 'Comic Text Detector (~90,3 MB)',
   'dashboard.stageModelGuide.detectText.ctd.desc': 'Detector clássico e rápido para mangá. Compartilha exatamente os mesmos pesos do CTD Text Mask em Segment.',
   'dashboard.stageModelGuide.detectText.yoloBubble.title': 'YOLO Bubble Seg (~11,3 MB)',

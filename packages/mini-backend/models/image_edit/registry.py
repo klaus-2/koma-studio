@@ -7,6 +7,7 @@ LOCAL_IMAGE_EDIT_MODEL_PREFIX: Final = "local_image_edit:"
 
 LocalImageEditPipelineKind = Literal[
     "sd15_instruct_pix2pix",
+    "sd15_instruct_pix2pix_lcm",
     "sdxl_instruct_pix2pix",
     "flux2_klein",
     "flux2_klein_gguf",
@@ -65,6 +66,22 @@ class LocalImageEditModelSpec:
             return None
         return f"gguf/{self.gguf_filename}"
 
+
+_SD15_SAFETENSORS_FILES: Final[tuple[str, ...]] = (
+    "model_index.json",
+    "feature_extractor/preprocessor_config.json",
+    "scheduler/scheduler_config.json",
+    "text_encoder/config.json",
+    "text_encoder/model.safetensors",
+    "tokenizer/merges.txt",
+    "tokenizer/special_tokens_map.json",
+    "tokenizer/tokenizer_config.json",
+    "tokenizer/vocab.json",
+    "unet/config.json",
+    "unet/diffusion_pytorch_model.safetensors",
+    "vae/config.json",
+    "vae/diffusion_pytorch_model.safetensors",
+)
 
 _FLUX2_KLEIN_BASE_FILES: Final[tuple[str, ...]] = (
     "model_index.json",
@@ -164,6 +181,52 @@ LOCAL_IMAGE_EDIT_SPECS: Final[dict[str, LocalImageEditModelSpec]] = {
             ),
         ),
     ),
+    "magicbrush_lcm": LocalImageEditModelSpec(
+        key="magicbrush_lcm",
+        name="MagicBrush LCM (SD 1.5)",
+        pipeline_kind="sd15_instruct_pix2pix_lcm",
+        compatibility="clean_only",
+        hf_repo="curt-park/magicbrush-jul7-lcm",
+        gguf_repo=None,
+        gguf_filename=None,
+        license="OpenRAIL-M",
+        min_vram_gb=4,
+        recommended_ram_gb=8,
+        default_steps=8,
+        default_guidance_scale=2.0,
+        default_image_guidance_scale=1.5,
+        max_edge_px=768,
+        use_case="Ultra-fast 8-step LCM SD 1.5 editor for AI Clean (4 GB VRAM)",
+        assets=(
+            HfAssetGroup(
+                hf_repo="curt-park/magicbrush-jul7-lcm",
+                files=_SD15_SAFETENSORS_FILES,
+            ),
+        ),
+    ),
+    "hq_edit": LocalImageEditModelSpec(
+        key="hq_edit",
+        name="HQ-Edit (SD 1.5)",
+        pipeline_kind="sd15_instruct_pix2pix",
+        compatibility="clean_only",
+        hf_repo="UCSC-VLAA/HQ-Edit-ckpt",
+        gguf_repo=None,
+        gguf_filename=None,
+        license="MIT",
+        min_vram_gb=4,
+        recommended_ram_gb=8,
+        default_steps=20,
+        default_guidance_scale=7.0,
+        default_image_guidance_scale=1.5,
+        max_edge_px=768,
+        use_case="High-quality MIT-licensed SD 1.5 instruction editor for AI Clean (4 GB VRAM)",
+        assets=(
+            HfAssetGroup(
+                hf_repo="UCSC-VLAA/HQ-Edit-ckpt",
+                files=_SD15_SAFETENSORS_FILES,
+            ),
+        ),
+    ),
     "sdxl_instruct_pix2pix": LocalImageEditModelSpec(
         key="sdxl_instruct_pix2pix",
         name="SDXL InstructPix2Pix 768",
@@ -206,6 +269,36 @@ LOCAL_IMAGE_EDIT_SPECS: Final[dict[str, LocalImageEditModelSpec]] = {
             ),
         ),
     ),
+    "flux2_klein_4b_gguf_q2": LocalImageEditModelSpec(
+        key="flux2_klein_4b_gguf_q2",
+        name="FLUX.2 Klein 4B (GGUF Q2_K)",
+        pipeline_kind="flux2_klein_gguf",
+        compatibility="clean_and_aio_ai",
+        hf_repo="black-forest-labs/FLUX.2-klein-4B",
+        gguf_repo="unsloth/FLUX.2-klein-4B-GGUF",
+        gguf_filename="flux-2-klein-4b-Q2_K.gguf",
+        license="Apache-2.0",
+        min_vram_gb=4,
+        recommended_ram_gb=16,
+        default_steps=4,
+        default_guidance_scale=1.0,
+        default_image_guidance_scale=None,
+        max_edge_px=768,
+        use_case="Ultra-compact 4-step Q2_K GGUF model with CPU offload for AI Clean & AIO IA (4 GB VRAM)",
+        assets=(
+            HfAssetGroup(
+                hf_repo="black-forest-labs/FLUX.2-klein-4B",
+                files=_FLUX2_KLEIN_BASE_FILES,
+            ),
+            HfAssetGroup(
+                hf_repo="unsloth/FLUX.2-klein-4B-GGUF",
+                files=("flux-2-klein-4b-Q2_K.gguf",),
+                targets=(
+                    ("flux-2-klein-4b-Q2_K.gguf", "gguf/flux-2-klein-4b-Q2_K.gguf"),
+                ),
+            ),
+        ),
+    ),
     "flux2_klein_4b_gguf_q4": LocalImageEditModelSpec(
         key="flux2_klein_4b_gguf_q4",
         name="FLUX.2 Klein 4B (GGUF Q4_K_M)",
@@ -232,6 +325,36 @@ LOCAL_IMAGE_EDIT_SPECS: Final[dict[str, LocalImageEditModelSpec]] = {
                 files=("flux-2-klein-4b-Q4_K_M.gguf",),
                 targets=(
                     ("flux-2-klein-4b-Q4_K_M.gguf", "gguf/flux-2-klein-4b-Q4_K_M.gguf"),
+                ),
+            ),
+        ),
+    ),
+    "flux2_klein_4b_gguf_q8": LocalImageEditModelSpec(
+        key="flux2_klein_4b_gguf_q8",
+        name="FLUX.2 Klein 4B (GGUF Q8_0)",
+        pipeline_kind="flux2_klein_gguf",
+        compatibility="clean_and_aio_ai",
+        hf_repo="black-forest-labs/FLUX.2-klein-4B",
+        gguf_repo="unsloth/FLUX.2-klein-4B-GGUF",
+        gguf_filename="flux-2-klein-4b-Q8_0.gguf",
+        license="Apache-2.0",
+        min_vram_gb=8,
+        recommended_ram_gb=16,
+        default_steps=4,
+        default_guidance_scale=1.0,
+        default_image_guidance_scale=None,
+        max_edge_px=1024,
+        use_case="Near-lossless 4-step Q8_0 GGUF model for AI Clean & AIO IA (8 GB VRAM)",
+        assets=(
+            HfAssetGroup(
+                hf_repo="black-forest-labs/FLUX.2-klein-4B",
+                files=_FLUX2_KLEIN_BASE_FILES,
+            ),
+            HfAssetGroup(
+                hf_repo="unsloth/FLUX.2-klein-4B-GGUF",
+                files=("flux-2-klein-4b-Q8_0.gguf",),
+                targets=(
+                    ("flux-2-klein-4b-Q8_0.gguf", "gguf/flux-2-klein-4b-Q8_0.gguf"),
                 ),
             ),
         ),
@@ -314,6 +437,36 @@ LOCAL_IMAGE_EDIT_SPECS: Final[dict[str, LocalImageEditModelSpec]] = {
             ),
         ),
     ),
+    "qwen_image_edit_2511_gguf_q2": LocalImageEditModelSpec(
+        key="qwen_image_edit_2511_gguf_q2",
+        name="Qwen-Image-Edit 2511 (GGUF Q2_K)",
+        pipeline_kind="qwen_image_edit_plus_gguf",
+        compatibility="clean_and_aio_ai",
+        hf_repo="Qwen/Qwen-Image-Edit-2511",
+        gguf_repo="unsloth/Qwen-Image-Edit-2511-GGUF",
+        gguf_filename="qwen-image-edit-2511-Q2_K.gguf",
+        license="Apache-2.0",
+        min_vram_gb=8,
+        recommended_ram_gb=24,
+        default_steps=20,
+        default_guidance_scale=4.0,
+        default_image_guidance_scale=None,
+        max_edge_px=1024,
+        use_case="Lightweight Qwen-Image-Edit 2511 Q2_K GGUF with CPU offload for AI Clean & AIO IA (8 GB VRAM)",
+        assets=(
+            HfAssetGroup(
+                hf_repo="Qwen/Qwen-Image-Edit-2511",
+                files=_QWEN_EDIT_BASE_FILES,
+            ),
+            HfAssetGroup(
+                hf_repo="unsloth/Qwen-Image-Edit-2511-GGUF",
+                files=("qwen-image-edit-2511-Q2_K.gguf",),
+                targets=(
+                    ("qwen-image-edit-2511-Q2_K.gguf", "gguf/qwen-image-edit-2511-Q2_K.gguf"),
+                ),
+            ),
+        ),
+    ),
     "qwen_image_edit_2511_gguf_q4": LocalImageEditModelSpec(
         key="qwen_image_edit_2511_gguf_q4",
         name="Qwen-Image-Edit 2511 (GGUF Q4_K_M)",
@@ -364,6 +517,36 @@ LOCAL_IMAGE_EDIT_SPECS: Final[dict[str, LocalImageEditModelSpec]] = {
             HfAssetGroup(
                 hf_repo="Qwen/Qwen-Image-Edit-2511",
                 files=(*_QWEN_EDIT_BASE_FILES, *_QWEN_TRANSFORMER_FILES),
+            ),
+        ),
+    ),
+    "firered_image_edit_1_1_gguf_q3": LocalImageEditModelSpec(
+        key="firered_image_edit_1_1_gguf_q3",
+        name="FireRed-Image-Edit 1.1 (GGUF Q3_K_S)",
+        pipeline_kind="qwen_image_edit_plus_gguf",
+        compatibility="clean_and_aio_ai",
+        hf_repo="FireRedTeam/FireRed-Image-Edit-1.1",
+        gguf_repo="vantagewithai/FireRed-Image-Edit-1.1-GGUF",
+        gguf_filename="FireRed-Image-Edit-1.1-Q3_K_S.gguf",
+        license="Apache-2.0",
+        min_vram_gb=8,
+        recommended_ram_gb=24,
+        default_steps=24,
+        default_guidance_scale=4.0,
+        default_image_guidance_scale=None,
+        max_edge_px=1024,
+        use_case="Quantized FireRed-Image-Edit 1.1 Q3_K_S GGUF with CPU offload for AI Clean & AIO IA (8 GB VRAM)",
+        assets=(
+            HfAssetGroup(
+                hf_repo="FireRedTeam/FireRed-Image-Edit-1.1",
+                files=_QWEN_EDIT_BASE_FILES,
+            ),
+            HfAssetGroup(
+                hf_repo="vantagewithai/FireRed-Image-Edit-1.1-GGUF",
+                files=("FireRed-Image-Edit-1.1-Q3_K_S.gguf",),
+                targets=(
+                    ("FireRed-Image-Edit-1.1-Q3_K_S.gguf", "gguf/FireRed-Image-Edit-1.1-Q3_K_S.gguf"),
+                ),
             ),
         ),
     ),

@@ -62,12 +62,18 @@ def _populate_dummy_model_files(models_root: Path, model_id: str) -> Path:
 def test_registry_specs_and_key_normalization() -> None:
     expected_ids = {
         "instruct_pix2pix",
+        "magicbrush_lcm",
+        "hq_edit",
         "sdxl_instruct_pix2pix",
+        "flux2_klein_4b_gguf_q2",
         "flux2_klein_4b_gguf_q4",
+        "flux2_klein_4b_gguf_q8",
         "flux2_klein_4b",
         "longcat_image_edit_turbo",
+        "qwen_image_edit_2511_gguf_q2",
         "qwen_image_edit_2511_gguf_q4",
         "qwen_image_edit_2511",
+        "firered_image_edit_1_1_gguf_q3",
         "firered_image_edit_1_1",
     }
     assert set(LOCAL_IMAGE_EDIT_MODEL_IDS) == expected_ids
@@ -85,7 +91,8 @@ def test_storage_readiness_and_list_models(monkeypatch: pytest.MonkeyPatch, tmp_
     monkeypatch.setenv("KOMA_MODELS_ROOT", str(tmp_path))
 
     initial = list_local_image_edit_models(has_gpu=True)
-    assert len(initial) == 8
+    assert len(initial) == len(LOCAL_IMAGE_EDIT_SPECS)
+    assert len(initial) == 14
     assert all(item["available"] is False for item in initial)
     assert not local_image_edit_runtime_ready("instruct_pix2pix")
 
@@ -416,7 +423,7 @@ async def test_services_and_routes_integrate_local_image_edit(
         assert options_resp.status_code == 200
         stages = options_resp.json()["stages"]
         assert "imageEdit" in stages
-        assert len(stages["imageEdit"]) == 8
+        assert len(stages["imageEdit"]) == 14
 
         err_resp = await client.post(
             "/aio/ai",
@@ -424,3 +431,106 @@ async def test_services_and_routes_integrate_local_image_edit(
             data={"model_key": "local_image_edit:flux2_klein_4b_gguf_q4"},
         )
         assert err_resp.status_code == 503
+
+
+def test_new_4gb_and_8gb_models_load_with_expected_schedulers_and_offload(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("KOMA_MODELS_ROOT", str(tmp_path))
+    clear_image_edit_cache()
+
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    class _FakePipe:
+        def __init__(self) -> None:
+            self.scheduler = SimpleNamespace(config={"beta_start": 0.00085})
+            self.seq_offloaded = False
+            self.vae_tiled = False
+            self.vae_sliced = False
+
+        def enable_vae_slicing(self) -> None:
+            self.vae_sliced = True
+
+        def enable_vae_tiling(self) -> None:
+            self.vae_tiled = True
+
+        def enable_sequential_cpu_offload(self) -> None:
+            self.seq_offloaded = True
+
+        def enable_model_cpu_offload(self) -> None:
+            pass
+
+        def enable_attention_slicing(self) -> None:
+            pass
+
+        def to(self, _device: str) -> None:
+            pass
+
+    class _FakeSd15Pipeline:
+        @classmethod
+        def from_pretrained(cls, path: str, **kwargs: Any) -> _FakePipe:
+            calls.append(("sd15", {"path": path, **kwargs}))
+            return _FakePipe()
+
+    class _FakeFlux2Pipeline:
+        @classmethod
+        def from_pretrained(cls, path: str, **kwargs: Any) -> _FakePipe:
+            calls.append(("flux2", {"path": path, **kwargs}))
+            return _FakePipe()
+
+    class _FakeQwenPipeline:
+        @classmethod
+        def from_pretrained(cls, path: str, **kwargs: Any) -> _FakePipe:
+            calls.append(("qwen", {"path": path, **kwargs}))
+            return _FakePipe()
+
+    fake_diffusers = SimpleNamespace(
+        StableDiffusionInstructPix2PixPipeline=_FakeSd15Pipeline,
+        EulerAncestralDiscreteScheduler=SimpleNamespace(from_config=lambda cfg: ("euler", cfg)),
+        LCMScheduler=SimpleNamespace(from_config=lambda cfg: ("lcm", cfg)),
+        GGUFQuantizationConfig=lambda compute_dtype: ("gguf", compute_dtype),
+        Flux2Transformer2DModel=SimpleNamespace(from_single_file=lambda *a, **kw: "flux2-tr"),
+        Flux2KleinPipeline=_FakeFlux2Pipeline,
+        QwenImageTransformer2DModel=SimpleNamespace(from_single_file=lambda *a, **kw: "qwen-tr"),
+        QwenImageEditPlusPipeline=_FakeQwenPipeline,
+    )
+    fake_torch = SimpleNamespace(
+        cuda=SimpleNamespace(
+            is_available=lambda: True,
+            is_bf16_supported=lambda: False,
+            mem_get_info=lambda _idx=0: (4 * 1024**3, 4 * 1024**3),
+            empty_cache=lambda: None,
+            ipc_collect=lambda: None,
+        ),
+        float16="float16",
+        bfloat16="bfloat16",
+        float32="float32",
+    )
+    monkeypatch.setitem(sys.modules, "diffusers", fake_diffusers)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+
+    from models.image_edit.engine import _load_diffusers_pipeline
+
+    _populate_dummy_model_files(tmp_path, "magicbrush_lcm")
+    pipe_lcm, _, _ = _load_diffusers_pipeline(LOCAL_IMAGE_EDIT_SPECS["magicbrush_lcm"], tmp_path / "magicbrush_lcm")
+    assert pipe_lcm.scheduler[0] == "lcm"
+    assert "variant" not in calls[-1][1]
+
+    _populate_dummy_model_files(tmp_path, "hq_edit")
+    pipe_hq, _, _ = _load_diffusers_pipeline(LOCAL_IMAGE_EDIT_SPECS["hq_edit"], tmp_path / "hq_edit")
+    assert pipe_hq.scheduler[0] == "euler"
+    assert "variant" not in calls[-1][1]
+
+    _populate_dummy_model_files(tmp_path, "flux2_klein_4b_gguf_q2")
+    pipe_q2, _, _ = _load_diffusers_pipeline(LOCAL_IMAGE_EDIT_SPECS["flux2_klein_4b_gguf_q2"], tmp_path / "flux2_klein_4b_gguf_q2")
+    assert pipe_q2.seq_offloaded is True
+    assert pipe_q2.vae_tiled is True
+
+    _populate_dummy_model_files(tmp_path, "qwen_image_edit_2511_gguf_q2")
+    pipe_qw, _, _ = _load_diffusers_pipeline(LOCAL_IMAGE_EDIT_SPECS["qwen_image_edit_2511_gguf_q2"], tmp_path / "qwen_image_edit_2511_gguf_q2")
+    assert pipe_qw.seq_offloaded is True
+
+    _populate_dummy_model_files(tmp_path, "firered_image_edit_1_1_gguf_q3")
+    pipe_fr, _, _ = _load_diffusers_pipeline(LOCAL_IMAGE_EDIT_SPECS["firered_image_edit_1_1_gguf_q3"], tmp_path / "firered_image_edit_1_1_gguf_q3")
+    assert pipe_fr.seq_offloaded is True

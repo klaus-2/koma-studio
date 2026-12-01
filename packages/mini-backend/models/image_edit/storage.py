@@ -88,40 +88,53 @@ def ensure_local_image_edit_model_installed(model_id: str) -> dict[str, Any]:
 
     model_dir.mkdir(parents=True, exist_ok=True)
     files_payload: list[dict[str, Any]] = []
+    all_entries = [
+        (group, repo_rel_path)
+        for group in spec.assets
+        for repo_rel_path in group.files
+    ]
+    total_files = len(all_entries)
 
-    for group in spec.assets:
-        for repo_rel_path in group.files:
-            target_rel_path = group.target_for(repo_rel_path)
-            asset = assets_by_path[target_rel_path]
-            expected_sha256 = str(asset["sha256"])
-            expected_size = int(asset["size"])
-            target_path = model_dir / target_rel_path
-            target_path.parent.mkdir(parents=True, exist_ok=True)
+    for index, (group, repo_rel_path) in enumerate(all_entries):
+        target_rel_path = group.target_for(repo_rel_path)
+        asset = assets_by_path[target_rel_path]
+        expected_sha256 = str(asset["sha256"])
+        expected_size = int(asset["size"])
+        target_path = model_dir / target_rel_path
+        target_path.parent.mkdir(parents=True, exist_ok=True)
 
-            report_bridge_file(target_rel_path, 0, expected_size)
-            logger.debug(
-                "Ensuring local image-edit asset %s/%s -> %s",
-                group.hf_repo,
-                repo_rel_path,
-                target_path,
-            )
-            info = ensure_file_from_hf(
-                repo=group.hf_repo,
-                candidate_paths=[repo_rel_path],
-                target_path=target_path,
-                expected_sha256=expected_sha256,
-                expected_size=expected_size,
-            )
-            files_payload.append(
-                {
-                    "path": target_rel_path,
-                    "repo": group.hf_repo,
-                    "source_path": repo_rel_path,
-                    "size": info.get("size", expected_size),
-                    "sha256": info.get("sha256", expected_sha256),
-                    "downloaded": bool(info.get("downloaded", False)),
-                }
-            )
+        report_bridge_file(target_rel_path, index, total_files)
+        logger.debug(
+            "Ensuring local image-edit asset %s/%s -> %s",
+            group.hf_repo,
+            repo_rel_path,
+            target_path,
+        )
+        info = ensure_file_from_hf(
+            repo=group.hf_repo,
+            candidate_paths=[repo_rel_path],
+            target_path=target_path,
+            expected_sha256=expected_sha256,
+            expected_size=expected_size,
+        )
+        files_payload.append(
+            {
+                "path": target_rel_path,
+                "repo": group.hf_repo,
+                "source_path": repo_rel_path,
+                "size": info.get("size", expected_size),
+                "sha256": info.get("sha256", expected_sha256),
+                "downloaded": bool(info.get("downloaded", False)),
+            }
+        )
+
+    if all_entries:
+        last_group, last_repo_rel_path = all_entries[-1]
+        report_bridge_file(
+            last_group.target_for(last_repo_rel_path),
+            total_files,
+            total_files,
+        )
 
     return {
         "model_id": spec.key,

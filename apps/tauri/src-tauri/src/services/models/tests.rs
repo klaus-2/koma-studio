@@ -335,12 +335,18 @@ fn newly_added_backend_managed_models_are_normalized_and_payload_checked() {
         ("pp_doclayout_v3", "model.safetensors"),
         ("paddleocr_vl_1_5", "model.safetensors"),
         ("instruct_pix2pix", "unet/diffusion_pytorch_model.fp16.safetensors"),
+        ("magicbrush_lcm", "unet/diffusion_pytorch_model.safetensors"),
+        ("hq_edit", "unet/diffusion_pytorch_model.safetensors"),
         ("sdxl_instruct_pix2pix", "unet/diffusion_pytorch_model.safetensors"),
+        ("flux2_klein_4b_gguf_q2", "gguf/flux-2-klein-4b-Q2_K.gguf"),
         ("flux2_klein_4b_gguf_q4", "gguf/flux-2-klein-4b-Q4_K_M.gguf"),
+        ("flux2_klein_4b_gguf_q8", "gguf/flux-2-klein-4b-Q8_0.gguf"),
         ("flux2_klein_4b", "transformer/diffusion_pytorch_model.safetensors"),
         ("longcat_image_edit_turbo", "transformer/diffusion_pytorch_model.safetensors"),
+        ("qwen_image_edit_2511_gguf_q2", "gguf/qwen-image-edit-2511-Q2_K.gguf"),
         ("qwen_image_edit_2511_gguf_q4", "gguf/qwen-image-edit-2511-Q4_K_M.gguf"),
         ("qwen_image_edit_2511", "transformer/diffusion_pytorch_model-00001-of-00005.safetensors"),
+        ("firered_image_edit_1_1_gguf_q3", "gguf/FireRed-Image-Edit-1.1-Q3_K_S.gguf"),
         ("firered_image_edit_1_1", "transformer/diffusion_pytorch_model-00001-of-00005.safetensors"),
     ] {
         let payload = DesktopModelDownloadPayload {

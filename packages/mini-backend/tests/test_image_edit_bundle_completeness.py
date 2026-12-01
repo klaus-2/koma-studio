@@ -1,4 +1,3 @@
-"""Guards the local image-edit bundles against incomplete component folders."""
 
 from __future__ import annotations
 
@@ -17,13 +16,19 @@ from models.image_edit import registry as image_edit_registry  # noqa: E402
 
 _REQUIRED_COMPONENT_DIRS = {
     "instruct_pix2pix": {"feature_extractor", "scheduler", "text_encoder", "tokenizer", "unet", "vae"},
+    "magicbrush_lcm": {"feature_extractor", "scheduler", "text_encoder", "tokenizer", "unet", "vae"},
+    "hq_edit": {"feature_extractor", "scheduler", "text_encoder", "tokenizer", "unet", "vae"},
     "sdxl_instruct_pix2pix": {"scheduler", "text_encoder", "text_encoder_2", "tokenizer", "tokenizer_2", "unet", "vae"},
     "flux2_klein_4b": {"scheduler", "text_encoder", "tokenizer", "transformer", "vae"},
+    "flux2_klein_4b_gguf_q2": {"scheduler", "text_encoder", "tokenizer", "transformer", "vae", "gguf"},
     "flux2_klein_4b_gguf_q4": {"scheduler", "text_encoder", "tokenizer", "transformer", "vae", "gguf"},
+    "flux2_klein_4b_gguf_q8": {"scheduler", "text_encoder", "tokenizer", "transformer", "vae", "gguf"},
     "longcat_image_edit_turbo": {"scheduler", "text_encoder", "text_processor", "tokenizer", "transformer", "vae"},
     "qwen_image_edit_2511": {"processor", "scheduler", "text_encoder", "tokenizer", "transformer", "vae"},
+    "qwen_image_edit_2511_gguf_q2": {"processor", "scheduler", "text_encoder", "tokenizer", "transformer", "vae", "gguf"},
     "qwen_image_edit_2511_gguf_q4": {"processor", "scheduler", "text_encoder", "tokenizer", "transformer", "vae", "gguf"},
     "firered_image_edit_1_1": {"processor", "scheduler", "text_encoder", "tokenizer", "transformer", "vae"},
+    "firered_image_edit_1_1_gguf_q3": {"processor", "scheduler", "text_encoder", "tokenizer", "transformer", "vae", "gguf"},
 }
 
 
@@ -62,6 +67,8 @@ class ImageEditBundleCompletenessTests(unittest.TestCase):
 
     def test_model_index_declares_the_feature_extractor(self) -> None:
         """The pinned index of InstructPix2Pix must declare a feature extractor."""
+        if "instruct_pix2pix" not in _INDEX_PAYLOADS:
+            self.skipTest("Offline or HuggingFace unreachable during test run.")
         entry = manifests.model_entry("instruct_pix2pix")
         assert entry is not None
         index_asset = next(
@@ -70,6 +77,71 @@ class ImageEditBundleCompletenessTests(unittest.TestCase):
         index = json.loads(_INDEX_PAYLOADS[model_id := "instruct_pix2pix"])
         del index_asset, model_id
         self.assertIn("feature_extractor", index)
+
+    def test_installer_reports_file_counts_not_byte_sizes(self) -> None:
+        """report_file must receive file indices and total count, never byte sizes."""
+        import tempfile
+        from unittest.mock import patch
+        from core.hf_download import progress_bridge_var
+        from models.image_edit import storage as image_edit_storage
+
+        reported: list[tuple[str | None, int | None, int | None]] = []
+
+        class _FakeBridge:
+            def declare_total(self, total_bytes: int) -> None:
+                pass
+
+            def report_download(self, file_key: str, delta_bytes: int) -> None:
+                pass
+
+            def report_phase(self, phase: str) -> None:
+                pass
+
+            def report_file(
+                self,
+                filename: str | None,
+                completed: int | None = None,
+                total: int | None = None,
+            ) -> None:
+                reported.append((filename, completed, total))
+
+            def raise_if_cancelled(self) -> None:
+                pass
+
+        spec = image_edit_registry.LOCAL_IMAGE_EDIT_SPECS["flux2_klein_4b_gguf_q4"]
+        expected_total_files = len(spec.required_local_paths())
+
+        with tempfile.TemporaryDirectory() as root:
+            token = progress_bridge_var.set(_FakeBridge())
+            try:
+                with (
+                    patch.object(
+                        image_edit_storage,
+                        "resolve_model_dir",
+                        return_value=Path(root) / "flux2_klein_4b_gguf_q4",
+                    ),
+                    patch.object(
+                        image_edit_storage,
+                        "ensure_file_from_hf",
+                        return_value={"size": 1, "sha256": "0" * 64, "downloaded": False},
+                    ),
+                ):
+                    image_edit_storage.ensure_local_image_edit_model_installed(
+                        "flux2_klein_4b_gguf_q4"
+                    )
+            finally:
+                progress_bridge_var.reset(token)
+
+        self.assertEqual(len(reported), expected_total_files + 1)
+        for idx in range(expected_total_files):
+            _name, completed, total = reported[idx]
+            self.assertEqual(completed, idx)
+            self.assertEqual(total, expected_total_files)
+            self.assertLess(total, 2**32 - 1)
+        self.assertEqual(
+            reported[-1],
+            ("gguf/flux-2-klein-4b-Q4_K_M.gguf", expected_total_files, expected_total_files),
+        )
 
 
 _INDEX_PAYLOADS: dict[str, str] = {}
@@ -106,7 +178,7 @@ def _load_index_payloads() -> None:
                     f"{model_id} pins a model_index.json digest that differs from "
                     "the upstream file"
                 )
-            return
+            break
 
 
 if __name__ == "__main__":

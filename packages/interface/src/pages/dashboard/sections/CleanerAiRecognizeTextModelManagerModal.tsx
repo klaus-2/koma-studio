@@ -17,6 +17,7 @@ import {
   formatLocalImageEditModelKey,
   getLocalImageEditSpec,
 } from '../../../utils/imageEditLocalModels';
+import { isLocalImageEditCompatibleWithTarget } from '../../../utils/imageEditModelCompatibility';
 import { useAioPipelineStore } from '../stores/aio-pipeline-store';
 import { useCleanerStore } from '../stores/cleaner-store';
 import { useStatusStore } from '../stores/status-store';
@@ -80,7 +81,10 @@ export default function CleanerAiRecognizeTextModelManagerModalSection({
     const filtered: Record<string, ModelInstallState> = {};
     let installedBytes = 0;
     for (const [id, entry] of Object.entries(snapshotState.entries)) {
-      if (entry.model.stage === 'imageEdit') {
+      if (
+        entry.model.stage === 'imageEdit' &&
+        isLocalImageEditCompatibleWithTarget(id, target)
+      ) {
         filtered[id] = entry;
         if (entry.status === 'installed' || entry.status === 'update_available') {
           installedBytes += estimateModelRequiredDiskBytes(entry.model);
@@ -91,7 +95,21 @@ export default function CleanerAiRecognizeTextModelManagerModalSection({
       imageEditSummary: summarizeInstalledModels(filtered),
       imageEditInstalledSizeBytes: installedBytes,
     };
-  }, [snapshotState.entries]);
+  }, [snapshotState.entries, target]);
+
+  const visibleEntries = useMemo(() => {
+    const filtered: Record<string, ModelInstallState> = {};
+    for (const [id, entry] of Object.entries(modelManagerState.entries)) {
+      if (
+        entry.model.stage === 'imageEdit' &&
+        !isLocalImageEditCompatibleWithTarget(id, target)
+      ) {
+        continue;
+      }
+      filtered[id] = entry;
+    }
+    return filtered;
+  }, [modelManagerState.entries, target]);
 
   const batchProgress = useMemo(
     () => computeBatchProgress(modelManagerState.batch, modelManagerState.entries),
@@ -149,7 +167,7 @@ export default function CleanerAiRecognizeTextModelManagerModalSection({
   return (
     <CleanerAiRecognizeTextModelManagerModal
       open={cleanerAiModelManagerOpen}
-      entries={modelManagerState.entries}
+      entries={visibleEntries}
       selectionStageLabel={selectionStageLabel}
       freeProviderSection={freeProviderSection}
       customProfilesSection={customProfilesSection}

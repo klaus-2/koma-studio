@@ -15,6 +15,10 @@ import {
   getLocalImageEditSpec,
   type LocalImageEditModelId,
 } from '../../../utils/imageEditLocalModels';
+import {
+  isCustomProfileCompatibleWithTarget,
+  isLocalImageEditCompatibleWithTarget,
+} from '../../../utils/imageEditModelCompatibility';
 import type {
   AioAiExecutionMode,
   AioAiSfxMode,
@@ -151,6 +155,22 @@ export default function AioAiConfigPanel({
     ? modelEntries[selectedLocalSpec.id]?.status === 'installed'
     : true;
 
+  const compatibleLocalModels = useMemo(
+    () =>
+      IMAGE_EDIT_MODELS_REGISTRY.filter((model) =>
+        isLocalImageEditCompatibleWithTarget(model.id, 'aio_ai'),
+      ),
+    [],
+  );
+
+  const compatibleCleanProfiles = useMemo(
+    () =>
+      cleanCustomProfiles.filter((profile) =>
+        isCustomProfileCompatibleWithTarget(profile, 'aio_ai'),
+      ),
+    [cleanCustomProfiles],
+  );
+
   const selectedProfile = useMemo(
     () =>
       cleanCustomProfiles.find(
@@ -158,6 +178,12 @@ export default function AioAiConfigPanel({
       ) ?? null,
     [aioAiModelKey, cleanCustomProfiles],
   );
+
+  const selectValue =
+    (selectedLocalSpec && isLocalImageEditCompatibleWithTarget(selectedLocalSpec.id, 'aio_ai')) ||
+    (selectedProfile && isCustomProfileCompatibleWithTarget(selectedProfile, 'aio_ai'))
+      ? aioAiModelKey
+      : '';
 
   const activeGlossaryCount = useMemo(() => {
     const activeImage =
@@ -211,7 +237,7 @@ export default function AioAiConfigPanel({
         </div>
 
         <select
-          value={selectedProfile || selectedLocalSpec ? aioAiModelKey : ''}
+          value={selectValue}
           onChange={(e) => setAioAiModelKey(e.target.value)}
           className={skin.select}
           aria-label={t('dashboard.aio.ai.modelLabel')}
@@ -220,7 +246,7 @@ export default function AioAiConfigPanel({
             {t('dashboard.aio.clean.aiClean.modelPickerPlaceholder')}
           </option>
           <optgroup label={t('dashboard.imageEdit.optgroup.localHf')}>
-            {IMAGE_EDIT_MODELS_REGISTRY.map((model) => {
+            {compatibleLocalModels.map((model) => {
               const key = formatLocalImageEditModelKey(model.id as LocalImageEditModelId);
               const installed = modelEntries[model.id]?.status === 'installed';
               return (
@@ -232,9 +258,9 @@ export default function AioAiConfigPanel({
               );
             })}
           </optgroup>
-          {cleanCustomProfiles.length > 0 && (
+          {compatibleCleanProfiles.length > 0 && (
             <optgroup label={t('dashboard.imageEdit.optgroup.cloudApi')}>
-              {cleanCustomProfiles.map((profile) => (
+              {compatibleCleanProfiles.map((profile) => (
                 <option key={profile.id} value={`custom_clean:${profile.id}`}>
                   {`${profile.label} (${profile.model})`}
                 </option>

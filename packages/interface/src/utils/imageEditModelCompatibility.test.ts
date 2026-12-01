@@ -2,9 +2,13 @@ import { describe, expect, test } from 'vitest';
 
 import {
   assessImageEditModelCompatibility,
+  filterFreeProvidersForImageEditTarget,
   getRecommendedImageEditModels,
+  isCustomProfileCompatibleWithTarget,
+  isLocalImageEditCompatibleWithTarget,
   isModelWarningTriggeredForTarget,
 } from './imageEditModelCompatibility';
+import { getFreeProvidersForStage } from '../models/freeAiProviderCatalog';
 
 describe('assessImageEditModelCompatibility', () => {
   test('flags text-only LLMs as incompatible across both Clean and AIO AI', () => {
@@ -96,6 +100,10 @@ describe('assessImageEditModelCompatibility', () => {
     for (const key of [
       'instruct_pix2pix',
       'local_image_edit:instruct_pix2pix',
+      'magicbrush_lcm',
+      'local_image_edit:magicbrush_lcm',
+      'hq_edit',
+      'local_image_edit:hq_edit',
       'sdxl_instruct_pix2pix',
       'local_image_edit:sdxl_instruct_pix2pix',
     ]) {
@@ -103,20 +111,67 @@ describe('assessImageEditModelCompatibility', () => {
       expect(res.status).toBe('clean_only');
       expect(res.supportsClean).toBe(true);
       expect(res.supportsAioAi).toBe(false);
+      expect(res.recommendedReplacements).toEqual([
+        'FLUX.2 Klein 4B (GGUF Q4_K_M)',
+        'Qwen-Image-Edit 2511 (GGUF Q4_K_M)',
+        'LongCat-Image-Edit Turbo',
+      ]);
+      expect(isLocalImageEditCompatibleWithTarget(key, 'cleaner')).toBe(true);
+      expect(isLocalImageEditCompatibleWithTarget(key, 'aio_clean')).toBe(true);
+      expect(isLocalImageEditCompatibleWithTarget(key, 'aio_ai')).toBe(false);
     }
 
     for (const key of [
+      'local_image_edit:flux2_klein_4b_gguf_q2',
       'local_image_edit:flux2_klein_4b_gguf_q4',
+      'local_image_edit:flux2_klein_4b_gguf_q8',
       'local_image_edit:flux2_klein_4b',
       'local_image_edit:longcat_image_edit_turbo',
+      'local_image_edit:qwen_image_edit_2511_gguf_q2',
       'local_image_edit:qwen_image_edit_2511_gguf_q4',
       'local_image_edit:qwen_image_edit_2511',
+      'local_image_edit:firered_image_edit_1_1_gguf_q3',
       'local_image_edit:firered_image_edit_1_1',
     ]) {
       const res = assessImageEditModelCompatibility({ model: key, targetMode: 'aio_ai' });
       expect(res.status).toBe('compatible_both');
       expect(res.supportsClean).toBe(true);
       expect(res.supportsAioAi).toBe(true);
+      expect(isLocalImageEditCompatibleWithTarget(key, 'aio_ai')).toBe(true);
     }
+  });
+
+  test('filters free providers and custom profiles by stage target', () => {
+    const cleanProviders = getFreeProvidersForStage('clean');
+    const cleanerVisible = filterFreeProvidersForImageEditTarget(cleanProviders, 'cleaner');
+    const aioAiVisible = filterFreeProvidersForImageEditTarget(cleanProviders, 'aio_ai');
+
+    expect(cleanerVisible.length).toBe(cleanProviders.length);
+    for (const provider of aioAiVisible) {
+      const models = provider.stages.clean?.models ?? [];
+      expect(models.length).toBeGreaterThan(0);
+      for (const m of models) {
+        expect(m.imageEditCapability).not.toBe('clean_only');
+      }
+    }
+
+    expect(
+      isCustomProfileCompatibleWithTarget(
+        { model: 'search-and-replace', apiBase: 'https://api.stability.ai', protocol: 'stability' },
+        'cleaner',
+      ),
+    ).toBe(true);
+    expect(
+      isCustomProfileCompatibleWithTarget(
+        { model: 'search-and-replace', apiBase: 'https://api.stability.ai', protocol: 'stability' },
+        'aio_ai',
+      ),
+    ).toBe(false);
+    expect(
+      isCustomProfileCompatibleWithTarget(
+        { model: 'gpt-image-1.5', apiBase: 'https://api.openai.com/v1', protocol: 'openai_images_edits' },
+        'aio_ai',
+      ),
+    ).toBe(true);
   });
 });

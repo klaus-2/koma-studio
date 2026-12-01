@@ -1,5 +1,6 @@
 import { resolveCleanProtocolForApiBase, type CleanProtocol } from './customLlm';
-import { getLocalImageEditSpec } from './imageEditLocalModels';
+import { getLocalImageEditSpec, LOCAL_IMAGE_EDIT_SPECS } from './imageEditLocalModels';
+import type { FreeAiProviderCatalogEntry } from '../models/freeAiProviderCatalog.types';
 
 export type ImageEditCompatibilityTarget = 'clean' | 'aio_ai';
 
@@ -179,9 +180,9 @@ export const assessImageEditModelCompatibility = (
       supportsAioAi: false,
       reasonKey: 'textInpaintingOnly',
       recommendedReplacements: [
-        'flux2_klein_4b_gguf_q4',
-        'qwen_image_edit_2511_gguf_q4',
-        'longcat_image_edit_turbo',
+        LOCAL_IMAGE_EDIT_SPECS.flux2_klein_4b_gguf_q4.name,
+        LOCAL_IMAGE_EDIT_SPECS.qwen_image_edit_2511_gguf_q4.name,
+        LOCAL_IMAGE_EDIT_SPECS.longcat_image_edit_turbo.name,
       ],
     };
   }
@@ -247,6 +248,8 @@ export const assessImageEditModelCompatibility = (
   };
 };
 
+export type ImageEditStageTarget = 'cleaner' | 'aio_clean' | 'aio_ai';
+
 export const isModelWarningTriggeredForTarget = (
   assessment: ImageEditCompatibilityAssessment,
   targetMode: ImageEditCompatibilityTarget,
@@ -258,4 +261,67 @@ export const isModelWarningTriggeredForTarget = (
     return true;
   }
   return false;
+};
+
+export const isLocalImageEditCompatibleWithTarget = (
+  modelKeyOrId: string,
+  target: ImageEditStageTarget,
+): boolean => {
+  if (target !== 'aio_ai') {
+    return true;
+  }
+  const spec = getLocalImageEditSpec(modelKeyOrId);
+  return spec?.compatibility === 'compatible_both';
+};
+
+export const isCustomProfileCompatibleWithTarget = (
+  profile: {
+    readonly model: string;
+    readonly apiBase: string;
+    readonly protocol?: CleanProtocol;
+  },
+  target: ImageEditStageTarget,
+): boolean => {
+  if (target !== 'aio_ai') {
+    return true;
+  }
+  const assessment = assessImageEditModelCompatibility({
+    model: profile.model,
+    apiBase: profile.apiBase,
+    protocol: profile.protocol ?? 'auto',
+    targetMode: 'aio_ai',
+  });
+  return assessment.status !== 'clean_only' && assessment.status !== 'incompatible_text_only';
+};
+
+export const filterFreeProvidersForImageEditTarget = (
+  providers: ReadonlyArray<FreeAiProviderCatalogEntry>,
+  target: ImageEditStageTarget,
+): FreeAiProviderCatalogEntry[] => {
+  if (target !== 'aio_ai') {
+    return [...providers];
+  }
+  const filtered: FreeAiProviderCatalogEntry[] = [];
+  for (const provider of providers) {
+    const cleanStage = provider.stages.clean;
+    if (!cleanStage) continue;
+    const compatibleModels = cleanStage.models.filter(
+      (model) => model.imageEditCapability !== 'clean_only',
+    );
+    if (compatibleModels.length === 0) continue;
+    filtered.push({
+      ...provider,
+      stages: {
+        ...provider.stages,
+        clean: {
+          ...cleanStage,
+          defaultModel: compatibleModels.some((m) => m.apiModel === cleanStage.defaultModel)
+            ? cleanStage.defaultModel
+            : (compatibleModels[0]?.apiModel ?? cleanStage.defaultModel),
+          models: compatibleModels,
+        },
+      },
+    });
+  }
+  return filtered;
 };
