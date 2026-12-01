@@ -1,6 +1,6 @@
 {
   "name": "@koma/tauri",
-  "version": "1.4.8",
+  "version": "1.4.9",
   "packageManager": "bun@1.4.0",
   "engines": {
     "bun": ">=1.4.0",

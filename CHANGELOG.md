@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.9] - 2026-12-01
+
+This OTA release stops background AI inference and releases GPU VRAM on completion, errors, timeouts, and cancellations across every workflow, and upgrades the Discord support bot with agentic repository inspection.
+
+### Fixed
+
+- **Stalled or timed-out AI workflows no longer keep running silently and consuming 100% GPU VRAM in the background.** Added cooperative cancellation (`core/cancellation.py`, `models/execution.py`), HTTP disconnect monitoring across all inference routers, interruption inside diffusion denoising, VLM/LLM token generation, and tiled enhance loops, non-blocking `llama-server` shutdown, idle GPU cache eviction with `exempt_mru=False` across all model factories, and frontend `releaseBackendExecutionResources` cleanup with automatic `restartLocalBackend` fallback when native kernels remain stuck.
+  ([`6a6099ab`](https://github.com/klaus-2/koma-studio/commit/6a6099ab))
+
+### Added
+
+- **Discord support bot now uses agentic tool-calling and identifier-aware Hybrid RAG v2.** Added OpenAI-compatible repository tools (`get_release_info`, `search_codebase`, `grep_repo`, `list_files`, `read_file_lines`), `camelCase`/`snake_case` FTS5 indexing with bilingual synonyms, strict `@mention`/`/ask` triggering, Discord-native Markdown formatting with `-#` subtext sources, periodic RAG sync, and per-user cooldowns.
+  ([`db8362b2`](https://github.com/klaus-2/koma-studio/commit/db8362b2))
+
 ## [1.4.8] - 2026-12-01
 
 This native release adds custom Model Vault storage directory selection across Classic and Noir themes, aligns EasyOCR and all local model disk space estimates with actual asset manifests, and resolves `FLUX.2 Klein 4B (GGUF Q2_K)` and other local image-edit failures in AIO AI mode.
