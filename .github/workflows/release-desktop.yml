@@ -32,7 +32,6 @@ env:
   BUN_VERSION: "1.4.0"
   VITE_AUTH_DISABLED: "true"
   VITE_BUG_REPORT_API_URL: "https://koma-studio.site/api/bug-reports"
-  # Public keys pinned into release builds; they are not secrets.
   MINI_BACKEND_ARTIFACTS_PUBKEY: "HdJwZKhP6eGVAVUrWh5QdYtlEPW5kzqsbD9xRNlN98w="
   KOMA_MINI_BACKEND_ARTIFACTS_PUBKEY: "HdJwZKhP6eGVAVUrWh5QdYtlEPW5kzqsbD9xRNlN98w="
   KOMA_EMBEDDED_MINI_BACKEND: "0"
@@ -73,6 +72,8 @@ jobs:
           import os from "node:os";
           import path from "node:path";
           import { extractReleaseNotes } from "./scripts/release/sign-and-publish.mjs";
+          import { detectNativeChanges, gitReadAt } from "./scripts/release/detect-native-changes.mjs";
+          import { findLatestNativeInstallerRelease, buildOtaReleaseNotes } from "./scripts/release/ota-release-notes.mjs";
 
           const run = (cmd, args, { allowFail = false } = {}) => {
             const res = spawnSync(cmd, args, { encoding: "utf8" });
@@ -142,11 +143,9 @@ jobs:
               buildNative = true;
             } else {
               const changed = (diffRes.stdout || "").split(/\r?\n/).filter(Boolean);
-              buildNative = changed.some(
-                (file) =>
-                  file === "apps/tauri/src-tauri/native-abi.json" ||
-                  file.startsWith("apps/tauri/src-tauri/"),
-              );
+              const detection = detectNativeChanges({ changedFiles: changed, readAt: gitReadAt, baseRef: prevTag });
+              buildNative = detection.buildNative;
+              console.log(`[prepare] native changes since ${prevTag}: ${detection.reasons.join(", ") || "(version bump only)"}`);
             }
           }
 
@@ -157,7 +156,13 @@ jobs:
               throw new Error(`Release ${tag} is already published (not a draft).`);
             }
           } else {
-            const notes = extractReleaseNotes(rawVersion) || `KOMA Studio ${tag}`;
+            const rawNotes = extractReleaseNotes(rawVersion) || `KŌMA Studio ${tag}`;
+            const installerRelease = !buildNative && !isBeta
+              ? findLatestNativeInstallerRelease(releases.filter((r) => r.tag_name !== tag))
+              : null;
+            const notes = !buildNative && !isBeta
+              ? buildOtaReleaseNotes({ version: rawVersion, changelogNotes: rawNotes, installerRelease })
+              : rawNotes;
             const notesFile = path.join(os.tmpdir(), `release-notes-${rawVersion}.md`);
             fs.writeFileSync(notesFile, `${notes}\n`, "utf8");
             const createArgs = [
@@ -280,6 +285,12 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Sync bundled Python backend overlay resource
         run: node scripts/release/build-backend-overlay.mjs --sync-tauri-resource
+      - name: Configure macOS debug symbols
+        if: matrix.platform == 'mac'
+        shell: bash
+        run: |
+          echo "CARGO_PROFILE_RELEASE_DEBUG=line-tables-only" >> "$GITHUB_ENV"
+          echo "CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed" >> "$GITHUB_ENV"
       - name: Build Tauri installers
         working-directory: apps/tauri
         shell: bash
@@ -290,6 +301,76 @@ jobs:
           export PATH="$PWD/node_modules/.bin:$PWD/../../node_modules/.bin:$PATH"
           node scripts/with-signing-key.mjs tauri build --bundles ${{ matrix.bundles }}
           node scripts/rename-tauri-installers.mjs
+      - name: Package macOS dSYM (crash symbolication)
+        if: matrix.platform == 'mac'
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          REL_DIR="apps/tauri/src-tauri/target/release"
+          DSYM_LINK="$REL_DIR/koma-studio-v2.dSYM"
+          APP_BIN="$(find "$REL_DIR/bundle/macos" -mindepth 4 -maxdepth 4 -type f -path '*/Contents/MacOS/*' 2>/dev/null | head -n 1 || true)"
+
+          if [ -z "$APP_BIN" ]; then
+            echo "::error::Could not locate the bundled macOS executable under $REL_DIR/bundle/macos"
+            exit 1
+          fi
+
+          DSYM_REAL=""
+          if [ -d "$DSYM_LINK" ]; then
+            if [ -L "$DSYM_LINK" ]; then
+              DSYM_REAL="$(cd "$REL_DIR" && cd "$(readlink "$DSYM_LINK")" && pwd -P || true)"
+            else
+              DSYM_REAL="$DSYM_LINK"
+            fi
+          fi
+          if [ -z "$DSYM_REAL" ]; then
+            DSYM_REAL="$(ls -td "$REL_DIR"/deps/koma-studio-v2*.dSYM 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$DSYM_REAL" ] || [ ! -d "$DSYM_REAL" ]; then
+            echo "::error::No dSYM bundle found (looked for $DSYM_LINK and $REL_DIR/deps/koma-studio-v2*.dSYM). The macOS build needs the \"Configure macOS debug symbols\" step to set CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=\"packed\" and CARGO_PROFILE_RELEASE_DEBUG=\"line-tables-only\" for rustc to emit one."
+            exit 1
+          fi
+          DWARF_PATH="$(find "$DSYM_REAL/Contents/Resources/DWARF" -maxdepth 1 -type f 2>/dev/null | head -n 1 || true)"
+          if [ -z "$DWARF_PATH" ] || [ ! -s "$DWARF_PATH" ]; then
+            echo "::error::The dSYM bundle at $DSYM_REAL has no DWARF payload."
+            exit 1
+          fi
+          DWARF_NAME="$(basename "$DWARF_PATH")"
+
+          SHIPPED_UUIDS="$(xcrun dwarfdump --uuid "$APP_BIN" 2>/dev/null | awk '{print $2}' | sort | tr '\n' ' ' || true)"
+          DSYM_UUIDS="$(xcrun dwarfdump --uuid "$DWARF_PATH" 2>/dev/null | awk '{print $2}' | sort | tr '\n' ' ' || true)"
+          if [ -z "$SHIPPED_UUIDS" ] || [ "$SHIPPED_UUIDS" != "$DSYM_UUIDS" ]; then
+            echo "::error::dSYM UUID [$DSYM_UUIDS] does not match the shipped binary UUID [$SHIPPED_UUIDS] - the .dSYM would not symbolize crashes."
+            exit 1
+          fi
+          echo "dSYM UUID matches the shipped binary: $SHIPPED_UUIDS"
+
+          OTOOL_OUT="$(otool -l "$APP_BIN" 2>/dev/null || true)"
+          DWARF_HITS="$(printf '%s\n' "$OTOOL_OUT" | awk '/^[[:space:]]*sectname[[:space:]]/{sect=$2} /^[[:space:]]*segname[[:space:]]/{seg=$2} /^[[:space:]]*size[[:space:]]/{if(sect!="" && seg=="__DWARF" && $2 !~ /^0x0*$/) n++; sect=""} END{print n+0}' || true)"
+          if [ "${DWARF_HITS:-0}" -gt 0 ]; then
+            echo "::error::The macOS binary inside the .app still carries $DWARF_HITS non-empty __DWARF section(s); the debug info belongs in the .dSYM."
+            exit 1
+          fi
+          NM_OUT="$(nm "$APP_BIN" 2>/dev/null || true)"
+          SYMBOL_HITS="$(printf '%s\n' "$NM_OUT" | grep -E '^[[:space:]]*[0-9a-fA-F]+[[:space:]]' | grep -vE '__mh_(execute|dylib|bundle)_header' | grep -c . || true)"
+          if [ "${SYMBOL_HITS:-0}" -gt 0 ]; then
+            echo "::error::The macOS binary inside the .app still exposes symbols; it is expected to be stripped."
+            exit 1
+          fi
+
+          STAGE="$(mktemp -d)"
+          trap 'rm -rf "$STAGE"' EXIT
+          cp -R "$DSYM_REAL" "$STAGE/koma-studio-v2.dSYM"
+          if [ "$DWARF_NAME" != "koma-studio-v2" ]; then
+            mv "$STAGE/koma-studio-v2.dSYM/Contents/Resources/DWARF/$DWARF_NAME" \
+               "$STAGE/koma-studio-v2.dSYM/Contents/Resources/DWARF/koma-studio-v2"
+          fi
+
+          mkdir -p release-upload-bin
+          tar -czf "release-upload-bin/KOMA-Studio_${VERSION}_aarch64.dSYM.tar.gz" \
+            -C "$STAGE" koma-studio-v2.dSYM
       - name: Stage native installers & generate Zstd binary deltas
         shell: bash
         env:
