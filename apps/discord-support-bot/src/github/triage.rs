@@ -95,6 +95,7 @@ pub async fn evaluate_viability(
     let system = concat!(
         "You are a strict KŌMA Studio Maintainer triaging whether a Discord user's message should become a GitHub Issue or Draft PR on klaus-2/koma-studio.\n",
         "Reject vague greetings, off-topic chat, user typos/config misunderstandings already answered cleanly in docs, or non-actionable rants (set viable=false, kind=\"none\").\n",
+        "Also reject feature requests that ALREADY exist in the latest version shown in the repo context (instead, explain which version added it).\n",
         "Accept reproducible bugs, genuine UX/theme flaws, concrete feature requests, or clear documentation/code improvements (viable=true).\n",
         "Respond ONLY with a single JSON object with keys:\n",
         "viable (bool), kind (\"issue\"|\"draft_pr\"|\"none\"), confidence (0.0-1.0), reason (string, concise, same language as user), ",

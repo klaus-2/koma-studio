@@ -13,7 +13,7 @@ use crate::config::AppConfig;
 use super::chunker::{chunk_file, normalize_rel_path, sha256_hex, should_index_path};
 use super::store::RagStore;
 
-const MAX_FILE_BYTES: u64 = 256 * 1024;
+const MAX_FILE_BYTES: u64 = 1024 * 1024;
 const EMBED_BATCH_SIZE: usize = 16;
 
 #[derive(Debug, Clone, Default)]
@@ -40,7 +40,7 @@ pub async fn sync_repository(
     let files = collect_candidate_files(repo_root);
     let mut report = IndexReport {
         scanned_files: files.len(),
-        embeddings_enabled: true,
+        embeddings_enabled: ai.embeddings_likely_available(),
         ..Default::default()
     };
 
@@ -149,7 +149,19 @@ fn collect_candidate_files(repo_root: &Path) -> Vec<(String, std::path::PathBuf)
             let name = entry.file_name().to_string_lossy();
             !matches!(
                 name.as_ref(),
-                ".git" | "node_modules" | "target" | ".worktrees" | "dist" | "__pycache__"
+                ".git"
+                    | "node_modules"
+                    | "target"
+                    | ".worktrees"
+                    | "dist"
+                    | "__pycache__"
+                    | ".sisyphus"
+                    | ".devflow"
+                    | ".zcode"
+                    | ".zcode-e2e"
+                    | "release-artifacts"
+                    | "state"
+                    | "koma-motion"
             )
         })
         .build();

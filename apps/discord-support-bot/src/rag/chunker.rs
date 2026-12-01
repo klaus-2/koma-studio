@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +24,24 @@ const SKIP_DIRS: &[&str] = &[
     "__pycache__/",
     ".venv/",
     "venv/",
+    ".sisyphus/",
+    ".devflow/",
+    ".zcode/",
+    ".zcode-e2e/",
+    ".claude/",
+    ".agents/",
+    ".cursor/",
+    ".kilocode/",
+    ".qoder/",
+    ".windsurf/",
+    ".commandcode/",
+    ".deepwork/",
+    ".freebuff/",
+    ".playwright-cli/",
+    "release-artifacts/",
+    "state/",
+    "koma-motion/",
+    "docs/proposals/",
     "apps/discord-support-bot/data/",
     "packages/mini-backend/models/",
 ];
@@ -86,6 +106,67 @@ pub fn should_index_path(rel_path: &str) -> bool {
     ALLOWED_EXTENSIONS.contains(&ext)
 }
 
+pub fn is_test_or_noise_path(rel_path: &str) -> bool {
+    let lower = normalize_rel_path(rel_path).to_ascii_lowercase();
+    let filename = lower.rsplit('/').next().unwrap_or(lower.as_str());
+    filename.contains(".test.")
+        || filename.contains(".spec.")
+        || filename.starts_with("test_")
+        || lower.contains("/tests/")
+        || lower.contains("/fixtures/")
+}
+
+pub fn split_identifier_tokens(input: &str) -> String {
+    let mut tokens: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut current = String::new();
+    let mut prev_lower_or_digit = false;
+
+    let chars: Vec<char> = input.chars().collect();
+    for (idx, &ch) in chars.iter().enumerate() {
+        if !ch.is_alphanumeric() {
+            if current.chars().count() >= 2 {
+                let tok = current.to_ascii_lowercase();
+                if seen.insert(tok.clone()) {
+                    tokens.push(tok);
+                }
+            }
+            current.clear();
+            prev_lower_or_digit = false;
+            continue;
+        }
+
+        let is_upper = ch.is_uppercase();
+        let next_is_lower = chars.get(idx + 1).is_some_and(|c| c.is_lowercase());
+
+        if is_upper && !current.is_empty() && (prev_lower_or_digit || next_is_lower) {
+            if current.chars().count() >= 2 {
+                let tok = current.to_ascii_lowercase();
+                if seen.insert(tok.clone()) {
+                    tokens.push(tok);
+                }
+            }
+            current.clear();
+        }
+
+        current.push(ch);
+        prev_lower_or_digit = ch.is_lowercase() || ch.is_ascii_digit();
+
+        if tokens.len() >= 180 {
+            break;
+        }
+    }
+
+    if current.chars().count() >= 2 && tokens.len() < 180 {
+        let tok = current.to_ascii_lowercase();
+        if seen.insert(tok.clone()) {
+            tokens.push(tok);
+        }
+    }
+
+    tokens.join(" ")
+}
+
 pub fn infer_component_area(rel_path: &str) -> String {
     let norm = normalize_rel_path(rel_path);
     if norm.starts_with("apps/tauri") {
@@ -130,11 +211,13 @@ fn detect_symbol(line: &str) -> Option<String> {
         "struct ",
         "pub enum ",
         "enum ",
+        "export default function ",
         "export async function ",
         "export function ",
         "export interface ",
         "export type ",
         "export const ",
+        "const ",
         "async def ",
         "def ",
         "class ",
@@ -223,9 +306,28 @@ mod tests {
         ));
         assert!(!should_index_path("bun.lock"));
         assert!(!should_index_path(".worktrees/tmp/file.ts"));
+        assert!(!should_index_path(".sisyphus/plans/plan.md"));
+        assert!(!should_index_path(".devflow/runs/run.md"));
+        assert!(!should_index_path("state/bot-deploy/koma-bootstrap.sh"));
         assert!(!should_index_path(
             "packages/interface/src/i18n/langs/de.ts"
         ));
+    }
+
+    #[test]
+    fn splits_camel_snake_and_kebab_identifiers() {
+        let tokens = split_identifier_tokens(
+            "DiskSpaceIndicatorNoir desktop-models:choose-storage-dir KOMA_MODELS_ROOT",
+        );
+        assert!(tokens.contains("disk"));
+        assert!(tokens.contains("space"));
+        assert!(tokens.contains("indicator"));
+        assert!(tokens.contains("noir"));
+        assert!(tokens.contains("choose"));
+        assert!(tokens.contains("storage"));
+        assert!(tokens.contains("dir"));
+        assert!(tokens.contains("models"));
+        assert!(tokens.contains("root"));
     }
 
     #[test]

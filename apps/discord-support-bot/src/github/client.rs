@@ -114,6 +114,10 @@ impl GitHubClient {
             ACCEPT,
             HeaderValue::from_static("application/vnd.github+json"),
         );
+        headers.insert(
+            "X-GitHub-Api-Version",
+            HeaderValue::from_static("2022-11-28"),
+        );
 
         let configured = if let Some(tok) = token.as_ref().filter(|t| !t.trim().is_empty()) {
             let value = HeaderValue::from_str(&format!("Bearer {}", tok.trim()))
@@ -145,6 +149,42 @@ impl GitHubClient {
 
     pub fn repo_slug(&self) -> String {
         format!("{}/{}", self.owner, self.repo)
+    }
+
+    pub async fn check_auth(&self) -> Result<String> {
+        if !self.configured {
+            anyhow::bail!("GITHUB_TOKEN not configured");
+        }
+        #[derive(Deserialize)]
+        struct UserResp {
+            login: String,
+        }
+        let resp = self.http.get("https://api.github.com/user").send().await?;
+        let status = resp.status();
+        let text = resp.text().await?;
+        if !status.is_success() {
+            anyhow::bail!("GitHub auth failed ({status}): {text}");
+        }
+        let parsed: UserResp = serde_json::from_str(&text)?;
+        Ok(parsed.login)
+    }
+
+    pub fn build_prefilled_issue_url(&self, title: &str, body: &str, labels: &[String]) -> String {
+        let base = format!("https://github.com/{}/{}/issues/new", self.owner, self.repo);
+        let truncated_body: String = body.chars().take(1200).collect();
+        let mut params = vec![("title", title.to_string()), ("body", truncated_body)];
+        let clean_labels: Vec<String> = labels
+            .iter()
+            .map(|l| l.trim().to_ascii_lowercase())
+            .filter(|l| !l.is_empty())
+            .take(5)
+            .collect();
+        if !clean_labels.is_empty() {
+            params.push(("labels", clean_labels.join(",")));
+        }
+        url::Url::parse_with_params(&base, &params)
+            .map(|u| u.to_string())
+            .unwrap_or(base)
     }
 
     pub async fn search_similar_issues(&self, query: &str) -> Result<Vec<ExistingIssue>> {
@@ -198,15 +238,47 @@ impl GitHubClient {
             "https://api.github.com/repos/{}/{}/issues",
             self.owner, self.repo
         );
+        let clean_labels: Vec<String> = labels
+            .iter()
+            .map(|l| l.trim().to_ascii_lowercase())
+            .filter(|l| !l.is_empty())
+            .take(5)
+            .collect();
         let payload = CreateIssueBody {
             title,
             body,
-            labels,
+            labels: &clean_labels,
         };
 
         let resp = self.http.post(&endpoint).json(&payload).send().await?;
         let status = resp.status();
         let text = resp.text().await?;
+
+        if status == reqwest::StatusCode::UNPROCESSABLE_ENTITY && !clean_labels.is_empty() {
+            let fallback_payload = CreateIssueBody {
+                title,
+                body,
+                labels: &[],
+            };
+            let retry_resp = self
+                .http
+                .post(&endpoint)
+                .json(&fallback_payload)
+                .send()
+                .await?;
+            let retry_status = retry_resp.status();
+            let retry_text = retry_resp.text().await?;
+            if !retry_status.is_success() {
+                anyhow::bail!("GitHub issue creation failed ({retry_status}): {retry_text}");
+            }
+            let created: CreatedIssueResponse = serde_json::from_str(&retry_text)?;
+            return Ok(CreatedGitHubItem {
+                number: created.number,
+                html_url: created.html_url,
+                branch_name: None,
+            });
+        }
+
         if !status.is_success() {
             anyhow::bail!("GitHub issue creation failed ({status}): {text}");
         }

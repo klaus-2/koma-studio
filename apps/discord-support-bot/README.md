@@ -1,22 +1,21 @@
 # KŌMA Studio Discord Support Bot (Rust + Serenity)
 
-AI-powered technical support, repository RAG search, interactive GitHub Issue / Draft PR workflow, and community moderation bot for **KŌMA Studio** built from scratch in **Rust** (`serenity` 0.12).
+AI-powered agentic technical support, identifier-aware repository RAG search, interactive GitHub Issue / Draft PR workflow, and community moderation bot for **KŌMA Studio** built in **Rust** (`serenity` 0.12).
 
 ## Capabilities
 
-- **Full KŌMA Repository Knowledge (Hybrid RAG)**:
-  - Incrementally indexes code and docs across `apps/tauri`, `apps/electron`, `apps/landing`, `apps/auth-server`, `packages/interface`, `packages/mini-backend`, `packages/ui`, `packages/auth`, `packages/types`, and root docs.
-  - Stored in embedded SQLite (`rusqlite` bundled) combining **FTS5 BM25 keyword search** and **cosine vector similarity** merged via **Reciprocal Rank Fusion (RRF)** — falls back seamlessly to FTS5 if the local embedding endpoint is temporarily unavailable.
-- **Local LLM & Embeddings (OpenAI-Compatible)**:
-  - Works with Ollama (`http://127.0.0.1:11434/v1`), LM Studio, llama.cpp server, or vLLM via standard `/v1/chat/completions` and `/v1/embeddings`.
-- **Natural Support, Threads, Custom Status & Slash Commands**:
-  - Responds when `@mentioned`, when users reply to any bot message, inside active support threads, or in configured `SUPPORT_CHANNEL_IDS` (mirroring PT-BR / English naturally).
-  - Automatically opens organized public support threads on longer technical questions or GitHub triage discussions to keep main channels clutter-free (`AUTO_THREADS_ENABLED`), and rotates customizable Discord custom statuses (`BOT_STATUS_TEXT`).
-  - Commands: `/ask`, `/search`, `/suggest`, `/status`, `/reindex`, `/modstatus`.
+- **Agentic Tool-Calling & Full KŌMA Repository Knowledge (Hybrid RAG v2)**:
+  - Incrementally indexes code and docs across `apps/tauri`, `apps/landing`, `apps/auth-server`, `packages/interface`, `packages/mini-backend`, `packages/ui`, `packages/auth`, `packages/types`, and root docs (including full `en.ts` / `ptBR.ts` i18n catalogs and `CHANGELOG.md`).
+  - Stored in embedded SQLite (`rusqlite` bundled) combining **identifier-split FTS5 BM25** (`camelCase` / `snake_case` / `kebab-case` + bilingual PT-BR/EN domain synonyms) and **cosine vector similarity** merged via **Reciprocal Rank Fusion (RRF)** with per-file diversity caps.
+  - Uses OpenAI-compatible tool-calling (`get_release_info`, `search_codebase`, `grep_repo`, `list_files`, `read_file_lines`, `search_github_issues`, `flag_github_opportunity`) to inspect code and version history live before answering — and falls back cleanly if an endpoint doesn't support tool calls.
+- **Strict Mention / Command Triggering**:
+  - Responds ONLY when explicitly `@mentioned` (including in configured `SUPPORT_CHANNEL_IDS` or threads), in DMs, or via `/ask` — never interrupting organic user conversations.
+  - Reads replied-to message context and small attached `.log`/`.txt`/`.json`/`.md` files automatically.
+- **Discord-Native Markdown & `-#` Subtext Sources**:
+  - Normalizes output to Discord's Markdown subset (converts `####`+ to `###`, turns GFM tables into clean bullet lists, removes `---` rules, wraps links cleanly, preserves fenced code blocks across message splits) and appends `-# Sources: ...` using Discord's native small subtext.
 - **GitHub Viability Triage & User-Confirmed Issue / Draft PR Creation**:
-  - Automatically detects actionable bug reports or feature suggestions during conversations or via `/suggest`.
-  - Runs an AI viability check + searches existing open GitHub issues to avoid duplicates.
-  - Never publishes anything silently — presents an interactive Discord confirmation card (**Confirm Issue**, **Confirm Draft PR**, **Edit Details Modal**, **Cancel**), persisting proposals in SQLite until confirmed or canceled.
+  - Proactively flags genuine bugs or feature ideas during support conversations or via `/suggest` and asks for user confirmation before publishing anything.
+  - Falls back to a 1-click pre-filled **Open on GitHub** link button if `GITHUB_TOKEN` is unset.
 - **Community Moderation**:
   - Sliding-window flood/spam rate limiting, unauthorized Discord invite filtering, phishing/scam URL heuristics, mass-mention protection, and structured mod-log embeds.
 
@@ -25,13 +24,14 @@ AI-powered technical support, repository RAG search, interactive GitHub Issue / 
 ```powershell
 cd apps/discord-support-bot
 Copy-Item .env.example .env
-# Edit .env with DISCORD_TOKEN, local AI URL/models, and optional GITHUB_TOKEN
+# Edit .env with DISCORD_TOKEN, AI_API_BASE_URL/AI_CHAT_MODEL, and optional GITHUB_TOKEN
 cargo run --release
 ```
 
 ## Verification
 
 ```powershell
-cargo check --manifest-path apps/discord-support-bot/Cargo.toml
 cargo test --manifest-path apps/discord-support-bot/Cargo.toml
+cargo clippy --manifest-path apps/discord-support-bot/Cargo.toml --all-targets -- -D warnings
+cargo check --manifest-path apps/discord-support-bot/Cargo.toml --release
 ```

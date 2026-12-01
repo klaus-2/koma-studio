@@ -11,15 +11,16 @@ use serenity::builder::{CreateEmbed, CreateMessage, CreateThread};
 use serenity::model::Colour;
 use tracing::{error, info, warn};
 
-use crate::ai::ChatMessage;
+use crate::ai::{run_support_agent, ChatMessage};
 use crate::discord::commands::{
-    answer_question_with_rag, build_proposal_from_text, handle_component_interaction,
-    handle_modal_interaction, handle_slash_command, register_commands_payload,
-    render_proposal_buttons, render_proposal_embed,
+    build_proposal_from_text, handle_component_interaction, handle_modal_interaction,
+    handle_slash_command, register_commands_payload, render_proposal_buttons,
+    render_proposal_embed,
 };
+use crate::discord::formatting::{compose_discord_reply, detect_portuguese};
 use crate::discord::prompts::{
     build_thread_title, looks_like_bug_or_feature_candidate, should_open_support_thread,
-    truncate_chars, ThreadPolicy,
+    should_respond_to_message, truncate_chars, ThreadPolicy,
 };
 use crate::discord::BotState;
 use crate::moderation::ModAction;
@@ -90,6 +91,12 @@ impl EventHandler for Handler {
             }
         }
 
+        if let Ok(pruned) = self.state.rag.cleanup_expired_proposals(48) {
+            if pruned > 0 {
+                info!("Cleaned up {pruned} expired GitHub proposals");
+            }
+        }
+
         let state = Arc::clone(&self.state);
         tokio::spawn(async move {
             if let Err(err) = sync_repository(
@@ -103,6 +110,31 @@ impl EventHandler for Handler {
                 warn!("Initial background RAG sync reported error: {err:#}");
             }
         });
+
+        let sync_interval = self.state.config.rag_sync_interval_secs;
+        if sync_interval > 0
+            && !self
+                .state
+                .rag_sync_task_started
+                .swap(true, Ordering::AcqRel)
+        {
+            let state = Arc::clone(&self.state);
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(sync_interval)).await;
+                    if let Err(err) = sync_repository(
+                        Arc::clone(&state.rag),
+                        Arc::clone(&state.ai),
+                        &state.config,
+                        false,
+                    )
+                    .await
+                    {
+                        warn!("Periodic background RAG sync reported error: {err:#}");
+                    }
+                }
+            });
+        }
     }
 
     async fn message(&self, ctx: Context, msg: Message) {
@@ -161,59 +193,59 @@ impl EventHandler for Handler {
         }
 
         let is_dm = msg.guild_id.is_none();
-        let is_support_channel = self
+        let is_mentioned = is_bot_mentioned(&ctx, &msg, bot_id);
+
+        if !should_respond_to_message(is_dm, is_mentioned) {
+            return;
+        }
+
+        let cleaned = strip_bot_mentions(&ctx, &msg, bot_id);
+        if cleaned.is_empty() {
+            let _ = msg
+                .reply(
+                    &ctx.http,
+                    "Olá! Como posso ajudar com o **KŌMA Studio**? Envie sua dúvida me mencionando (`@KŌMA`) ou use `/ask` e `/suggest`.\n-# Dica: descreva sua versão do KŌMA e o que aconteceu para uma resposta mais precisa.",
+                )
+                .await;
+            return;
+        }
+
+        if let Some(wait_secs) = self
             .state
-            .config
-            .support_channel_ids
-            .contains(&msg.channel_id.get());
+            .check_and_record_cooldown(msg.author.id.get(), is_staff)
+            .await
+        {
+            let cooldown_text = if detect_portuguese(&cleaned) {
+                format!("-# Aguarde {wait_secs}s antes de enviar outra pergunta.")
+            } else {
+                format!("-# Please wait {wait_secs}s before sending another question.")
+            };
+            let _ = msg.reply(&ctx.http, cooldown_text).await;
+            return;
+        }
+
+        let extra_context = extract_message_extra_context(&msg).await;
+
+        let typing = msg.channel_id.start_typing(&ctx.http);
+        let result = run_support_agent(
+            &self.state,
+            msg.channel_id.get(),
+            &cleaned,
+            extra_context.as_deref(),
+        )
+        .await;
+        drop(typing);
+
+        let reply_chunks = compose_discord_reply(&result.answer, &result.citations);
+
         let is_bot_thread = self
             .state
             .rag
             .is_bot_thread(msg.channel_id.get())
             .unwrap_or(false);
-        let is_mentioned = is_bot_mentioned(&ctx, &msg, bot_id);
-        let is_reply_to_bot = is_message_reply_to_bot(&ctx, &msg, bot_id).await;
+        let is_issue_candidate = result.github_opportunity.is_some()
+            || (result.tool_calls_used == 0 && looks_like_bug_or_feature_candidate(&cleaned));
 
-        let mentions_other_user_only = !is_mentioned && msg.mentions.iter().any(|u| u.id != bot_id);
-        let should_respond = is_dm
-            || is_support_channel
-            || is_mentioned
-            || is_reply_to_bot
-            || (is_bot_thread && !mentions_other_user_only);
-
-        if !should_respond {
-            return;
-        }
-
-        let cleaned = strip_bot_mentions(&msg.content, bot_id);
-        if cleaned.is_empty() {
-            if is_mentioned || is_reply_to_bot {
-                let _ = msg
-                    .reply(
-                        &ctx.http,
-                        "Olá! Como posso ajudar com o **KŌMA Studio**? Pode me enviar sua dúvida aqui, responder minhas mensagens ou usar `/ask` e `/suggest`.",
-                    )
-                    .await;
-            }
-            return;
-        }
-
-        let typing = msg.channel_id.start_typing(&ctx.http);
-        let (answer, chunks) =
-            answer_question_with_rag(&self.state, msg.channel_id.get(), &cleaned).await;
-        drop(typing);
-
-        let mut reply_text = truncate_chars(&answer, 1750);
-        if !chunks.is_empty() {
-            let cites: Vec<String> = chunks
-                .iter()
-                .take(3)
-                .map(|c| format!("`{}:{}-{}`", c.file_path, c.start_line, c.end_line))
-                .collect();
-            reply_text.push_str(&format!("\n\n**Sources:** {}", cites.join(" · ")));
-        }
-
-        let is_issue_candidate = looks_like_bug_or_feature_candidate(&cleaned);
         let (is_guild_text_channel, already_in_thread) =
             resolve_channel_thread_state(&ctx, &msg, is_bot_thread).await;
 
@@ -221,7 +253,7 @@ impl EventHandler for Handler {
             is_guild_text_channel,
             already_in_thread,
             &cleaned,
-            &answer,
+            &result.answer,
             is_issue_candidate,
             ThreadPolicy {
                 enabled: self.state.config.auto_threads_enabled,
@@ -251,72 +283,85 @@ impl EventHandler for Handler {
                         .push_history(thread.id.get(), ChatMessage::user(cleaned.clone()))
                         .await;
                     self.state
-                        .push_history(thread.id.get(), ChatMessage::assistant(answer.clone()))
+                        .push_history(thread.id.get(), ChatMessage::assistant(result.answer.clone()))
                         .await;
-                    if let Err(err) = thread
-                        .id
-                        .send_message(
-                            &ctx.http,
-                            CreateMessage::new().content(truncate_chars(&reply_text, 1980)),
-                        )
-                        .await
-                    {
-                        error!("failed sending support reply in new thread: {err:#}");
-                        return;
+                    for chunk in &reply_chunks {
+                        if let Err(err) = thread
+                            .id
+                            .send_message(&ctx.http, CreateMessage::new().content(chunk))
+                            .await
+                        {
+                            error!("failed sending support reply in new thread: {err:#}");
+                            return;
+                        }
                     }
                     thread.id
                 }
                 Err(err) => {
                     warn!("could not create support thread (falling back to reply): {err}");
-                    if let Err(reply_err) = msg
-                        .reply(&ctx.http, truncate_chars(&reply_text, 1980))
-                        .await
-                    {
-                        error!("failed sending support reply: {reply_err:#}");
+                    if !send_reply_chunks(&ctx, &msg, &reply_chunks).await {
                         return;
                     }
                     msg.channel_id
                 }
             }
         } else {
-            if let Err(err) = msg
-                .reply(&ctx.http, truncate_chars(&reply_text, 1980))
-                .await
-            {
-                error!("failed sending support reply: {err:#}");
+            if !send_reply_chunks(&ctx, &msg, &reply_chunks).await {
                 return;
             }
             msg.channel_id
         };
 
         if is_issue_candidate {
+            let preferred_kind = result.github_opportunity.as_ref().map(|o| o.kind.clone());
+            let opp_summary = result
+                .github_opportunity
+                .as_ref()
+                .map(|o| format!("{}\n\nSummary: {}\nReason: {}", cleaned, o.summary, o.reason))
+                .unwrap_or_else(|| cleaned.clone());
+
             if let Ok((true, proposal, similar)) = build_proposal_from_text(
                 &self.state,
                 &msg.author.id.get().to_string(),
                 &target_channel.get().to_string(),
-                &cleaned,
-                &answer,
-                None,
+                &opp_summary,
+                &result.answer,
+                preferred_kind,
             )
             .await
             {
+                let is_pt = detect_portuguese(&cleaned);
                 let embed = render_proposal_embed(
                     &proposal,
                     &similar,
                     self.state.github.is_configured(),
                     &self.state.github.repo_slug(),
+                    is_pt,
                 );
-                let buttons =
-                    render_proposal_buttons(&proposal.id, self.state.github.is_configured());
+                let buttons = render_proposal_buttons(
+                    &proposal,
+                    self.state.github.is_configured(),
+                    &self.state.github,
+                    is_pt,
+                );
+                let prompt_line = if is_pt {
+                    format!(
+                        "<@{}> Isso parece algo ótimo para registrar em **{}** — deseja confirmar a criação abaixo? *(Ou use `/suggest` quando quiser.)*",
+                        msg.author.id.get(),
+                        self.state.github.repo_slug()
+                    )
+                } else {
+                    format!(
+                        "<@{}> This looks worth tracking on **{}** — would you like to confirm creating it below? *(Or use `/suggest` anytime.)*",
+                        msg.author.id.get(),
+                        self.state.github.repo_slug()
+                    )
+                };
                 let _ = target_channel
                     .send_message(
                         &ctx.http,
                         CreateMessage::new()
-                            .content(format!(
-                                "<@{}> This looks like something worth tracking on **{}** — would you like to confirm creating it?",
-                                msg.author.id.get(),
-                                self.state.github.repo_slug()
-                            ))
+                            .content(prompt_line)
                             .embed(embed)
                             .components(buttons),
                     )
@@ -338,6 +383,63 @@ impl EventHandler for Handler {
             }
             _ => {}
         }
+    }
+}
+
+async fn send_reply_chunks(ctx: &Context, msg: &Message, chunks: &[String]) -> bool {
+    for (idx, chunk) in chunks.iter().enumerate() {
+        let res = if idx == 0 {
+            msg.reply(&ctx.http, chunk).await
+        } else {
+            msg.channel_id
+                .send_message(&ctx.http, CreateMessage::new().content(chunk))
+                .await
+        };
+        if let Err(err) = res {
+            error!("failed sending support reply chunk {idx}: {err:#}");
+            return false;
+        }
+    }
+    true
+}
+
+async fn extract_message_extra_context(msg: &Message) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+
+    if let Some(ref_msg) = msg.referenced_message.as_ref() {
+        let ref_text = ref_msg.content.trim();
+        if !ref_text.is_empty() {
+            parts.push(format!(
+                "Replied-to message from `{}`:\n{}",
+                ref_msg.author.name,
+                truncate_chars(ref_text, 1200)
+            ));
+        }
+    }
+
+    for att in msg.attachments.iter().take(2) {
+        let name_lower = att.filename.to_ascii_lowercase();
+        let is_text_like = name_lower.ends_with(".log")
+            || name_lower.ends_with(".txt")
+            || name_lower.ends_with(".json")
+            || name_lower.ends_with(".md");
+        if is_text_like && att.size > 0 && att.size <= 24 * 1024 {
+            if let Ok(bytes) = att.download().await {
+                if let Ok(text) = String::from_utf8(bytes) {
+                    parts.push(format!(
+                        "Attached file `{}`:\n```\n{}\n```",
+                        att.filename,
+                        truncate_chars(text.trim(), 2200)
+                    ));
+                }
+            }
+        }
+    }
+
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("\n\n"))
     }
 }
 
@@ -364,25 +466,28 @@ fn is_bot_mentioned(ctx: &Context, msg: &Message, bot_id: UserId) -> bool {
     })
 }
 
-fn strip_bot_mentions(content: &str, bot_id: UserId) -> String {
-    content
+fn strip_bot_mentions(ctx: &Context, msg: &Message, bot_id: UserId) -> String {
+    let mut text = msg
+        .content
         .replace(&format!("<@{}>", bot_id.get()), "")
-        .replace(&format!("<@!{}>", bot_id.get()), "")
-        .trim()
-        .to_string()
-}
+        .replace(&format!("<@!{}>", bot_id.get()), "");
 
-async fn is_message_reply_to_bot(ctx: &Context, msg: &Message, bot_id: UserId) -> bool {
-    if let Some(ref_msg) = msg.referenced_message.as_ref() {
-        return ref_msg.author.id == bot_id;
+    if let Some(gid) = msg.guild_id {
+        if let Some(guild) = ctx.cache.guild(gid) {
+            for rid in &msg.mention_roles {
+                if guild
+                    .roles
+                    .get(rid)
+                    .and_then(|role| role.tags.bot_id)
+                    .is_some_and(|role_bot_id| role_bot_id == bot_id)
+                {
+                    text = text.replace(&format!("<@&{}>", rid.get()), "");
+                }
+            }
+        }
     }
-    let Some(ref_id) = msg.message_reference.as_ref().and_then(|r| r.message_id) else {
-        return false;
-    };
-    match msg.channel_id.message(&ctx.http, ref_id).await {
-        Ok(fetched) => fetched.author.id == bot_id,
-        Err(_) => false,
-    }
+
+    text.trim().to_string()
 }
 
 async fn resolve_channel_thread_state(

@@ -141,6 +141,13 @@ impl Moderator {
 
         let now = Instant::now();
         let mut guard = self.history.lock().expect("moderation mutex poisoned");
+        if guard.len() > 1000 {
+            let window = self.flood_window;
+            guard.retain(|_, q| {
+                q.back()
+                    .is_some_and(|last| now.duration_since(*last) <= window)
+            });
+        }
         let queue = guard.entry(author_id).or_default();
         while let Some(&front) = queue.front() {
             if now.duration_since(front) > self.flood_window {

@@ -1,16 +1,21 @@
-use crate::ai::ChatMessage;
+use crate::rag::repo_tools::RepoSnapshot;
 use crate::rag::RetrievedChunk;
 
-pub fn build_support_messages(
-    question: &str,
-    history: &[ChatMessage],
-    chunks: &[RetrievedChunk],
-) -> Vec<ChatMessage> {
-    let context_block = if chunks.is_empty() {
-        "No matching code or documentation snippets were found in the indexed repository."
+pub fn should_respond_to_message(is_dm: bool, is_mentioned: bool) -> bool {
+    is_dm || is_mentioned
+}
+
+pub fn build_agent_system_prompt(
+    snapshot: &RepoSnapshot,
+    initial_chunks: &[RetrievedChunk],
+    version_context: Option<&str>,
+    extra_context: Option<&str>,
+) -> String {
+    let context_block = if initial_chunks.is_empty() {
+        "No initial RAG snippets matched directly — use your repository tools (`get_release_info`, `grep_repo`, `list_files`, `search_codebase`, `read_file_lines`) to investigate before answering."
             .to_string()
     } else {
-        chunks
+        initial_chunks
             .iter()
             .enumerate()
             .map(|(i, c)| {
@@ -19,9 +24,9 @@ pub fn build_support_messages(
                     .as_deref()
                     .map(|s| format!(" | symbol: `{s}`"))
                     .unwrap_or_default();
-                let body: String = c.content.chars().take(1200).collect();
+                let body: String = c.content.chars().take(1000).collect();
                 format!(
-                    "[Source {}] `{}` (L{}-{}, area: {}{})\n```\n{}\n```",
+                    "[Snippet {}] `{}` (L{}-{}, area: {}{})\n```\n{}\n```",
                     i + 1,
                     c.file_path,
                     c.start_line,
@@ -35,27 +40,36 @@ pub fn build_support_messages(
             .join("\n\n")
     };
 
-    let system = concat!(
-        "You are KŌMA Assistant, the official friendly & knowledgeable technical support engineer for **KŌMA Studio** (a desktop manga/webtoon scanlation & typesetting workstation built with Tauri/Rust, React/TypeScript, and a Python AI sidecar).\n\n",
-        "Rules:\n",
-        "1. Language: Reply in the SAME language as the user's message (e.g. Portuguese / PT-BR if the user writes in Portuguese, English if in English, etc.).\n",
-        "2. Grounding: Base every technical claim about files, settings, commands, themes, shortcuts, or AI pipelines ONLY on the repository sources provided below. Cite file paths and line ranges (like `packages/interface/...:10-42`) when helpful.\n",
-        "3. Honesty: If the retrieved sources don't cover something completely, say clearly what is verified vs what is not in the indexed context — never invent APIs, env vars, or menu items.\n",
-        "4. Tone: Warm, clear, concise (Discord-ready Markdown, ideally under 1,600 characters unless debugging detail is needed).\n",
-        "5. Bugs & Ideas: If the user appears to have hit a genuine bug or proposed a solid improvement, help them troubleshoot first and briefly mention they can use the confirmation prompt or `/suggest` to submit it to GitHub after reviewing."
-    );
+    let version_block = version_context
+        .map(|v| format!("\n\n## Release Context for Mentioned Version\n{v}"))
+        .unwrap_or_default();
 
-    let mut messages = Vec::with_capacity(history.len() + 3);
-    messages.push(ChatMessage::system(format!(
-        "{system}\n\n## Retrieved KŌMA Studio Repository Context\n{context_block}"
-    )));
+    let extra_block = extra_context
+        .map(|e| format!("\n\n## Additional User Attachment / Reply Context\n{e}"))
+        .unwrap_or_default();
 
-    for prev in history.iter().take(6) {
-        messages.push(prev.clone());
-    }
-
-    messages.push(ChatMessage::user(question));
-    messages
+    format!(
+        "You are **KŌMA Assistant**, the senior technical support engineer for **KŌMA Studio** (a desktop manga/webtoon scanlation & typesetting workstation built with Tauri v2/Rust, React/TypeScript, and a Python AI sidecar).\n\n\
+        ## Core Rules\n\
+        1. **Language:** Reply in the SAME language as the user's message (Portuguese / PT-BR if they write in Portuguese, English if in English, etc.).\n\
+        2. **Investigate First — Be Decisive:** NEVER say \"I don't have indexed sources\" or \"not verified in my context\" without first using your tools (`get_release_info`, `grep_repo`, `list_files`, `search_codebase`, `read_file_lines`) to check Settings UI (`packages/interface/src/pages/settings/`, `components/models/`), Tauri commands (`apps/tauri/src-tauri/src/`), Python sidecar (`packages/mini-backend/`), and `CHANGELOG.md`. If a feature does NOT exist in a version (or at all), state **No** clearly and accurately.\n\
+        3. **Version Awareness:** Always compare any version the user mentions (e.g. `v1.4.7`) against the latest version in `CHANGELOG.md`. If a feature or bugfix did not exist in their version but was added in a newer release (e.g. `v1.4.8`), tell them clearly: e.g. *\"In v1.4.7 it wasn't possible yet — custom Model Vault storage folder selection was added in v1.4.8\"*, and explain how to use it after updating.\n\
+        4. **Honesty:** Base technical claims strictly on verified repo files, `CHANGELOG.md`, or tool outputs. Never invent env vars, flags, or menu names.\n\
+        5. **Discord Markdown Formatting:**\n\
+           - Use `#`, `##`, `###` headers (prefer `###` for compact sections; NEVER use `####` or deeper).\n\
+           - Use `**bold**`, `*italic*`, `__underline__`, `~~strikethrough~~`, `` `inline code` ``, fenced code blocks ```` ```lang ````, `> ` blockquotes, `- ` / `1. ` lists, `[label](<https://...>)` masked links (wrap URLs in `<>` to suppress noisy embeds), `||spoilers||`, and `-# small tip` subtext.\n\
+           - NEVER use Markdown tables (`|---|---|`), horizontal rules (`---`), HTML tags, or `![alt](url)`.\n\
+           - Do NOT write a `Sources:` footer manually — the bot automatically appends `-# Sources: ...` from your verified citations.\n\
+           - Keep answers crisp, scannable, and ideally under 1,500 characters unless debugging logs.\n\
+        6. **Proactive GitHub Issue / PR Guidance:**\n\
+           - Whenever the user reports a genuine bug, regression, missing feature, or actionable improvement worth tracking on GitHub:\n\
+             a) Help them troubleshoot or answer their question first.\n\
+             b) Explicitly ask in their language if they'd like to open a GitHub Issue (or Draft PR) and mention they can confirm with the button below or run `/suggest`.\n\
+             c) Call `flag_github_opportunity(kind, reason, summary)` (or if tools are unavailable, append `[GITHUB_OPPORTUNITY:issue|short reason]` on the last line). Never publish anything without user confirmation.\n\n\
+        ## Repository Snapshot\n{snapshot_str}\n\n\
+        ## Initial Retrieved Context\n{context_block}{version_block}{extra_block}",
+        snapshot_str = snapshot.format_for_system_prompt(),
+    )
 }
 
 pub fn looks_like_bug_or_feature_candidate(text: &str) -> bool {
@@ -139,6 +153,14 @@ pub fn truncate_chars(text: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn enforces_mention_or_dm_only_trigger_policy() {
+        assert!(should_respond_to_message(true, false));
+        assert!(should_respond_to_message(false, true));
+        assert!(should_respond_to_message(true, true));
+        assert!(!should_respond_to_message(false, false));
+    }
 
     #[test]
     fn detects_bug_and_suggestion_candidates() {

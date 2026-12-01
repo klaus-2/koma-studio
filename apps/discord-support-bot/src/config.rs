@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 pub struct AppConfig {
     pub discord_token: String,
     pub discord_guild_id: Option<u64>,
+    #[allow(dead_code)]
     pub support_channel_ids: Vec<u64>,
     pub mod_log_channel_id: Option<u64>,
     pub staff_role_ids: Vec<u64>,
@@ -16,12 +17,15 @@ pub struct AppConfig {
     pub ai_chat_model: String,
     pub ai_embed_model: String,
     pub ai_timeout_secs: u64,
+    pub ai_tools_enabled: bool,
+    pub ai_max_tool_rounds: usize,
 
     pub repo_root: PathBuf,
     pub rag_db_path: PathBuf,
     pub rag_top_k: usize,
     pub rag_chunk_lines: usize,
     pub rag_chunk_overlap: usize,
+    pub rag_sync_interval_secs: u64,
 
     pub github_token: Option<String>,
     pub github_owner: String,
@@ -33,6 +37,7 @@ pub struct AppConfig {
     pub mod_flood_window_secs: u64,
     pub mod_max_mentions: usize,
     pub mod_block_invites: bool,
+    pub user_cooldown_secs: u64,
 
     pub bot_statuses: Vec<String>,
     pub bot_status_rotate_secs: u64,
@@ -76,14 +81,19 @@ impl AppConfig {
             ai_chat_model: env::var("AI_CHAT_MODEL")
                 .unwrap_or_else(|_| "qwen2.5-coder:14b".to_string()),
             ai_embed_model: env::var("AI_EMBED_MODEL")
-                .unwrap_or_else(|_| "nomic-embed-text".to_string()),
+                .unwrap_or_else(|_| "nomic-embed-text".to_string())
+                .trim()
+                .to_string(),
             ai_timeout_secs: parse_u64("AI_TIMEOUT_SECS", 120),
+            ai_tools_enabled: parse_bool("AI_TOOLS_ENABLED", true),
+            ai_max_tool_rounds: parse_usize("AI_MAX_TOOL_ROUNDS", 4).clamp(1, 6),
 
             repo_root,
             rag_db_path,
             rag_top_k: parse_usize("RAG_TOP_K", 8),
             rag_chunk_lines: parse_usize("RAG_CHUNK_LINES", 85).max(20),
             rag_chunk_overlap: parse_usize("RAG_CHUNK_OVERLAP", 15).min(40),
+            rag_sync_interval_secs: parse_u64("RAG_SYNC_INTERVAL_SECS", 1800),
 
             github_token: env::var("GITHUB_TOKEN")
                 .ok()
@@ -99,6 +109,7 @@ impl AppConfig {
             mod_flood_window_secs: parse_u64("MOD_FLOOD_WINDOW_SECS", 8).max(2),
             mod_max_mentions: parse_usize("MOD_MAX_MENTIONS", 5).max(1),
             mod_block_invites: parse_bool("MOD_BLOCK_INVITES", true),
+            user_cooldown_secs: parse_u64("USER_COOLDOWN_SECS", 4),
 
             bot_statuses: parse_status_list(),
             bot_status_rotate_secs: parse_u64("BOT_STATUS_ROTATE_SECS", 300),
