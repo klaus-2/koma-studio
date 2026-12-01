@@ -1,16 +1,9 @@
-/**
- * Project coordinates with zero imports.
- *
- * These live in their own module so content files (which are imported by
- * `site.ts`) can reference them without creating a circular import.
- */
-
 export const SITE_URL = "https://koma-studio.site";
 
 export const SITE_DISCORD_URL = "https://discord.gg/tzaV2efD4e";
 export const SITE_CHAT_URL = "https://chat.koma-studio.site";
 
-export const SITE_NAME = "KOMA Studio";
+export const SITE_NAME = "KŌMA Studio";
 export const SITE_LICENSE = "MIT";
 
 export const SITE_REPO_OWNER = "klaus-2";

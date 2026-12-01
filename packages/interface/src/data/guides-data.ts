@@ -1,7 +1,3 @@
-/* ============================================================
-   KŌMA STUDIO — Guides Catalog
-   ============================================================ */
-
 import {
   AlertTriangle,
   BookOpen,
@@ -50,7 +46,7 @@ export const GUIDE_CATEGORIES: GuideCategoryMeta[] = [
     id: 'quick-start',
     label: 'Quick Start',
     icon: Zap,
-    description: 'Start using KOMA Studio in minutes.',
+    description: 'Start using KŌMA Studio in minutes.',
     accentColor: 'amber',
   },
   {

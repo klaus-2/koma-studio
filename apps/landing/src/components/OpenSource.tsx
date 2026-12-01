@@ -51,7 +51,7 @@ export default function OpenSource() {
             </div>
             <h3 className="mt-6 text-2xl font-black uppercase tracking-tight">One short license. Zero lawyers.</h3>
             <p className="mt-2 text-sm leading-relaxed text-paper/55">
-              Use KOMA commercially, modify it, redistribute it, embed it in your own product.
+              Use KŌMA commercially, modify it, redistribute it, embed it in your own product.
             </p>
             <ul className="mt-5 grid gap-2 text-xs text-paper/60 sm:grid-cols-2">
               {PERMISSIONS.map((p) => (

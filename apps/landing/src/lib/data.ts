@@ -1,8 +1,3 @@
-/**
- * Landing V2 content ("Editorial Manga Noir").
- * Links come from `@/lib/site` (single source of truth); claims are kept to
- * what the app actually ships — no invented metrics, no fabricated quotes.
- */
 import {
   SITE_DISCORD_URL,
   SITE_GITHUB_URL,
@@ -108,7 +103,7 @@ export const STEPS = [
     id: 1,
     color: "azure",
     title: "Intelligent Ingestion",
-    sub: "Drop raws. KOMA sorts, preps and previews.",
+    sub: "Drop raws. KŌMA sorts, preps and previews.",
     body: "Import entire volumes. Pages are auto-ordered, spreads detected, and every chapter gets its own workspace before you touch anything.",
     tags: ["Auto page ordering", "Spread detect", "Batch import"],
   },

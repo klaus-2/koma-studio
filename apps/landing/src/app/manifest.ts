@@ -4,8 +4,8 @@ export const dynamic = "force-static";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "KOMA Studio",
-    short_name: "KOMA",
+    name: "KŌMA Studio",
+    short_name: "KŌMA",
     description:
       "Free and open-source (MIT) scanlation software for manga translation, cleaning, redraw, and typesetting.",
     start_url: "/",

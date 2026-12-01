@@ -1,7 +1,3 @@
-// Headless acceptance harness for the landing legal pages. Plain Node ESM with no repo
-// dependency: Playwright is required by absolute bun store path because it does not resolve from
-// any package.json in this workspace. If that path moves, re-measure it — never npm install.
-// Chromium always runs headless.
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
@@ -20,7 +16,6 @@ const HOST = "127.0.0.1";
 const PORT = 4390;
 const ORIGIN = `http://${HOST}:${PORT}`;
 
-// Asserted against the published pages; keep byte-identical to src/content/legal.ts.
 const EFFECTIVE_LINE = "Effective 2026-10-27";
 const SCOPE_NOTE =
   "This page governs the website and the distributed artifacts. The legal text you accept inside the app is versioned in the app itself — this page does not replace it.";
@@ -32,14 +27,14 @@ const DOCS = [
     path: "/terms-of-service/",
     otherPath: "/privacy-policy/",
     sectionCount: 10,
-    lead: "These terms govern your use of the KOMA Studio website and of the application and artifacts we distribute from it.",
+    lead: "These terms govern your use of the KŌMA Studio website and of the application and artifacts we distribute from it.",
   },
   {
     slug: "privacy-policy",
     path: "/privacy-policy/",
     otherPath: "/terms-of-service/",
     sectionCount: 12,
-    lead: "This policy says what data the KOMA Studio website, the software on your machine, and the optional services we host actually handle.",
+    lead: "This policy says what data the KŌMA Studio website, the software on your machine, and the optional services we host actually handle.",
   },
 ];
 
@@ -81,7 +76,6 @@ function isFile(p) {
   }
 }
 
-// Never resolves outside OUT_ROOT.
 function resolveInside(pathname) {
   const rel = pathname.replace(/^\/+/, "");
   const abs = path.resolve(OUT_ROOT, rel);
@@ -149,7 +143,6 @@ function closeServer() {
   });
 }
 
-// No Node closures are referenced inside, so the function serializes cleanly into the page.
 function collectFacts() {
   const bodyText = document.body.textContent || "";
   const h2s = Array.from(document.querySelectorAll("h2"));
@@ -195,8 +188,6 @@ async function verifyLoad(browser, doc, viewport) {
   page.on("pageerror", (err) => pageErrorTexts.push(err instanceof Error ? err.message : String(err)));
   try {
     await page.goto(`${ORIGIN}${doc.path}`, { waitUntil: "load" });
-    // Let the page settle so StarButton's api.github.com fetch (403 or otherwise) has already
-    // produced its browser-level console entry before this load's error tally runs.
     await page.waitForTimeout(2000);
 
     const facts = await page.evaluate(collectFacts);
@@ -225,9 +216,6 @@ async function verifyLoad(browser, doc, viewport) {
       `hrefs = [${(facts.legalNavHrefs || []).join(", ")}]`,
     );
 
-    // Precondition: after a fresh goto, Chromium leaves focus on document.body, and the template
-    // renders the skip link before <Navbar/> — Navbar.tsx:29's focusable logo would otherwise take
-    // the first Tab stop.
     await page.keyboard.press("Tab");
     const activeHref = await page.evaluate(() =>
       document.activeElement ? document.activeElement.getAttribute("href") : null,
@@ -254,11 +242,6 @@ async function verifyLoad(browser, doc, viewport) {
 
     check(facts.scrollWidth <= viewport.width, `[${label}] no horizontal overflow (documentElement.scrollWidth <= ${viewport.width})`, `scrollWidth = ${facts.scrollWidth}`);
   } finally {
-    // Console/pageerror policy: every console error and every pageerror fails, except console
-    // entries whose text contains api.github.com. StarButton's fetch is caught by
-    // .catch(() => { }) (StarButton.tsx:16-25) so it never becomes a pageerror, but a 403 still
-    // emits a browser-level "Failed to load resource" line that page code cannot suppress.
-    // pageerror is never exempt, and exemptions are counted and printed, never silent.
     const unexempted = [];
     let exemptHere = 0;
     for (const text of consoleErrorTexts) {
@@ -299,8 +282,6 @@ async function main() {
   let browser = null;
   try {
     browser = await chromium.launch({ headless: true });
-    // The evidence directory does not exist on a fresh checkout and page.screenshot() throws on
-    // a missing parent — that would masquerade as a render failure. Create it BEFORE any shot.
     mkdirSync(EVIDENCE_DIR, { recursive: true });
     for (const doc of DOCS) {
       for (const viewport of VIEWPORTS) {

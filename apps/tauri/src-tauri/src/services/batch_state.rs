@@ -297,7 +297,7 @@ fn create_keep_awake() -> Result<keepawake::KeepAwake, keepawake::Error> {
     keepawake::Builder::default()
         .display(true)
         .reason("Batch processing".to_owned())
-        .app_name("KOMA Studio".to_owned())
+        .app_name("KŌMA Studio".to_owned())
         .app_reverse_domain("com.komastudio.desktop".to_owned())
         .create()
 }

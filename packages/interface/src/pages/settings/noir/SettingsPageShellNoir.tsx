@@ -165,7 +165,7 @@ export const SettingsPageShellNoir = ({
 
             <span aria-hidden className="mt-4 hidden h-px w-full bg-gradient-to-r from-crimson/30 to-transparent lg:block" />
             <span aria-hidden className="hidden px-3.5 pt-2 font-mono text-[8px] uppercase tracking-[0.3em] text-paper/20 lg:block">
-              KOMA © SCANLATION WORKFLOW
+              KŌMA © SCANLATION WORKFLOW
             </span>
           </nav>
 

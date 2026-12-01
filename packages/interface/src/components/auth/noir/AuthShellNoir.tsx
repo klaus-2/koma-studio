@@ -54,7 +54,7 @@ export const AuthShellNoir = ({ activeTab, onSelectLogin, onSelectRegister, subt
               <Hanko />
               <div>
                 <h1 className="font-display text-[27px] font-black uppercase leading-none tracking-tight text-paper">
-                  Koma{" "}
+                  KŌMA{" "}
                   <span className="font-accent font-normal normal-case italic tracking-normal text-crimson">
                     Studio
                   </span>
@@ -128,7 +128,7 @@ export const AuthShellNoir = ({ activeTab, onSelectLogin, onSelectRegister, subt
         <div className="absolute bottom-16 -left-16 h-80 w-80 rounded-full bg-azure/10 blur-[120px]" />
 
         <span className="text-outline absolute -top-10 left-8 select-none font-display text-[10rem] font-black leading-none tracking-tighter xl:text-[13rem]">
-          KOMA
+          KŌMA
         </span>
 
         <span className="v-text absolute right-7 top-24 font-display text-sm font-bold tracking-[0.55em] text-paper/25">

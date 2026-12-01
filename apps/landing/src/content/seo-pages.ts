@@ -6,9 +6,9 @@ const basePages: SeoPage[] = [
   {
     slug: "manga-translation-software",
     title: "Manga Translation Software",
-    metaTitle: "Manga Translation Software for Full Chapter Workflows | KOMA",
+    metaTitle: "Manga Translation Software for Full Chapter Workflows | KŌMA",
     metaDescription:
-      "Compare manga translation software for real chapter production. KOMA keeps translation, cleanup, lettering, redraw, and QA in one desktop workflow.",
+      "Compare manga translation software for real chapter production. KŌMA keeps translation, cleanup, lettering, redraw, and QA in one desktop workflow.",
     keywords: [
       "manga translation software",
       "scanlation translation software",
@@ -16,13 +16,13 @@ const basePages: SeoPage[] = [
       "manga localization software",
     ],
     intro:
-      "Most manga translation tools stop at the first draft. KOMA is built for teams that still need cleanup, lettering, redraw, and QA after the translation is written.",
+      "Most manga translation tools stop at the first draft. KŌMA is built for teams that still need cleanup, lettering, redraw, and QA after the translation is written.",
     heroTitle: "Manga Translation Software Built for Real Scanlation Throughput",
     heroSubtitle:
-      "KOMA Studio is built for teams comparing translation software at the workflow and operations level, not just the first-pass text output.",
+      "KŌMA Studio is built for teams comparing translation software at the workflow and operations level, not just the first-pass text output.",
     summaryQuestion: "What is the best manga translation software for full chapter workflows?",
     summaryAnswer:
-      "If your team needs more than raw translation, KOMA is the stronger fit because it keeps translation, cleanup, lettering, redraw, and QA in one desktop workflow.",
+      "If your team needs more than raw translation, KŌMA is the stronger fit because it keeps translation, cleanup, lettering, redraw, and QA in one desktop workflow.",
     summaryTakeaways: [
       "Page context stays visible during translation",
       "Cleanup and lettering stay in the same workspace",
@@ -40,9 +40,9 @@ const basePages: SeoPage[] = [
         ],
       },
       {
-        title: "What KOMA changes for chapter translation teams",
+        title: "What KŌMA changes for chapter translation teams",
         content:
-          "Instead of exporting strings from one app and rebuilding pages in another, KOMA keeps translation, cleanup, typesetting, redraw, and QA inside one desktop workspace. That reduces context switching and makes chapter throughput easier to manage.",
+          "Instead of exporting strings from one app and rebuilding pages in another, KŌMA keeps translation, cleanup, typesetting, redraw, and QA inside one desktop workspace. That reduces context switching and makes chapter throughput easier to manage.",
         features: [
           "Translate with manga-aware page context",
           "Move straight into lettering and cleanup",
@@ -50,9 +50,9 @@ const basePages: SeoPage[] = [
         ],
       },
       {
-        title: "When KOMA is the right software choice",
+        title: "When KŌMA is the right software choice",
         content:
-          "KOMA is a strong fit for solo translators, scanlation groups, and in-house localization teams that care about page context, glossary continuity, chapter batching, and a clean path from translated draft to final release.",
+          "KŌMA is a strong fit for solo translators, scanlation groups, and in-house localization teams that care about page context, glossary continuity, chapter batching, and a clean path from translated draft to final release.",
       },
     ],
     faqs: [
@@ -62,21 +62,21 @@ const basePages: SeoPage[] = [
           "It has to account for page layout, balloons, redraw constraints, and chapter continuity instead of translating isolated text strings.",
       },
       {
-        question: "Can I use KOMA for full chapter translation workflows?",
+        question: "Can I use KŌMA for full chapter translation workflows?",
         answer:
-          "Yes. KOMA is designed for chapter-scale production, not one-page translation experiments.",
+          "Yes. KŌMA is designed for chapter-scale production, not one-page translation experiments.",
       },
     ],
     relatedPages: [
       { title: "AI Manga Translator", href: "/ai-manga-translator" },
-      { title: "Comic Translator vs KOMA Studio", href: "/comictranslator-vs-koma-studio" },
-      { title: "AI Manga Translate vs KOMA Studio", href: "/aimangatranslate-vs-koma-studio" },
+      { title: "Comic Translator vs KŌMA Studio", href: "/comictranslator-vs-koma-studio" },
+      { title: "AI Manga Translate vs KŌMA Studio", href: "/aimangatranslate-vs-koma-studio" },
     ],
   },
   {
     slug: "scanlation-typesetting-software",
     title: "Scanlation Typesetting Software",
-    metaTitle: "Scanlation Typesetting Software for Balloon Fit and QA | KOMA",
+    metaTitle: "Scanlation Typesetting Software for Balloon Fit and QA | KŌMA",
     metaDescription:
       "Professional scanlation typesetting software for manga, manhwa, and comics. Keep lettering, cleanup, redraw, and QA connected in one desktop workflow.",
     keywords: [
@@ -89,7 +89,7 @@ const basePages: SeoPage[] = [
       "Good lettering makes the difference between a readable chapter and a messy release. Teams comparing balloon-fit quality, page context, and final QA need more than a font picker.",
     heroTitle: "Scanlation Typesetting Software That Respects the Page, Not Just the Text",
     heroSubtitle:
-      "KOMA Studio helps you move from translated dialogue to release-ready lettering inside the same environment used for cleanup and review.",
+      "KŌMA Studio helps you move from translated dialogue to release-ready lettering inside the same environment used for cleanup and review.",
     summaryQuestion: "What matters most in scanlation typesetting software?",
     summaryAnswer:
       "The best typesetting software keeps balloon fit, page context, cleanup, and review connected so lettering decisions do not get lost between tools.",
@@ -102,12 +102,12 @@ const basePages: SeoPage[] = [
       {
         title: "Why lettering quality decides whether a release feels professional",
         content:
-          "Weak typesetting breaks immersion fast. In scanlation, typography has to fit the balloon, preserve emphasis, and stay visually coherent across the chapter. KOMA keeps lettering decisions attached to the actual page art instead of a detached text list.",
+          "Weak typesetting breaks immersion fast. In scanlation, typography has to fit the balloon, preserve emphasis, and stay visually coherent across the chapter. KŌMA keeps lettering decisions attached to the actual page art instead of a detached text list.",
       },
       {
-        title: "How KOMA supports lettering work",
+        title: "How KŌMA supports lettering work",
         content:
-          "KOMA keeps lettering adjacent to translation, cleanup, and review so the typesetting pass is informed by the real panel instead of a disconnected file handoff.",
+          "KŌMA keeps lettering adjacent to translation, cleanup, and review so the typesetting pass is informed by the real panel instead of a disconnected file handoff.",
         features: [
           "Text fitting stays tied to panel context",
           "Lettering decisions remain inside the chapter workspace",
@@ -117,14 +117,14 @@ const basePages: SeoPage[] = [
       {
         title: "When integrated typesetting matters most",
         content:
-          "If your team is tired of moving from translator to editor to QA with disconnected files, KOMA is the stronger fit. It keeps lettering decisions attached to the actual page and review workflow.",
+          "If your team is tired of moving from translator to editor to QA with disconnected files, KŌMA is the stronger fit. It keeps lettering decisions attached to the actual page and review workflow.",
       },
     ],
     faqs: [
       {
-        question: "Is KOMA only a translator, or can it support lettering too?",
+        question: "Is KŌMA only a translator, or can it support lettering too?",
         answer:
-          "KOMA is a broader scanlation workflow product, not just a translation utility.",
+          "KŌMA is a broader scanlation workflow product, not just a translation utility.",
       },
       {
         question: "Why does integrated lettering matter?",
@@ -134,14 +134,14 @@ const basePages: SeoPage[] = [
     ],
     relatedPages: [
       { title: "Manga Translation Software", href: "/manga-translation-software" },
-      { title: "Photoshop vs KOMA Studio", href: "/photoshop-vs-koma-studio" },
+      { title: "Photoshop vs KŌMA Studio", href: "/photoshop-vs-koma-studio" },
       { title: "Workflow", href: "/workflow" },
     ],
   },
   {
     slug: "manga-cleaning-redraw-tool",
     title: "Manga Cleaning & Redraw Tool",
-    metaTitle: "Manga Cleaning and Redraw Tool for Release Workflows | KOMA",
+    metaTitle: "Manga Cleaning and Redraw Tool for Release Workflows | KŌMA",
     metaDescription:
       "Compare manga cleaning and redraw tools for real release work. Remove source text, preserve art, and keep pages ready for lettering and QA.",
     keywords: [
@@ -154,7 +154,7 @@ const basePages: SeoPage[] = [
       "Cleanup is rarely the final problem. Teams need to remove source text, preserve the art, and keep the page ready for lettering and QA without creating downstream rework.",
     heroTitle: "A Manga Cleaning and Redraw Tool That Fits the Full Release Workflow",
     heroSubtitle:
-      "KOMA Studio is built for the reality of scanlation work: remove source text, preserve the art, and keep moving toward a finished release without context loss.",
+      "KŌMA Studio is built for the reality of scanlation work: remove source text, preserve the art, and keep moving toward a finished release without context loss.",
     summaryQuestion: "What makes a manga cleaning and redraw tool useful in production?",
     summaryAnswer:
       "A useful cleanup tool does more than erase text. It has to preserve art quality and keep the page ready for lettering, redraw review, and final QA.",
@@ -170,9 +170,9 @@ const basePages: SeoPage[] = [
           "Many tools can remove text, but the workflow falls apart when redraw, lettering, and QA all happen somewhere else. That is when chapter consistency starts leaking.",
       },
       {
-        title: "How KOMA approaches cleaning and redraw",
+        title: "How KŌMA approaches cleaning and redraw",
         content:
-          "KOMA positions cleaning and redraw as one stage inside the same chapter workspace used for translation and typesetting. That makes it easier to review every decision in context instead of rebuilding pages downstream.",
+          "KŌMA positions cleaning and redraw as one stage inside the same chapter workspace used for translation and typesetting. That makes it easier to review every decision in context instead of rebuilding pages downstream.",
         features: [
           "Page cleanup lives next to translation and lettering",
           "Redraw work stays visible during QA",
@@ -182,14 +182,14 @@ const basePages: SeoPage[] = [
       {
         title: "When cleanup has to survive the whole chapter",
         content:
-          "KOMA is the better fit when text removal is only the beginning and the same page still needs redraw review, lettering, and final QA. The bigger the chapter workload, the more that continuity matters.",
+          "KŌMA is the better fit when text removal is only the beginning and the same page still needs redraw review, lettering, and final QA. The bigger the chapter workload, the more that continuity matters.",
       },
     ],
     faqs: [
       {
-        question: "Does KOMA only remove text, or does it support the rest of the page workflow?",
+        question: "Does KŌMA only remove text, or does it support the rest of the page workflow?",
         answer:
-          "KOMA is built around end-to-end scanlation work, so cleaning is one stage inside a larger release pipeline.",
+          "KŌMA is built around end-to-end scanlation work, so cleaning is one stage inside a larger release pipeline.",
       },
       {
         question: "Why is redraw context important?",
@@ -199,16 +199,16 @@ const basePages: SeoPage[] = [
     ],
     relatedPages: [
       { title: "Scanlation Typesetting Software", href: "/scanlation-typesetting-software" },
-      { title: "Photoshop vs KOMA Studio", href: "/photoshop-vs-koma-studio" },
+      { title: "Photoshop vs KŌMA Studio", href: "/photoshop-vs-koma-studio" },
       { title: "Workflow", href: "/workflow" },
     ],
   },
   {
     slug: "ai-manga-translator",
     title: "AI Manga Translator",
-    metaTitle: "AI Manga Translator with OCR and Layout Awareness | KOMA",
+    metaTitle: "AI Manga Translator with OCR and Layout Awareness | KŌMA",
     metaDescription:
-      "Evaluate an AI manga translator with OCR, layout awareness, and production fit. KOMA helps teams move from AI draft to finished release.",
+      "Evaluate an AI manga translator with OCR, layout awareness, and production fit. KŌMA helps teams move from AI draft to finished release.",
     keywords: [
       "ai manga translator",
       "manga ai translator",
@@ -216,10 +216,10 @@ const basePages: SeoPage[] = [
       "scanlation ai translation",
     ],
     intro:
-      "A fast AI draft is useful, but scanlation teams still need the page to survive lettering, cleanup, redraw, and QA. KOMA is built for teams that want translation speed without losing the rest of the production workflow.",
+      "A fast AI draft is useful, but scanlation teams still need the page to survive lettering, cleanup, redraw, and QA. KŌMA is built for teams that want translation speed without losing the rest of the production workflow.",
     heroTitle: "An AI Manga Translator That Does Not Stop at the First Draft",
     heroSubtitle:
-      "KOMA Studio is for teams comparing AI manga translator capabilities like OCR, layout awareness, vertical text handling, and what happens after the first translated draft.",
+      "KŌMA Studio is for teams comparing AI manga translator capabilities like OCR, layout awareness, vertical text handling, and what happens after the first translated draft.",
     summaryQuestion: "What should an AI manga translator handle beyond text output?",
     summaryAnswer:
       "A serious AI manga translator needs OCR, page awareness, and a clean path into cleanup, lettering, redraw, and review. Otherwise the team still rebuilds the workflow elsewhere.",
@@ -235,9 +235,9 @@ const basePages: SeoPage[] = [
           "The real question is not whether AI can draft the translation. The question is whether the translator handles OCR quality, vertical text, panel layout, and the page cleanup that often follows.",
       },
       {
-        title: "How KOMA compares on OCR and page context",
+        title: "How KŌMA compares on OCR and page context",
         content:
-          "KOMA keeps the AI translation pass connected to the page itself instead of treating it like detached text. That matters when OCR quality, layout awareness, and downstream cleanup affect whether the result is actually usable.",
+          "KŌMA keeps the AI translation pass connected to the page itself instead of treating it like detached text. That matters when OCR quality, layout awareness, and downstream cleanup affect whether the result is actually usable.",
         features: [
           "AI translation stays connected to the page",
           "OCR and layout decisions remain visible in context",
@@ -245,9 +245,9 @@ const basePages: SeoPage[] = [
         ],
       },
       {
-        title: "When KOMA is the stronger choice after the AI draft",
+        title: "When KŌMA is the stronger choice after the AI draft",
         content:
-          "If the AI draft is only the beginning, KOMA is the stronger fit. It keeps translation tied to the page while cleanup, lettering, redraw, and review move forward in the same workspace.",
+          "If the AI draft is only the beginning, KŌMA is the stronger fit. It keeps translation tied to the page while cleanup, lettering, redraw, and review move forward in the same workspace.",
       },
     ],
     faqs: [
@@ -257,23 +257,23 @@ const basePages: SeoPage[] = [
           "It needs to fit the rest of the chapter workflow, not just output translated text. Teams still need lettering, cleanup, redraw, and QA in context.",
       },
       {
-        question: "Is KOMA positioned as a translation-only product?",
+        question: "Is KŌMA positioned as a translation-only product?",
         answer:
           "No. Translation is one stage in a broader desktop-native scanlation workflow.",
       },
     ],
     relatedPages: [
       { title: "Manga Translation Software", href: "/manga-translation-software" },
-      { title: "AI Manga Translate vs KOMA Studio", href: "/aimangatranslate-vs-koma-studio" },
+      { title: "AI Manga Translate vs KŌMA Studio", href: "/aimangatranslate-vs-koma-studio" },
       { title: "Workflow", href: "/workflow" },
     ],
   },
   {
     slug: "features",
-    title: "KOMA Studio Features",
-    metaTitle: "KOMA Studio Features for Translation, Cleaning, QA, and Redraw",
+    title: "KŌMA Studio Features",
+    metaTitle: "KŌMA Studio Features for Translation, Cleaning, QA, and Redraw",
     metaDescription:
-      "Explore KOMA Studio features for AI translation, smart cleaning, typesetting, redraw, raw management, and QA in one desktop workflow.",
+      "Explore KŌMA Studio features for AI translation, smart cleaning, typesetting, redraw, raw management, and QA in one desktop workflow.",
     keywords: [
       "scanlation software features",
       "manga software features",
@@ -281,13 +281,13 @@ const basePages: SeoPage[] = [
       "manga workflow tools",
     ],
     intro:
-      "Here is the full KOMA feature set in one place: translation, cleanup, lettering, redraw, raw management, and QA. It is written for teams comparing real workflow depth, not one isolated feature.",
-    heroTitle: "The KOMA Studio Feature Stack, Mapped for Production Teams",
+      "Here is the full KŌMA feature set in one place: translation, cleanup, lettering, redraw, raw management, and QA. It is written for teams comparing real workflow depth, not one isolated feature.",
+    heroTitle: "The KŌMA Studio Feature Stack, Mapped for Production Teams",
     heroSubtitle:
       "AI translation, cleanup, lettering, redraw, chapter organization, and QA all sit inside one desktop-native workflow instead of being spread across five different products.",
-    summaryQuestion: "What are the core KOMA Studio features?",
+    summaryQuestion: "What are the core KŌMA Studio features?",
     summaryAnswer:
-      "KOMA combines translation, cleanup, lettering, redraw support, raw organization, and QA in one desktop workspace for manga, manhwa, and comic production.",
+      "KŌMA combines translation, cleanup, lettering, redraw support, raw organization, and QA in one desktop workspace for manga, manhwa, and comic production.",
     summaryTakeaways: [
       "Translation stays connected to the page",
       "Cleanup and redraw are part of the same flow",
@@ -297,7 +297,7 @@ const basePages: SeoPage[] = [
       {
         title: "Translation and context retention",
         content:
-          "KOMA is designed for manga and comic page structure, so translation happens with balloon and panel context still visible. That makes editorial review faster and reduces downstream revisions.",
+          "KŌMA is designed for manga and comic page structure, so translation happens with balloon and panel context still visible. That makes editorial review faster and reduces downstream revisions.",
         features: [
           "Context-aware translation workflows",
           "Glossary and terminology continuity",
@@ -317,17 +317,17 @@ const basePages: SeoPage[] = [
       {
         title: "Raw management and release control",
         content:
-          "Beyond page edits, KOMA supports the operational side of scanlation: keeping raw pages organized, moving teams through QA, and preparing for release without building a custom process around general-purpose tools.",
+          "Beyond page edits, KŌMA supports the operational side of scanlation: keeping raw pages organized, moving teams through QA, and preparing for release without building a custom process around general-purpose tools.",
       },
     ],
     faqs: [
       {
-        question: "Does KOMA replace several separate scanlation tools?",
+        question: "Does KŌMA replace several separate scanlation tools?",
         answer:
-          "That is the point of the feature set. KOMA is positioned as one integrated workspace for translation, cleanup, lettering, redraw, and review.",
+          "That is the point of the feature set. KŌMA is positioned as one integrated workspace for translation, cleanup, lettering, redraw, and review.",
       },
       {
-        question: "Which KOMA features matter most for a scanlation team?",
+        question: "Which KŌMA features matter most for a scanlation team?",
         answer:
           "For most teams, the core stack is translation, cleanup, lettering, redraw support, raw organization, and QA. Those features matter most because they determine whether a chapter can move cleanly from import to release.",
       },
@@ -335,15 +335,15 @@ const basePages: SeoPage[] = [
     relatedPages: [
       { title: "Workflow", href: "/workflow" },
       { title: "App Preview", href: "/app-preview" },
-      { title: "Compare KOMA Studio", href: "/compare" },
+      { title: "Compare KŌMA Studio", href: "/compare" },
     ],
   },
   {
     slug: "app-preview",
-    title: "KOMA Studio App Preview",
-    metaTitle: "KOMA Studio App Preview and Workflow Demo",
+    title: "KŌMA Studio App Preview",
+    metaTitle: "KŌMA Studio App Preview and Workflow Demo",
     metaDescription:
-      "See the KOMA Studio desktop workflow from raw page import through translation, cleanup, redraw, lettering, and QA in one product view.",
+      "See the KŌMA Studio desktop workflow from raw page import through translation, cleanup, redraw, lettering, and QA in one product view.",
     keywords: [
       "koma studio app preview",
       "scanlation workflow demo",
@@ -351,13 +351,13 @@ const basePages: SeoPage[] = [
       "desktop scanlation app",
     ],
     intro:
-      "Use the app preview to judge whether KOMA feels like a real desktop workspace before you download it. The focus here is the interface and how the workflow is laid out.",
-    heroTitle: "KOMA Studio App Preview for Workflow Evaluation",
+      "Use the app preview to judge whether KŌMA feels like a real desktop workspace before you download it. The focus here is the interface and how the workflow is laid out.",
+    heroTitle: "KŌMA Studio App Preview for Workflow Evaluation",
     heroSubtitle:
-      "See how the KOMA Studio interface is designed to move a chapter from raw import to release-ready review without rebuilding the process in outside tools.",
-    summaryQuestion: "What should the KOMA app preview prove?",
+      "See how the KŌMA Studio interface is designed to move a chapter from raw import to release-ready review without rebuilding the process in outside tools.",
+    summaryQuestion: "What should the KŌMA app preview prove?",
     summaryAnswer:
-      "The preview should prove that KOMA behaves like a real desktop workspace, with translation, cleanup, lettering, redraw, and QA connected in one operational layout.",
+      "The preview should prove that KŌMA behaves like a real desktop workspace, with translation, cleanup, lettering, redraw, and QA connected in one operational layout.",
     summaryTakeaways: [
       "The interface shows real workflow stages",
       "Page and chapter context stay visible",
@@ -367,7 +367,7 @@ const basePages: SeoPage[] = [
       {
         title: "What the app preview shows",
         content:
-          "The preview should answer whether KOMA behaves like a real desktop workspace for scanlation teams, not just whether a screenshot looks polished. The goal is to show how the product is organized for actual chapter work.",
+          "The preview should answer whether KŌMA behaves like a real desktop workspace for scanlation teams, not just whether a screenshot looks polished. The goal is to show how the product is organized for actual chapter work.",
       },
       {
         title: "How the preview maps to the actual workflow",
@@ -389,26 +389,26 @@ const basePages: SeoPage[] = [
       {
         question: "Does the preview reflect the real workflow?",
         answer:
-          "Yes. The preview is designed to mirror the desktop workflow and show how KOMA organizes translation, cleanup, lettering, redraw, and QA.",
+          "Yes. The preview is designed to mirror the desktop workflow and show how KŌMA organizes translation, cleanup, lettering, redraw, and QA.",
       },
       {
         question: "What should I look at after the preview?",
         answer:
-          "Check the features page for capability depth, the workflow page for chapter flow, and the comparison pages if your team is deciding between KOMA and a tool it already uses.",
+          "Check the features page for capability depth, the workflow page for chapter flow, and the comparison pages if your team is deciding between KŌMA and a tool it already uses.",
       },
     ],
     relatedPages: [
       { title: "Features", href: "/features" },
       { title: "Workflow", href: "/workflow" },
-      { title: "Compare KOMA Studio", href: "/compare" },
+      { title: "Compare KŌMA Studio", href: "/compare" },
     ],
   },
   {
     slug: "workflow",
     title: "Scanlation Workflow",
-    metaTitle: "Scanlation Workflow Software from Raw Import to QA | KOMA",
+    metaTitle: "Scanlation Workflow Software from Raw Import to QA | KŌMA",
     metaDescription:
-      "Understand the KOMA Studio scanlation workflow from raw import through translation, cleaning, typesetting, redraw, and final QA in one desktop system.",
+      "Understand the KŌMA Studio scanlation workflow from raw import through translation, cleaning, typesetting, redraw, and final QA in one desktop system.",
     keywords: [
       "scanlation workflow",
       "manga workflow software",
@@ -419,7 +419,7 @@ const basePages: SeoPage[] = [
       "Teams that care about how a chapter actually moves from raw pages to final QA need a workflow that reduces handoff debt and keeps production moving.",
     heroTitle: "A Scanlation Workflow Designed Around Chapter Throughput, Not One-Off Page Wins",
     heroSubtitle:
-      "KOMA Studio is structured around the real stages that slow teams down: raw import, translation, cleanup, lettering, redraw, and QA handoff.",
+      "KŌMA Studio is structured around the real stages that slow teams down: raw import, translation, cleanup, lettering, redraw, and QA handoff.",
     summaryQuestion: "How should a scanlation workflow move from raw pages to final QA?",
     summaryAnswer:
       "The most efficient scanlation workflows keep translation, cleanup, lettering, redraw, and review connected so each stage inherits context from the one before it.",
@@ -432,12 +432,12 @@ const basePages: SeoPage[] = [
       {
         title: "Stage 1: move from raw pages into a structured workspace",
         content:
-          "A chapter workflow starts with organization, not just editing. KOMA is designed to keep raw pages, naming, and page state controlled before translation work begins.",
+          "A chapter workflow starts with organization, not just editing. KŌMA is designed to keep raw pages, naming, and page state controlled before translation work begins.",
       },
       {
         title: "Stage 2: keep translation, cleanup, and lettering aligned",
         content:
-          "The middle of the workflow is where most fragmentation costs appear. KOMA reduces that by keeping the production steps connected, so each pass inherits context from the last.",
+          "The middle of the workflow is where most fragmentation costs appear. KŌMA reduces that by keeping the production steps connected, so each pass inherits context from the last.",
         features: [
           "Translation decisions stay connected to balloons and layout",
           "Cleanup and redraw remain visible to lettering and QA",
@@ -447,7 +447,7 @@ const basePages: SeoPage[] = [
       {
         title: "Stage 3: finish the chapter with review confidence",
         content:
-          "A chapter is only done when review is clear. KOMA is built to make QA a native stage instead of an afterthought, which is critical when multiple people touch the same release.",
+          "A chapter is only done when review is clear. KŌMA is built to make QA a native stage instead of an afterthought, which is critical when multiple people touch the same release.",
       },
     ],
     faqs: [
@@ -464,16 +464,16 @@ const basePages: SeoPage[] = [
     ],
     relatedPages: [
       { title: "Features", href: "/features" },
-      { title: "Compare KOMA Studio", href: "/compare" },
+      { title: "Compare KŌMA Studio", href: "/compare" },
       { title: "App Preview", href: "/app-preview" },
     ],
   },
   {
     slug: "faq",
-    title: "KOMA Studio FAQ",
-    metaTitle: "KOMA Studio FAQ for Scanlation Teams and Contributors",
+    title: "KŌMA Studio FAQ",
+    metaTitle: "KŌMA Studio FAQ for Scanlation Teams and Contributors",
     metaDescription:
-      "Read the KOMA Studio FAQ covering licensing, open source, platforms, privacy, batch processing, workflow fit, AI translation, and Photoshop-alternative questions.",
+      "Read the KŌMA Studio FAQ covering licensing, open source, platforms, privacy, batch processing, workflow fit, AI translation, and Photoshop-alternative questions.",
     keywords: [
       "koma studio faq",
       "scanlation software faq",
@@ -481,13 +481,13 @@ const basePages: SeoPage[] = [
       "photoshop alternative faq",
     ],
     intro:
-      "Use this FAQ when you're already evaluating KOMA and want direct answers about platforms, privacy, batch work, offline expectations, and how the workflow compares with general tools.",
-    heroTitle: "The KOMA Studio FAQ for Teams Vetting an Open-Source Scanlation Workflow",
+      "Use this FAQ when you're already evaluating KŌMA and want direct answers about platforms, privacy, batch work, offline expectations, and how the workflow compares with general tools.",
+    heroTitle: "The KŌMA Studio FAQ for Teams Vetting an Open-Source Scanlation Workflow",
     heroSubtitle:
       "From licensing and platform fit to privacy, chapter batching and AI translation, this FAQ answers the questions teams ask when the workflow actually matters.",
-    summaryQuestion: "What does the KOMA Studio FAQ cover?",
+    summaryQuestion: "What does the KŌMA Studio FAQ cover?",
     summaryAnswer:
-      "The FAQ covers the practical questions teams ask before adopting it: licensing, open source, platform fit, privacy, workflow reliability, batch production, and how KOMA differs from general tools.",
+      "The FAQ covers the practical questions teams ask before adopting it: licensing, open source, platform fit, privacy, workflow reliability, batch production, and how KŌMA differs from general tools.",
     summaryTakeaways: [
       "Covers product fit and rollout questions",
       "Addresses privacy and workflow reliability",
@@ -497,7 +497,7 @@ const basePages: SeoPage[] = [
       {
         title: "Product fit and team setup",
         content:
-          "Most teams need to understand whether KOMA is right for solo use, team use, desktop environments, and chapter-scale production — and what the MIT license means for them. These are the questions that usually decide fit first.",
+          "Most teams need to understand whether KŌMA is right for solo use, team use, desktop environments, and chapter-scale production — and what the MIT license means for them. These are the questions that usually decide fit first.",
       },
       {
         title: "Reliability, privacy, and production workflow",
@@ -507,14 +507,14 @@ const basePages: SeoPage[] = [
       {
         title: "Alternatives and common buying questions",
         content:
-          "FAQ content also supports alternative-intent traffic by explaining how KOMA differs from general editors, narrow translation tools, and stitched-together multi-app workflows — and why the open-source license changes the long-term risk calculation.",
+          "FAQ content also supports alternative-intent traffic by explaining how KŌMA differs from general editors, narrow translation tools, and stitched-together multi-app workflows — and why the open-source license changes the long-term risk calculation.",
       },
     ],
     faqs: landingFaqs,
     relatedPages: [
-      { title: "Compare KOMA Studio", href: "/compare" },
+      { title: "Compare KŌMA Studio", href: "/compare" },
       { title: "Workflow", href: "/workflow" },
-      { title: "Photoshop vs KOMA Studio", href: "/photoshop-vs-koma-studio" },
+      { title: "Photoshop vs KŌMA Studio", href: "/photoshop-vs-koma-studio" },
     ],
     downloadLinks: [
       { title: "Windows Download", href: "/download/windows" },
@@ -526,10 +526,10 @@ const basePages: SeoPage[] = [
   },
   {
     slug: "download",
-    title: "Download KOMA Studio",
-    metaTitle: "Download KOMA Studio for Windows, macOS, and Linux",
+    title: "Download KŌMA Studio",
+    metaTitle: "Download KŌMA Studio for Windows, macOS, and Linux",
     metaDescription:
-      "Download KOMA Studio for Windows, macOS, and Linux. Check platform support, workflow fit, and rollout expectations for scanlation teams.",
+      "Download KŌMA Studio for Windows, macOS, and Linux. Check platform support, workflow fit, and rollout expectations for scanlation teams.",
     keywords: [
       "download koma studio",
       "koma studio desktop app",
@@ -537,11 +537,11 @@ const basePages: SeoPage[] = [
       "manga workflow app for windows mac linux",
     ],
     intro:
-      "If you're evaluating KOMA seriously, answer three practical questions first: does it run on your OS, what workflow does it replace, and what should your team review before rollout?",
-    heroTitle: "Download KOMA Studio for Windows, macOS, and Linux",
+      "If you're evaluating KŌMA seriously, answer three practical questions first: does it run on your OS, what workflow does it replace, and what should your team review before rollout?",
+    heroTitle: "Download KŌMA Studio for Windows, macOS, and Linux",
     heroSubtitle:
-      "KOMA Studio is free, open-source, and built for Windows, macOS, and Linux — download a binary, or clone the repository and compile it yourself under the MIT license.",
-    summaryQuestion: "What should you confirm before downloading KOMA Studio?",
+      "KŌMA Studio is free, open-source, and built for Windows, macOS, and Linux — download a binary, or clone the repository and compile it yourself under the MIT license.",
+    summaryQuestion: "What should you confirm before downloading KŌMA Studio?",
     summaryAnswer:
       "Confirm platform support and workflow fit, then decide whether you want a prebuilt binary or your own build from source. Either way there is no account, no license key, and no paid tier.",
     summaryTakeaways: [
@@ -553,7 +553,7 @@ const basePages: SeoPage[] = [
       {
         title: "Supported desktop environments",
         content:
-          "KOMA Studio targets Windows, macOS, and Linux teams that want one desktop application for translation, cleanup, lettering, redraw, and review. Because the project is open source, other platforms can be built from the repository as well.",
+          "KŌMA Studio targets Windows, macOS, and Linux teams that want one desktop application for translation, cleanup, lettering, redraw, and review. Because the project is open source, other platforms can be built from the repository as well.",
       },
       {
         title: "Download a binary or build it from source",
@@ -578,17 +578,17 @@ const basePages: SeoPage[] = [
       {
         title: "What to review before rollout",
         content:
-          "Before you roll KOMA out to a team, check the feature depth, workflow fit, and the comparison pages for any tools your process currently depends on.",
+          "Before you roll KŌMA out to a team, check the feature depth, workflow fit, and the comparison pages for any tools your process currently depends on.",
       },
     ],
     faqs: [
       {
-        question: "Can I download KOMA Studio for Windows, macOS, and Linux?",
+        question: "Can I download KŌMA Studio for Windows, macOS, and Linux?",
         answer:
           "That is the current platform positioning on the site. The product is presented as a desktop-native workflow for Windows, macOS, and Linux environments.",
       },
       {
-        question: "What should I review before rolling KOMA out to a team?",
+        question: "What should I review before rolling KŌMA out to a team?",
         answer:
           "Review the features page, workflow page, and relevant comparison pages so you can confirm fit at the product, process, and competitive levels before installation.",
       },
@@ -596,20 +596,15 @@ const basePages: SeoPage[] = [
     relatedPages: [
       { title: "Features", href: "/features" },
       { title: "Workflow", href: "/workflow" },
-      { title: "Compare KOMA Studio", href: "/compare" },
+      { title: "Compare KŌMA Studio", href: "/compare" },
     ],
   },
 ];
 
-
-/* ══════════════════════════════════════════════════════════════
-   Open-source layer applied to every guide page
-   ══════════════════════════════════════════════════════════════ */
-
 const OSS_SECTION: SeoSection = {
   title: "Open source, MIT licensed, free forever",
   content:
-    "KOMA Studio is developed in the open under the MIT license. It runs on your own machine, keeps projects on your disk, and never gates a feature behind a paid tier. You bring the AI model — hosted or local — and everything else is yours to inspect, modify, and redistribute.",
+    "KŌMA Studio is developed in the open under the MIT license. It runs on your own machine, keeps projects on your disk, and never gates a feature behind a paid tier. You bring the AI model — hosted or local — and everything else is yours to inspect, modify, and redistribute.",
   features: [
     "MIT license — commercial use, forks and redistribution allowed",
     "Self-hosted desktop app with no account and no usage telemetry",
@@ -620,7 +615,7 @@ const OSS_SECTION: SeoSection = {
 
 const OSS_FAQS: FaqItem[] = [
   {
-    question: "Is KOMA Studio open source?",
+    question: "Is KŌMA Studio open source?",
     answer:
       "Yes. The source code is published on GitHub under the MIT license, so you can read it, build it, fork it, or send a pull request.",
   },
@@ -639,9 +634,9 @@ const OSS_FAQS: FaqItem[] = [
 const OPEN_SOURCE_PAGE: SeoPage = {
   slug: "open-source",
   title: "Open Source",
-  metaTitle: "KOMA Studio Is Open Source (MIT) Scanlation Software",
+  metaTitle: "KŌMA Studio Is Open Source (MIT) Scanlation Software",
   metaDescription:
-    "KOMA Studio is free and open-source scanlation software under the MIT license. Read the source, build it, fork it, self-host it, and shape the roadmap in public.",
+    "KŌMA Studio is free and open-source scanlation software under the MIT license. Read the source, build it, fork it, self-host it, and shape the roadmap in public.",
   keywords: [
     "open source scanlation software",
     "open source manga translator",
@@ -653,8 +648,8 @@ const OPEN_SOURCE_PAGE: SeoPage = {
     "The repository, the issue tracker, the milestones, and every release are public. The license lets you use the code commercially, change it, and redistribute it.",
   heroTitle: "Open-Source Scanlation Software, Licensed MIT",
   heroSubtitle:
-    "No credits, no seats, no paywalled features. KOMA Studio hands you the whole chapter pipeline as source code you can read, build, fork, and ship.",
-  summaryQuestion: "Is KOMA Studio really open source?",
+    "No credits, no seats, no paywalled features. KŌMA Studio hands you the whole chapter pipeline as source code you can read, build, fork, and ship.",
+  summaryQuestion: "Is KŌMA Studio really open source?",
   summaryAnswer:
     "Yes — MIT-licensed and developed in public. You can build the application from the repository, fork it for your own group, self-host it, and contribute changes back through pull requests.",
   summaryTakeaways: [
@@ -702,7 +697,7 @@ const OPEN_SOURCE_PAGE: SeoPage = {
   ],
   faqs: [
     {
-      question: "Can I use KOMA Studio commercially?",
+      question: "Can I use KŌMA Studio commercially?",
       answer:
         "Yes. The MIT license permits commercial use, modification, distribution, and private use. You just need to keep the copyright and license notice.",
     },
@@ -718,14 +713,14 @@ const OPEN_SOURCE_PAGE: SeoPage = {
     {
       question: "Is there telemetry in the app?",
       answer:
-        "No. KOMA Studio does not collect usage analytics or page content. It runs locally, and the only network calls are the model requests you configure yourself.",
+        "No. KŌMA Studio does not collect usage analytics or page content. It runs locally, and the only network calls are the model requests you configure yourself.",
     },
   ],
   relatedPages: [
     { title: "Contributing", href: "/contributing" },
     { title: "Features", href: "/features" },
     { title: "Download", href: "/download" },
-    { title: "Compare KOMA Studio", href: "/compare" },
+    { title: "Compare KŌMA Studio", href: "/compare" },
   ],
   sourceLinks: [
     { title: "Source code on GitHub", href: SITE_GITHUB_URL },
@@ -736,9 +731,9 @@ const OPEN_SOURCE_PAGE: SeoPage = {
 const CONTRIBUTING_PAGE: SeoPage = {
   slug: "contributing",
   title: "Contributing",
-  metaTitle: "Contribute to KOMA Studio | Open-Source Scanlation Software",
+  metaTitle: "Contribute to KŌMA Studio | Open-Source Scanlation Software",
   metaDescription:
-    "How to contribute to KOMA Studio: code, translations, docs, bug reports and sample pages. Learn the workflow for your first pull request.",
+    "How to contribute to KŌMA Studio: code, translations, docs, bug reports and sample pages. Learn the workflow for your first pull request.",
   keywords: [
     "koma studio contribute",
     "open source scanlation contribution",
@@ -746,11 +741,11 @@ const CONTRIBUTING_PAGE: SeoPage = {
     "good first issue scanlation",
   ],
   intro:
-    "KOMA Studio is built in the open by people who use it to ship chapters. Code is only one of the ways to help — and it is rarely the most urgent one.",
-  heroTitle: "Contribute to KOMA Studio",
+    "KŌMA Studio is built in the open by people who use it to ship chapters. Code is only one of the ways to help — and it is rarely the most urgent one.",
+  heroTitle: "Contribute to KŌMA Studio",
   heroSubtitle:
     "Fix a bug, translate the interface, document a workflow, or send a reproducible report. Every contribution moves the project forward, and none of them require being a maintainer.",
-  summaryQuestion: "How do I contribute to KOMA Studio?",
+  summaryQuestion: "How do I contribute to KŌMA Studio?",
   summaryAnswer:
     "Start from an issue: report a bug, claim a good first issue, translate the UI, or improve the docs. Code contributions follow the usual fork, branch, commit, pull request flow.",
   summaryTakeaways: [

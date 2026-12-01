@@ -489,7 +489,6 @@ export default function GuideSearchV2({
           <div className="mb-3 flex items-center justify-between">
             <div>
               <span className="kicker">
-                // Command archive
               </span>
 
               <h2
@@ -741,7 +740,7 @@ export default function GuideSearchV2({
 
           <span className="ml-auto hidden items-center gap-1.5 sm:flex">
             <FileText size={11} />
-            KOMA Archive Index
+            KŌMA Archive Index
           </span>
         </footer>
       </m.div>

@@ -29,7 +29,7 @@ import {
   buildWebSiteJsonLd,
 } from "@/lib/seo";
 export const metadata: Metadata = buildPageMetadata({
-  title: "KOMA Studio - Open-Source Scanlation Software for Manga, Manhwa, and Comics",
+  title: "KŌMA Studio - Open-Source Scanlation Software for Manga, Manhwa, and Comics",
   description:
     "Free and open-source (MIT) scanlation studio for manga, manhwa, and comics. Translate, clean, redraw, typeset, and review chapters in a self-hostable desktop app you can fork and extend.",
   keywords: [
@@ -102,14 +102,14 @@ const organizationJsonLd = {
   },
 };
 
-const citedSourceJsonLd = buildItemListJsonLd("KOMA Studio Supporting Sources", [
-  { name: "Compare KOMA Studio", path: "/compare" },
+const citedSourceJsonLd = buildItemListJsonLd("KŌMA Studio Supporting Sources", [
+  { name: "Compare KŌMA Studio", path: "/compare" },
   { name: "Manga Translation Software", path: "/manga-translation-software" },
   { name: "AI Manga Translator", path: "/ai-manga-translator" },
 ]);
 
 const webSiteJsonLd = buildWebSiteJsonLd();
-const corePageItemListJsonLd = buildItemListJsonLd("KOMA Studio Core SEO Pages", [
+const corePageItemListJsonLd = buildItemListJsonLd("KŌMA Studio Core SEO Pages", [
   { name: "Features", path: "/features" },
   { name: "Workflow", path: "/workflow" },
   { name: "Compare", path: "/compare" },

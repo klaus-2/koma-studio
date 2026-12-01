@@ -139,7 +139,7 @@ async fn pick_export_path(app: &AppHandle, default_file_name: &str) -> AppResult
             .file()
             .set_title("Export workspace")
             .set_file_name(file_name)
-            .add_filter("KOMA Workspace", &[WORKSPACE_FILE_EXTENSION])
+            .add_filter("KŌMA Workspace", &[WORKSPACE_FILE_EXTENSION])
             .blocking_save_file()
     })
     .await?;
@@ -313,7 +313,7 @@ pub async fn import_file_staged(
             .dialog()
             .file()
             .set_title("Import workspace")
-            .add_filter("KOMA Workspace", &[WORKSPACE_FILE_EXTENSION])
+            .add_filter("KŌMA Workspace", &[WORKSPACE_FILE_EXTENSION])
             .blocking_pick_file()
     })
     .await?;

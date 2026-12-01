@@ -9,7 +9,7 @@ export default function NotFound() {
           Page Not Found
         </h1>
         <p className="mt-4 text-base leading-relaxed text-paper/55">
-          The page you are looking for does not exist in the new KOMA landing experience.
+          The page you are looking for does not exist in the new KŌMA landing experience.
         </p>
         <Link href="/" className="btn-primary mt-8 inline-flex">
           Back to Home

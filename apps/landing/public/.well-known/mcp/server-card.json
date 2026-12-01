@@ -1,8 +1,8 @@
 {
   "serverInfo": {
-    "name": "KOMA Studio Discovery Card",
+    "name": "KŌMA Studio Discovery Card",
     "version": "1.0.0",
-    "description": "Discovery metadata for KOMA Studio \u2014 free and open-source (MIT) scanlation software. Agent-facing endpoints, downloads, source repository, support, and workflow resources."
+    "description": "Discovery metadata for KŌMA Studio \u2014 free and open-source (MIT) scanlation software. Agent-facing endpoints, downloads, source repository, support, and workflow resources."
   },
   "transports": [
     {

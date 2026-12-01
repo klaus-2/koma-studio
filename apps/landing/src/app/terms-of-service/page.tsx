@@ -5,20 +5,20 @@ import { buildBreadcrumbJsonLd } from "@/lib/seo";
 import { SITE_URL } from "@/lib/project";
 
 export const metadata: Metadata = {
-  title: { absolute: "Terms of Service | KOMA Studio" },
+  title: { absolute: "Terms of Service | KŌMA Studio" },
   description: TERMS.metaDescription,
   alternates: {
     canonical: `${SITE_URL}/terms-of-service/`,
   },
   openGraph: {
-    title: "Terms of Service | KOMA Studio",
+    title: "Terms of Service | KŌMA Studio",
     description: TERMS.metaDescription,
     url: `${SITE_URL}/terms-of-service/`,
     type: "website",
   },
   twitter: {
     card: "summary_large_image",
-    title: "Terms of Service | KOMA Studio",
+    title: "Terms of Service | KŌMA Studio",
     description: TERMS.metaDescription,
   },
 };

@@ -34,28 +34,22 @@ tauri-plugin-clipboard-manager = "2"
 sys-locale = "0.3"
 keepawake = "0.6"
 
-# Async runtime
 tokio = { version = "1", features = ["full"] }
 
-# Serialization
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
 percent-encoding = "2"
 
-# Error handling
 thiserror = "2"
 
-# Crypto
 sha2 = "0.10"
 ed25519-dalek = "2"
 hex = "0.4"
 
-# Logging
 log = "0.4"
 tracing = "0.1"
 
-# OS keychain (Blogger secrets; no plaintext fallback)
 keyring = { version = "3.6", default-features = false, features = [
   "windows-native",
   "apple-native",
@@ -63,31 +57,23 @@ keyring = { version = "3.6", default-features = false, features = [
   "crypto-rust"
 ] }
 
-# Asset MIME sniffing for workspace imports/selection
 infer = "0.19"
 mime_guess = "2"
 
-# HTTP / TLS
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "multipart"] }
 rustls = { version = "0.23", features = ["ring"] }
 rustls-platform-verifier = "0.7"
 futures-util = "0.3"
 
-# Hardware identity
 machine-uid = "0.6"
 
-# Error handling
-
-# MIME validation for bug-report attachments
 mime = "0.3"
 
-# Time
 chrono = { version = "0.4", features = ["serde"] }
 png = "0.18"
 
 image = "0.25"
 
-# UUID
 uuid = { version = "1", features = ["v4", "serde"] }
 url = "2"
 
@@ -99,19 +85,14 @@ zstd = "0.13"
 minisign-verify = "0.2"
 semver = { version = "1", features = ["serde"] }
 
-# Folder watching (renderer ingest affordance)
 notify = "7"
 
-# Optional: Discord Rich Presence (CHECK feature flag at runtime)
 discord-rich-presence = { version = "0.2", optional = true }
 
-# Secrets hygiene (zeroized on drop)
 zeroize = "1"
 
-# Hardware profile collection (identity)
 sysinfo = "0.33"
 
-# Async stream helpers (imgur upload body)
 tokio-util = { version = "0.7", features = ["io"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -128,7 +109,7 @@ codegen-units = 16
 lto = "thin"
 incremental = false
 opt-level = "s"
-strip = true
+strip = "symbols"
 
 [profile.release.package.zstd-safe]
 opt-level = 3

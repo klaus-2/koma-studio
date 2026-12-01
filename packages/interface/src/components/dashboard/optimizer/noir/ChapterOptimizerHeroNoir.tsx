@@ -88,7 +88,7 @@ export default function ChapterOptimizerHeroNoir({
             </span>
 
             <span className="kicker text-paper/35">
-              KOMA // Chapter lab
+              KŌMA // Chapter lab
             </span>
           </div>
 

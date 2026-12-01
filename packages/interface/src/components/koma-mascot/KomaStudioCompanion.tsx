@@ -353,7 +353,7 @@ export const KomaStudioCompanion: React.FC = React.memo(() => {
           }
         >
           <Eye size={12} />
-          <span>KOMA</span>
+          <span>KŌMA</span>
         </button>
       </div>,
       document.body,

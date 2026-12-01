@@ -35,7 +35,7 @@ export default function Footer() {
         <div>
           <div className="flex items-center gap-3">
             <span className="panel-cut-sm flex h-9 w-9 items-center justify-center bg-crimson font-black text-ink">コ</span>
-            <span className="font-black uppercase tracking-widest">KOMA<span className="text-crimson">.</span></span>
+            <span className="font-black uppercase tracking-widest">KŌMA<span className="text-crimson">.</span></span>
           </div>
           <p className="mt-4 max-w-xs text-sm text-paper/45">
             The free, open-source AI scanlation studio. <em className="font-[family-name:var(--font-accent)] italic text-paper/70">Every panel tells a story.</em>
@@ -63,7 +63,7 @@ export default function Footer() {
       </div>
       <div className="border-t border-paper/10">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-6 py-6 font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-[0.25em] text-paper/30">
-          <p>© {new Date().getFullYear()} KOMA Studio — MIT Licensed</p>
+          <p>© {new Date().getFullYear()} KŌMA Studio — MIT Licensed</p>
           <nav aria-label="Legal" className="flex items-center gap-4">
             <Link href="/terms-of-service/" className="text-paper/60 transition-colors hover:text-crimson">
               Terms of Service

@@ -114,7 +114,7 @@ export default async function SlugPage({ params }: { params: Promise<Params> }) 
     });
     const compareHubItemListJsonLd = comparePage.cards?.length
       ? buildItemListJsonLd(
-          "KOMA Studio Comparison Pages",
+          "KŌMA Studio Comparison Pages",
           comparePage.cards.map((card) => ({
             name: card.title,
             path: `/${card.slug}`,

@@ -31,7 +31,7 @@ function StepCard({
         <div>
           <div className="kicker !text-[10px]">{title}</div>
           <div className="mt-2 text-base font-black uppercase tracking-wide text-paper">
-            {variant === "koma" ? "KOMA Studio" : "Provider"}
+            {variant === "koma" ? "KŌMA Studio" : "Provider"}
           </div>
         </div>
         <span
@@ -127,7 +127,7 @@ export function ComparePageTemplate({ page }: { page: ComparePage }) {
                   <section className="glass panel-cut overflow-hidden">
                     <div className="grid gap-4 border-b border-paper/10 bg-ink px-6 py-4 font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-[0.25em]">
                       <div className="text-paper/40">Comparison Point</div>
-                      <div className="text-mint">KOMA Studio</div>
+                      <div className="text-mint">KŌMA Studio</div>
                       <div className="text-paper/40">{page.competitorName}</div>
                     </div>
                     {page.comparisonRows.map((row, i) => (
@@ -157,7 +157,7 @@ export function ComparePageTemplate({ page }: { page: ComparePage }) {
                       </div>
                       <div className="grid gap-4 md:grid-cols-2">
                         <StepCard title={page.competitorName ?? "Provider"} result={page.cleaner.provider} variant="provider" />
-                        <StepCard title="KOMA Studio" result={page.cleaner.koma} variant="koma" />
+                        <StepCard title="KŌMA Studio" result={page.cleaner.koma} variant="koma" />
                       </div>
                     </section>
 
@@ -172,7 +172,7 @@ export function ComparePageTemplate({ page }: { page: ComparePage }) {
                       </div>
                       <div className="grid gap-4 md:grid-cols-2">
                         <StepCard title={page.competitorName ?? "Provider"} result={page.typeset.provider} variant="provider" />
-                        <StepCard title="KOMA Studio" result={page.typeset.koma} variant="koma" />
+                        <StepCard title="KŌMA Studio" result={page.typeset.koma} variant="koma" />
                       </div>
                     </section>
                   </>

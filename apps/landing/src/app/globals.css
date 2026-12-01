@@ -1,10 +1,5 @@
 @import "tailwindcss";
 
-/* ============================================================
-   KOMA Studio — Editorial Manga Noir (Landing V2)
-   Same ink/paper/crimson/gold language as the noir app theme.
-   ============================================================ */
-
 @theme inline {
   --color-ink: #07070c;
   --color-ink-2: #0d0d16;
@@ -95,7 +90,6 @@
     background: var(--color-crimson);
   }
 
-  /* film grain */
   body::before {
     content: "";
     position: fixed;
@@ -176,7 +170,6 @@
   }
 }
 
-/* Hero + scroll reveal run on CSS only: no runtime animation library. */
 @keyframes koma-rise {
   from {
     transform: translateY(20px);
@@ -282,15 +275,11 @@
   animation: koma-panel-in 0.35s ease-out both;
 }
 
-/* Skip layout/paint for sections that start below the fold; the browser
-   renders them when they approach the viewport. */
 .defer-render {
   content-visibility: auto;
   contain-intrinsic-size: auto 900px;
 }
 
-/* Phones pay for blurred compositing on every frame; keep the same palette
-   with cheaper layers. */
 @media (max-width: 767px) {
   body {
     --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;

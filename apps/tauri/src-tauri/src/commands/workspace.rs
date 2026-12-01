@@ -273,7 +273,7 @@ pub async fn export_current(
             .file()
             .set_title("Export workspace")
             .set_file_name(file_name)
-            .add_filter("KOMA Workspace", &[WORKSPACE_FILE_EXTENSION])
+            .add_filter("KŌMA Workspace", &[WORKSPACE_FILE_EXTENSION])
             .blocking_save_file()
     })
     .await?;
@@ -314,7 +314,7 @@ pub async fn import_file(app: AppHandle) -> AppResult<WorkspaceImportResult> {
             .dialog()
             .file()
             .set_title("Import workspace")
-            .add_filter("KOMA Workspace", &[WORKSPACE_FILE_EXTENSION])
+            .add_filter("KŌMA Workspace", &[WORKSPACE_FILE_EXTENSION])
             .blocking_pick_file()
     })
     .await?;
@@ -528,8 +528,6 @@ fn restore_workspace_backup_inner(
 }
 
 pub fn workspace_storage_dir<R: Runtime>(app: &AppHandle<R>) -> AppResult<PathBuf> {
-    // Pure path resolution: directories are created by the blocking workers
-    // that actually write, never on the async executor.
     Ok(app.path().app_data_dir()?.join("workspace"))
 }
 

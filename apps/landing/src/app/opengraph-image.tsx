@@ -24,7 +24,7 @@ export default function OpenGraphImage() {
           overflow: "hidden",
         }}
       >
-        {/* halftone-ish glow layers */}
+        {}
         <div
           style={{
             position: "absolute",
@@ -33,7 +33,7 @@ export default function OpenGraphImage() {
               "radial-gradient(circle at 15% 30%, rgba(255,46,99,0.22), transparent 38%), radial-gradient(circle at 85% 75%, rgba(255,200,87,0.14), transparent 32%)",
           }}
         />
-        {/* crimson panel edge */}
+        {}
         <div
           style={{
             position: "absolute",
@@ -86,7 +86,7 @@ export default function OpenGraphImage() {
                 letterSpacing: 6,
               }}
             >
-              KOMA Studio
+              KŌMA Studio
             </div>
           </div>
 

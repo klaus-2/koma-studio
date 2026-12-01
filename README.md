@@ -1,6 +1,6 @@
 <div align="center">
 
-# KOMA Studio: Open-Source AI Manga Translator & Scanlation Studio
+# KŌMA Studio: Open-Source AI Manga Translator & Scanlation Studio
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/klaus-2/koma-studio)](https://github.com/klaus-2/koma-studio/releases/latest)
@@ -90,13 +90,13 @@ Pick the workflow that matches your hardware, page complexity, and level of manu
 
 See [**Model Choice & Visual Benchmarks (`docs/MODEL-GUIDE.md`)**](./docs/MODEL-GUIDE.md) for measured CPU vs. generative timings, **6-Stage Pipeline vs. AIO AI** tradeoffs (`Direct`, `Hybrid Guided`, `Script Guided`), segmentation comparisons, and structural bubble classification (`speech`, `thought`, `scream`, `whisper`, `narration`, `system_box`, `trembling`).
 
-## How KOMA compares
+## How KŌMA compares
 
-KOMA is not the only open-source manga translator out there. The honest short
-version: the projects below are great one-click translators; KOMA is a full
+KŌMA is not the only open-source manga translator out there. The honest short
+version: the projects below are great one-click translators; KŌMA is a full
 scanlation studio where translation integrity and manual control are the point.
 
-| | KOMA Studio | [manga-image-translator](https://github.com/zyddnys/manga-image-translator) | [BallonsTranslator](https://github.com/dmMaze/BallonsTranslator) | [comic-translate](https://github.com/ogkalu2/comic-translate) | [MangaTranslator](https://github.com/meangrinch/MangaTranslator) |
+| | KŌMA Studio | [manga-image-translator](https://github.com/zyddnys/manga-image-translator) | [BallonsTranslator](https://github.com/dmMaze/BallonsTranslator) | [comic-translate](https://github.com/ogkalu2/comic-translate) | [MangaTranslator](https://github.com/meangrinch/MangaTranslator) |
 |---|---|---|---|---|---|
 | Pipeline | Detect, OCR, translate, segment, clean, render, export | Detect, OCR, translate, inpaint, render | Detect, OCR, translate, inpaint, render + rich editor | Detect, OCR, translate, inpaint, render | Detect, OCR, translate, inpaint, render |
 | Translation memory + per-work glossary | Yes (persistent, with never-translate and echo QA) | Glossary and replacement dictionary | Translation history context for LLMs | No | No |

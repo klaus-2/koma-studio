@@ -31,7 +31,6 @@ const CHANNEL_STORAGE_EXPLICIT_KEY = "updater-channel-explicit";
 const CHECK_DELAY_MS = 8_000;
 const PERIODIC_CHECK_MS = 4 * 60 * 60 * 1_000;
 const FOCUS_COOLDOWN_MS = 30 * 60 * 1_000;
-// api.github.com allows 60 req/h per IP unauthenticated — back off before retrying.
 const MAX_BACKOFF_ATTEMPTS = 4;
 
 const ZERO_PROGRESS: UpdaterProgress = Object.freeze({
@@ -258,7 +257,7 @@ const parseGithubReleaseJson = (
     const version = normalizeVersion(raw.version);
     return {
       tag_name: `v${version}`,
-      name: `KOMA Studio ${version}`,
+      name: `KŌMA Studio ${version}`,
       body: typeof raw.releaseNotes === "string" ? raw.releaseNotes : undefined,
       html_url: buildReleasePageUrl(channel, version),
       draft: false,
@@ -354,8 +353,6 @@ const UpdaterBlockingContext = createContext<boolean>(false);
 const UpdaterVersionContext = createContext<Pick<UseUpdaterApi, "currentVersion" | "channel">>(
   Object.freeze({ currentVersion: null, channel: "stable" }),
 );
-// Progress lives in its own context: download ticks (10-50/s) change it while
-// the main api stays referentially stable, so only progress consumers render.
 const UpdaterProgressContext = createContext<UpdaterProgress>(ZERO_PROGRESS);
 
 const useProvideUpdater = (): { api: UseUpdaterApi; progress: UpdaterProgress } => {
@@ -559,7 +556,6 @@ const useProvideUpdater = (): { api: UseUpdaterApi; progress: UpdaterProgress } 
         allowPrerelease: storedChannel === "beta",
       });
     }
-    // One-shot restore; runGithubCheck closure picks up the channel on re-run.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

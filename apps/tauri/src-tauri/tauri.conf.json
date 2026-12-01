@@ -95,9 +95,14 @@
         "type": "embedBootstrapper",
         "silent": true
       },
-      "allowDowngrades": false
+      "allowDowngrades": false,
+      "nsis": {
+        "installerHooks": "nsis/hooks.nsh"
+      }
     },
     "macOS": {
+      "bundleName": "KŌMA Studio",
+      "infoPlist": "Info.plist",
       "frameworks": [],
       "minimumSystemVersion": "10.15",
       "exceptionDomain": "",
@@ -106,7 +111,8 @@
     },
     "linux": {
       "deb": {
-        "depends": []
+        "depends": [],
+        "desktopTemplate": "linux/koma-studio.desktop"
       }
     }
   },

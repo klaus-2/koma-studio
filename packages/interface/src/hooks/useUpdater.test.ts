@@ -29,7 +29,7 @@ type ReleaseResponse = {
 
 const LATEST_RELEASE: GithubReleaseJson = {
   tag_name: "v1.1.0",
-  name: "KOMA Studio 1.1.0",
+  name: "KŌMA Studio 1.1.0",
   body: "notas",
   html_url: "https://github.com/klaus-2/koma-studio/releases/tag/v1.1.0",
   draft: false,
@@ -38,7 +38,7 @@ const LATEST_RELEASE: GithubReleaseJson = {
 
 const buildListedRelease = (tag: string): GithubReleaseJson => ({
   tag_name: tag,
-  name: `KOMA Studio ${tag}`,
+  name: `KŌMA Studio ${tag}`,
   body: "notas",
   html_url: `https://github.com/klaus-2/koma-studio/releases/tag/${tag}`,
   draft: false,

@@ -1,12 +1,3 @@
-/**
- * Every factual statement here is backed by code in this repository. Where a detail could not be
- * measured (retention windows, hosting location, entity name) the sentence states the absence
- * instead of inventing a number.
- *
- * Dates and versions are literals on purpose: deriving them from a clock at build time would
- * silently restamp the effective date on every deploy.
- */
-
 export interface LegalSection {
   readonly id: string;
   readonly title: string;
@@ -35,10 +26,10 @@ const CONTACT_LINE =
 export const TERMS: LegalDocument = {
   slug: "terms-of-service",
   title: "Terms of Service",
-  metaTitle: "Terms of Service | KOMA Studio",
+  metaTitle: "Terms of Service | KŌMA Studio",
   metaDescription:
-    "The rules for using the KOMA Studio website, the MIT-licensed desktop application, and the optional services we host. Version 1.0, effective 2026-10-27.",
-  lead: "These terms govern your use of the KOMA Studio website and of the application and artifacts we distribute from it.",
+    "The rules for using the KŌMA Studio website, the MIT-licensed desktop application, and the optional services we host. Version 1.0, effective 2026-10-27.",
+  lead: "These terms govern your use of the KŌMA Studio website and of the application and artifacts we distribute from it.",
   scopeNote: SCOPE_NOTE,
   version: "Version 1.0",
   effectiveDate: "2026-10-27",
@@ -47,7 +38,7 @@ export const TERMS: LegalDocument = {
       id: "what-these-terms-govern",
       title: "What these terms cover",
       paragraphs: [
-        "KOMA Studio is three separate things, and the rules differ for each. There is the website you are reading. There is the desktop application, which is MIT-licensed software you can read, fork and rebuild. And there is a small set of services the project runs for the community, which are optional and can be self-hosted.",
+        "KŌMA Studio is three separate things, and the rules differ for each. There is the website you are reading. There is the desktop application, which is MIT-licensed software you can read, fork and rebuild. And there is a small set of services the project runs for the community, which are optional and can be self-hosted.",
         "The license governs the code. These terms govern the services we operate and the way you use them. Using the app under the license needs no agreement from you beyond the license itself.",
         "No governing law or court is chosen here. The project is maintained by one person in one country and used in many, and a clause naming a jurisdiction would be a promise nobody is positioned to enforce. Protections that your country's consumer and data-protection law gives you, and says you cannot give up, still apply. We do not try to take them away.",
       ],
@@ -137,10 +128,10 @@ export const TERMS: LegalDocument = {
 export const PRIVACY: LegalDocument = {
   slug: "privacy-policy",
   title: "Privacy Policy",
-  metaTitle: "Privacy Policy | KOMA Studio",
+  metaTitle: "Privacy Policy | KŌMA Studio",
   metaDescription:
-    "What the KOMA Studio website, the software on your machine, and the optional services we host actually handle: update checks, model downloads, your own AI keys, bug reports and account records. Version 1.0, effective 2026-10-27.",
-  lead: "This policy says what data the KOMA Studio website, the software on your machine, and the optional services we host actually handle.",
+    "What the KŌMA Studio website, the software on your machine, and the optional services we host actually handle: update checks, model downloads, your own AI keys, bug reports and account records. Version 1.0, effective 2026-10-27.",
+  lead: "This policy says what data the KŌMA Studio website, the software on your machine, and the optional services we host actually handle.",
   scopeNote: SCOPE_NOTE,
   version: "Version 1.0",
   effectiveDate: "2026-10-27",
@@ -264,7 +255,7 @@ export const PRIVACY: LegalDocument = {
       id: "who-is-responsible",
       title: "Who is responsible",
       paragraphs: [
-        "KOMA Studio is an open-source project maintained by Klaus. It is not a company. There is no legal entity, registered address, registration number or VAT identifier behind it, and the MIT license file names the same person as the copyright holder.",
+        "KŌMA Studio is an open-source project maintained by Klaus. It is not a company. There is no legal entity, registered address, registration number or VAT identifier behind it, and the MIT license file names the same person as the copyright holder.",
         "For the hosted services and this website, the maintainer decides what data is collected and what it is used for, and handles requests about it. For the desktop app, the maintainer writes the code but has no access to your machine or your projects.",
         CONTACT_LINE,
       ],

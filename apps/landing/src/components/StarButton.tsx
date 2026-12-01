@@ -32,7 +32,7 @@ export default function StarButton({ compact = false }: { compact?: boolean }) {
         target="_blank"
         rel="noreferrer"
         className="panel-cut-sm inline-flex items-center gap-2 border border-paper/20 px-4 py-2.5 font-[family-name:var(--font-mono)] text-xs uppercase tracking-widest text-paper/80 transition-all duration-200 hover:-translate-x-0.5 hover:-translate-y-0.5 hover:border-gold/60 hover:text-gold hover:shadow-[3px_3px_0_rgba(255,200,87,0.25)]"
-        aria-label="Star KOMA Studio on GitHub"
+        aria-label="Star KŌMA Studio on GitHub"
       >
         <GitHubIcon size={14} />
         <Star size={12} className="text-gold" fill="currentColor" />
@@ -43,7 +43,7 @@ export default function StarButton({ compact = false }: { compact?: boolean }) {
   }
 
   return (
-    <a href={SITE_CONFIG.github} target="_blank" rel="noreferrer" className="btn-primary" aria-label="Star KOMA Studio on GitHub">
+    <a href={SITE_CONFIG.github} target="_blank" rel="noreferrer" className="btn-primary" aria-label="Star KŌMA Studio on GitHub">
       <GitHubIcon size={18} />
       Star on GitHub
       {stars !== null && (

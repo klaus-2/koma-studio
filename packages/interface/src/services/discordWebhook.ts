@@ -81,7 +81,7 @@ const MAX_FIELD_VALUE_LENGTH = 500;
 const WEBHOOK_EVENT_META: Record<DiscordWebhookEventKey, DiscordWebhookEventMeta> = {
   processStart: {
     title: "Processamento iniciado",
-    description: "A run has started in KOMA Studio.",
+    description: "A run has started in KŌMA Studio.",
     color: 0x06b6d4,
   },
   processComplete: {
@@ -442,7 +442,6 @@ const parseResponseError = async (response: Response): Promise<string> => {
     const message = sanitizeText(String(json.message ?? json.error ?? ""), MAX_ERROR_LENGTH);
     if (message) return message;
   } catch {
-    // Continue with raw text.
   }
 
   return sanitizeText(text, MAX_ERROR_LENGTH) || `HTTP error ${response.status}`;
@@ -513,7 +512,7 @@ export const sendDiscordWebhookTest = async (
     username: normalized.botName || "KŌMA Studio",
     embeds: [
       {
-        title: "KOMA Studio - Webhook Test",
+        title: "KŌMA Studio - Webhook Test",
         description: "Webhook configured and working.",
         color: 0xa855f7,
         timestamp: new Date().toISOString(),

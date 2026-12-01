@@ -19,7 +19,7 @@ export default function FinalCta() {
               <em className="font-[family-name:var(--font-accent)] font-normal normal-case italic text-crimson">Star the press.</em>
             </h2>
             <p className="mx-auto mt-6 max-w-xl text-paper/55">
-              KOMA Studio is free, open-source software under the MIT license.
+              KŌMA Studio is free, open-source software under the MIT license.
               Star it, download it, fork it — or help draw the next panel.
             </p>
             <div className="mt-10 flex flex-wrap items-center justify-center gap-4">

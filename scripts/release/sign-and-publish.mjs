@@ -188,7 +188,7 @@ const uploadToBetaChannel = ({ repoSlug, files }) => {
       "--title",
       "Beta Channel",
       "--notes",
-      "Rolling beta update feed for KOMA Studio.",
+      "Rolling beta update feed for KŌMA Studio.",
       ...files,
     ],
     { allowFailure: true },

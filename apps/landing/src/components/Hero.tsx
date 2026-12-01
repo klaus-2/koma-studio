@@ -14,7 +14,7 @@ const STATS = [["MIT", "License"], ["100%", "Open Source"], ["0", "Trackers · A
 export default function Hero() {
   return (
     <section className="relative flex min-h-dvh items-center overflow-hidden pt-16">
-      {/* background layers */}
+      {}
       <div aria-hidden className="hero-halftone halftone absolute inset-0 opacity-40 [mask-image:radial-gradient(ellipse_at_center,black_30%,transparent_75%)]" />
       <div aria-hidden className="hero-glow absolute -left-32 top-1/4 h-96 w-96 rounded-full bg-crimson/15 blur-[120px]" />
       <div aria-hidden className="hero-glow absolute -right-32 bottom-1/4 h-96 w-96 rounded-full bg-gold/10 blur-[120px]" />
@@ -51,7 +51,7 @@ export default function Hero() {
         </h1>
 
         <p className="hero-rise hero-rise-3 mt-8 max-w-xl text-lg text-paper/60">
-          KOMA Studio is a free, open-source scanlation pipeline — translate, clean, typeset
+          KŌMA Studio is a free, open-source scanlation pipeline — translate, clean, typeset
           and publish without leaving one window. <em className="font-[family-name:var(--font-accent)] italic text-paper">From raw to release</em>,
           owned by its community.
         </p>

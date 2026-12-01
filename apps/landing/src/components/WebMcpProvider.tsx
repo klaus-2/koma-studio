@@ -45,14 +45,14 @@ export function WebMcpProvider() {
     const tools: ModelContextTool[] = [
       {
         name: "download_koma_studio_windows",
-        description: "Returns the stable Windows download URL for KOMA Studio.",
+        description: "Returns the stable Windows download URL for KŌMA Studio.",
         inputSchema: {
           type: "object",
           properties: {},
           additionalProperties: false,
         },
         execute: async () => ({
-          content: [{ type: "text", text: `Download KOMA Studio for Windows: ${WINDOWS_DOWNLOAD_URL}` }],
+          content: [{ type: "text", text: `Download KŌMA Studio for Windows: ${WINDOWS_DOWNLOAD_URL}` }],
           structuredContent: {
             url: WINDOWS_DOWNLOAD_URL,
             platform: "windows",
@@ -62,7 +62,7 @@ export function WebMcpProvider() {
       },
       {
         name: "open_koma_community",
-        description: "Returns the primary KOMA Studio community and support links.",
+        description: "Returns the primary KŌMA Studio community and support links.",
         inputSchema: {
           type: "object",
           properties: {},
@@ -78,7 +78,7 @@ export function WebMcpProvider() {
       },
       {
         name: "list_koma_agent_resources",
-        description: "Returns the main machine-readable discovery URLs for KOMA Studio.",
+        description: "Returns the main machine-readable discovery URLs for KŌMA Studio.",
         inputSchema: {
           type: "object",
           properties: {},

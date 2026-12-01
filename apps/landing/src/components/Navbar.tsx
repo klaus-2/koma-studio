@@ -28,7 +28,7 @@ export default function Navbar() {
         <a href="#top" className="group flex items-center gap-3">
           <span className="panel-cut-sm flex h-9 w-9 items-center justify-center bg-crimson font-black text-ink transition-transform group-hover:-rotate-6">コ</span>
           <span className="font-black uppercase tracking-widest">
-            KOMA<span className="text-crimson">.</span>
+            KŌMA<span className="text-crimson">.</span>
             <span className="ml-2 hidden font-[family-name:var(--font-mono)] text-[10px] font-normal tracking-[0.3em] text-paper/40 sm:inline">STUDIO</span>
           </span>
         </a>

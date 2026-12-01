@@ -267,7 +267,7 @@ export const ModelManagerModalNoir = ({
           >
             <span aria-hidden className="absolute left-0 top-0 z-10 h-[3px] w-full bg-gradient-to-r from-crimson via-crimson/50 to-transparent" />
             <span aria-hidden className="v-text pointer-events-none absolute bottom-6 right-2 z-0 select-none font-display text-xl font-black tracking-widest text-paper/[0.06]">
-              モデル管理 — KOMA
+              モデル管理 — KŌMA
             </span>
 
             <header className="relative flex items-start justify-between gap-4 px-5 pb-4 pt-5 sm:px-6">

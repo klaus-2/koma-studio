@@ -105,7 +105,7 @@
             {
               "title": "Drag your images to the Dashboard",
               "content": "Select or drag RAW manga images directly into the central Dashboard area. Supported formats: PNG, JPG, WEBP, AVIF, and TIFF.",
-              "tip": "You can drag entire folders - KOMA will import all images recursively."
+              "tip": "You can drag entire folders - KŌMA will import all images recursively."
             },
             {
               "title": "Organize the page order",
@@ -171,7 +171,7 @@
           "steps": [
             {
               "title": "Top Bar",
-              "content": "Contains: KOMA logo, mode selector (AIO, Translator, Cleaner, etc.), quick actions (download, settings), and user profile menu."
+              "content": "Contains: KŌMA logo, mode selector (AIO, Translator, Cleaner, etc.), quick actions (download, settings), and user profile menu."
             },
             {
               "title": "Left Sidebar",
@@ -226,7 +226,7 @@
           "steps": [
             {
               "title": "Included Presets",
-              "content": "KOMA comes with optimized presets: \"Manga JP->EN\" (Japanese to English, manga fonts), \"Manhwa KR->EN\" (Korean, webtoon fonts), \"Manhua CN->EN\" (Simplified Chinese)."
+              "content": "KŌMA comes with optimized presets: \"Manga JP->EN\" (Japanese to English, manga fonts), \"Manhwa KR->EN\" (Korean, webtoon fonts), \"Manhua CN->EN\" (Simplified Chinese)."
             },
             {
               "title": "Creating Custom Presets",
@@ -299,7 +299,7 @@
           "steps": [
             {
               "title": "Select Language Pair",
-              "content": "In the translation panel, select source and target languages. KOMA supports: Japanese, Korean, Simplified Chinese, Traditional Chinese, English, Spanish, and Portuguese."
+              "content": "In the translation panel, select source and target languages. KŌMA supports: Japanese, Korean, Simplified Chinese, Traditional Chinese, English, Spanish, and Portuguese."
             },
             {
               "title": "Choose Translation Engine",
@@ -369,7 +369,7 @@
           "steps": [
             {
               "title": "Size and Spacing",
-              "content": "Default size is calculated automatically based on bubble area. Adjust manually if needed. KOMA uses optimized anti-aliasing for screens."
+              "content": "Default size is calculated automatically based on bubble area. Adjust manually if needed. KŌMA uses optimized anti-aliasing for screens."
             },
             {
               "title": "Alignment and Line Breaks",
@@ -499,11 +499,11 @@
           "steps": [
             {
               "title": "Ollama (Local LLMs)",
-              "content": "Install Ollama on your system and download models like Qwen2.5, Llama 3, or Mistral. In KOMA, configure the endpoint at Settings -> AI Providers -> Ollama -> URL (default: localhost:11434)."
+              "content": "Install Ollama on your system and download models like Qwen2.5, Llama 3, or Mistral. In KŌMA, configure the endpoint at Settings -> AI Providers -> Ollama -> URL (default: localhost:11434)."
             },
             {
               "title": "Detection Models",
-              "content": "KOMA uses specialized models for manga text detection. Go to Settings -> Models -> Download to get the required models (manga-text-detector, bubble-segmenter).",
+              "content": "KŌMA uses specialized models for manga text detection. Go to Settings -> Models -> Download to get the required models (manga-text-detector, bubble-segmenter).",
               "warning": "Detection models require a GPU with at least 4GB VRAM for good performance."
             }
           ]
@@ -578,7 +578,7 @@
           "steps": [
             {
               "title": "Configuring Batch",
-              "content": "Drag multiple folders (each representing a chapter) into KOMA. In AIO mode, enable \"Batch Mode\" in the controls panel. The system will process each chapter sequentially."
+              "content": "Drag multiple folders (each representing a chapter) into KŌMA. In AIO mode, enable \"Batch Mode\" in the controls panel. The system will process each chapter sequentially."
             },
             {
               "title": "Per-Chapter Presets",
@@ -644,11 +644,11 @@
             {
               "title": "Slow Processing",
               "content": "Check: 1) GPU is being used (Settings -> System -> GPU Status). 2) Images are not excessively large (>4000px). 3) Available RAM (minimum 8GB recommended).",
-              "tip": "Close other heavy applications during processing. KOMA uses GPU for AI model inference."
+              "tip": "Close other heavy applications during processing. KŌMA uses GPU for AI model inference."
             },
             {
               "title": "Crash or Freeze",
-              "content": "Restart KOMA and try again. If it persists: 1) Clear cache at Settings -> Advanced -> Clear Cache. 2) Update to the latest version. 3) Send logs (Help -> Report Bug).",
+              "content": "Restart KŌMA and try again. If it persists: 1) Clear cache at Settings -> Advanced -> Clear Cache. 2) Update to the latest version. 3) Send logs (Help -> Report Bug).",
               "warning": "Save your progress frequently (Ctrl+S) to avoid losing work."
             }
           ]

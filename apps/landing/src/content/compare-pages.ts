@@ -26,10 +26,10 @@ const baseComparePages: ComparePage[] = [
   {
     slug: "compare",
     type: "hub",
-    title: "Compare KOMA Studio",
-    metaTitle: "Compare KOMA Studio Against Manga Workflow and Translation Tools",
+    title: "Compare KŌMA Studio",
+    metaTitle: "Compare KŌMA Studio Against Manga Workflow and Translation Tools",
     metaDescription:
-      "Compare KOMA Studio with Comic Translator, Photoshop, Mangaday, Yomu, Transmonkey, and other manga workflow tools. See where KOMA fits best for chapter-scale scanlation work.",
+      "Compare KŌMA Studio with Comic Translator, Photoshop, Mangaday, Yomu, Transmonkey, and other manga workflow tools. See where KŌMA fits best for chapter-scale scanlation work.",
     keywords: [
       "koma studio comparison",
       "manga workflow software comparison",
@@ -37,18 +37,18 @@ const baseComparePages: ComparePage[] = [
       "koma studio vs competitors",
     ],
     heroTitle:
-      "Compare KOMA Studio Against the Tools People Evaluate Before They Burn More Time",
+      "Compare KŌMA Studio Against the Tools People Evaluate Before They Burn More Time",
     heroSubtitle:
-      "Use this hub to compare KOMA Studio — free, open source and MIT-licensed — against the translation tools, web apps, and general editors that scanlation teams actually evaluate in the wild.",
+      "Use this hub to compare KŌMA Studio — free, open source and MIT-licensed — against the translation tools, web apps, and general editors that scanlation teams actually evaluate in the wild.",
     intro:
       "The goal here is simple: help you compare workflow scope, production fit, licensing, and operational tradeoffs without forcing you through vague marketing copy.",
-    summaryQuestion: "What is the best KOMA Studio alternative for scanlation teams?",
+    summaryQuestion: "What is the best KŌMA Studio alternative for scanlation teams?",
     summaryAnswer:
       "That depends on whether your team needs a fast translation utility, a general editor, or a full chapter workflow. This hub is designed to make that difference obvious quickly.",
     summaryTakeaways: [
       "Some tools are strong only at translation",
       "Some are strong only at manual editing",
-      "KOMA is open source, MIT-licensed, and workflow-first",
+      "KŌMA is open source, MIT-licensed, and workflow-first",
     ],
     sections: [
       {
@@ -62,21 +62,21 @@ const baseComparePages: ComparePage[] = [
           "A translator can look strong if you only measure first-pass text output. A general editor can look strong if you only measure manual control. What matters is how much of the chapter still needs cleanup, lettering, redraw, and QA after that first strength runs out.",
         bullets: [
           "What the other tool genuinely does well",
-          "Where KOMA becomes the stronger workflow option",
+          "Where KŌMA becomes the stronger workflow option",
           "How the decision changes when work scales from one page to a full chapter",
         ],
       },
       {
-        title: "What KOMA is being compared against",
+        title: "What KŌMA is being compared against",
         content:
           "The pages in this hub cover web translators, browser extensions, credit-based manga tools, and Photoshop-style manual editing stacks. That makes it easier to separate translation utilities from workflow systems.",
       },
       {
         title: "Licensing is part of the comparison",
         content:
-          "KOMA Studio is MIT-licensed and self-hosted, so there is no credit balance to run out of and no vendor decision that can remove a feature you depend on. Where a competitor is closed source, metered, or subscription-only, the comparison pages say so explicitly.",
+          "KŌMA Studio is MIT-licensed and self-hosted, so there is no credit balance to run out of and no vendor decision that can remove a feature you depend on. Where a competitor is closed source, metered, or subscription-only, the comparison pages say so explicitly.",
         bullets: [
-          "KOMA: MIT, free forever, runs on your machine",
+          "KŌMA: MIT, free forever, runs on your machine",
           "Hosted tools: credits, seats, and capped free tiers",
           "Closed source: you cannot patch it when it breaks your workflow",
         ],
@@ -91,7 +91,7 @@ const baseComparePages: ComparePage[] = [
       {
         question: "Are these pages meant to replace the main landing page?",
         answer:
-          "No. The landing page introduces KOMA broadly. Comparison pages exist for high-intent searchers who are already evaluating alternatives.",
+          "No. The landing page introduces KŌMA broadly. Comparison pages exist for high-intent searchers who are already evaluating alternatives.",
       },
     ],
     relatedPages: [
@@ -111,37 +111,37 @@ const baseComparePages: ComparePage[] = [
     cards: [
       {
         slug: "comictranslator-vs-koma-studio",
-        title: "Comic Translator vs KOMA Studio",
+        title: "Comic Translator vs KŌMA Studio",
         summary:
           "A browser-first comic translator with credits, extensions, and fast image translation versus a desktop-native chapter workflow.",
       },
       {
         slug: "photoshop-vs-koma-studio",
-        title: "Photoshop vs KOMA Studio",
+        title: "Photoshop vs KŌMA Studio",
         summary:
           "A general-purpose editor with deep manual control versus a dedicated scanlation workflow product.",
       },
       {
         slug: "aimangatranslate-vs-koma-studio",
-        title: "AI Manga Translate vs KOMA Studio",
+        title: "AI Manga Translate vs KŌMA Studio",
         summary:
           "A web translator with OCR/model controls and file translation versus a desktop workflow built for release work.",
       },
       {
         slug: "mangaday-vs-koma-studio",
-        title: "Mangaday vs KOMA Studio",
+        title: "Mangaday vs KŌMA Studio",
         summary:
           "A browser extension and file translator with credits/subscriptions versus a desktop-native workflow for teams.",
       },
       {
         slug: "yomu-vs-koma-studio",
-        title: "Yomu AI vs KOMA Studio",
+        title: "Yomu AI vs KŌMA Studio",
         summary:
           "A manga-focused web translator with credits and inpainting versus a workflow product built for chapter continuity.",
       },
       {
         slug: "transmonkey-vs-koma-studio",
-        title: "Transmonkey vs KOMA Studio",
+        title: "Transmonkey vs KŌMA Studio",
         summary:
           "A broad AI translator suite with comic mode versus a dedicated scanlation workspace.",
       },
@@ -150,19 +150,19 @@ const baseComparePages: ComparePage[] = [
   {
     slug: "comictranslator-vs-koma-studio",
     type: "versus",
-    title: "Comic Translator vs KOMA Studio",
-    metaTitle: "Comic Translator vs KOMA Studio for Manga and Comic Production",
+    title: "Comic Translator vs KŌMA Studio",
+    metaTitle: "Comic Translator vs KŌMA Studio for Manga and Comic Production",
     metaDescription:
-      "Compare Comic Translator vs KOMA Studio. Learn the difference between a translation-first tool and a complete desktop-native scanlation workflow.",
+      "Compare Comic Translator vs KŌMA Studio. Learn the difference between a translation-first tool and a complete desktop-native scanlation workflow.",
     keywords: [
       "comic translator vs koma studio",
       "comic translator alternative",
       "manga translation tool comparison",
     ],
     heroTitle:
-      "Comic Translator vs KOMA Studio: Translation Utility or Full Desktop Workflow?",
+      "Comic Translator vs KŌMA Studio: Translation Utility or Full Desktop Workflow?",
     heroSubtitle:
-      "Comic Translator focuses on fast browser and upload-based comic translation with credits, extensions, and 160+ language support. KOMA is the stronger fit when translation is only one stage inside a larger scanlation release process.",
+      "Comic Translator focuses on fast browser and upload-based comic translation with credits, extensions, and 160+ language support. KŌMA is the stronger fit when translation is only one stage inside a larger scanlation release process.",
     intro:
       "This comparison matters when your team is deciding between a translation-first web tool and a desktop workflow that still has to carry cleanup, lettering, redraw, and QA after the text is translated.",
     competitorName: "Comic Translator",
@@ -172,13 +172,13 @@ const baseComparePages: ComparePage[] = [
       { title: "Comic Translator upload tool", href: "https://comictranslator.com/upload" },
       { title: "Comic Translator FAQ", href: "https://comictranslator.com/faq" },
     ],
-    summaryQuestion: "Which is better for scanlation teams: Comic Translator or KOMA Studio?",
+    summaryQuestion: "Which is better for scanlation teams: Comic Translator or KŌMA Studio?",
     summaryAnswer:
-      "Comic Translator is stronger when quick browser or bulk image translation is the main job. KOMA is stronger when the same chapter still needs cleanup, lettering, redraw, and QA after translation.",
+      "Comic Translator is stronger when quick browser or bulk image translation is the main job. KŌMA is stronger when the same chapter still needs cleanup, lettering, redraw, and QA after translation.",
     summaryTakeaways: [
       "Comic Translator is translation-first",
-      "KOMA is workflow-first",
-      "The bigger the chapter workload, the more KOMA benefits",
+      "KŌMA is workflow-first",
+      "The bigger the chapter workload, the more KŌMA benefits",
     ],
     comparisonRows: [
       {
@@ -235,9 +235,9 @@ const baseComparePages: ComparePage[] = [
           "Comic Translator is a solid option when the bottleneck is translating comic images quickly in the browser or through a bulk upload tool. Its extension, frame translate mode, and credit-based plans make it useful for translation-first workflows.",
       },
       {
-        title: "Where KOMA becomes the better production fit",
+        title: "Where KŌMA becomes the better production fit",
         content:
-          "Once the work stops being only translation, the center of gravity changes. Scanlation teams still need cleanup, lettering, redraw, chapter continuity, and QA. KOMA is built around that full flow instead of a browser-first translation stage.",
+          "Once the work stops being only translation, the center of gravity changes. Scanlation teams still need cleanup, lettering, redraw, chapter continuity, and QA. KŌMA is built around that full flow instead of a browser-first translation stage.",
         bullets: [
           "Less workflow fragmentation after the first translation pass",
           "Stronger fit for chapter-scale release work",
@@ -247,57 +247,57 @@ const baseComparePages: ComparePage[] = [
       {
         title: "Bottom line",
         content:
-          "Choose Comic Translator if you mainly want a translation-focused utility. Choose KOMA if you want one desktop-native system that carries the chapter past translation into release work.",
+          "Choose Comic Translator if you mainly want a translation-focused utility. Choose KŌMA if you want one desktop-native system that carries the chapter past translation into release work.",
       },
     ],
     faqs: [
       {
-        question: "Is Comic Translator a direct one-to-one replacement for KOMA?",
+        question: "Is Comic Translator a direct one-to-one replacement for KŌMA?",
         answer:
-          "Not really. The overlap is strongest around translation, but KOMA is positioned around the broader scanlation production workflow.",
+          "Not really. The overlap is strongest around translation, but KŌMA is positioned around the broader scanlation production workflow.",
       },
       {
-        question: "Who should prefer KOMA in this comparison?",
+        question: "Who should prefer KŌMA in this comparison?",
         answer:
-          "Teams that need translation, cleanup, lettering, redraw, and QA to stay connected will usually get more value from KOMA.",
+          "Teams that need translation, cleanup, lettering, redraw, and QA to stay connected will usually get more value from KŌMA.",
       },
     ],
     relatedPages: [
-      { title: "Compare KOMA Studio", href: "/compare" },
-      { title: "Photoshop vs KOMA Studio", href: "/photoshop-vs-koma-studio" },
+      { title: "Compare KŌMA Studio", href: "/compare" },
+      { title: "Photoshop vs KŌMA Studio", href: "/photoshop-vs-koma-studio" },
       { title: "AI Manga Translator", href: "/ai-manga-translator" },
     ],
   },
   {
     slug: "photoshop-vs-koma-studio",
     type: "versus",
-    title: "Photoshop vs KOMA Studio",
-    metaTitle: "Photoshop vs KOMA Studio for Scanlation Workflow Teams",
+    title: "Photoshop vs KŌMA Studio",
+    metaTitle: "Photoshop vs KŌMA Studio for Scanlation Workflow Teams",
     metaDescription:
-      "Compare Photoshop vs KOMA Studio for manga scanlation. See the difference between a general-purpose editor and a purpose-built desktop workflow.",
+      "Compare Photoshop vs KŌMA Studio for manga scanlation. See the difference between a general-purpose editor and a purpose-built desktop workflow.",
     keywords: [
       "photoshop vs koma studio",
       "photoshop alternative for manga",
       "scanlation workflow comparison",
     ],
     heroTitle:
-      "Photoshop vs KOMA Studio: General-Purpose Editor or Purpose-Built Scanlation Workflow?",
+      "Photoshop vs KŌMA Studio: General-Purpose Editor or Purpose-Built Scanlation Workflow?",
     heroSubtitle:
-      "Photoshop remains powerful for manual editing on desktop, web, and mobile. KOMA is built for teams that are tired of turning a general-purpose canvas into an improvised scanlation operating system.",
+      "Photoshop remains powerful for manual editing on desktop, web, and mobile. KŌMA is built for teams that are tired of turning a general-purpose canvas into an improvised scanlation operating system.",
     intro:
-      "This is not a fake feature-parity argument. Photoshop is a broad raster editor with deep manual control. KOMA is the better fit when the real problem is not image editing in isolation, but keeping translation, cleanup, lettering, redraw, and QA moving as one pipeline.",
+      "This is not a fake feature-parity argument. Photoshop is a broad raster editor with deep manual control. KŌMA is the better fit when the real problem is not image editing in isolation, but keeping translation, cleanup, lettering, redraw, and QA moving as one pipeline.",
     competitorName: "Adobe Photoshop",
     competitorUrl: "https://www.adobe.com/products/photoshop.html",
     sourceLinks: [
       { title: "Adobe Photoshop product page", href: "https://www.adobe.com/products/photoshop.html" },
       { title: "Adobe Creative Cloud plans", href: "https://www.adobe.com/creativecloud/plans.html" },
     ],
-    summaryQuestion: "Which is better for scanlation teams: Photoshop or KOMA Studio?",
+    summaryQuestion: "Which is better for scanlation teams: Photoshop or KŌMA Studio?",
     summaryAnswer:
-      "Photoshop is stronger when deep manual image editing is the real requirement. KOMA is stronger when translation, cleanup, lettering, redraw, and QA need to move inside one operational workflow.",
+      "Photoshop is stronger when deep manual image editing is the real requirement. KŌMA is stronger when translation, cleanup, lettering, redraw, and QA need to move inside one operational workflow.",
     summaryTakeaways: [
       "Photoshop wins on broad manual editing depth",
-      "KOMA wins on workflow continuity",
+      "KŌMA wins on workflow continuity",
       "Teams outgrow Photoshop when handoffs become the main pain",
     ],
     comparisonRows: [
@@ -368,23 +368,23 @@ const baseComparePages: ComparePage[] = [
       {
         title: "Bottom line",
         content:
-          "Choose Photoshop if your core need is a broad manual editing environment. Choose KOMA if your team needs a dedicated scanlation workflow where translation, cleanup, lettering, redraw, and QA stop fighting each other.",
+          "Choose Photoshop if your core need is a broad manual editing environment. Choose KŌMA if your team needs a dedicated scanlation workflow where translation, cleanup, lettering, redraw, and QA stop fighting each other.",
       },
     ],
     faqs: [
       {
-        question: "Is KOMA trying to replace every advanced Photoshop capability?",
+        question: "Is KŌMA trying to replace every advanced Photoshop capability?",
         answer:
           "No. The argument is about workflow fit, not pretending a scanlation-focused product should mimic every general-purpose editing feature Photoshop has accumulated over years.",
       },
       {
-        question: "Why compare KOMA with Photoshop at all?",
+        question: "Why compare KŌMA with Photoshop at all?",
         answer:
           "Because many scanlation teams still use Photoshop as the backbone of the workflow, even when the real pain is operational fragmentation rather than missing editor power.",
       },
     ],
     relatedPages: [
-      { title: "Compare KOMA Studio", href: "/compare" },
+      { title: "Compare KŌMA Studio", href: "/compare" },
       { title: "Manga Cleaning & Redraw Tool", href: "/manga-cleaning-redraw-tool" },
       { title: "Workflow", href: "/workflow" },
     ],
@@ -392,19 +392,19 @@ const baseComparePages: ComparePage[] = [
   {
     slug: "aimangatranslate-vs-koma-studio",
     type: "versus",
-    title: "AI Manga Translate vs KOMA Studio",
-    metaTitle: "AI Manga Translate vs KOMA Studio for Chapter Workflow Teams",
+    title: "AI Manga Translate vs KŌMA Studio",
+    metaTitle: "AI Manga Translate vs KŌMA Studio for Chapter Workflow Teams",
     metaDescription:
-      "Compare AI Manga Translate vs KOMA Studio. See the trade-off between translator-first convenience and a broader scanlation workflow built for chapter production.",
+      "Compare AI Manga Translate vs KŌMA Studio. See the trade-off between translator-first convenience and a broader scanlation workflow built for chapter production.",
     keywords: [
       "ai manga translate vs koma studio",
       "ai manga translate alternative",
       "manga translator comparison",
     ],
     heroTitle:
-      "AI Manga Translate vs KOMA Studio: Translator-First Convenience or Full Chapter Workflow?",
+      "AI Manga Translate vs KŌMA Studio: Translator-First Convenience or Full Chapter Workflow?",
     heroSubtitle:
-      "AI Manga Translate combines web translation, model switching, OCR options, and file support for formats like PDF, EPUB, and CBZ. KOMA becomes the better fit when the chapter still has to survive cleanup, lettering, redraw, and QA.",
+      "AI Manga Translate combines web translation, model switching, OCR options, and file support for formats like PDF, EPUB, and CBZ. KŌMA becomes the better fit when the chapter still has to survive cleanup, lettering, redraw, and QA.",
     intro:
       "This comparison matters for teams deciding whether translation tooling with flexible OCR/model controls is enough, or whether they need a desktop workflow that carries the page through the rest of production.",
     competitorName: "AI Manga Translate",
@@ -413,12 +413,12 @@ const baseComparePages: ComparePage[] = [
       { title: "AI Manga Translate pricing", href: "https://aimangatranslate.com/pl/price" },
       { title: "AI Manga Translate homepage", href: "https://aimangatranslate.com/pl" },
     ],
-    summaryQuestion: "Which is better for scanlation teams: AI Manga Translate or KOMA Studio?",
+    summaryQuestion: "Which is better for scanlation teams: AI Manga Translate or KŌMA Studio?",
     summaryAnswer:
-      "AI Manga Translate is stronger when flexible OCR/model controls and web translation are the priority. KOMA is stronger when translation has to feed directly into cleanup, lettering, redraw, and QA.",
+      "AI Manga Translate is stronger when flexible OCR/model controls and web translation are the priority. KŌMA is stronger when translation has to feed directly into cleanup, lettering, redraw, and QA.",
     summaryTakeaways: [
       "AI Manga Translate is more translator-first",
-      "KOMA is broader after the first draft",
+      "KŌMA is broader after the first draft",
       "The tradeoff is web translation flexibility versus workflow continuity",
     ],
     comparisonRows: [
@@ -476,9 +476,9 @@ const baseComparePages: ComparePage[] = [
           "AI Manga Translate is worth evaluating when you want flexible OCR/model choices, browser extension support, and file translation for formats like PDF, EPUB, and CBZ. It is more capable than a bare image translator and clearly built around manga-specific translation needs.",
       },
       {
-        title: "Where KOMA is broader",
+        title: "Where KŌMA is broader",
         content:
-          "KOMA is stronger when the work does not stop at translated text. If your workflow still includes cleanup, redraw, lettering, review, and chapter coordination, the integrated desktop structure matters more than a web-first translation environment.",
+          "KŌMA is stronger when the work does not stop at translated text. If your workflow still includes cleanup, redraw, lettering, review, and chapter coordination, the integrated desktop structure matters more than a web-first translation environment.",
         bullets: [
           "Broader workflow fit beyond AI translation",
           "Stronger alignment with scanlation release work",
@@ -488,7 +488,7 @@ const baseComparePages: ComparePage[] = [
       {
         title: "Bottom line",
         content:
-          "Choose AI Manga Translate if fast AI translation is the center of the job. Choose KOMA if the chapter still needs to become a polished release after translation exists.",
+          "Choose AI Manga Translate if fast AI translation is the center of the job. Choose KŌMA if the chapter still needs to become a polished release after translation exists.",
       },
     ],
     faqs: [
@@ -498,33 +498,33 @@ const baseComparePages: ComparePage[] = [
           "No. The bigger difference is workflow scope: translation-only convenience versus a desktop environment built for full chapter production.",
       },
       {
-        question: "Who should lean toward KOMA here?",
+        question: "Who should lean toward KŌMA here?",
         answer:
           "Teams that still need cleanup, lettering, redraw, and QA inside the same system will usually see the larger advantage.",
       },
     ],
     relatedPages: [
       { title: "AI Manga Translator", href: "/ai-manga-translator" },
-      { title: "Compare KOMA Studio", href: "/compare" },
-      { title: "Mangaday vs KOMA Studio", href: "/mangaday-vs-koma-studio" },
+      { title: "Compare KŌMA Studio", href: "/compare" },
+      { title: "Mangaday vs KŌMA Studio", href: "/mangaday-vs-koma-studio" },
     ],
   },
   {
     slug: "mangaday-vs-koma-studio",
     type: "versus",
-    title: "Mangaday vs KOMA Studio",
-    metaTitle: "Mangaday vs KOMA Studio for Manga Translation and Production",
+    title: "Mangaday vs KŌMA Studio",
+    metaTitle: "Mangaday vs KŌMA Studio for Manga Translation and Production",
     metaDescription:
-      "Compare Mangaday vs KOMA Studio. Learn when a quota-driven translation product is enough and when a desktop-native scanlation workflow is the better fit.",
+      "Compare Mangaday vs KŌMA Studio. Learn when a quota-driven translation product is enough and when a desktop-native scanlation workflow is the better fit.",
     keywords: [
       "mangaday vs koma studio",
       "mangaday alternative",
       "manga translation workflow comparison",
     ],
     heroTitle:
-      "Mangaday vs KOMA Studio: Quota-Friendly Translation Tool or Workflow-Native Desktop App?",
+      "Mangaday vs KŌMA Studio: Quota-Friendly Translation Tool or Workflow-Native Desktop App?",
     heroSubtitle:
-      "Mangaday combines a browser extension, file translator support for PDF/EPUB/MOBI, and scan translation with credits or paid plans. KOMA becomes more compelling when the workflow must keep moving past translation into production and QA.",
+      "Mangaday combines a browser extension, file translator support for PDF/EPUB/MOBI, and scan translation with credits or paid plans. KŌMA becomes more compelling when the workflow must keep moving past translation into production and QA.",
     intro:
       "If your team already knows Mangaday, the real question is whether translation convenience is enough or whether the chapter still needs a larger workflow system after translation.",
     competitorName: "Mangaday",
@@ -533,12 +533,12 @@ const baseComparePages: ComparePage[] = [
       { title: "Mangaday homepage", href: "https://mangaday.ai/" },
       { title: "Mangaday pricing", href: "https://mangaday.ai/pricing/" },
     ],
-    summaryQuestion: "Which is better for scanlation teams: Mangaday or KOMA Studio?",
+    summaryQuestion: "Which is better for scanlation teams: Mangaday or KŌMA Studio?",
     summaryAnswer:
-      "Mangaday is stronger when browser extension access, file translation, and lightweight translation convenience are the priority. KOMA is stronger when the chapter still needs a coordinated production workflow after translation.",
+      "Mangaday is stronger when browser extension access, file translation, and lightweight translation convenience are the priority. KŌMA is stronger when the chapter still needs a coordinated production workflow after translation.",
     summaryTakeaways: [
       "Mangaday is accessible and translation-led",
-      "KOMA is stronger at downstream production work",
+      "KŌMA is stronger at downstream production work",
       "The biggest difference appears after translation",
     ],
     comparisonRows: [
@@ -596,9 +596,9 @@ const baseComparePages: ComparePage[] = [
           "Mangaday is appealing when you want a browser extension and file translator that can work across major manga sites, PDFs, EPUBs, and image uploads without building a bigger pipeline first.",
       },
       {
-        title: "Where KOMA becomes the stronger workflow choice",
+        title: "Where KŌMA becomes the stronger workflow choice",
         content:
-          "Once the team still needs cleanup, redraw, typesetting, and QA, the decision changes. KOMA is built for those downstream stages, which makes the workflow more coherent when chapter output quality matters.",
+          "Once the team still needs cleanup, redraw, typesetting, and QA, the decision changes. KŌMA is built for those downstream stages, which makes the workflow more coherent when chapter output quality matters.",
         bullets: [
           "More suited to chapter-scale release work",
           "Stronger fit for teams and repeatable QA",
@@ -608,43 +608,43 @@ const baseComparePages: ComparePage[] = [
       {
         title: "Bottom line",
         content:
-          "Choose Mangaday if you mainly need an accessible translation utility. Choose KOMA if you need the rest of the scanlation production workflow to live in the same system.",
+          "Choose Mangaday if you mainly need an accessible translation utility. Choose KŌMA if you need the rest of the scanlation production workflow to live in the same system.",
       },
     ],
     faqs: [
       {
-        question: "Is Mangaday a direct workflow substitute for KOMA?",
+        question: "Is Mangaday a direct workflow substitute for KŌMA?",
         answer:
-          "The overlap is strongest at translation. KOMA goes further into cleanup, lettering, redraw, and QA workflow continuity.",
+          "The overlap is strongest at translation. KŌMA goes further into cleanup, lettering, redraw, and QA workflow continuity.",
       },
       {
-        question: "Why would a team move from Mangaday to KOMA?",
+        question: "Why would a team move from Mangaday to KŌMA?",
         answer:
           "Usually because translated text is no longer the hard part. The harder problem becomes keeping the full release pipeline coherent.",
       },
     ],
     relatedPages: [
-      { title: "Compare KOMA Studio", href: "/compare" },
-      { title: "Yomu AI vs KOMA Studio", href: "/yomu-vs-koma-studio" },
+      { title: "Compare KŌMA Studio", href: "/compare" },
+      { title: "Yomu AI vs KŌMA Studio", href: "/yomu-vs-koma-studio" },
       { title: "Workflow", href: "/workflow" },
     ],
   },
   {
     slug: "yomu-vs-koma-studio",
     type: "versus",
-    title: "Yomu AI vs KOMA Studio",
-    metaTitle: "Yomu AI vs KOMA Studio for Manga and Comic Teams",
+    title: "Yomu AI vs KŌMA Studio",
+    metaTitle: "Yomu AI vs KŌMA Studio for Manga and Comic Teams",
     metaDescription:
-      "Compare Yomu AI vs KOMA Studio. See when AI translation convenience is enough and when a broader chapter workflow becomes the better product fit.",
+      "Compare Yomu AI vs KŌMA Studio. See when AI translation convenience is enough and when a broader chapter workflow becomes the better product fit.",
     keywords: [
       "yomu ai vs koma studio",
       "yomu ai alternative",
       "ai manga translator alternative",
     ],
     heroTitle:
-      "Yomu AI vs KOMA Studio: AI Translation Convenience or Desktop Workflow Depth?",
+      "Yomu AI vs KŌMA Studio: AI Translation Convenience or Desktop Workflow Depth?",
     heroSubtitle:
-      "Yomu AI focuses on browser-based manga translation with OCR, inpainting, and reader-friendly tools. KOMA is stronger when the page still needs cleanup, lettering, redraw, and review after translation.",
+      "Yomu AI focuses on browser-based manga translation with OCR, inpainting, and reader-friendly tools. KŌMA is stronger when the page still needs cleanup, lettering, redraw, and review after translation.",
     intro:
       "If your team already knows Yomu AI, the useful question is whether browser-based translation convenience is enough or whether the chapter still needs a deeper production workflow.",
     competitorName: "Yomu AI",
@@ -653,13 +653,13 @@ const baseComparePages: ComparePage[] = [
       { title: "Yomu homepage", href: "https://yomumangatranslator.com/" },
       { title: "Yomu pricing", href: "https://yomumangatranslator.com/pricing" },
     ],
-    summaryQuestion: "Which is better for scanlation teams: Yomu AI or KOMA Studio?",
+    summaryQuestion: "Which is better for scanlation teams: Yomu AI or KŌMA Studio?",
     summaryAnswer:
-      "Yomu AI is stronger when browser-based manga translation convenience is the goal. KOMA is stronger when the same pages still need cleanup, lettering, redraw, and team review after translation.",
+      "Yomu AI is stronger when browser-based manga translation convenience is the goal. KŌMA is stronger when the same pages still need cleanup, lettering, redraw, and team review after translation.",
     summaryTakeaways: [
       "Yomu AI is reader-side translation first",
-      "KOMA is chapter-workflow first",
-      "KOMA becomes more valuable as production complexity grows",
+      "KŌMA is chapter-workflow first",
+      "KŌMA becomes more valuable as production complexity grows",
     ],
     comparisonRows: [
       {
@@ -716,9 +716,9 @@ const baseComparePages: ComparePage[] = [
           "Yomu AI is worth evaluating if you want browser-based manga translation with OCR, inpainting, and a low-friction reading experience. It is clearly focused on getting you readable translated pages quickly.",
       },
       {
-        title: "Where KOMA becomes the better production fit",
+        title: "Where KŌMA becomes the better production fit",
         content:
-          "The moment translation stops being the finish line, KOMA becomes more relevant. Cleanup, redraw, lettering, and QA benefit from staying in the same desktop workspace rather than branching into separate browser and external processes.",
+          "The moment translation stops being the finish line, KŌMA becomes more relevant. Cleanup, redraw, lettering, and QA benefit from staying in the same desktop workspace rather than branching into separate browser and external processes.",
         bullets: [
           "Stronger fit for teams than isolated translation tasks",
           "Better for repeat chapter operations",
@@ -728,43 +728,43 @@ const baseComparePages: ComparePage[] = [
       {
         title: "Bottom line",
         content:
-          "Choose Yomu AI if you mainly want AI translation convenience. Choose KOMA if your workflow still has real production work to do after the translated draft exists.",
+          "Choose Yomu AI if you mainly want AI translation convenience. Choose KŌMA if your workflow still has real production work to do after the translated draft exists.",
       },
     ],
     faqs: [
       {
         question: "Does this comparison say Yomu AI is bad?",
         answer:
-          "No. It says the product fits a narrower translation-first intent, while KOMA is built for the broader scanlation production workflow.",
+          "No. It says the product fits a narrower translation-first intent, while KŌMA is built for the broader scanlation production workflow.",
       },
       {
-        question: "Who should prefer KOMA in this comparison?",
+        question: "Who should prefer KŌMA in this comparison?",
         answer:
-          "Teams that care about chapter continuity, QA, and integrated post-translation production usually have the clearest reason to choose KOMA.",
+          "Teams that care about chapter continuity, QA, and integrated post-translation production usually have the clearest reason to choose KŌMA.",
       },
     ],
     relatedPages: [
-      { title: "Compare KOMA Studio", href: "/compare" },
-      { title: "Transmonkey vs KOMA Studio", href: "/transmonkey-vs-koma-studio" },
+      { title: "Compare KŌMA Studio", href: "/compare" },
+      { title: "Transmonkey vs KŌMA Studio", href: "/transmonkey-vs-koma-studio" },
       { title: "Features", href: "/features" },
     ],
   },
   {
     slug: "transmonkey-vs-koma-studio",
     type: "versus",
-    title: "Transmonkey vs KOMA Studio",
-    metaTitle: "Transmonkey vs KOMA Studio for AI Translation and Workflow Fit",
+    title: "Transmonkey vs KŌMA Studio",
+    metaTitle: "Transmonkey vs KŌMA Studio for AI Translation and Workflow Fit",
     metaDescription:
-      "Compare Transmonkey vs KOMA Studio. See whether capped translation access is enough for your manga workflow or whether a broader production system is the better choice.",
+      "Compare Transmonkey vs KŌMA Studio. See whether capped translation access is enough for your manga workflow or whether a broader production system is the better choice.",
     keywords: [
       "transmonkey vs koma studio",
       "transmonkey alternative",
       "manga translation workflow alternative",
     ],
     heroTitle:
-      "Transmonkey vs KOMA Studio: Translation Access Cap or Full Desktop Workflow?",
+      "Transmonkey vs KŌMA Studio: Translation Access Cap or Full Desktop Workflow?",
     heroSubtitle:
-      "Transmonkey is a broader AI translation suite for images, documents, video, speech, and comics. KOMA is the stronger choice when manga production itself is the core job after translation.",
+      "Transmonkey is a broader AI translation suite for images, documents, video, speech, and comics. KŌMA is the stronger choice when manga production itself is the core job after translation.",
     intro:
       "The key question here is whether a broad AI translator suite is enough for your workflow or whether you need a product built specifically for scanlation production after the text is translated.",
     competitorName: "Transmonkey",
@@ -773,12 +773,12 @@ const baseComparePages: ComparePage[] = [
       { title: "Transmonkey comic translator", href: "https://www.transmonkey.ai/comic-translator" },
       { title: "Transmonkey image translator", href: "https://www.transmonkey.ai/image-translator" },
     ],
-    summaryQuestion: "Which is better for scanlation teams: Transmonkey or KOMA Studio?",
+    summaryQuestion: "Which is better for scanlation teams: Transmonkey or KŌMA Studio?",
     summaryAnswer:
-      "Transmonkey is stronger when you want one AI service for many translation tasks across media types. KOMA is stronger when manga production itself is the job after translation is done.",
+      "Transmonkey is stronger when you want one AI service for many translation tasks across media types. KŌMA is stronger when manga production itself is the job after translation is done.",
     summaryTakeaways: [
       "Transmonkey is broad across formats",
-      "KOMA is focused on scanlation workflow",
+      "KŌMA is focused on scanlation workflow",
       "Comic translation mode is not the same as a chapter workspace",
     ],
     comparisonRows: [
@@ -836,9 +836,9 @@ const baseComparePages: ComparePage[] = [
           "Transmonkey is useful when your team wants one AI service that can translate images, documents, videos, and comics without committing to a dedicated scanlation environment first.",
       },
       {
-        title: "Where KOMA is more complete",
+        title: "Where KŌMA is more complete",
         content:
-          "The moment your workflow needs real production structure, KOMA becomes the better answer. Translation is only the first pass for scanlation teams trying to ship a polished chapter.",
+          "The moment your workflow needs real production structure, KŌMA becomes the better answer. Translation is only the first pass for scanlation teams trying to ship a polished chapter.",
         bullets: [
           "Integrated cleanup, redraw, lettering, and QA",
           "Stronger fit for repeated release work",
@@ -848,32 +848,28 @@ const baseComparePages: ComparePage[] = [
       {
         title: "Bottom line",
         content:
-          "Choose Transmonkey if lightweight translation access is the main need. Choose KOMA if you need a workflow system that keeps the rest of chapter production under control.",
+          "Choose Transmonkey if lightweight translation access is the main need. Choose KŌMA if you need a workflow system that keeps the rest of chapter production under control.",
       },
     ],
     faqs: [
       {
-        question: "Why compare Transmonkey with KOMA?",
+        question: "Why compare Transmonkey with KŌMA?",
         answer:
           "Because both can surface during AI translation research, but they solve different scopes of the workflow.",
       },
       {
-        question: "When does KOMA become the better option?",
+        question: "When does KŌMA become the better option?",
         answer:
           "When translation is no longer the whole problem and the team still needs cleanup, lettering, redraw, review, and chapter continuity inside one system.",
       },
     ],
     relatedPages: [
-      { title: "Compare KOMA Studio", href: "/compare" },
-      { title: "Yomu AI vs KOMA Studio", href: "/yomu-vs-koma-studio" },
+      { title: "Compare KŌMA Studio", href: "/compare" },
+      { title: "Yomu AI vs KŌMA Studio", href: "/yomu-vs-koma-studio" },
       { title: "Download", href: "/download/windows" },
     ],
   },
 ];
-
-/* ══════════════════════════════════════════════════════════════
-   Open-source layer applied to every "versus" page
-   ══════════════════════════════════════════════════════════════ */
 
 const OSS_COMPARISON_ROW: CompareRow = {
   label: "License, source access and long-term risk",
@@ -886,9 +882,9 @@ const OSS_COMPARISON_ROW: CompareRow = {
 const OSS_COMPARISON_SECTION: CompareSection = {
   title: "Licensing and long-term risk",
   content:
-    "KOMA Studio is free, open-source software under the MIT license. It runs on your machine, keeps your pages on your disk, and never gates a feature behind a paid tier. The alternative here is hosted and closed: if the pricing changes, the credits run out, or the product is retired, your workflow has to move again.",
+    "KŌMA Studio is free, open-source software under the MIT license. It runs on your machine, keeps your pages on your disk, and never gates a feature behind a paid tier. The alternative here is hosted and closed: if the pricing changes, the credits run out, or the product is retired, your workflow has to move again.",
   bullets: [
-    "KOMA: MIT license, free forever, no credits or seats",
+    "KŌMA: MIT license, free forever, no credits or seats",
     "Bring your own API key, or run a local model offline",
     "Fork the project instead of waiting for a vendor roadmap",
   ],

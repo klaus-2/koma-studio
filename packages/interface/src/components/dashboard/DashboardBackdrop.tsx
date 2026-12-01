@@ -58,7 +58,7 @@ export default function DashboardBackdrop() {
         <div className="halftone koma-dash-backdrop__halftone" />
         <div className="koma-dash-backdrop__glow koma-dash-backdrop__glow--crimson" />
         <div className="koma-dash-backdrop__glow koma-dash-backdrop__glow--azure" />
-        <span className="text-outline koma-dash-backdrop__wordmark">KOMA</span>
+        <span className="text-outline koma-dash-backdrop__wordmark">KŌMA</span>
         <span className="v-text koma-dash-backdrop__vtext">コマ・スタジオ — 漫画工房 — 第二版</span>
         <span className="koma-dash-backdrop__sfx">ドドド!!</span>
       </div>

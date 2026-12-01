@@ -37,8 +37,8 @@ const siteUrl = "https://koma-studio.site";
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: "KOMA Studio - Open-Source Scanlation Software for Manga Translation",
-    template: "%s | KOMA Studio",
+    default: "KŌMA Studio - Open-Source Scanlation Software for Manga Translation",
+    template: "%s | KŌMA Studio",
   },
   description:
     "Free and open-source (MIT) scanlation studio for manga, manhwa & comics. Translate, clean, typeset, and redraw with one AI pipeline — self-hosted, no credits, no lock-in.",
@@ -54,11 +54,12 @@ export const metadata: Metadata = {
     "redraw AI",
     "scanlation desktop app",
     "KOMA Studio",
+    "KŌMA Studio",
   ],
-  authors: [{ name: "KOMA Studio" }],
-  creator: "KOMA Studio",
-  publisher: "KOMA Studio",
-  applicationName: "KOMA Studio",
+  authors: [{ name: "KŌMA Studio" }],
+  creator: "KŌMA Studio",
+  publisher: "KŌMA Studio",
+  applicationName: "KŌMA Studio",
   robots: {
     index: true,
     follow: true,
@@ -74,8 +75,8 @@ export const metadata: Metadata = {
     type: "website",
     locale: "en_US",
     url: siteUrl,
-    siteName: "KOMA Studio",
-    title: "KOMA Studio - Open-Source Scanlation Software for Manga Translation",
+    siteName: "KŌMA Studio",
+    title: "KŌMA Studio - Open-Source Scanlation Software for Manga Translation",
     description:
       "Free and open-source (MIT) scanlation studio for manga, manhwa & comics. Translate, clean, typeset, and redraw with one AI pipeline — self-hosted, no credits, no lock-in.",
     images: [
@@ -83,13 +84,13 @@ export const metadata: Metadata = {
         url: "/opengraph-image",
         width: 1200,
         height: 630,
-        alt: "KOMA Studio - Open-Source Scanlation Software",
+        alt: "KŌMA Studio - Open-Source Scanlation Software",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "KOMA Studio - Open-Source Scanlation Software",
+    title: "KŌMA Studio - Open-Source Scanlation Software",
     description:
       "Open-source (MIT) scanlation studio for manga, manhwa & comics. Self-hosted, free forever.",
     images: ["/opengraph-image"],

@@ -44,14 +44,14 @@ export default function Comparison() {
     <section id="compare" className="defer-render relative scroll-mt-24 border-y border-paper/10 bg-ink-2/40 py-32">
       <div aria-hidden className="absolute left-1/4 top-0 h-64 w-64 rounded-full bg-mint/10 blur-[100px]" />
       <div className="relative mx-auto max-w-7xl px-6">
-        <SectionHeader index="05" kicker="Open vs Closed" title="Why open" accent="wins." sub="Proprietary tools rent you a workflow. KOMA hands you the press." />
+        <SectionHeader index="05" kicker="Open vs Closed" title="Why open" accent="wins." sub="Proprietary tools rent you a workflow. KŌMA hands you the press." />
 
         <div className="grid gap-8 lg:grid-cols-[1.4fr_1fr]">
           <Reveal>
             <div className="glass panel-cut overflow-hidden">
               <div className="grid grid-cols-[1.4fr_1fr_1fr] border-b border-paper/10 bg-ink px-6 py-4 font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-[0.25em]">
                 <span className="text-paper/40">Capability</span>
-                <span className="text-mint">KOMA · Open</span>
+                <span className="text-mint">KŌMA · Open</span>
                 <span className="text-paper/40">Closed tools</span>
               </div>
               {ROWS.map(([f, k, o], i) => (
