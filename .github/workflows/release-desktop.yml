@@ -319,11 +319,7 @@ jobs:
 
           DSYM_REAL=""
           if [ -d "$DSYM_LINK" ]; then
-            if [ -L "$DSYM_LINK" ]; then
-              DSYM_REAL="$(cd "$REL_DIR" && cd "$(readlink "$DSYM_LINK")" && pwd -P || true)"
-            else
-              DSYM_REAL="$DSYM_LINK"
-            fi
+            DSYM_REAL="$(cd "$DSYM_LINK" && pwd -P || true)"
           fi
           if [ -z "$DSYM_REAL" ]; then
             DSYM_REAL="$(ls -td "$REL_DIR"/deps/koma-studio-v2*.dSYM 2>/dev/null | head -n 1 || true)"
