@@ -233,6 +233,29 @@
         if (next) switchMode(next);
       }),
     );
+    const tablist = preview.querySelector('[role="tablist"]');
+    if (tablist) {
+      tablist.addEventListener("keydown", (event) => {
+        const navKeys = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"];
+        if (!navKeys.includes(event.key)) return;
+        const enabledTabs = tabs.filter((tab) => !tab.disabled);
+        if (enabledTabs.length === 0) return;
+        const currentIndex = enabledTabs.indexOf(doc.activeElement);
+        if (currentIndex === -1) return;
+        event.preventDefault();
+        let nextIndex = currentIndex;
+        if (event.key === "Home") {
+          nextIndex = 0;
+        } else if (event.key === "End") {
+          nextIndex = enabledTabs.length - 1;
+        } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+          nextIndex = (currentIndex - 1 + enabledTabs.length) % enabledTabs.length;
+        } else {
+          nextIndex = (currentIndex + 1) % enabledTabs.length;
+        }
+        enabledTabs[nextIndex]?.focus();
+      });
+    }
     if (runButton) {
       runButton.addEventListener("click", () => {
         if (running) stop();
@@ -243,9 +266,6 @@
 
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (!reducedMotion) {
-    // Every .koma-reveal lives below the hero, so no viewport measurement is
-    // needed. Reading rects in this loop would force one full layout per
-    // element and delay the first paint on slow devices.
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -288,7 +308,6 @@
         doc.execCommand("copy");
         markCopied();
       } catch {
-        /* Clipboard unavailable. */
       }
       doc.body.removeChild(textArea);
     });
@@ -314,24 +333,45 @@
     const download = q("[data-latest-download]");
     const meta = q("[data-latest-meta]");
     if (download) {
-      fetch("https://api.github.com/repos/klaus-2/koma-studio/releases/latest")
+      fetch("https://api.github.com/repos/klaus-2/koma-studio/releases?per_page=20")
         .then((response) => (response.ok ? response.json() : null))
-        .then((release) => {
-          if (!release || typeof release.tag_name !== "string" || !Array.isArray(release.assets)) return;
+        .then((releases) => {
+          if (!Array.isArray(releases)) return;
           const prefix = "https://github.com/klaus-2/koma-studio/releases/download/";
-          const asset = release.assets.find(
-            (entry) =>
-              entry &&
-              typeof entry.name === "string" &&
-              (entry.name.endsWith("_x64-setup.exe") || entry.name.endsWith("-setup-tauri.exe")) &&
-              typeof entry.browser_download_url === "string" &&
-              entry.browser_download_url.startsWith(prefix) &&
-              typeof entry.size === "number",
-          );
-          if (!asset) return;
-          download.setAttribute("href", asset.browser_download_url);
+          let latestStableVersion = null;
+          let resolved = null;
+          for (const release of releases) {
+            if (!release || release.draft === true || release.prerelease === true) continue;
+            if (typeof release.tag_name !== "string" || !/^v\d+\.\d+\.\d+$/.test(release.tag_name)) continue;
+            if (latestStableVersion === null) latestStableVersion = release.tag_name;
+            if (!Array.isArray(release.assets)) continue;
+            const asset = release.assets.find(
+              (entry) =>
+                entry &&
+                typeof entry.name === "string" &&
+                (entry.name.endsWith("_x64-setup.exe") || entry.name.endsWith("-setup-tauri.exe")) &&
+                typeof entry.browser_download_url === "string" &&
+                entry.browser_download_url.startsWith(prefix) &&
+                typeof entry.size === "number",
+            );
+            if (asset) {
+              resolved = {
+                version: release.tag_name,
+                latestAppVersion: latestStableVersion,
+                url: asset.browser_download_url,
+                size: asset.size,
+              };
+              break;
+            }
+          }
+          if (!resolved) return;
+          download.setAttribute("href", resolved.url);
           if (meta) {
-            meta.textContent = `Tauri · ${release.tag_name} · ${(asset.size / (1024 * 1024)).toFixed(1)} MB`;
+            const sizeMb = (resolved.size / (1024 * 1024)).toFixed(1);
+            meta.textContent =
+              resolved.latestAppVersion !== resolved.version
+                ? `Tauri · ${resolved.version} (OTA → ${resolved.latestAppVersion}) · ${sizeMb} MB`
+                : `Tauri · ${resolved.version} · ${sizeMb} MB`;
             meta.hidden = false;
           }
         })
@@ -350,16 +390,16 @@
       tools: [
         {
           name: "download_koma_studio_windows",
-          description: "Returns the stable Windows download URL for KOMA Studio.",
+          description: "Returns the stable Windows download URL for KŌMA Studio.",
           inputSchema: { type: "object", properties: {}, additionalProperties: false },
           execute: async () => ({
-            content: [{ type: "text", text: "Download KOMA Studio for Windows: https://koma-studio.site/download/windows" }],
+            content: [{ type: "text", text: "Download KŌMA Studio for Windows: https://koma-studio.site/download/windows" }],
             structuredContent: { url: "https://koma-studio.site/download/windows", platform: "windows", channel: "stable" },
           }),
         },
         {
           name: "open_koma_community",
-          description: "Returns the primary KOMA Studio community and support links.",
+          description: "Returns the primary KŌMA Studio community and support links.",
           inputSchema: { type: "object", properties: {}, additionalProperties: false },
           execute: async () => ({
             content: [{ type: "text", text: "Community: https://discord.gg/tzaV2efD4e\nChat: https://chat.koma-studio.site" }],
@@ -368,7 +408,7 @@
         },
         {
           name: "list_koma_agent_resources",
-          description: "Returns the main machine-readable discovery URLs for KOMA Studio.",
+          description: "Returns the main machine-readable discovery URLs for KŌMA Studio.",
           inputSchema: { type: "object", properties: {}, additionalProperties: false },
           execute: async () => ({
             content: [{ type: "text", text: "https://koma-studio.site/llms.txt" }],
