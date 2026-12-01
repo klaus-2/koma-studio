@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { buildModelInstallStates } from "./model-storage";
+import { buildModelInstallStates, parseHumanSizeToBytes } from "./model-storage";
 import { checkModelVersions } from "./model-version-checker";
 import type { InstalledModelRecord } from "./types";
 import {
@@ -35,8 +35,8 @@ describe("translation models registry", () => {
     expect(TRANSLATION_MODELS_REGISTRY.length).toBeGreaterThan(5);
     expect(LOCAL_AIO_MODELS_REGISTRY.length).toBeGreaterThan(TRANSLATION_MODELS_REGISTRY.length);
     expect(ENHANCE_IMAGE_MODELS_REGISTRY.length).toBe(AIO_LOCAL_MODELS_BY_STAGE.enhanceImage.length);
-    expect(IMAGE_EDIT_MODELS_REGISTRY.length).toBe(8);
-    expect(AIO_LOCAL_MODELS_BY_STAGE.imageEdit.length).toBe(8);
+    expect(IMAGE_EDIT_MODELS_REGISTRY.length).toBe(14);
+    expect(AIO_LOCAL_MODELS_BY_STAGE.imageEdit.length).toBe(14);
   });
 
   test("aligns nllb-200-3.3b with the backend CPU device truth", () => {
@@ -132,6 +132,18 @@ describe("translation models registry", () => {
 
     for (const model of TRANSLATION_MODELS_REGISTRY) {
       expect(states[model.id]?.model.runtimeSupport).toBeUndefined();
+    }
+  });
+
+  test("keeps requirements.diskSpace aligned with fileSize across all models", () => {
+    for (const model of LOCAL_AIO_MODELS_REGISTRY) {
+      const fileBytes = parseHumanSizeToBytes(model.fileSize);
+      const diskBytes = parseHumanSizeToBytes(model.requirements.diskSpace);
+      expect(fileBytes, `${model.id} fileSize`).toBeGreaterThan(0);
+      expect(diskBytes, `${model.id} diskSpace`).toBeGreaterThan(0);
+      const ratio = diskBytes / fileBytes;
+      expect(ratio, `${model.id} diskSpace/fileSize ratio`).toBeGreaterThanOrEqual(0.95);
+      expect(ratio, `${model.id} diskSpace/fileSize ratio`).toBeLessThanOrEqual(1.05);
     }
   });
 });

@@ -3,6 +3,8 @@ import type {
   DiskSpaceInfo,
   InstalledModelRecord,
   ModelInstallState,
+  ModelStorageChangeResult,
+  ModelStorageConfig,
   RemoteModelUpdateCheckResult,
   TranslationModel,
 } from "./types";
@@ -19,6 +21,8 @@ const SIZE_UNITS: Record<string, number> = {
 };
 
 const EASYOCR_MODEL_ID = "easyocr";
+const EASYOCR_LARGE_LANGUAGE_CODES = new Set(["zh", "zh-cn", "zh-tw", "ar", "th"]);
+const EASYOCR_LARGE_LANGUAGE_BYTES = 290 * 1024 * 1024;
 const normalizeLanguageCode = (value: string): string => value.trim().toLowerCase();
 
 export const parseHumanSizeToBytes = (rawValue: string): number => {
@@ -61,10 +65,20 @@ export const formatBytes = (value: number): string => {
 export const estimateModelDownloadBytes = (model: TranslationModel): number =>
   parseHumanSizeToBytes(model.fileSize);
 
-export const estimateModelRequiredDiskBytes = (model: TranslationModel): number => {
+export const estimateModelRequiredDiskBytes = (
+  model: TranslationModel,
+  sourceLanguage?: string,
+): number => {
   const fileBytes = parseHumanSizeToBytes(model.fileSize);
   const diskBytes = parseHumanSizeToBytes(model.requirements.diskSpace);
-  return Math.max(fileBytes, diskBytes);
+  const baseBytes = Math.max(fileBytes, diskBytes);
+  if (model.id === EASYOCR_MODEL_ID && sourceLanguage) {
+    const normalized = normalizeLanguageCode(sourceLanguage);
+    if (EASYOCR_LARGE_LANGUAGE_CODES.has(normalized)) {
+      return Math.max(baseBytes, EASYOCR_LARGE_LANGUAGE_BYTES);
+    }
+  }
+  return baseBytes;
 };
 
 const DISK_SLACK_RATIO = 0.1;
@@ -89,7 +103,7 @@ export const toDesktopDownloadPayload = (
   downloadUrl: model.downloadUrl,
   checksumSHA256: model.checksumSHA256,
   expectedDownloadBytes: estimateModelDownloadBytes(model),
-  requiredDiskBytes: estimateModelRequiredDiskBytes(model),
+  requiredDiskBytes: estimateModelRequiredDiskBytes(model, options?.sourceLanguage),
   sourceLanguage: options?.sourceLanguage?.trim().toLowerCase() || undefined,
   installStrategy: model.installStrategy,
   runtimeFamily: model.runtimeFamily,
@@ -137,6 +151,37 @@ export const getDiskSpace = async (): Promise<DiskSpaceInfo | null> => {
   } catch {
     return null;
   }
+};
+
+export const getModelStorageConfig = async (): Promise<ModelStorageConfig | null> => {
+  const getter = desktopBridge.desktop?.models?.getStorageConfig;
+  if (!getter) {
+    return null;
+  }
+
+  try {
+    return await getter();
+  } catch {
+    return null;
+  }
+};
+
+export const chooseModelStorageDir = async (): Promise<ModelStorageChangeResult> => {
+  const chooser = desktopBridge.desktop?.models?.chooseStorageDir;
+  if (!chooser) {
+    throw new Error("Model storage folder selection is available only in the desktop app.");
+  }
+
+  return chooser();
+};
+
+export const resetModelStorageDir = async (): Promise<ModelStorageChangeResult> => {
+  const resetter = desktopBridge.desktop?.models?.resetStorageDir;
+  if (!resetter) {
+    throw new Error("Model storage folder reset is available only in the desktop app.");
+  }
+
+  return resetter();
 };
 
 export const checkInstalledModelsAgainstSource = async (

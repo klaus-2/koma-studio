@@ -84,6 +84,19 @@ export interface DiskSpaceInfo {
   path: string;
 }
 
+export interface ModelStorageConfig {
+  path: string;
+  defaultPath: string;
+  isCustom: boolean;
+}
+
+export interface ModelStorageChangeResult {
+  cancelled: boolean;
+  changed: boolean;
+  config: ModelStorageConfig;
+  sidecarRestarted: boolean;
+}
+
 export interface InstalledModelRecord {
   modelId: string;
   version: string;

@@ -339,7 +339,7 @@ export function useAioAiPipelineExecution(
 
       useAioStageTimingStore
         .getState()
-        .setProviderLine(profileModel || null, 'cloud');
+        .setProviderLine(profileModel || null, localSpec ? 'local' : 'cloud');
 
       reportAioEvent('batch-started', {
         scope: 'ai',
@@ -491,26 +491,36 @@ export function useAioAiPipelineExecution(
           orderedDownloads.push(entry);
         }
       }
-      const failedCount = batchOutcomes.filter(
-        (outcome) => !('download' in outcome),
-      ).length;
-
-      const snapshot: AioPipelineSnapshot = {
-        key: 'render',
-        label: 'AIO IA',
-        detectionsByImage: {},
-        selectedRegionByImage: {},
-        aioDownloads: cloneAioDownloadEntries(orderedDownloads),
-      };
-
-      const pipelineStore = useAioPipelineStore.getState();
-      pipelineStore.setAioPipelineSnapshots([snapshot]);
-      pipelineStore.setAioPipelineSnapshotIndex(0);
-      pipelineStore.setAioImageSnapshotIndexById(
-        args.buildAioImageSnapshotIndexMap(0),
+      const failedOutcomes = batchOutcomes.filter(
+        (outcome): outcome is AioBatchImageResult => !('download' in outcome),
       );
-      pipelineStore.setAioAutoHistoryAvailable(true);
-      syncSettledToStores();
+      const failedCount = failedOutcomes.length;
+      const failureNotices = Array.from(
+        new Set(
+          failedOutcomes.flatMap((outcome) => outcome.executionNotices ?? []),
+        ),
+      );
+      const allFailed =
+        failedCount > 0 && processedPagesCount === 0 && skippedPagesCount === 0;
+
+      if (!allFailed) {
+        const snapshot: AioPipelineSnapshot = {
+          key: 'render',
+          label: 'AIO IA',
+          detectionsByImage: {},
+          selectedRegionByImage: {},
+          aioDownloads: cloneAioDownloadEntries(orderedDownloads),
+        };
+
+        const pipelineStore = useAioPipelineStore.getState();
+        pipelineStore.setAioPipelineSnapshots([snapshot]);
+        pipelineStore.setAioPipelineSnapshotIndex(0);
+        pipelineStore.setAioImageSnapshotIndexById(
+          args.buildAioImageSnapshotIndexMap(0),
+        );
+        pipelineStore.setAioAutoHistoryAvailable(true);
+        syncSettledToStores();
+      }
       useUiShellStore.getState().setProgress(100);
 
       if (processedPagesCount > 0) {
@@ -528,7 +538,7 @@ export function useAioAiPipelineExecution(
         }),
       );
 
-      useStatusStore.getState().setTonedStatus(
+      const baseStatusMessage =
         failedCount > 0
           ? t('dashboard.aio.ai.status.completedWithErrors', {
               processed: processedPagesCount,
@@ -538,22 +548,39 @@ export function useAioAiPipelineExecution(
           : t('dashboard.aio.ai.status.completed', {
               processed: processedPagesCount,
               skipped: skippedPagesCount,
-            }),
-        failedCount > 0 ? 'warning' : 'success',
-      );
+            });
+      const finalStatusMessage =
+        failureNotices.length > 0
+          ? `${baseStatusMessage.replace(/\.+$/, '')} — ${failureNotices.join(' | ')}`
+          : baseStatusMessage;
+      const finalTone = allFailed
+        ? 'error'
+        : failedCount > 0
+          ? 'warning'
+          : 'success';
 
-      reportAioEvent('batch-completed', {
+      useStatusStore.getState().setTonedStatus(finalStatusMessage, finalTone);
+
+      reportAioEvent(allFailed ? 'execution-failed' : 'batch-completed', {
         scope: 'ai',
         pages: processedPagesCount,
       });
 
-      publishBatchIdle(executionImages.length, executionImages.length);
-      publishedTerminalBatchState = true;
-
-      showDesktopNotification({
-        title: t('aio.batch.done.notify.title'),
-        body: t('aio.batch.done.notify.body', { count: processedPagesCount }),
-      });
+      if (allFailed) {
+        publishBatchError(executionImages.length);
+        publishedTerminalBatchState = true;
+        showDesktopNotification({
+          title: t('aio.batch.failed.notify.title'),
+          body: failureNotices[0] ?? t('aio.batch.failed.notify.body'),
+        });
+      } else {
+        publishBatchIdle(executionImages.length, executionImages.length);
+        publishedTerminalBatchState = true;
+        showDesktopNotification({
+          title: t('aio.batch.done.notify.title'),
+          body: t('aio.batch.done.notify.body', { count: processedPagesCount }),
+        });
+      }
 
       void enforceCacheLimitAfterRun();
     } catch (error: unknown) {

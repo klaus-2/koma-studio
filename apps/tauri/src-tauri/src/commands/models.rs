@@ -1,8 +1,3 @@
-//! Model manager commands: thin typed wrappers over `services::models`.
-//! Wire contracts (command names, event channel, payload/record field
-//! spellings) are shared with the Electron shell — see
-//! `services/models/tests.rs` for the serde pins before renaming anything.
-
 use std::{
     path::PathBuf,
     sync::{
@@ -20,17 +15,18 @@ use crate::{
     error::{AppError, AppResult},
     models::model_manager::{
         DesktopDiskSpaceInfo, DesktopInstalledModelRecord, DesktopModelDownloadPayload,
-        DesktopModelImportOnnxPayload, DesktopRemoteModelUpdateCheckResult, ModelManagerEvent,
+        DesktopModelImportOnnxPayload, DesktopModelStorageChangeResult,
+        DesktopModelStorageConfig, DesktopRemoteModelUpdateCheckResult, ModelManagerEvent,
         ModelQueueResult, ModelTransferProgress,
     },
-    services::models::{self, DownloadObserver, ModelServiceContext, ModelServiceEvent, storage},
+    services::models::{
+        self, DownloadObserver, ModelServiceContext, ModelServiceEvent, storage, storage_config,
+    },
     state::{CancellationTarget, ModelDownloadStore},
 };
 
 const MODEL_EVENT_CHANNEL: &str = "model-manager:event";
-/// Exponential backoff base: attempt 1 → 1s, attempt 2 → 2s before retrying.
 const RETRY_BASE_DELAY: Duration = Duration::from_secs(1);
-/// Granularity at which a cancel request is honoured while waiting to retry.
 const RETRY_CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 struct ThrottledTransferChannel {
@@ -62,8 +58,6 @@ impl ThrottledTransferChannel {
     }
 }
 
-// Directory walks and manifest parsing are blocking I/O; `#[tauri::command(async)]`
-// keeps them off the main thread so the webview never stalls on a slow disk.
 #[tauri::command(async, rename = "desktop-models:list-installed")]
 pub async fn list_installed(app: AppHandle) -> AppResult<Vec<DesktopInstalledModelRecord>> {
     let root = models_root(&app)?;
@@ -167,8 +161,6 @@ pub async fn cancel_all(app: AppHandle, store: State<'_, ModelDownloadStore>) ->
     Ok(())
 }
 
-// `remove_dir_all` on a multi-gigabyte model directory must never run on the
-// main thread.
 #[tauri::command(async, rename = "desktop-models:uninstall")]
 pub async fn uninstall(
     app: AppHandle,
@@ -195,14 +187,133 @@ pub async fn list_active(store: State<'_, ModelDownloadStore>) -> AppResult<Vec<
     Ok(store.active_model_ids().await)
 }
 
+#[tauri::command(async, rename = "desktop-models:get-storage-config")]
+pub async fn get_storage_config(app: AppHandle) -> AppResult<DesktopModelStorageConfig> {
+    let app_data_dir = app.path().app_data_dir()?;
+    let config =
+        tauri::async_runtime::spawn_blocking(move || storage_config::get_storage_config_at(&app_data_dir))
+            .await?;
+    Ok(config)
+}
+
+async fn restart_sidecar_after_storage_change(app: &AppHandle) -> bool {
+    match crate::sidecar::mini_backend::restart_mini_backend(app.clone()).await {
+        Ok(restarted) => restarted,
+        Err(error) => {
+            tracing::warn!(
+                error = %error,
+                "failed to restart mini-backend after models storage directory change"
+            );
+            false
+        }
+    }
+}
+
+#[tauri::command(async, rename = "desktop-models:choose-storage-dir")]
+pub async fn choose_storage_dir(
+    app: AppHandle,
+    store: State<'_, ModelDownloadStore>,
+) -> AppResult<DesktopModelStorageChangeResult> {
+    if !store.active_model_ids().await.is_empty() {
+        return Err(AppError::Conflict(
+            "Wait for active model downloads to finish before changing the models folder."
+                .to_string(),
+        ));
+    }
+
+    let app_data_dir = app.path().app_data_dir()?;
+    let current_config = {
+        let dir = app_data_dir.clone();
+        tauri::async_runtime::spawn_blocking(move || storage_config::get_storage_config_at(&dir))
+            .await?
+    };
+
+    let initial_dir = PathBuf::from(&current_config.path);
+    let dialog_app = app.clone();
+    let selected = tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = dialog_app
+            .dialog()
+            .file()
+            .set_title("Choose Model Vault folder");
+        if initial_dir.is_dir() {
+            dialog = dialog.set_directory(&initial_dir);
+        }
+        dialog.blocking_pick_folder()
+    })
+    .await?;
+
+    let Some(picked) = selected else {
+        return Ok(DesktopModelStorageChangeResult {
+            cancelled: true,
+            changed: false,
+            config: current_config,
+            sidecar_restarted: false,
+        });
+    };
+
+    let picked_path = picked
+        .into_path()
+        .map_err(|_| AppError::invalid_path("Invalid models directory path."))?;
+
+    let (config, changed) = {
+        let dir = app_data_dir;
+        tauri::async_runtime::spawn_blocking(move || {
+            storage_config::set_custom_models_root_at(&dir, &picked_path)
+        })
+        .await??
+    };
+
+    let sidecar_restarted = if changed {
+        restart_sidecar_after_storage_change(&app).await
+    } else {
+        false
+    };
+
+    Ok(DesktopModelStorageChangeResult {
+        cancelled: false,
+        changed,
+        config,
+        sidecar_restarted,
+    })
+}
+
+#[tauri::command(async, rename = "desktop-models:reset-storage-dir")]
+pub async fn reset_storage_dir(
+    app: AppHandle,
+    store: State<'_, ModelDownloadStore>,
+) -> AppResult<DesktopModelStorageChangeResult> {
+    if !store.active_model_ids().await.is_empty() {
+        return Err(AppError::Conflict(
+            "Wait for active model downloads to finish before changing the models folder."
+                .to_string(),
+        ));
+    }
+
+    let app_data_dir = app.path().app_data_dir()?;
+    let (config, changed) = tauri::async_runtime::spawn_blocking(move || {
+        storage_config::reset_custom_models_root_at(&app_data_dir)
+    })
+    .await??;
+
+    let sidecar_restarted = if changed {
+        restart_sidecar_after_storage_change(&app).await
+    } else {
+        false
+    };
+
+    Ok(DesktopModelStorageChangeResult {
+        cancelled: false,
+        changed,
+        config,
+        sidecar_restarted,
+    })
+}
+
 async fn import_onnx_inner(
     app: &AppHandle,
     model: DesktopModelImportOnnxPayload,
     observer: Option<models::TransferObserver>,
 ) -> AppResult<DesktopInstalledModelRecord> {
-    // `blocking_pick_file` parks the calling thread until the user closes the
-    // dialog. Doing that on an async worker starves every other command, so
-    // the dialog is driven from the blocking pool.
     let dialog_app = app.clone();
     let selected = tauri::async_runtime::spawn_blocking(move || {
         dialog_app
@@ -402,8 +513,6 @@ async fn process_download_task(app: &AppHandle, model: &DesktopModelDownloadPayl
     }
 }
 
-/// Exponential backoff that stays responsive to cancellation. Returns `true`
-/// when the wait was interrupted by a cancel request.
 async fn wait_before_retry(cancelled: &AtomicBool, attempt: u32) -> bool {
     let exponent = attempt.saturating_sub(1).min(8);
     let total = RETRY_BASE_DELAY.saturating_mul(1_u32 << exponent);
@@ -501,7 +610,7 @@ fn service_context(app: &AppHandle) -> AppResult<ModelServiceContext> {
 }
 
 fn models_root(app: &AppHandle) -> AppResult<PathBuf> {
-    Ok(app.path().app_data_dir()?.join("models"))
+    Ok(storage_config::resolve_models_root_at(&app.path().app_data_dir()?))
 }
 
 fn transfer_observer(
@@ -509,8 +618,6 @@ fn transfer_observer(
     channel: Option<JavaScriptChannelId>,
 ) -> Option<models::TransferObserver> {
     let channel = channel.and_then(|id| {
-        // Manager::get_webview is unstable-gated; get_webview_window is the
-        // stable route and WebviewWindow derefs to the webview via AsRef.
         app
             .get_webview_window("main")
             .map(|webview_window| id.channel_on::<_, ModelTransferProgress>(webview_window.as_ref().clone()))

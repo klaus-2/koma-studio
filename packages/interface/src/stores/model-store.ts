@@ -1,4 +1,4 @@
-import type { DiskSpaceInfo, ModelInstallState } from "../models/types";
+import type { DiskSpaceInfo, ModelInstallState, ModelStorageConfig } from "../models/types";
 
 export interface ModelStoreBatchState {
   modelIds: string[];
@@ -12,6 +12,9 @@ export interface ModelStoreState {
   lastRemoteCheckAt: number | null;
   entries: Record<string, ModelInstallState>;
   diskSpace: DiskSpaceInfo | null;
+  storageConfig: ModelStorageConfig | null;
+  changingStorageDir: boolean;
+  storageDirError: string | null;
   installedSizeBytes: number;
   error: string | null;
   modalOpen: boolean;
@@ -28,6 +31,9 @@ function createInitialState(): ModelStoreState {
     lastRemoteCheckAt: null,
     entries: {},
     diskSpace: null,
+    storageConfig: null,
+    changingStorageDir: false,
+    storageDirError: null,
     installedSizeBytes: 0,
     error: null,
     modalOpen: false,
@@ -45,11 +51,6 @@ type Listener = (state: ModelStoreState, prevState: ModelStoreState) => void;
 const listeners = new Set<Listener>();
 let state: ModelStoreState = createInitialState();
 
-// Monotonic version of everything the status snapshot gates on (the fields
-// useModelManager's status snapshot compares). Bumped inside setState with a
-// cheap identity/value diff so progress-only patches — which replace an entry
-// object per download tick — stay O(changed entries) instead of paying a
-// JSON.stringify over the whole registry.
 let statusVersion = 0;
 
 const modelInstallStatusEqual = (
@@ -84,6 +85,9 @@ const modelStoreStatusEqual = (left: ModelStoreState, right: ModelStoreState): b
     left.checkingRemoteUpdates === right.checkingRemoteUpdates &&
     left.lastRemoteCheckAt === right.lastRemoteCheckAt &&
     left.diskSpace === right.diskSpace &&
+    left.storageConfig === right.storageConfig &&
+    left.changingStorageDir === right.changingStorageDir &&
+    left.storageDirError === right.storageDirError &&
     left.installedSizeBytes === right.installedSizeBytes &&
     left.error === right.error &&
     left.modalOpen === right.modalOpen &&

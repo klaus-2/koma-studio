@@ -2,6 +2,7 @@ pub mod backend;
 pub mod checksum;
 pub mod payload;
 pub mod storage;
+pub mod storage_config;
 #[cfg(test)]
 mod tests;
 

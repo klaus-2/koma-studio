@@ -12,11 +12,14 @@ import { reconcileModelInstallStates } from "../models/model-install-reconciliat
 import {
   buildModelInstallStates,
   checkInstalledModelsAgainstSource,
+  chooseModelStorageDir,
   computeInstalledSizeBytes,
   estimateModelRequiredDiskBytes,
   getDiskSpace,
+  getModelStorageConfig,
   listActiveDownloadModelIds,
   listInstalledModels,
+  resetModelStorageDir,
   uninstallModelFromStorage,
 } from "../models/model-storage";
 import {
@@ -48,18 +51,11 @@ interface OpenModelManagerArgs {
 
 const getStoreSnapshot = () => modelStore.getState();
 
-/** Live snapshot: re-renders on every store patch, including download progress. */
 export const useModelManagerLiveState = (): ModelStoreState =>
   useSyncExternalStore(modelStore.subscribe, getStoreSnapshot, getStoreSnapshot);
 
 const subscribeNoop = (): (() => void) => () => {};
 
-/**
- * Store state that tracks status-relevant changes only while no manager modal
- * is open, and goes fully live (progress ticks) once one opens: modalOpen is
- * part of the status signature, so opening/closing a modal flips the snapshot
- * and the subscription upgrades/downgrades on the next render.
- */
 export const useModelManagerGatedState = (live: boolean): ModelStoreState =>
   useSyncExternalStore(
     live ? modelStore.subscribe : subscribeNoop,
@@ -74,13 +70,6 @@ interface ModelManagerStatusSnapshotCache {
 
 let statusSnapshotCache: ModelManagerStatusSnapshotCache | null = null;
 
-/**
- * Snapshot that keeps its identity across progress-only patches: root
- * consumers read status/model identity, while the manager modal subscribes to
- * the live state for the progress bar. The store bumps a status version with
- * a cheap per-patch diff (identity of entry objects + primitive root fields),
- * so this check is O(1) per getSnapshot instead of serializing the registry.
- */
 export const getModelManagerStatusSnapshot = (): ModelStoreState => {
   const version = modelStore.getStatusVersion();
   if (statusSnapshotCache?.version === version) {
@@ -136,9 +125,6 @@ const applyManagerEventToStore = (event: ModelManagerEvent): void => {
       status: "downloading",
       error: null,
       errorCode: null,
-      // No progress object yet: the backend has not reported a total, and a
-      // fabricated denominator would show a percentage of a fiction. The card
-      // renders an indeterminate state until the first real snapshot.
       progress: current.progress,
     }));
     return;
@@ -224,6 +210,7 @@ const applyManagerEventToStore = (event: ModelManagerEvent): void => {
 export const computeInstallAllSummary = (
   entries: Record<string, ModelInstallState>,
   modelIds?: string[],
+  sourceLanguage?: string,
 ): InstallAllSummary => {
   const allowedIds = modelIds ? new Set(modelIds) : null;
   const eligible = Object.values(entries).filter((entry) => {
@@ -240,12 +227,226 @@ export const computeInstallAllSummary = (
     );
   });
 
-  const totalBytes = eligible.reduce((acc, item) => acc + estimateModelRequiredDiskBytes(item.model), 0);
+  const totalBytes = eligible.reduce(
+    (acc, item) => acc + estimateModelRequiredDiskBytes(item.model, sourceLanguage),
+    0,
+  );
 
   return {
     totalBytes,
     requiredBytes: totalBytes,
     eligibleModelIds: eligible.map((item) => item.model.id),
+  };
+};
+
+let lastKnownSourceLanguage = "ja";
+
+export const refreshModelStoreState = async (sourceLanguage?: string): Promise<void> => {
+  const effectiveLanguage = sourceLanguage ?? lastKnownSourceLanguage;
+  if (sourceLanguage !== undefined) {
+    lastKnownSourceLanguage = sourceLanguage;
+  }
+  const manager = getModelDownloadManager();
+  const current = modelStore.getState();
+  if (!current.loading || current.error !== null) {
+    modelStore.setState({ loading: true, error: null });
+  }
+  try {
+    const [installedModels, diskSpace, shellActivity, storageConfig] = await Promise.all([
+      listInstalledModels(),
+      getDiskSpace(),
+      listActiveDownloadModelIds(),
+      getModelStorageConfig(),
+    ]);
+    const diskEntries = buildModelInstallStates(
+      LOCAL_AIO_MODELS_REGISTRY,
+      installedModels,
+      effectiveLanguage,
+    );
+    const settledIds: string[] = [];
+
+    modelStore.setState((prev) => {
+      const reconciliation = reconcileModelInstallStates(
+        prev.entries,
+        diskEntries,
+        shellActivity,
+        manager.queuedModelIds(),
+      );
+      settledIds.push(...reconciliation.settledIds);
+
+      const reconciledEntries = reconciliation.entries;
+
+      const entriesUnchanged =
+        reconciledEntries === prev.entries ||
+        (Object.keys(reconciledEntries).length === Object.keys(prev.entries).length &&
+          Object.keys(reconciledEntries).every((modelId) => {
+            const nextEntry = reconciledEntries[modelId];
+            const prevEntry = prev.entries[modelId];
+            return (
+              nextEntry !== undefined &&
+              prevEntry !== undefined &&
+              (nextEntry === prevEntry ||
+                (nextEntry.status === prevEntry.status &&
+                  nextEntry.progress === prevEntry.progress &&
+                  nextEntry.updateAvailable === prevEntry.updateAvailable &&
+                  nextEntry.installedVersion === prevEntry.installedVersion &&
+                  nextEntry.error === prevEntry.error &&
+                  nextEntry.availableVersion === prevEntry.availableVersion))
+            );
+          }));
+      const diskSpaceUnchanged =
+        diskSpace === prev.diskSpace ||
+        (diskSpace !== null &&
+          prev.diskSpace !== null &&
+          diskSpace.freeBytes === prev.diskSpace.freeBytes &&
+          diskSpace.totalBytes === prev.diskSpace.totalBytes &&
+          diskSpace.path === prev.diskSpace.path);
+      const storageConfigUnchanged =
+        storageConfig === prev.storageConfig ||
+        (storageConfig !== null &&
+          prev.storageConfig !== null &&
+          storageConfig.path === prev.storageConfig.path &&
+          storageConfig.defaultPath === prev.storageConfig.defaultPath &&
+          storageConfig.isCustom === prev.storageConfig.isCustom);
+      const nextEntries = entriesUnchanged ? prev.entries : reconciledEntries;
+      const nextDiskSpace = diskSpaceUnchanged ? prev.diskSpace : diskSpace;
+      const nextStorageConfig = storageConfigUnchanged ? prev.storageConfig : storageConfig;
+      const installedSizeBytes = computeInstalledSizeBytes(installedModels);
+      if (
+        nextEntries === prev.entries &&
+        nextDiskSpace === prev.diskSpace &&
+        nextStorageConfig === prev.storageConfig &&
+        installedSizeBytes === prev.installedSizeBytes &&
+        prev.loading === false &&
+        prev.initialized &&
+        prev.error === null
+      ) {
+        return prev;
+      }
+
+      return {
+        ...prev,
+        entries: nextEntries,
+        installedSizeBytes,
+        diskSpace: nextDiskSpace,
+        storageConfig: nextStorageConfig,
+        loading: false,
+        initialized: true,
+      };
+    });
+
+    settledIds.forEach((modelId) => {
+      manager.markSettled(modelId);
+    });
+  } catch (error) {
+    modelStore.setState({
+      loading: false,
+      initialized: true,
+      error: error instanceof Error ? error.message : "Failed to load the installed models.",
+    });
+  }
+};
+
+export const useModelStorageLocation = () => {
+  const { t } = useI18n();
+  const state = useModelManagerStatusSnapshot();
+
+  const hasActiveDownload = useMemo(
+    () =>
+      Object.values(state.entries).some(
+        (entry) =>
+          entry.status === "queued" ||
+          entry.status === "downloading" ||
+          entry.status === "verifying",
+      ),
+    [state.entries],
+  );
+
+  const canChangeLocation = Boolean(desktopBridge.desktop?.models?.chooseStorageDir);
+  const activePath = state.storageConfig?.path ?? state.diskSpace?.path ?? null;
+  const isCustom = Boolean(state.storageConfig?.isCustom);
+
+  const chooseFolder = useCallback(async (): Promise<void> => {
+    if (hasActiveDownload) {
+      modelStore.setState({ storageDirError: t("modelManager.storage.busyError") });
+      return;
+    }
+
+    modelStore.setState({ changingStorageDir: true, storageDirError: null });
+    try {
+      const result = await chooseModelStorageDir();
+      if (result.cancelled) {
+        modelStore.setState({ changingStorageDir: false });
+        return;
+      }
+      modelStore.setState({
+        storageConfig: result.config,
+        changingStorageDir: false,
+        storageDirError: null,
+      });
+      if (result.changed) {
+        await refreshModelStoreState();
+      }
+    } catch (error) {
+      modelStore.setState({
+        changingStorageDir: false,
+        storageDirError:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : t("modelManager.storage.changeError"),
+      });
+    }
+  }, [hasActiveDownload, t]);
+
+  const resetFolder = useCallback(async (): Promise<void> => {
+    if (hasActiveDownload) {
+      modelStore.setState({ storageDirError: t("modelManager.storage.busyError") });
+      return;
+    }
+
+    modelStore.setState({ changingStorageDir: true, storageDirError: null });
+    try {
+      const result = await resetModelStorageDir();
+      modelStore.setState({
+        storageConfig: result.config,
+        changingStorageDir: false,
+        storageDirError: null,
+      });
+      if (result.changed) {
+        await refreshModelStoreState();
+      }
+    } catch (error) {
+      modelStore.setState({
+        changingStorageDir: false,
+        storageDirError:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : t("modelManager.storage.changeError"),
+      });
+    }
+  }, [hasActiveDownload, t]);
+
+  const openFolder = useCallback((): void => {
+    if (!activePath) {
+      return;
+    }
+    const reveal = desktopBridge.desktop?.system?.revealPath;
+    if (reveal) {
+      void reveal(activePath);
+    }
+  }, [activePath]);
+
+  return {
+    canChangeLocation,
+    canOpenFolder: Boolean(activePath && desktopBridge.desktop?.system?.revealPath),
+    activePath,
+    isCustom,
+    hasActiveDownload,
+    changingStorageDir: state.changingStorageDir,
+    storageDirError: state.storageDirError,
+    chooseFolder,
+    resetFolder,
+    openFolder,
   };
 };
 
@@ -256,93 +457,8 @@ export const useModelManager = ({ sourceLanguage, targetLanguage }: UseModelMana
   const manager = useMemo(() => getModelDownloadManager(), []);
 
   const refreshModelState = useCallback(async (): Promise<void> => {
-    const current = modelStore.getState();
-    if (!current.loading || current.error !== null) {
-      modelStore.setState({ loading: true, error: null });
-    }
-    try {
-      const [installedModels, diskSpace, shellActivity] = await Promise.all([
-        listInstalledModels(),
-        getDiskSpace(),
-        listActiveDownloadModelIds(),
-      ]);
-      const diskEntries = buildModelInstallStates(
-        LOCAL_AIO_MODELS_REGISTRY,
-        installedModels,
-        sourceLanguage,
-      );
-      const settledIds: string[] = [];
-
-      modelStore.setState((prev) => {
-        const reconciliation = reconcileModelInstallStates(
-          prev.entries,
-          diskEntries,
-          shellActivity,
-          manager.queuedModelIds(),
-        );
-        settledIds.push(...reconciliation.settledIds);
-
-        const reconciledEntries = reconciliation.entries;
-
-        const entriesUnchanged =
-          reconciledEntries === prev.entries ||
-          (Object.keys(reconciledEntries).length === Object.keys(prev.entries).length &&
-            Object.keys(reconciledEntries).every((modelId) => {
-              const nextEntry = reconciledEntries[modelId];
-              const prevEntry = prev.entries[modelId];
-              return (
-                nextEntry !== undefined &&
-                prevEntry !== undefined &&
-                (nextEntry === prevEntry ||
-                  (nextEntry.status === prevEntry.status &&
-                    nextEntry.progress === prevEntry.progress &&
-                    nextEntry.updateAvailable === prevEntry.updateAvailable &&
-                    nextEntry.installedVersion === prevEntry.installedVersion &&
-                    nextEntry.error === prevEntry.error &&
-                    nextEntry.availableVersion === prevEntry.availableVersion))
-              );
-            }));
-        const diskSpaceUnchanged =
-          diskSpace === prev.diskSpace ||
-          (diskSpace !== null &&
-            prev.diskSpace !== null &&
-            diskSpace.freeBytes === prev.diskSpace.freeBytes &&
-            diskSpace.totalBytes === prev.diskSpace.totalBytes);
-        const nextEntries = entriesUnchanged ? prev.entries : reconciledEntries;
-        const nextDiskSpace = diskSpaceUnchanged ? prev.diskSpace : diskSpace;
-        const installedSizeBytes = computeInstalledSizeBytes(installedModels);
-        if (
-          nextEntries === prev.entries &&
-          nextDiskSpace === prev.diskSpace &&
-          installedSizeBytes === prev.installedSizeBytes &&
-          prev.loading === false &&
-          prev.initialized &&
-          prev.error === null
-        ) {
-          return prev;
-        }
-
-        return {
-          ...prev,
-          entries: nextEntries,
-          installedSizeBytes,
-          diskSpace: nextDiskSpace,
-          loading: false,
-          initialized: true,
-        };
-      });
-
-      settledIds.forEach((modelId) => {
-        manager.markSettled(modelId);
-      });
-    } catch (error) {
-      modelStore.setState({
-        loading: false,
-        initialized: true,
-        error: error instanceof Error ? error.message : "Failed to load the installed models.",
-      });
-    }
-  }, [manager, sourceLanguage]);
+    await refreshModelStoreState(sourceLanguage);
+  }, [sourceLanguage]);
 
   useEffect(() => {
     void refreshModelState();
@@ -466,10 +582,6 @@ export const useModelManager = ({ sourceLanguage, targetLanguage }: UseModelMana
         throw new Error(t("modelManager.error.diskCheckFailed"));
       }
 
-      // Not a gate: the renderer only knows the registry's declared size, which
-      // is an estimate for multi-asset models, and blocking here refused
-      // installs that fitted easily. The backend owns the admission check and
-      // the real enforcement is ENOSPC while the bytes are written.
       void requiredBytes;
     },
     [refreshDiskSpace, state.diskSpace, t],
@@ -502,7 +614,7 @@ export const useModelManager = ({ sourceLanguage, targetLanguage }: UseModelMana
       if (!(await ensureRuntimeReadyForInstall())) {
         return;
       }
-      await ensureEnoughDiskSpace(estimateModelRequiredDiskBytes(entry.model));
+      await ensureEnoughDiskSpace(estimateModelRequiredDiskBytes(entry.model, sourceLanguage));
       await manager.enqueue(entry.model, sourceLanguage);
     },
     [ensureEnoughDiskSpace, ensureRuntimeReadyForInstall, manager, sourceLanguage, t],
@@ -536,7 +648,7 @@ export const useModelManager = ({ sourceLanguage, targetLanguage }: UseModelMana
 
   const installAll = useCallback(async (modelIds?: string[]): Promise<InstallAllSummary> => {
     const currentState = modelStore.getState();
-    const summary = computeInstallAllSummary(currentState.entries, modelIds);
+    const summary = computeInstallAllSummary(currentState.entries, modelIds, sourceLanguage);
     if (summary.eligibleModelIds.length === 0) {
       return summary;
     }

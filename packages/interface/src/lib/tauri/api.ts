@@ -522,6 +522,9 @@ const tauriDesktopBridge: IDesktopBridge = {
       known: true,
       activeModelIds: await invokeCommand<string[]>(desktopCommandChannels.models.listActive),
     }),
+    getStorageConfig: () => invokeCommand(desktopCommandChannels.models.getStorageConfig),
+    chooseStorageDir: () => invokeCommand(desktopCommandChannels.models.chooseStorageDir),
+    resetStorageDir: () => invokeCommand(desktopCommandChannels.models.resetStorageDir),
     on: (listener: ModelManagerListener) => {
       const unlistenPromise = listenToDesktopEvent("model-manager:event", listener);
       registerListener(modelManagerListeners, listener, unlistenPromise);

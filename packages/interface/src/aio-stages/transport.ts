@@ -11,6 +11,7 @@ export const STAGE_TIMEOUT_MS = {
   cleanImage: 180_000,
   cleanImageAi: 240_000,
   aioAi: 300_000,
+  localImageEdit: 900_000,
   sfxClassify: 180_000,
 } as const;
 

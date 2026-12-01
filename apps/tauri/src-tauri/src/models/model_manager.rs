@@ -1,7 +1,3 @@
-//! Model manager IPC data models. Field spellings are wire-pinned to
-//! `shared-models/desktop-api.ts` and the on-disk manifests — see the serde
-//! tests in `services/models/tests.rs` before renaming anything.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -11,9 +7,6 @@ pub struct DesktopModelDownloadPayload {
     pub name: String,
     pub version: String,
     pub download_url: String,
-    // The TS contract and the on-disk manifest both spell this
-    // `checksumSHA256`; plain camelCase here produced `checksumSha256` and
-    // rejected every download payload from the frontend.
     #[serde(rename = "checksumSHA256", alias = "checksumSha256")]
     pub checksum_sha256: String,
     pub expected_download_bytes: u64,
@@ -102,10 +95,6 @@ pub struct ModelQueueResult {
     pub queue_length: usize,
 }
 
-// rename_all only covers the variant NAMES (the "type" tag); without
-// rename_all_fields, fields serialize as snake_case (model_id, bytes_downloaded...)
-// and the interface — which expects modelId/bytesDownloaded — ignores the events.
-// This was the original cause of "V2 always 0%".
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "type")]
 pub enum ModelManagerEvent {
@@ -121,11 +110,9 @@ pub enum ModelManagerEvent {
     Progress {
         model_id: String,
         bytes_downloaded: u64,
-        /// Total bundle size; `None` when the backend cannot know it yet.
         #[serde(default)]
         total_bytes: Option<u64>,
         speed_bytes_per_second: u64,
-        /// `None` while the total is unknown — the UI renders an indeterminate state.
         #[serde(default)]
         percent: Option<f64>,
         attempt: u32,
@@ -175,4 +162,21 @@ pub struct ModelTransferProgress {
     pub transferred: u64,
     pub total: u64,
     pub percent: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopModelStorageConfig {
+    pub path: String,
+    pub default_path: String,
+    pub is_custom: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopModelStorageChangeResult {
+    pub cancelled: bool,
+    pub changed: bool,
+    pub config: DesktopModelStorageConfig,
+    pub sidecar_restarted: bool,
 }

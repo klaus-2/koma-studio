@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.8] - 2026-12-01
+
+This native release adds custom Model Vault storage directory selection across Classic and Noir themes, aligns EasyOCR and all local model disk space estimates with actual asset manifests, and resolves `FLUX.2 Klein 4B (GGUF Q2_K)` and other local image-edit failures in AIO AI mode.
+
+### Added
+
+- **Custom Model Vault storage folder.** Added `desktop-models:get-storage-config`, `desktop-models:choose-storage-dir`, and `desktop-models:reset-storage-dir` Tauri commands backed by persistent `models-storage.json`, live sidecar `KOMA_MODELS_ROOT` restart (keeping `KOMA_APP_DATA_DIR` isolated), and folder controls in `DiskSpaceIndicatorClassic`, `DiskSpaceIndicatorNoir`, and `EnhanceImageModelManagerModal` with translations across all 14 locale files.
+
+### Fixed
+
+- **EasyOCR and model registry disk space sizing.** Updated `estimateModelRequiredDiskBytes` with language-aware EasyOCR sizing (`90 MB` base / `290 MiB` for CJK, Arabic, and Thai packs instead of `800 MB` / `880 MiB`) and aligned `requirements.diskSpace` and `fileSize` across `LOCAL_AIO_MODELS_REGISTRY` with `model-assets.json`.
+- **AIO AI local image-edit pipelines and error reporting.** Switched `flux2_klein*`, `qwen_image_edit_plus*`, and low-VRAM `sdxl_instruct_pix2pix` to leaf-level group offload (with GGUF `enable_model_cpu_offload()` fallback), fixed `vae.enable_slicing()` / `vae.enable_tiling()`, passed `feature_extractor=None` for SD 1.5 pipelines, capped `longcat_image_edit_turbo` AIO prompts to `<= 240` words, evicted competing ONNX GPU caches, added a 15-minute `localImageEdit` stage timeout, and surfaced per-page failure reasons inline in the UI.
+
 ## [1.4.7] - 2026-12-01
 
 4 commits since v1.4.6. This native release standardizes **KŌMA Studio** branding across Windows, macOS, Linux, UI, and landing fonts, adds 6 lightweight 4 GB / 8 GB VRAM local image-edit models, restricts AIO AI selectors to compatible instruction editors, and resolves latest-installer links on the landing page and OTA release notes.

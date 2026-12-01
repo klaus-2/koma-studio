@@ -6,6 +6,7 @@ import {
   toBackendImageEditModelConfigPayload,
   type ImageEditModelConfig,
 } from '../utils/imageEditModelConfig';
+import { isLocalImageEditModelKey } from '../utils/imageEditLocalModels';
 import type { SfxClassificationResponse } from '../utils/sfx';
 import { createStageForm } from './formPrep';
 import { toStructuralRegionsJson } from './payloads';
@@ -70,7 +71,9 @@ export function runCleanImageAiStage(
   return runStageForm(runtime, options, {
     path: '/clean/ai',
     form,
-    timeoutMs: STAGE_TIMEOUT_MS.cleanImageAi,
+    timeoutMs: isLocalImageEditModelKey(args.modelKey)
+      ? STAGE_TIMEOUT_MS.localImageEdit
+      : STAGE_TIMEOUT_MS.cleanImageAi,
     parse: (response) => response.blob(),
   });
 }

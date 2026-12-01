@@ -1,6 +1,7 @@
-import { CheckCircle2, Download, ExternalLink, FolderOpen, Info, Layers, RefreshCcw, Trash2, X } from "lucide-react";
+import { CheckCircle2, Download, ExternalLink, FolderOpen, Info, Layers, RefreshCcw, RotateCcw, Trash2, X } from "lucide-react";
 
 import { formatBytes, estimateModelRequiredDiskBytes } from "../../models/model-storage";
+import { useModelStorageLocation } from "../../hooks/useModelManager";
 import type { DiskSpaceInfo, ModelInstallState, TranslationModel } from "../../models/types";
 import { useI18n } from "../../i18n";
 import { KomaDialog } from "@koma/ui/components/dialog";
@@ -53,6 +54,7 @@ export const EnhanceImageModelManagerModal = ({
   onImportModel,
 }: EnhanceImageModelManagerModalProps) => {
   const { t } = useI18n();
+  const storage = useModelStorageLocation();
   const statusLabel = (entry: ModelInstallState): string => {
     if (entry.status === "installed") return t("modelManager.status.installed");
     if (entry.status === "update_available") return t("modelManager.status.updateAvailable");
@@ -89,6 +91,45 @@ export const EnhanceImageModelManagerModal = ({
               <p>
                 {t("modelManager.enhance.freeSpace")}: {diskSpace ? formatBytes(diskSpace.freeBytes) : t("modelManager.enhance.notChecked")}
               </p>
+              {storage.canChangeLocation && (
+                <div className={styles.storageWrap}>
+                  <div className={styles.storageRow}>
+                    <FolderOpen size={11} className={styles.storageIcon} />
+                    <span className={styles.storagePath} title={storage.activePath ?? undefined}>
+                      {storage.activePath ?? t("modelManager.storage.label")}
+                    </span>
+                    {storage.isCustom && (
+                      <span className={styles.storageBadge}>{t("modelManager.storage.customBadge")}</span>
+                    )}
+                    <div className={styles.storageActions}>
+                      <button
+                        type="button"
+                        className={styles.storageBtn}
+                        onClick={() => void storage.chooseFolder()}
+                        disabled={storage.changingStorageDir || storage.hasActiveDownload}
+                      >
+                        {storage.changingStorageDir
+                          ? t("modelManager.storage.changing")
+                          : t("modelManager.storage.change")}
+                      </button>
+                      {storage.isCustom && (
+                        <button
+                          type="button"
+                          className={styles.storageBtn}
+                          onClick={() => void storage.resetFolder()}
+                          disabled={storage.changingStorageDir || storage.hasActiveDownload}
+                        >
+                          <RotateCcw size={10} />
+                          <span>{t("modelManager.storage.reset")}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {storage.storageDirError && (
+                    <p className={styles.storageError} role="alert">{storage.storageDirError}</p>
+                  )}
+                </div>
+              )}
             </div>
           </div>
           <button type="button" className={styles.closeButton} onClick={onClose} aria-label={t("modelManager.enhance.closeAria")}>

@@ -530,3 +530,30 @@ fn remaining_segmentation_detection_and_direct_enhance_payloads_match_disk_files
         assert!(storage::is_installed_payload_present(id, &directory).unwrap(), "{id}");
     }
 }
+
+#[test]
+fn storage_config_and_change_result_serialize_with_camel_case_fields() {
+    use crate::models::model_manager::{
+        DesktopModelStorageChangeResult, DesktopModelStorageConfig,
+    };
+
+    let config = DesktopModelStorageConfig {
+        path: "D:\\KomaModels".to_string(),
+        default_path: "C:\\AppData\\models".to_string(),
+        is_custom: true,
+    };
+    let result = DesktopModelStorageChangeResult {
+        cancelled: false,
+        changed: true,
+        config,
+        sidecar_restarted: true,
+    };
+
+    let json = serde_json::to_value(&result).expect("serialize storage change result");
+    assert_eq!(json["cancelled"], false);
+    assert_eq!(json["changed"], true);
+    assert_eq!(json["sidecarRestarted"], true);
+    assert_eq!(json["config"]["path"], "D:\\KomaModels");
+    assert_eq!(json["config"]["defaultPath"], "C:\\AppData\\models");
+    assert_eq!(json["config"]["isCustom"], true);
+}

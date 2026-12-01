@@ -442,24 +442,35 @@ def test_new_4gb_and_8gb_models_load_with_expected_schedulers_and_offload(
 
     calls: list[tuple[str, dict[str, Any]]] = []
 
-    class _FakePipe:
+    class _FakeVae:
         def __init__(self) -> None:
+            self.sliced = False
+            self.tiled = False
+
+        def enable_slicing(self) -> None:
+            self.sliced = True
+
+        def enable_tiling(self) -> None:
+            self.tiled = True
+
+    class _FakePipe:
+        def __init__(self, *, supports_group_offload: bool = True) -> None:
             self.scheduler = SimpleNamespace(config={"beta_start": 0.00085})
+            self.vae = _FakeVae()
             self.seq_offloaded = False
-            self.vae_tiled = False
-            self.vae_sliced = False
+            self.model_offloaded = False
+            self.group_offload_kwargs: dict[str, Any] | None = None
+            if supports_group_offload:
+                self.enable_group_offload = self._enable_group_offload
 
-        def enable_vae_slicing(self) -> None:
-            self.vae_sliced = True
-
-        def enable_vae_tiling(self) -> None:
-            self.vae_tiled = True
+        def _enable_group_offload(self, **kwargs: Any) -> None:
+            self.group_offload_kwargs = kwargs
 
         def enable_sequential_cpu_offload(self) -> None:
             self.seq_offloaded = True
 
         def enable_model_cpu_offload(self) -> None:
-            pass
+            self.model_offloaded = True
 
         def enable_attention_slicing(self) -> None:
             pass
@@ -474,15 +485,23 @@ def test_new_4gb_and_8gb_models_load_with_expected_schedulers_and_offload(
             return _FakePipe()
 
     class _FakeFlux2Pipeline:
+        supports_group_offload = True
+
         @classmethod
         def from_pretrained(cls, path: str, **kwargs: Any) -> _FakePipe:
             calls.append(("flux2", {"path": path, **kwargs}))
-            return _FakePipe()
+            return _FakePipe(supports_group_offload=cls.supports_group_offload)
 
     class _FakeQwenPipeline:
         @classmethod
         def from_pretrained(cls, path: str, **kwargs: Any) -> _FakePipe:
             calls.append(("qwen", {"path": path, **kwargs}))
+            return _FakePipe()
+
+    class _FakeLongCatPipeline:
+        @classmethod
+        def from_pretrained(cls, path: str, **kwargs: Any) -> _FakePipe:
+            calls.append(("longcat", {"path": path, **kwargs}))
             return _FakePipe()
 
     fake_diffusers = SimpleNamespace(
@@ -492,6 +511,7 @@ def test_new_4gb_and_8gb_models_load_with_expected_schedulers_and_offload(
         GGUFQuantizationConfig=lambda compute_dtype: ("gguf", compute_dtype),
         Flux2Transformer2DModel=SimpleNamespace(from_single_file=lambda *a, **kw: "flux2-tr"),
         Flux2KleinPipeline=_FakeFlux2Pipeline,
+        LongCatImageEditPipeline=_FakeLongCatPipeline,
         QwenImageTransformer2DModel=SimpleNamespace(from_single_file=lambda *a, **kw: "qwen-tr"),
         QwenImageEditPlusPipeline=_FakeQwenPipeline,
     )
@@ -503,6 +523,7 @@ def test_new_4gb_and_8gb_models_load_with_expected_schedulers_and_offload(
             empty_cache=lambda: None,
             ipc_collect=lambda: None,
         ),
+        device=lambda name: f"device:{name}",
         float16="float16",
         bfloat16="bfloat16",
         float32="float32",
@@ -516,21 +537,127 @@ def test_new_4gb_and_8gb_models_load_with_expected_schedulers_and_offload(
     pipe_lcm, _, _ = _load_diffusers_pipeline(LOCAL_IMAGE_EDIT_SPECS["magicbrush_lcm"], tmp_path / "magicbrush_lcm")
     assert pipe_lcm.scheduler[0] == "lcm"
     assert "variant" not in calls[-1][1]
+    assert calls[-1][1]["feature_extractor"] is None
+    assert pipe_lcm.vae.sliced is True
+    assert pipe_lcm.vae.tiled is True
 
     _populate_dummy_model_files(tmp_path, "hq_edit")
     pipe_hq, _, _ = _load_diffusers_pipeline(LOCAL_IMAGE_EDIT_SPECS["hq_edit"], tmp_path / "hq_edit")
     assert pipe_hq.scheduler[0] == "euler"
     assert "variant" not in calls[-1][1]
+    assert calls[-1][1]["feature_extractor"] is None
 
     _populate_dummy_model_files(tmp_path, "flux2_klein_4b_gguf_q2")
     pipe_q2, _, _ = _load_diffusers_pipeline(LOCAL_IMAGE_EDIT_SPECS["flux2_klein_4b_gguf_q2"], tmp_path / "flux2_klein_4b_gguf_q2")
-    assert pipe_q2.seq_offloaded is True
-    assert pipe_q2.vae_tiled is True
+    assert pipe_q2.seq_offloaded is False
+    assert pipe_q2.group_offload_kwargs == {
+        "onload_device": "device:cuda",
+        "offload_device": "device:cpu",
+        "offload_type": "leaf_level",
+        "use_stream": False,
+    }
+    assert pipe_q2.vae.sliced is True
+    assert pipe_q2.vae.tiled is True
+
+    _FakeFlux2Pipeline.supports_group_offload = False
+    pipe_q2_fallback, _, _ = _load_diffusers_pipeline(
+        LOCAL_IMAGE_EDIT_SPECS["flux2_klein_4b_gguf_q2"],
+        tmp_path / "flux2_klein_4b_gguf_q2",
+    )
+    assert pipe_q2_fallback.seq_offloaded is False
+    assert pipe_q2_fallback.model_offloaded is True
+    _FakeFlux2Pipeline.supports_group_offload = True
 
     _populate_dummy_model_files(tmp_path, "qwen_image_edit_2511_gguf_q2")
     pipe_qw, _, _ = _load_diffusers_pipeline(LOCAL_IMAGE_EDIT_SPECS["qwen_image_edit_2511_gguf_q2"], tmp_path / "qwen_image_edit_2511_gguf_q2")
-    assert pipe_qw.seq_offloaded is True
+    assert pipe_qw.seq_offloaded is False
+    assert pipe_qw.group_offload_kwargs is not None
+    assert pipe_qw.group_offload_kwargs["offload_type"] == "leaf_level"
 
     _populate_dummy_model_files(tmp_path, "firered_image_edit_1_1_gguf_q3")
     pipe_fr, _, _ = _load_diffusers_pipeline(LOCAL_IMAGE_EDIT_SPECS["firered_image_edit_1_1_gguf_q3"], tmp_path / "firered_image_edit_1_1_gguf_q3")
-    assert pipe_fr.seq_offloaded is True
+    assert pipe_fr.seq_offloaded is False
+    assert pipe_fr.group_offload_kwargs is not None
+
+    _populate_dummy_model_files(tmp_path, "longcat_image_edit_turbo")
+    pipe_lc, _, _ = _load_diffusers_pipeline(LOCAL_IMAGE_EDIT_SPECS["longcat_image_edit_turbo"], tmp_path / "longcat_image_edit_turbo")
+    assert pipe_lc.seq_offloaded is True
+
+
+def test_longcat_aio_prompt_capped_and_error_detail_preserves_type(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    long_extra = " ".join(f"extra{i}" for i in range(400))
+    longcat_prompt = prepare_local_edit_prompt(
+        spec=LOCAL_IMAGE_EDIT_SPECS["longcat_image_edit_turbo"],
+        mode="aio_ai",
+        regions=[{"bbox": [0, 0, 50, 50], "translated_text": "Oi"}],
+        additional_instructions=long_extra,
+    )
+    assert len(longcat_prompt.split()) <= 240
+
+    monkeypatch.setenv("KOMA_MODELS_ROOT", str(tmp_path))
+    _populate_dummy_model_files(tmp_path, "flux2_klein_4b_gguf_q2")
+
+    fake_torch = SimpleNamespace(
+        cuda=SimpleNamespace(
+            is_available=lambda: False,
+            empty_cache=lambda: None,
+            ipc_collect=lambda: None,
+        ),
+        backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
+        float32="float32",
+    )
+    fake_diffusers = SimpleNamespace(
+        GGUFQuantizationConfig=lambda compute_dtype: compute_dtype,
+        Flux2Transformer2DModel=SimpleNamespace(
+            from_single_file=lambda *_a, **_kw: (_ for _ in ()).throw(KeyError(None))
+        ),
+        Flux2KleinPipeline=SimpleNamespace(from_pretrained=lambda *_a, **_kw: None),
+    )
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "diffusers", fake_diffusers)
+
+    from models.image_edit.engine import _load_diffusers_pipeline
+
+    with pytest.raises(LocalImageEditError, match="KeyError: None"):
+        _load_diffusers_pipeline(
+            LOCAL_IMAGE_EDIT_SPECS["flux2_klein_4b_gguf_q2"],
+            tmp_path / "flux2_klein_4b_gguf_q2",
+        )
+
+
+@pytest.mark.asyncio
+async def test_run_local_segmented_image_edit_evicts_onnx_caches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import services.image_edit_engine as ie_service
+    import core.device as core_device
+    import models.image_edit.factory as image_edit_factory
+
+    evicted_excludes: list[tuple[Any, ...]] = []
+
+    def _fake_release(*, exclude: tuple[Any, ...] = ()) -> None:
+        evicted_excludes.append(tuple(exclude))
+
+    class _StubEngine:
+        async def edit_image_async(self, **_kwargs: Any) -> bytes:
+            return _make_png(64, 64, (200, 210, 220))
+
+    monkeypatch.setattr(core_device, "release_onnx_gpu_memory", _fake_release)
+    monkeypatch.setattr(image_edit_factory, "get_local_image_edit_engine", lambda _k: _StubEngine())
+
+    out_bytes, seg_count = await ie_service.run_local_segmented_image_edit(
+        image=Image.new("RGB", (64, 64), (255, 255, 255)),
+        windows=[ie_service.SegmentWindow(0, 64)],
+        bboxes=[],
+        segment_regions_fn=lambda _w: [],
+        model_key="local_image_edit:flux2_klein_4b_gguf_q2",
+        mode="aio_ai",
+        additional_instructions="",
+        model_config=None,
+    )
+    assert seg_count == 1
+    assert len(out_bytes) > 0
+    assert evicted_excludes == [(image_edit_factory.clear_image_edit_cache,)]

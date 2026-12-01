@@ -508,6 +508,9 @@ export const desktopCommandChannels = {
     cancelAll: "desktop-models:cancel-all",
     uninstall: "desktop-models:uninstall",
     listActive: "desktop-models:list-active",
+    getStorageConfig: "desktop-models:get-storage-config",
+    chooseStorageDir: "desktop-models:choose-storage-dir",
+    resetStorageDir: "desktop-models:reset-storage-dir",
   },
   workspace: {
     loadAutosave: "desktop-workspace:load-autosave",
@@ -643,6 +646,19 @@ export type ModelActivityTruth =
   | { known: true; activeModelIds: string[] }
   | { known: false };
 
+export interface DesktopModelStorageConfig {
+  path: string;
+  defaultPath: string;
+  isCustom: boolean;
+}
+
+export interface DesktopModelStorageChangeResult {
+  cancelled: boolean;
+  changed: boolean;
+  config: DesktopModelStorageConfig;
+  sidecarRestarted: boolean;
+}
+
 export interface DesktopModelsApi {
   listInstalled(): Promise<DesktopInstalledModelRecord[]>;
   getDiskSpace(): Promise<DesktopDiskSpaceInfo>;
@@ -657,6 +673,9 @@ export interface DesktopModelsApi {
   cancelAll(): Promise<unknown>;
   uninstall(modelId: string): Promise<unknown>;
   listActive(): Promise<ModelActivityTruth>;
+  getStorageConfig?(): Promise<DesktopModelStorageConfig>;
+  chooseStorageDir?(): Promise<DesktopModelStorageChangeResult>;
+  resetStorageDir?(): Promise<DesktopModelStorageChangeResult>;
   on(listener: ModelManagerListener): Promise<boolean>;
   off(listener: ModelManagerListener): void;
 }

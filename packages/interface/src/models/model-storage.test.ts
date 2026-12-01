@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildModelInstallStates } from './model-storage';
+import {
+  buildModelInstallStates,
+  computeRequiredBytesWithSlack,
+  estimateModelRequiredDiskBytes,
+} from './model-storage';
+import { getLocalAioModelById } from './translation-models-registry';
 import type { InstalledModelRecord, ModelInstallState, TranslationModel } from './types';
 
 const requireEntry = (
@@ -84,5 +89,26 @@ describe('buildModelInstallStates easyocr language gate', () => {
     );
 
     expect(requireEntry(state, 'manga_ocr').status).toBe('installed');
+  });
+});
+
+describe('estimateModelRequiredDiskBytes easyocr language sizing', () => {
+  const MIB = 1024 * 1024;
+
+  it('keeps easyocr well below 600 MiB for all supported languages', () => {
+    const easyocr = getLocalAioModelById('easyocr');
+    expect(easyocr).not.toBeNull();
+    if (!easyocr) return;
+
+    for (const lang of ['en', 'ja', 'ko', 'pt', 'ru']) {
+      const needed = computeRequiredBytesWithSlack(estimateModelRequiredDiskBytes(easyocr, lang));
+      expect(needed).toBeLessThanOrEqual(160 * MIB);
+    }
+
+    for (const lang of ['zh', 'zh-cn', 'zh-tw', 'ar', 'th']) {
+      const needed = computeRequiredBytesWithSlack(estimateModelRequiredDiskBytes(easyocr, lang));
+      expect(needed).toBeGreaterThan(290 * MIB);
+      expect(needed).toBeLessThanOrEqual(360 * MIB);
+    }
   });
 });

@@ -690,8 +690,20 @@ async def clean_ai(
             status.HTTP_503_SERVICE_UNAVAILABLE, detail="Communication failure with the cloud provider"
         ) from exc
     except (RuntimeDependencyMissingError, GpuOutOfMemoryError) as exc:
+        logger.warning(
+            "clean_ai_image failed (model=%s, status=%d): %s",
+            resolved_model_key,
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            exc,
+        )
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
     except (ModelFilesMissingError, LocalImageEditError, RuntimeError) as exc:
+        logger.warning(
+            "clean_ai_image failed (model=%s, status=%d): %s",
+            resolved_model_key,
+            status.HTTP_400_BAD_REQUEST,
+            exc,
+        )
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     return Response(
@@ -761,8 +773,20 @@ async def aio_ai_edit(
             status.HTTP_503_SERVICE_UNAVAILABLE, detail="Communication failure with the cloud provider"
         ) from exc
     except (RuntimeDependencyMissingError, GpuOutOfMemoryError) as exc:
+        logger.warning(
+            "aio_ai_edit failed (model=%s, status=%d): %s",
+            resolved_model_key,
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            exc,
+        )
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
     except (ModelFilesMissingError, LocalImageEditError, RuntimeError) as exc:
+        logger.warning(
+            "aio_ai_edit failed (model=%s, status=%d): %s",
+            resolved_model_key,
+            status.HTTP_400_BAD_REQUEST,
+            exc,
+        )
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     return Response(

@@ -170,6 +170,8 @@ def _aio_ai_prompt_for_local_model(
     extra = " ".join(additional_instructions.split())
     if extra:
         prompt = f"{prompt} Additional instructions: {extra}"
+    if spec.pipeline_kind == "longcat_image_edit":
+        return _compact_words(prompt, 240)
     return prompt
 
 
@@ -288,22 +290,50 @@ def _select_device_and_dtype(
     return "cpu", torch_mod.float32, None
 
 
+def _enable_vae_memory_savers(pipe: Any, *, enable_tiling: bool) -> None:
+    vae = getattr(pipe, "vae", None)
+
+    pipe_slicing = getattr(pipe, "enable_vae_slicing", None)
+    if callable(pipe_slicing):
+        pipe_slicing()
+    else:
+        vae_slicing = getattr(vae, "enable_slicing", None)
+        if callable(vae_slicing):
+            vae_slicing()
+
+    if enable_tiling:
+        pipe_tiling = getattr(pipe, "enable_vae_tiling", None)
+        if callable(pipe_tiling):
+            pipe_tiling()
+        else:
+            vae_tiling = getattr(vae, "enable_tiling", None)
+            if callable(vae_tiling):
+                vae_tiling()
+
+
+def _format_exception_detail(exc: BaseException) -> str:
+    exc_name = type(exc).__name__
+    detail = str(exc).strip()
+    if detail and detail != exc_name:
+        return f"{exc_name}: {detail}"
+    return exc_name
+
+
 def _apply_memory_optimizations(
     pipe: Any,
     *,
     spec: LocalImageEditModelSpec,
     device: str,
     free_vram_bytes: int | None,
+    torch_mod: Any = None,
 ) -> None:
-    vae_slicing = getattr(pipe, "enable_vae_slicing", None)
-    if callable(vae_slicing):
-        vae_slicing()
     free_gb = (free_vram_bytes / (1024**3)) if free_vram_bytes is not None else 0.0
-    vae_tiling = getattr(pipe, "enable_vae_tiling", None)
-    if callable(vae_tiling) and (
-        spec.min_vram_gb >= 8 or (free_vram_bytes is not None and free_gb < 10.0)
-    ):
-        vae_tiling()
+    _enable_vae_memory_savers(
+        pipe,
+        enable_tiling=(
+            spec.min_vram_gb >= 8 or (free_vram_bytes is not None and free_gb < 10.0)
+        ),
+    )
 
     if device != "cuda":
         to_fn = getattr(pipe, "to", None)
@@ -311,18 +341,47 @@ def _apply_memory_optimizations(
             to_fn(device)
         return
 
+    is_gguf = spec.pipeline_kind in {"flux2_klein_gguf", "qwen_image_edit_plus_gguf"}
+    prefers_group_offload = spec.pipeline_kind in {
+        "flux2_klein",
+        "flux2_klein_gguf",
+        "qwen_image_edit_plus",
+        "qwen_image_edit_plus_gguf",
+        "sdxl_instruct_pix2pix",
+    }
     seq_threshold_gb = (
         10.0
         if spec.pipeline_kind in {"flux2_klein", "flux2_klein_gguf"}
         else 16.0
-        if spec.pipeline_kind in {"qwen_image_edit_plus", "qwen_image_edit_plus_gguf", "longcat_image_edit"}
+        if spec.pipeline_kind
+        in {"qwen_image_edit_plus", "qwen_image_edit_plus_gguf", "longcat_image_edit"}
+        else 6.0
+        if spec.pipeline_kind == "sdxl_instruct_pix2pix"
         else 0.0
     )
     if seq_threshold_gb > 0.0 and (free_vram_bytes is None or free_gb < seq_threshold_gb):
-        seq_offload = getattr(pipe, "enable_sequential_cpu_offload", None)
-        if callable(seq_offload):
-            seq_offload()
-            return
+        if prefers_group_offload:
+            group_offload = getattr(pipe, "enable_group_offload", None)
+            if callable(group_offload):
+                torch_device_fn = getattr(torch_mod, "device", None)
+                onload_device = (
+                    torch_device_fn("cuda") if callable(torch_device_fn) else "cuda"
+                )
+                offload_device = (
+                    torch_device_fn("cpu") if callable(torch_device_fn) else "cpu"
+                )
+                group_offload(
+                    onload_device=onload_device,
+                    offload_device=offload_device,
+                    offload_type="leaf_level",
+                    use_stream=False,
+                )
+                return
+        if not is_gguf:
+            seq_offload = getattr(pipe, "enable_sequential_cpu_offload", None)
+            if callable(seq_offload):
+                seq_offload()
+                return
 
     if free_vram_bytes is None or free_gb < (spec.min_vram_gb + 4):
         model_offload = getattr(pipe, "enable_model_cpu_offload", None)
@@ -368,6 +427,7 @@ def _load_diffusers_pipeline(spec: LocalImageEditModelSpec, model_dir: Path) -> 
         if kind == "sd15_instruct_pix2pix":
             load_kwargs: dict[str, Any] = {
                 "torch_dtype": dtype,
+                "feature_extractor": None,
                 "safety_checker": None,
                 "requires_safety_checker": False,
                 "local_files_only": True,
@@ -385,6 +445,7 @@ def _load_diffusers_pipeline(spec: LocalImageEditModelSpec, model_dir: Path) -> 
             pipe = diffusers.StableDiffusionInstructPix2PixPipeline.from_pretrained(
                 str(model_dir),
                 torch_dtype=dtype,
+                feature_extractor=None,
                 safety_checker=None,
                 requires_safety_checker=False,
                 local_files_only=True,
@@ -458,17 +519,21 @@ def _load_diffusers_pipeline(spec: LocalImageEditModelSpec, model_dir: Path) -> 
             spec=spec,
             device=device,
             free_vram_bytes=free_vram,
+            torch_mod=torch,
         )
     except (RuntimeDependencyMissingError, ModelFilesMissingError, LocalImageEditError):
         raise
     except Exception as exc:  # noqa: BLE001
+        logger.exception("Failed to load local image-edit model %s (%s)", spec.key, spec.name)
         if _is_oom_exception(exc):
             release_gpu_memory(force=True)
             raise GpuOutOfMemoryError(
                 f"Insufficient GPU memory while loading {spec.name}. Close other GPU apps or "
                 "select a lighter quantized model."
             ) from exc
-        raise LocalImageEditError(f"Failed to load local model {spec.name}: {exc}") from exc
+        raise LocalImageEditError(
+            f"Failed to load local model {spec.name}: {_format_exception_detail(exc)}"
+        ) from exc
 
     return pipe, torch, device
 
@@ -592,13 +657,17 @@ class LocalImageEditEngine:
             with torch_mod.inference_mode():
                 result = pipe(**call_kwargs)
         except Exception as exc:  # noqa: BLE001
+            logger.exception("Local image-edit inference failed for %s", self.spec.key)
             if _is_oom_exception(exc):
-                release_gpu_memory(force=True)
                 raise GpuOutOfMemoryError(
                     f"Out of GPU memory during {self.spec.name} inference. Enable segmentation or "
                     "choose a GGUF/smaller model."
                 ) from exc
-            raise LocalImageEditError(f"{self.spec.name} inference failed: {exc}") from exc
+            raise LocalImageEditError(
+                f"{self.spec.name} inference failed: {_format_exception_detail(exc)}"
+            ) from exc
+        finally:
+            release_gpu_memory(force=True)
 
         images = getattr(result, "images", None)
         if not isinstance(images, Sequence) or not images:

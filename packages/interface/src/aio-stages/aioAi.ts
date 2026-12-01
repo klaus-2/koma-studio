@@ -8,6 +8,7 @@ import {
   type AioAiOptions,
   type ImageEditModelConfig,
 } from '../utils/imageEditModelConfig';
+import { isLocalImageEditModelKey } from '../utils/imageEditLocalModels';
 import { createStageForm } from './formPrep';
 import { STAGE_TIMEOUT_MS, runStageForm, type StageRunOptions } from './transport';
 import type {
@@ -87,17 +88,22 @@ export function runAioAiStage(
   return runStageForm(runtime, options, {
     path: '/aio/ai',
     form,
-    timeoutMs: STAGE_TIMEOUT_MS.aioAi,
+    timeoutMs: isLocalImageEditModelKey(args.modelKey)
+      ? STAGE_TIMEOUT_MS.localImageEdit
+      : STAGE_TIMEOUT_MS.aioAi,
     parse: async (response) => {
       const parsedSegments = Number.parseInt(
         response.headers.get('X-Aio-Ai-Segments') ?? '1',
         10,
       );
+      const skippedHeader = (response.headers.get('X-Aio-Ai-Skipped') ?? '')
+        .trim()
+        .toLowerCase();
       return {
         blob: await response.blob(),
         modelUsed: response.headers.get('X-Aio-Ai-Model-Used'),
         segments: Number.isFinite(parsedSegments) && parsedSegments > 0 ? parsedSegments : 1,
-        skipped: response.headers.get('X-Aio-Ai-Skipped') === '1',
+        skipped: skippedHeader.length > 0 && skippedHeader !== '0' && skippedHeader !== 'false',
       };
     },
   });

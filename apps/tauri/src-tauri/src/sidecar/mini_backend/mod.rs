@@ -205,12 +205,24 @@ pub async fn start_mini_backend<R: Runtime + 'static>(
     let pin_port = env::var("KOMA_PIN_SIDECAR_PORT").as_deref() == Ok("1");
     let configured_port = parse_configured_port(&config.local_api_url).unwrap_or(8001);
     let spawn_port = if pin_port { configured_port } else { 0 };
-    let models_root = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| error.to_string())?
-        .join("models");
-    fs::create_dir_all(&models_root).map_err(|error| error.to_string())?;
+    let app_data_dir = app.path().app_data_dir().map_err(|error| error.to_string())?;
+    let configured_models_root =
+        crate::services::models::storage_config::resolve_models_root_at(&app_data_dir);
+    let models_root = match fs::create_dir_all(&configured_models_root) {
+        Ok(()) => configured_models_root,
+        Err(error) => {
+            let fallback =
+                crate::services::models::storage_config::default_models_root_at(&app_data_dir);
+            tracing::warn!(
+                configured_path = %configured_models_root.display(),
+                fallback_path = %fallback.display(),
+                error = %error,
+                "failed to initialize configured models directory; falling back to default"
+            );
+            fs::create_dir_all(&fallback).map_err(|fallback_error| fallback_error.to_string())?;
+            fallback
+        }
+    };
     let resources_dir = resolve_resources_dir(&app);
     let reference_images_dir = resources_dir.join("reference_images");
 
@@ -288,7 +300,7 @@ pub async fn start_mini_backend<R: Runtime + 'static>(
     )
     .env(
         "KOMA_APP_DATA_DIR",
-        path_to_string(models_root.parent().unwrap_or(&models_root)),
+        path_to_string(&app_data_dir),
     )
     .env("PYTHONUTF8", "1")
     .env("PYTHONIOENCODING", "utf-8")

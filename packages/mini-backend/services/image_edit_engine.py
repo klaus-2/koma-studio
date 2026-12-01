@@ -521,8 +521,13 @@ async def run_local_segmented_image_edit(
     target_language: str | None = None,
     preserve_artwork: bool = False,
 ) -> tuple[bytes, int]:
-    from models.image_edit.factory import get_local_image_edit_engine  # noqa: PLC0415
+    from core.device import release_onnx_gpu_memory  # noqa: PLC0415
+    from models.image_edit.factory import (  # noqa: PLC0415
+        clear_image_edit_cache,
+        get_local_image_edit_engine,
+    )
 
+    release_onnx_gpu_memory(exclude=(clear_image_edit_cache,))
     engine = get_local_image_edit_engine(model_key)
     width, _height = image.size
     use_pad_unpad = (

@@ -908,6 +908,94 @@
   color: #fde68a;
 }
 
+.storageWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.storageRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.storageIcon {
+  color: var(--auth-text-muted);
+  flex-shrink: 0;
+}
+
+.storagePath {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  color: var(--auth-text-muted);
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.storageBadge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  color: #7dd3fc;
+  font-family: var(--auth-font-heading);
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.storageActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.storageBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--auth-text);
+  font-family: var(--auth-font-body);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.storageBtn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.storageBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.storageIconBtn {
+  composes: storageBtn;
+  padding: 3px 5px;
+}
+
+.storageError {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--auth-font-body);
+  font-size: 10px;
+  color: #fda4af;
+}
+
 /* ── Empty Hint ───────────────────────────────────────────────── */
 .emptyHint {
   display: flex;
@@ -1633,6 +1721,31 @@
 
 :global([data-theme="light"]) .diskWarning {
   color: #b45309;
+}
+
+:global([data-theme="light"]) .storagePath {
+  color: #475569;
+}
+
+:global([data-theme="light"]) .storageBadge {
+  background: rgba(2, 132, 199, 0.1);
+  border-color: rgba(2, 132, 199, 0.25);
+  color: #0369a1;
+}
+
+:global([data-theme="light"]) .storageBtn {
+  border-color: rgba(15, 23, 42, 0.12);
+  background: rgba(15, 23, 42, 0.04);
+  color: #1e293b;
+}
+
+:global([data-theme="light"]) .storageBtn:hover:not(:disabled) {
+  background: rgba(15, 23, 42, 0.08);
+  border-color: rgba(15, 23, 42, 0.22);
+}
+
+:global([data-theme="light"]) .storageError {
+  color: #e11d48;
 }
 
 /* ── Empty Hint ───────────────────────────────────────────────── */
