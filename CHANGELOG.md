@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.7] - 2026-12-01
+
+4 commits since v1.4.6. This native release standardizes **KŌMA Studio** branding across Windows, macOS, Linux, UI, and landing fonts, adds 6 lightweight 4 GB / 8 GB VRAM local image-edit models, restricts AIO AI selectors to compatible instruction editors, and resolves latest-installer links on the landing page and OTA release notes.
+
+### Added
+
+- **6 lightweight local image-edit models for 4 GB and 8 GB VRAM GPUs.** Added `MagicBrush LCM (SD 1.5)`, `HQ-Edit (SD 1.5)`, `FLUX.2 Klein 4B (GGUF Q2_K)`, `FLUX.2 Klein 4B (GGUF Q8_0)`, `Qwen-Image-Edit 2511 (GGUF Q2_K)`, and `FireRed-Image-Edit 1.1 (GGUF Q3_K_S)` across `packages/mini-backend`, Tauri payload validation, frontend registries, and all 14 locale files, with automatic sequential CPU offload and VAE tiling on low-VRAM GPUs.
+- **Native OS and landing branding as KŌMA Studio.** Added Windows NSIS UTF-8 BOM hooks for Start Menu/Desktop shortcuts and Add/Remove Programs `DisplayName`, macOS `Info.plist`, Linux `.desktop` template, UI/i18n/auth-server/README copy updates, and re-subsetted local `.woff2` landing fonts with `Ō`/`ō` glyphs.
+- **Smart installer discovery on landing and OTA release notes.** `LatestDownloadButton` and `landing-enhance.js` now resolve the newest stable release containing a Windows installer across `/releases?per_page=20`, and OTA-only CI draft releases prepend direct installer links from the latest native release.
+
+### Fixed
+
+- **Model Manager and AIO AI selectors exclude `clean_only` models.** Filtered `CleanerAiRecognizeTextModelManagerModal`, `AioAiConfigPanel`, and `LlmManagerSections` when configuring `AIO AI` so text-removal-only models (`InstructPix2Pix`, `SDXL InstructPix2Pix 768`, `MagicBrush LCM`, `HQ-Edit`, and `clean_only` cloud endpoints) appear only under `AI Clean`.
+- **Hardened local image-edit downloads and inference.** Fixed >4 GiB `u32` progress overflow, Range-ignored `200`/`206` handling, progress-aware retries, Tauri orphan-job cancellation on timeout/poll failure, and SDXL InstructPix2Pix pipeline kwargs.
+- **Landing prerender and CI native-change detection.** Moved `AppPreview.tsx` tablist keyboard handling into `landing-enhance.js` so Next.js static export builds cleanly, and added `scripts/release/detect-native-changes.mjs` so `mode=auto` skips native builds on version-only manifest bumps.
+
 ## [1.4.6] - 2026-11-29
 
 5 commits since v1.4.5. This release unblocks the local image-edit model installs that failed on the first click, and stops the model downloads that stalled midway or finished with a truncated file.
