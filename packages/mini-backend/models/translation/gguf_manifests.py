@@ -59,9 +59,10 @@ class GGUFModelConfig:
     target_languages: frozenset[str]
     n_ctx: int = DEFAULT_N_CTX
     n_gpu_layers: int = DEFAULT_N_GPU_LAYERS
-    # Display name for user models; builtin entries leave it empty and the
-    # registry keeps its own curated names.
     name: str = ""
+    mmproj_file: str = ""
+    cpu_moe: bool = False
+    no_think: bool = False
 
 
 @dataclass(frozen=True, slots=True)

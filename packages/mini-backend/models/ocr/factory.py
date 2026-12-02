@@ -53,6 +53,27 @@ from models.ocr.paddleocr.storage import (
 )
 from models.ocr.pororo.storage import pororo_runtime_ready
 from models.ocr.pororo_engine import PororoOCREngine
+from models.ocr.baberu import BaberuOcrEngine, baberu_runtime_ready, resolve_baberu_model_dir
+from models.ocr.charspot import CharspotOcrEngine, charspot_runtime_ready, resolve_charspot_model_dir
+from models.ocr.hayai import HayaiOcrEngine, hayai_runtime_ready, resolve_hayai_model_dir
+from models.ocr.hunyuan_gguf import (
+    HunyuanGgufOcrEngine,
+    hunyuan_ocr_gguf_runtime_ready,
+    resolve_hunyuan_ocr_gguf_model_dir,
+)
+from models.ocr.manga_ocr_mobile import (
+    MangaOcrMobileEngine,
+    manga_ocr_mobile_runtime_ready,
+    resolve_manga_ocr_mobile_model_dir,
+)
+from models.ocr.ppocr_v6 import (
+    PPOCR_V6_MANGA_MODEL_ID,
+    PPOCR_V6_MEDIUM_MODEL_ID,
+    PPOCRV6MangaEngine,
+    PPOCRV6MediumEngine,
+    ppocr_v6_runtime_ready,
+    resolve_ppocr_v6_model_dir,
+)
 from models.ocr.transformers_vlm import TransformersVlmOcrEngine
 from models.ocr.transformers_vlm.storage import (
     VLM_MIN_VRAM_BYTES,
@@ -125,6 +146,15 @@ _RUNTIME_READY: Mapping[str, _ReadyCheck] = {
     "mangalmm": _with_torch(lambda: transformers_vlm_runtime_ready("mangalmm")),
     "rolmocr": _with_torch(lambda: transformers_vlm_runtime_ready("rolmocr")),
     "paddleocr_vl_1_5": _with_torch(lambda: transformers_vlm_runtime_ready("paddleocr_vl_1_5")),
+    "paddleocr_vl_1_6": _with_torch(lambda: transformers_vlm_runtime_ready("paddleocr_vl_1_6")),
+    "qwen3_vl_4b": _with_torch(lambda: transformers_vlm_runtime_ready("qwen3_vl_4b")),
+    "hayai_ocr_v2_7": _with_torch(hayai_runtime_ready),
+    "baberu_ocr_v1_2": _language_agnostic(baberu_runtime_ready),
+    "ppocr_v6_manga": _language_agnostic(lambda: ppocr_v6_runtime_ready(PPOCR_V6_MANGA_MODEL_ID)),
+    "ppocr_v6_medium": _language_agnostic(lambda: ppocr_v6_runtime_ready(PPOCR_V6_MEDIUM_MODEL_ID)),
+    "hunyuan_ocr_1_5_gguf": _language_agnostic(hunyuan_ocr_gguf_runtime_ready),
+    "manga_ocr_mobile": _language_agnostic(manga_ocr_mobile_runtime_ready),
+    "manga_ocr_charspot": _language_agnostic(charspot_runtime_ready),
 }
 
 
@@ -177,6 +207,24 @@ _SPECS: tuple[_OcrModelSpec, ...] = (
                   "VLM OCR geral", "OCR local GLM com foco em layout complexo.", min_vram_gb=_vram_gb("glm_ocr_onnx")),
     _OcrModelSpec("paddleocr_vl_1_5", "PaddleOCR-VL 1.5", (_MULTI,), "gpu", "VLM OCR multilingue",
                   "OCR VLM multilingue de alta qualidade (PaddleOCR-VL 1.5).", min_vram_gb=_vram_gb("paddleocr_vl_1_5")),
+    _OcrModelSpec("paddleocr_vl_1_6", "PaddleOCR-VL 1.6", (_MULTI,), "gpu", "VLM OCR multilingue",
+                  "Updated multilingual VLM OCR (PaddleOCR-VL 1.6).", min_vram_gb=_vram_gb("paddleocr_vl_1_6")),
+    _OcrModelSpec("qwen3_vl_4b", "Qwen3-VL 4B", (_MULTI,), "gpu_8gb+", "VLM OCR geral",
+                  "Multimodal Qwen3-VL 4B OCR.", min_vram_gb=_vram_gb("qwen3_vl_4b")),
+    _OcrModelSpec("hayai_ocr_v2_7", "Hayai OCR v2.7 Supernova", ("ja",), "gpu", "SOTA Manga OCR",
+                  "SOTA Japanese manga OCR (95.7% EM) via PyTorch."),
+    _OcrModelSpec("baberu_ocr_v1_2", "Baberu OCR v1.2 (ONNX)", ("ja", "zh", "en"), "cpu_gpu", "SOTA ONNX OCR",
+                  "Pure ONNX KV-cache manga OCR for JA/ZH/EN."),
+    _OcrModelSpec("ppocr_v6_manga", "PP-OCRv6 Manga (ONNX)", ("ja",), "cpu_gpu", "Fast webtoon/manga OCR",
+                  "Lightweight PP-OCRv6 ONNX model tuned for manga & webtoons."),
+    _OcrModelSpec("ppocr_v6_medium", "PP-OCRv6 Medium (ONNX)", ("zh", "zh-cn", "zh-tw", "en"), "cpu_gpu", "High for Chinese/Banners",
+                  "PP-OCRv6 medium recognizer for dense Chinese and large free-text."),
+    _OcrModelSpec("hunyuan_ocr_1_5_gguf", "HunyuanOCR 1.5 (GGUF)", (_MULTI,), "cpu_gpu", "Compact GGUF VLM OCR",
+                  "Lightweight multimodal OCR via llama-server GGUF."),
+    _OcrModelSpec("manga_ocr_mobile", "Manga OCR Mobile (ONNX)", ("ja",), "cpu_gpu", "Fast mobile JA OCR",
+                  "Split KV-cache ONNX Japanese manga OCR (~62 MB)."),
+    _OcrModelSpec("manga_ocr_charspot", "Manga OCR CharSpot (ONNX, NC)", ("ja",), "cpu_gpu", "Non-AR JA OCR (NC)",
+                  "Opt-in CC-BY-NC-SA single-pass heatmap Japanese OCR."),
 )
 
 
@@ -256,13 +304,23 @@ def _model_is_implemented(model_key: str, meta: Mapping[str, Any]) -> bool:
 def _default_model_candidates_for_language(language: str) -> list[str]:
     normalized = normalize_language_code(language, default="en", allow_auto=False)
     if normalized == "ja":
-        return ["meiki_ocr", "manga_ocr", "paddleocr_latin_v5", "paddleocr_ch_v5", "easyocr"]
+        return [
+            "hayai_ocr_v2_7",
+            "baberu_ocr_v1_2",
+            "ppocr_v6_manga",
+            "meiki_ocr",
+            "manga_ocr",
+            "manga_ocr_mobile",
+            "paddleocr_latin_v5",
+            "paddleocr_ch_v5",
+            "easyocr",
+        ]
     if normalized == "ko":
         return ["pororo", "paddleocr_latin_v5", "easyocr"]
     if normalized == "en":
         return ["paddleocr_en_v5", "paddleocr_latin_v5", "easyocr"]
     if normalized in {"zh", "zh-cn", "zh-tw"}:
-        return ["paddleocr_ch_v5", "paddleocr_latin_v5", "easyocr"]
+        return ["ppocr_v6_medium", "paddleocr_ch_v5", "paddleocr_latin_v5", "easyocr"]
     if normalized == "ru":
         return ["paddleocr", "paddleocr_latin_v5", "easyocr"]
     if normalized in _LATIN_LANGUAGE_CODES:
@@ -316,16 +374,16 @@ def _build_ocr_engine(model_key: str, device_info: DeviceInfo, language: str) ->
     if model_key == "glm_ocr_onnx":
         model_dir = resolve_glm_ocr_onnx_model_dir()
         return GlmOcrOnnxEngine(model_dir=model_dir, use_gpu=device_info.has_gpu)
-    if model_key == "paddleocr_vl_1_5":
-        model_dir = resolve_transformers_vlm_model_dir("paddleocr_vl_1_5")
+    if model_key in {"paddleocr_vl_1_5", "paddleocr_vl_1_6"}:
+        model_dir = resolve_transformers_vlm_model_dir(model_key)
         return TransformersVlmOcrEngine(
-            key="paddleocr_vl_1_5",
-            name="PaddleOCR-VL 1.5",
+            key=model_key,
+            name=str(OCR_MODELS[model_key]["name"]),
             model_dir=model_dir or "",
             max_new_tokens=128,
             use_gpu=device_info.has_gpu,
         )
-    if model_key in {"got_ocr2", "qwen2_5_vl_3b", "mangalmm", "rolmocr"}:
+    if model_key in {"got_ocr2", "qwen2_5_vl_3b", "qwen3_vl_4b", "mangalmm", "rolmocr"}:
         model_dir = resolve_transformers_vlm_model_dir(model_key)
         return TransformersVlmOcrEngine(
             key=model_key,
@@ -334,6 +392,20 @@ def _build_ocr_engine(model_key: str, device_info: DeviceInfo, language: str) ->
             max_new_tokens=384 if model_key == "got_ocr2" else 256,
             use_gpu=device_info.has_gpu,
         )
+    if model_key == "hayai_ocr_v2_7":
+        return HayaiOcrEngine(model_dir=resolve_hayai_model_dir(), use_gpu=device_info.has_gpu)
+    if model_key == "baberu_ocr_v1_2":
+        return BaberuOcrEngine(providers=providers, model_dir=resolve_baberu_model_dir())
+    if model_key == "ppocr_v6_manga":
+        return PPOCRV6MangaEngine(providers=providers, model_dir=resolve_ppocr_v6_model_dir(PPOCR_V6_MANGA_MODEL_ID))
+    if model_key == "ppocr_v6_medium":
+        return PPOCRV6MediumEngine(providers=providers, model_dir=resolve_ppocr_v6_model_dir(PPOCR_V6_MEDIUM_MODEL_ID))
+    if model_key == "hunyuan_ocr_1_5_gguf":
+        return HunyuanGgufOcrEngine(model_dir=resolve_hunyuan_ocr_gguf_model_dir(), use_gpu=device_info.has_gpu)
+    if model_key == "manga_ocr_mobile":
+        return MangaOcrMobileEngine(providers=providers, model_dir=resolve_manga_ocr_mobile_model_dir())
+    if model_key == "manga_ocr_charspot":
+        return CharspotOcrEngine(providers=providers, model_dir=resolve_charspot_model_dir())
     if model_key == "pororo":
         return PororoOCREngine(language="ko")
     if model_key == "paddleocr_en_v5":

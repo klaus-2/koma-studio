@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+import numpy as np
 
 from core.device import (
     DeviceInfo,
@@ -95,3 +98,19 @@ def get_enhancer(
         )
 
     return _ENHANCER_CACHE.get_or_build(cache_key, build)
+
+
+async def pre_denoise_image(
+    image: np.ndarray,
+    *,
+    has_gpu: bool = True,
+    model_key: str = "scunet_denoise_1x",
+) -> np.ndarray:
+    if not model_is_installed(model_key) or not enhance_runtime_ready(model_key):
+        logging.getLogger(__name__).warning(
+            "enhance.pre_denoise_skipped_uninstalled",
+            extra={"model_key": model_key},
+        )
+        return image
+    enhancer = get_enhancer(has_gpu=has_gpu, model_key=model_key)
+    return await enhancer.enhance(image)

@@ -74,6 +74,55 @@ pub fn is_installed_payload_present(model_id: &str, directory: &Path) -> AppResu
             "meiki.text.rec.v0.960x32.onnx",
             "meiki.text.rec.v0.vertical.32x480.onnx",
         ]),
+        "osd_script_router" => has_files(&["osd_lstm.onnx", "osd_labels.json"]),
+        "baberu_ocr_v1_2" => has_files(&[
+            "onnx/vision_int4.onnx",
+            "onnx/decoder_prefill_int8.onnx",
+            "onnx/decoder_step_int8.onnx",
+            "tokenizer/vocab.json",
+        ]),
+        "hayai_ocr_v2_7" => has_files(&[
+            "config.json",
+            "configuration_hayai.py",
+            "modeling_hayai.py",
+            "processing_hayai.py",
+            "model.safetensors",
+            "tokenizer.json",
+        ]),
+        "ppocr_v6_manga" => has_files(&[
+            "det/manga_det.onnx",
+            "rec/manga_rec.onnx",
+            "ppocrv6_dict.txt",
+        ]),
+        "ppocr_v6_medium" => has_files(&[
+            "inference.onnx",
+            "inference.json",
+            "det/manga_det.onnx",
+            "ppocrv6_dict.txt",
+        ]),
+        "hunyuan_ocr_1_5_gguf" => has_files(&[
+            "HunyuanOCR.Q4_K_M.gguf",
+            "HunyuanOCR.mmproj-q8_0.gguf",
+        ]),
+        "manga_ocr_mobile" => has_files(&[
+            "encoder.onnx",
+            "decoder_init.onnx",
+            "decoder_step.onnx",
+            "vocab.txt",
+        ]),
+        "manga_ocr_charspot" => has_files(&["config.json", "model.onnx", "vocab.json"]),
+        "paddleocr_vl_1_6" => has_files(&[
+            "config.json",
+            "model.safetensors",
+            "tokenizer.json",
+        ]),
+        "qwen3_vl_4b" => has_files(&[
+            "config.json",
+            "model-00001-of-00002.safetensors",
+            "model-00002-of-00002.safetensors",
+            "model.safetensors.index.json",
+            "tokenizer.json",
+        ]),
         PADDLE_OCR_VL_MANGA_MODEL_ID => has_files(&[
             "config.json",
             "configuration_paddleocr_vl.py",
@@ -165,6 +214,21 @@ pub fn is_installed_payload_present(model_id: &str, directory: &Path) -> AppResu
         SAKURA_GALTRANSL_MODEL_ID => has_one("Sakura-Galtransl-7B-v3.7-IQ4_XS.gguf"),
         SAKURA_1_5B_MODEL_ID => has_one("sakura-1.5b-qwen2.5-v1.0-Q5KS.gguf"),
         HUNYUAN_MODEL_ID => has_one("Hunyuan-MT-7B-q4_k_m.gguf"),
+        "hy_mt3_1_8b" => has_one("Hy-MT3-1.8B-Q4_K_M.gguf"),
+        "hy_mt3_7b" => has_one("Hy-MT3-7B-Q4_K_M.gguf"),
+        "hy_mt3_30b_a3b" => has_one("Hy-MT3-30B-A3B-Q4_K_M.gguf"),
+        "gemma4_e4b_mt" => has_files(&["gemma-4-E4B-it-Q4_K_M.gguf", "mmproj-F16.gguf"]),
+        "gemma4_12b_mt" => has_files(&["gemma-4-12b-it-Q4_K_M.gguf", "mmproj-F16.gguf"]),
+        "gemma4_26b_a4b_mt" => has_files(&["gemma-4-26B-A4B-it-UD-Q4_K_M.gguf", "mmproj-F16.gguf"]),
+        "qwen3_8b_mt" => has_one("Qwen3-8B-Q4_K_M.gguf"),
+        "eurollm_9b_2512" => has_one("EuroLLM-9B-Instruct-2512.Q4_K_M.gguf"),
+        "translategemma_4b" => has_files(&[
+            "translategemma-4b-it.Q4_K_M.gguf",
+            "translategemma-4b-it.mmproj-Q8_0.gguf",
+        ]),
+        "hunyuan_mt_chimera_7b" => has_one("Hunyuan-MT-Chimera-7B-q4_k_m.gguf"),
+        "galtransl_v4_4b" => has_one("Galtransl-v4-4B-2601-Q5_K_S.gguf"),
+        "sakura_14b_qwen3" => has_one("sakura-14b-qwen3-v1.5-iq4xs.gguf"),
         "opus-mt-ja-en" | "opus-mt-zh-en" => has_files(&[
             "config.json",
             "generation_config.json",
@@ -220,8 +284,15 @@ pub fn is_installed_payload_present(model_id: &str, directory: &Path) -> AppResu
         "waifu2x_swin_unet_art_scan_2x"
         | "waifu2x_swin_unet_art_scan_4x"
         | "waifu2x_swin_unet_art_2x"
+        | "real_cugan_se_2x"
+        | "clear_reality_v1_4x"
+        | "anime_sharp_v4_2x"
         | "4xnomos2_hq_mosr"
         | "4xspankendata" => has_one(ENHANCE_MODEL_FILE_NAME),
+        "scunet_denoise_1x" => has_files(&[
+            "scunet_color_real_gan.onnx",
+            "scunet_color_real_gan.onnx.data",
+        ]),
         SEGMENT_BAKA_MODEL_ID => has_one("segmenter.meta"),
         SEGMENT_CTD_MODEL_ID => {
             has_one("comictextdetector.pt.onnx")

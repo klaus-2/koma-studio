@@ -275,6 +275,158 @@ const buildHeuristicCuts = (
   return cuts;
 };
 
+const buildLowEnergyGutterCuts = (
+  imageData: ImageData,
+  width: number,
+  height: number,
+  recipe: SplitterRecipe,
+): SplitterCutLine[] => {
+  const primarySize = getPrimaryAxisLength(width, height, recipe.axis);
+  const secondarySize = recipe.axis === 'vertical' ? width : height;
+  const energy = new Float64Array(primarySize);
+
+  for (let p = 0; p < primarySize; p += 1) {
+    let rowEnergy = 0;
+    let prevGray = 0;
+    for (let s = 0; s < secondarySize; s += 1) {
+      const x = recipe.axis === 'vertical' ? s : p;
+      const y = recipe.axis === 'vertical' ? p : s;
+      const offset = (y * width + x) * 4;
+      const gray =
+        ((imageData.data[offset] ?? 0) +
+          (imageData.data[offset + 1] ?? 0) +
+          (imageData.data[offset + 2] ?? 0)) /
+        3;
+      if (s > 0) {
+        const diff = gray - prevGray;
+        rowEnergy += diff * diff;
+      }
+      prevGray = gray;
+    }
+    energy[p] = rowEnergy;
+  }
+
+  const minSize = Math.max(80, recipe.minSegmentSize);
+  const maxSize = Math.max(minSize + 1, recipe.maxSegmentSize);
+  const step = Math.max(minSize, Math.min(maxSize, recipe.fixedHeight));
+  const guard = Math.max(16, recipe.edgeGuard);
+  const cuts: SplitterCutLine[] = [];
+  let lastCut = 0;
+
+  while (lastCut + minSize < primarySize - guard) {
+    const target = lastCut + step;
+    if (target >= primarySize - guard) break;
+    const winStart = Math.max(lastCut + minSize, target - 500);
+    const winEnd = Math.min(primarySize - guard, target + 500);
+    if (winEnd <= winStart) break;
+
+    const sorted: number[] = [];
+    for (let i = winStart; i < winEnd; i += 1) {
+      sorted.push(energy[i] ?? 0);
+    }
+    sorted.sort((a, b) => a - b);
+    const thresh = Math.max(sorted[Math.floor(sorted.length * 0.1)] ?? 0, 1e-6);
+
+    let bestStart = 0;
+    let bestLen = 0;
+    let runStart = -1;
+    let minIdx = winStart;
+    let minVal = Number.POSITIVE_INFINITY;
+    for (let i = winStart; i < winEnd; i += 1) {
+      const val = energy[i] ?? 0;
+      if (val < minVal) {
+        minVal = val;
+        minIdx = i;
+      }
+      if (val <= thresh && runStart < 0) {
+        runStart = i;
+      } else if (val > thresh && runStart >= 0) {
+        if (i - runStart > bestLen) {
+          bestLen = i - runStart;
+          bestStart = runStart;
+        }
+        runStart = -1;
+      }
+    }
+    if (runStart >= 0 && winEnd - runStart > bestLen) {
+      bestLen = winEnd - runStart;
+      bestStart = runStart;
+    }
+
+    const cutPos = bestLen > 0 ? bestStart + Math.floor(bestLen / 2) : minIdx;
+    if (primarySize - cutPos < minSize / 2) break;
+    cuts.push(toCutLine(cutPos, 0.9, 'auto'));
+    lastCut = cutPos;
+  }
+
+  return cuts;
+};
+
+const buildUniformColorCuts = (
+  imageData: ImageData,
+  width: number,
+  height: number,
+  recipe: SplitterRecipe,
+): SplitterCutLine[] => {
+  const primarySize = getPrimaryAxisLength(width, height, recipe.axis);
+  const secondarySize = recipe.axis === 'vertical' ? width : height;
+  const minSize = Math.max(80, recipe.minSegmentSize);
+  const guard = Math.max(16, recipe.edgeGuard);
+
+  const runs: Array<[number, number]> = [];
+  let runStart = -1;
+  for (let p = 0; p < primarySize; p += 1) {
+    let uniform = true;
+    let prevR = 0;
+    let prevG = 0;
+    let prevB = 0;
+    let prevA = 255;
+    for (let s = 0; s < secondarySize; s += 1) {
+      const x = recipe.axis === 'vertical' ? s : p;
+      const y = recipe.axis === 'vertical' ? p : s;
+      const offset = (y * width + x) * 4;
+      const r = imageData.data[offset] ?? 0;
+      const g = imageData.data[offset + 1] ?? 0;
+      const b = imageData.data[offset + 2] ?? 0;
+      const a = imageData.data[offset + 3] ?? 255;
+      if (
+        s > 0 &&
+        (Math.abs(r - prevR) > 10 ||
+          Math.abs(g - prevG) > 10 ||
+          Math.abs(b - prevB) > 10 ||
+          Math.abs(a - prevA) > 10)
+      ) {
+        uniform = false;
+        break;
+      }
+      prevR = r;
+      prevG = g;
+      prevB = b;
+      prevA = a;
+    }
+    if (uniform && runStart < 0) {
+      runStart = p;
+    } else if (!uniform && runStart >= 0) {
+      runs.push([runStart, p - 1]);
+      runStart = -1;
+    }
+  }
+  if (runStart >= 0) {
+    runs.push([runStart, primarySize - 1]);
+  }
+
+  const cuts: SplitterCutLine[] = [];
+  let lastCut = 0;
+  for (const [start, end] of runs) {
+    const mid = Math.floor((start + end) / 2);
+    if (mid < minSize || mid >= primarySize - guard) continue;
+    if (mid - lastCut < minSize || primarySize - mid < minSize / 2) continue;
+    cuts.push(toCutLine(mid, 0.92, 'auto'));
+    lastCut = mid;
+  }
+  return cuts;
+};
+
 export const analyzeSplitterRequest = async (
   request: SplitterAnalyzeRequest,
   imageData: ImageData,
@@ -286,7 +438,11 @@ export const analyzeSplitterRequest = async (
     : request.recipe.strategy;
   const cuts = strategy === 'count' || strategy === 'fixed_height'
     ? buildFixedCuts(totalSize, request.recipe, strategy)
-    : buildHeuristicCuts(imageData, request.width, request.height, request.recipe);
+    : strategy === 'low_energy_gutter'
+      ? buildLowEnergyGutterCuts(imageData, request.width, request.height, request.recipe)
+      : strategy === 'uniform_color'
+        ? buildUniformColorCuts(imageData, request.width, request.height, request.recipe)
+        : buildHeuristicCuts(imageData, request.width, request.height, request.recipe);
   const segments = buildSegmentsFromCuts(totalSize, cuts, request.recipe.overlap);
   const brightnessSeries = buildRowBrightness(imageData, request.width, request.height, request.recipe.axis);
   const averageBrightness = brightnessSeries.reduce((sum, value) => sum + value, 0) / Math.max(1, brightnessSeries.length);

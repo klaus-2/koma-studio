@@ -446,6 +446,50 @@ const isInstalledPayloadPresent = (modelId: string, modelDir: string): boolean =
     ]);
   }
 
+  if (
+    normalizedModelId === "magicbrush_lcm" ||
+    normalizedModelId === "hq_edit" ||
+    normalizedModelId === "flux2_klein_4b_gguf_q2" ||
+    normalizedModelId === "flux2_klein_4b_gguf_q8" ||
+    normalizedModelId === "qwen_image_edit_2511_gguf_q2" ||
+    normalizedModelId === "firered_image_edit_1_1_gguf_q3"
+  ) {
+    return hasRequiredFiles(["model_index.json"]);
+  }
+
+  if (normalizedModelId === "hy_mt3_1_8b") return hasRequiredFiles(["Hy-MT3-1.8B-Q4_K_M.gguf"]);
+  if (normalizedModelId === "hy_mt3_7b") return hasRequiredFiles(["Hy-MT3-7B-Q4_K_M.gguf"]);
+  if (normalizedModelId === "hy_mt3_30b_a3b") return hasRequiredFiles(["Hy-MT3-30B-A3B-Q4_K_M.gguf"]);
+  if (normalizedModelId === "gemma4_e4b_mt") return hasRequiredFiles(["gemma-4-E4B-it-Q4_K_M.gguf", "mmproj-F16.gguf"]);
+  if (normalizedModelId === "gemma4_12b_mt") return hasRequiredFiles(["gemma-4-12b-it-Q4_K_M.gguf", "mmproj-F16.gguf"]);
+  if (normalizedModelId === "gemma4_26b_a4b_mt") return hasRequiredFiles(["gemma-4-26B-A4B-it-UD-Q4_K_M.gguf", "mmproj-F16.gguf"]);
+  if (normalizedModelId === "qwen3_8b_mt") return hasRequiredFiles(["Qwen3-8B-Q4_K_M.gguf"]);
+  if (normalizedModelId === "eurollm_9b_2512") return hasRequiredFiles(["EuroLLM-9B-Instruct-2512.Q4_K_M.gguf"]);
+  if (normalizedModelId === "translategemma_4b") return hasRequiredFiles(["translategemma-4b-it.Q4_K_M.gguf", "translategemma-4b-it.mmproj-Q8_0.gguf"]);
+  if (normalizedModelId === "hunyuan_mt_chimera_7b") return hasRequiredFiles(["Hunyuan-MT-Chimera-7B-q4_k_m.gguf"]);
+  if (normalizedModelId === "galtransl_v4_4b") return hasRequiredFiles(["Galtransl-v4-4B-2601-Q5_K_S.gguf"]);
+  if (normalizedModelId === "sakura_14b_qwen3") return hasRequiredFiles(["sakura-14b-qwen3-v1.5-iq4xs.gguf"]);
+  if (normalizedModelId === "osd_script_router") return hasRequiredFiles(["osd_lstm.onnx", "osd_labels.json"]);
+  if (normalizedModelId === "baberu_ocr_v1_2") return hasRequiredFiles(["onnx/vision_int4.onnx", "onnx/decoder_prefill_int8.onnx", "onnx/decoder_step_int8.onnx", "tokenizer/vocab.json"]);
+  if (normalizedModelId === "hayai_ocr_v2_7") return hasRequiredFiles(["config.json", "model.safetensors", "tokenizer.json"]);
+  if (normalizedModelId === "ppocr_v6_manga") return hasRequiredFiles(["det/manga_det.onnx", "rec/manga_rec.onnx", "ppocrv6_dict.txt"]);
+  if (normalizedModelId === "ppocr_v6_medium") return hasRequiredFiles(["inference.onnx", "inference.json", "det/manga_det.onnx", "ppocrv6_dict.txt"]);
+  if (normalizedModelId === "hunyuan_ocr_1_5_gguf") return hasRequiredFiles(["HunyuanOCR.Q4_K_M.gguf", "HunyuanOCR.mmproj-q8_0.gguf"]);
+  if (normalizedModelId === "manga_ocr_mobile") return hasRequiredFiles(["encoder.onnx", "decoder_init.onnx", "decoder_step.onnx", "vocab.txt"]);
+  if (normalizedModelId === "manga_ocr_charspot") return hasRequiredFiles(["config.json", "model.onnx", "vocab.json"]);
+  if (normalizedModelId === "paddleocr_vl_1_6") return hasRequiredFiles(["config.json", "model.safetensors", "tokenizer.json"]);
+  if (normalizedModelId === "qwen3_vl_4b") return hasRequiredFiles(["config.json", "model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors", "model.safetensors.index.json", "tokenizer.json"]);
+  if (
+    normalizedModelId === "real_cugan_se_2x" ||
+    normalizedModelId === "clear_reality_v1_4x" ||
+    normalizedModelId === "anime_sharp_v4_2x"
+  ) {
+    return hasRequiredFiles(["model.onnx"]);
+  }
+  if (normalizedModelId === "scunet_denoise_1x") {
+    return hasRequiredFiles(["scunet_color_real_gan.onnx", "scunet_color_real_gan.onnx.data"]);
+  }
+
   return hasAnyPayloadFile(modelDir);
 };
 

@@ -376,3 +376,37 @@ class LLMChunkingTests(unittest.TestCase):
                 [r.translated_text for r in mega_results],
                 [f"out:{i}" for i in range(6)],
             )
+
+    def test_llama_server_command_includes_cpu_moe_and_mmproj(self) -> None:
+        cmd = llama_server.build_llama_server_command(
+            binary_path=Path("/bin/llama-server"),
+            model_path=Path("/models/m.gguf"),
+            port=8080,
+            n_ctx=4096,
+            n_gpu_layers=-1,
+            cpu_moe=True,
+            mmproj_path=Path("/models/mmproj.gguf"),
+        )
+        self.assertIn("--cpu-moe", cmd)
+        idx = cmd.index("--mmproj")
+        self.assertEqual(cmd[idx + 1], str(Path("/models/mmproj.gguf")))
+
+    def test_qwen3_no_think_strips_think_tags(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            t = GGUFLocalTranslator("qwen3_8b_mt", model_dir=Path(tmp))
+            seen_prompts: list[str] = []
+
+            class _FakeChat:
+                def create_chat_completion(self, *, messages: list[dict[str, object]], temperature: float, max_tokens: int) -> JsonValue:
+                    seen_prompts.append(str(messages[-1]["content"]))
+                    return {"choices": [{"message": {"content": '<think>reasoning</think><block id="0">Hello!</block>'}}]}
+
+            t._llm = _FakeChat()
+            req = TranslationRequest(
+                regions=(_region(0, "こんにちは"),),
+                source_language="ja",
+                target_language="en",
+            )
+            results = t._infer(req)
+            self.assertTrue(seen_prompts[0].startswith("/no_think\n"))
+            self.assertEqual(results[0].translated_text, "Hello!")

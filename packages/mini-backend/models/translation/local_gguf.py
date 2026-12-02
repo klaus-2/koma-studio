@@ -40,6 +40,10 @@ _HUNYUAN_LANGUAGES = frozenset(
     "zh zh-cn zh-tw en fr pt pt-br es ja tr ru ar ko th it de vi ms id tl hi pl nl "
     "km my fa gu ur te mr he bn ta uk bo kk mn ug yue cs".split()
 )
+_SOTA_MULTILINGUAL_LANGUAGES = _HUNYUAN_LANGUAGES | frozenset({"hu", "fi", "sv", "no", "da", "ro", "el"})
+_EUROLLM_LANGUAGES = frozenset(
+    "en pt pt-br es fr de it nl pl ru uk cs tr hu fi sv no da ro el ja zh zh-cn zh-tw ko ar".split()
+)
 
 GGUF_MODEL_CONFIGS: dict[str, GGUFModelConfig] = {
     "vntl_llama3_8b_v2": GGUFModelConfig("vntl-llama3-8b-v2-hf-q8_0.gguf", _JA, _EN),
@@ -50,6 +54,69 @@ GGUF_MODEL_CONFIGS: dict[str, GGUFModelConfig] = {
     "sakura_1_5b_qwen2_5_v1_0": GGUFModelConfig("sakura-1.5b-qwen2.5-v1.0-Q5KS.gguf", _JA, _ZH_CN),
     "hunyuan_7b_mt_v1_0": GGUFModelConfig(
         "Hunyuan-MT-7B-q4_k_m.gguf", _HUNYUAN_LANGUAGES, _HUNYUAN_LANGUAGES
+    ),
+    "hy_mt3_1_8b": GGUFModelConfig(
+        "Hy-MT3-1.8B-Q4_K_M.gguf", _HUNYUAN_LANGUAGES, _HUNYUAN_LANGUAGES, n_ctx=4096
+    ),
+    "hy_mt3_7b": GGUFModelConfig(
+        "Hy-MT3-7B-Q4_K_M.gguf", _HUNYUAN_LANGUAGES, _HUNYUAN_LANGUAGES, n_ctx=4096
+    ),
+    "hy_mt3_30b_a3b": GGUFModelConfig(
+        "Hy-MT3-30B-A3B-Q4_K_M.gguf", _HUNYUAN_LANGUAGES, _HUNYUAN_LANGUAGES, n_ctx=4096, cpu_moe=True
+    ),
+    "gemma4_e4b_mt": GGUFModelConfig(
+        "gemma-4-E4B-it-Q4_K_M.gguf",
+        _SOTA_MULTILINGUAL_LANGUAGES,
+        _SOTA_MULTILINGUAL_LANGUAGES,
+        n_ctx=4096,
+        mmproj_file="mmproj-F16.gguf",
+    ),
+    "gemma4_12b_mt": GGUFModelConfig(
+        "gemma-4-12b-it-Q4_K_M.gguf",
+        _SOTA_MULTILINGUAL_LANGUAGES,
+        _SOTA_MULTILINGUAL_LANGUAGES,
+        n_ctx=4096,
+        mmproj_file="mmproj-F16.gguf",
+    ),
+    "gemma4_26b_a4b_mt": GGUFModelConfig(
+        "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
+        _SOTA_MULTILINGUAL_LANGUAGES,
+        _SOTA_MULTILINGUAL_LANGUAGES,
+        n_ctx=4096,
+        mmproj_file="mmproj-F16.gguf",
+        cpu_moe=True,
+    ),
+    "qwen3_8b_mt": GGUFModelConfig(
+        "Qwen3-8B-Q4_K_M.gguf",
+        _SOTA_MULTILINGUAL_LANGUAGES,
+        _SOTA_MULTILINGUAL_LANGUAGES,
+        n_ctx=4096,
+        no_think=True,
+    ),
+    "eurollm_9b_2512": GGUFModelConfig(
+        "EuroLLM-9B-Instruct-2512.Q4_K_M.gguf",
+        _EUROLLM_LANGUAGES,
+        _EUROLLM_LANGUAGES,
+        n_ctx=4096,
+    ),
+    "translategemma_4b": GGUFModelConfig(
+        "translategemma-4b-it.Q4_K_M.gguf",
+        _SOTA_MULTILINGUAL_LANGUAGES,
+        _SOTA_MULTILINGUAL_LANGUAGES,
+        n_ctx=4096,
+        mmproj_file="translategemma-4b-it.mmproj-Q8_0.gguf",
+    ),
+    "hunyuan_mt_chimera_7b": GGUFModelConfig(
+        "Hunyuan-MT-Chimera-7B-q4_k_m.gguf",
+        _HUNYUAN_LANGUAGES,
+        _HUNYUAN_LANGUAGES,
+        n_ctx=4096,
+    ),
+    "galtransl_v4_4b": GGUFModelConfig(
+        "Galtransl-v4-4B-2601-Q5_K_S.gguf", _JA, _ZH_CN, n_ctx=4096
+    ),
+    "sakura_14b_qwen3": GGUFModelConfig(
+        "sakura-14b-qwen3-v1.5-iq4xs.gguf", _JA, _ZH_CN, n_ctx=4096, no_think=True
     ),
 }
 
@@ -66,13 +133,14 @@ _SYSTEM_PROMPT = (
     "outside the blocks."
 )
 _BLOCK_PATTERN = re.compile(r'<block\s+id="([^"]+)">(.*?)</block>', re.DOTALL)
+_THINK_PATTERN = re.compile(r"<think>.*?</think>", re.DOTALL)
 _TEMPERATURE = 0.1
 _MAX_TOKENS = 1000
 
 
 class _ChatModel(Protocol):
     def create_chat_completion(
-        self, *, messages: list[dict[str, str]], temperature: float, max_tokens: int
+        self, *, messages: list[dict[str, object]], temperature: float, max_tokens: int
     ) -> JsonValue: ...
 
 
@@ -167,12 +235,19 @@ class GGUFLocalTranslator(LocalTranslatorBase):
             )
         if not gguf_path.is_file():
             raise LocalModelError(f"GGUF model not found: {gguf_path}")
+        mmproj_path: Path | None = None
+        if self._config.mmproj_file:
+            candidate = self.model_dir / self._config.mmproj_file
+            if candidate.is_file():
+                mmproj_path = candidate
         return LlamaServerChatModel(
             binary_path=binary_path,
             model_path=gguf_path,
             n_ctx=self._config.n_ctx,
             n_gpu_layers=self._config.n_gpu_layers,
             n_threads=n_threads,
+            cpu_moe=self._config.cpu_moe,
+            mmproj_path=mmproj_path,
         )
 
     def _ensure_runtime(self) -> None:
@@ -256,15 +331,19 @@ class GGUFLocalTranslator(LocalTranslatorBase):
         translations: dict[str, str] = {}
         for chunk in chunks:
             raise_if_cancelled()
+            user_content = _format_blocks(chunk.regions)
+            if self._config.no_think:
+                user_content = f"/no_think\n{user_content}"
             output = self._llm.create_chat_completion(
                 messages=[
                     {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": _format_blocks(chunk.regions)},
+                    {"role": "user", "content": user_content},
                 ],
                 temperature=_TEMPERATURE,
                 max_tokens=output_budget,
             )
+            raw_text = _THINK_PATTERN.sub("", _completion_text(output)).strip()
             translations.update(
-                _parse_block_translations(_completion_text(output), chunk.regions)
+                _parse_block_translations(raw_text, chunk.regions)
             )
         return [self._result(region, translations.get(region.id, "")) for region in request.regions]

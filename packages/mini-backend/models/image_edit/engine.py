@@ -406,7 +406,48 @@ def _apply_memory_optimizations(
         to_fn("cuda")
 
 
-def _load_diffusers_pipeline(spec: LocalImageEditModelSpec, model_dir: Path) -> tuple[Any, Any, str]:
+_PRECOMPUTED_PROMPT_FILES: tuple[str, ...] = (
+    "flux2_prompt_textremoval.safetensors",
+    "flux2_inpaint_prompt.safetensors",
+)
+
+
+def _resolve_precomputed_prompt_embeds_path(model_dir: Path) -> Path | None:
+    for filename in _PRECOMPUTED_PROMPT_FILES:
+        candidate = model_dir / filename
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _load_precomputed_prompt_embeds(
+    embeds_path: Path,
+    *,
+    device: str,
+    dtype: Any,
+) -> Any | None:
+    try:
+        from safetensors.torch import load_file as load_safetensors_file
+    except ImportError:
+        return None
+    tensors = load_safetensors_file(str(embeds_path), device="cpu")
+    if not tensors:
+        return None
+    embeds = tensors.get("prompt_embeds")
+    if embeds is None:
+        embeds = next(iter(tensors.values()))
+    if hasattr(embeds, "to"):
+        target_device = device if device != "cpu" else "cpu"
+        embeds = embeds.to(device=target_device, dtype=dtype)
+    return embeds
+
+
+def _load_diffusers_pipeline(
+    spec: LocalImageEditModelSpec,
+    model_dir: Path,
+    *,
+    skip_text_encoder: bool = False,
+) -> tuple[Any, Any, str]:
     try:
         import torch  # noqa: PLC0415
     except ImportError as exc:
@@ -463,10 +504,16 @@ def _load_diffusers_pipeline(spec: LocalImageEditModelSpec, model_dir: Path) -> 
                 local_files_only=True,
             )
         elif kind == "flux2_klein":
+            klein_kwargs: dict[str, Any] = {
+                "torch_dtype": dtype,
+                "local_files_only": True,
+            }
+            if skip_text_encoder:
+                klein_kwargs["text_encoder"] = None
+                klein_kwargs["tokenizer"] = None
             pipe = diffusers.Flux2KleinPipeline.from_pretrained(
                 str(model_dir),
-                torch_dtype=dtype,
-                local_files_only=True,
+                **klein_kwargs,
             )
         elif kind == "flux2_klein_gguf":
             gguf_rel = spec.gguf_local_rel_path
@@ -480,11 +527,17 @@ def _load_diffusers_pipeline(spec: LocalImageEditModelSpec, model_dir: Path) -> 
                 torch_dtype=dtype,
                 local_files_only=True,
             )
+            klein_gguf_kwargs: dict[str, Any] = {
+                "transformer": transformer,
+                "torch_dtype": dtype,
+                "local_files_only": True,
+            }
+            if skip_text_encoder:
+                klein_gguf_kwargs["text_encoder"] = None
+                klein_gguf_kwargs["tokenizer"] = None
             pipe = diffusers.Flux2KleinPipeline.from_pretrained(
                 str(model_dir),
-                transformer=transformer,
-                torch_dtype=dtype,
-                local_files_only=True,
+                **klein_gguf_kwargs,
             )
         elif kind == "longcat_image_edit":
             pipe = diffusers.LongCatImageEditPipeline.from_pretrained(
@@ -551,6 +604,9 @@ class LocalImageEditEngine:
             raise ValueError(f"Unsupported local image-edit model: {model_id!r}")
         self.spec: LocalImageEditModelSpec = spec
         self._runtime: LazyRuntime[tuple[Any, Any, str]] = LazyRuntime(self._build_runtime)
+        self._clean_runtime: LazyRuntime[tuple[Any, Any, str]] = LazyRuntime(
+            self._build_clean_runtime
+        )
 
     def _build_runtime(self) -> tuple[Any, Any, str]:
         model_dir = resolve_local_image_edit_model_dir(self.spec.key)
@@ -560,8 +616,17 @@ class LocalImageEditEngine:
             )
         return _load_diffusers_pipeline(self.spec, model_dir)
 
+    def _build_clean_runtime(self) -> tuple[Any, Any, str]:
+        model_dir = resolve_local_image_edit_model_dir(self.spec.key)
+        if model_dir is None:
+            raise LocalImageEditError(
+                f"KOMA_MODELS_ROOT is not configured for local model '{self.spec.key}'."
+            )
+        return _load_diffusers_pipeline(self.spec, model_dir, skip_text_encoder=True)
+
     def close(self) -> None:
         self._runtime = LazyRuntime(self._build_runtime)
+        self._clean_runtime = LazyRuntime(self._build_clean_runtime)
         release_gpu_memory(force=True)
 
     def _build_call_kwargs(
@@ -572,6 +637,7 @@ class LocalImageEditEngine:
         work_image: Image.Image,
         prompt: str,
         model_config: ImageEditModelConfig | None,
+        prompt_embeds: Any = None,
     ) -> dict[str, Any]:
         steps = (
             model_config.num_inference_steps
@@ -592,12 +658,15 @@ class LocalImageEditEngine:
             else work_image
         )
         candidate: dict[str, Any] = {
-            "prompt": prompt,
             "image": image_arg,
             "num_inference_steps": steps,
             "width": work_image.width,
             "height": work_image.height,
         }
+        if prompt_embeds is not None:
+            candidate["prompt_embeds"] = prompt_embeds
+        else:
+            candidate["prompt"] = prompt
         if self.spec.pipeline_kind in {"qwen_image_edit_plus", "qwen_image_edit_plus_gguf"}:
             candidate["true_cfg_scale"] = guidance
             candidate["guidance_scale"] = 1.0
@@ -669,7 +738,27 @@ class LocalImageEditEngine:
             max_edge_px=self.spec.max_edge_px,
         )
         raise_if_cancelled()
-        pipe, torch_mod, _device = self._runtime.get()
+        embeds_path: Path | None = None
+        if (
+            self.spec.pipeline_kind in {"flux2_klein", "flux2_klein_gguf"}
+            and mode == "clean"
+            and not additional_instructions.strip()
+        ):
+            model_dir = resolve_local_image_edit_model_dir(self.spec.key)
+            if model_dir is not None:
+                embeds_path = _resolve_precomputed_prompt_embeds_path(model_dir)
+
+        if embeds_path is not None:
+            pipe, torch_mod, device = self._clean_runtime.get()
+            dtype = _select_device_and_dtype(torch_mod, self.spec)[1]
+            prompt_embeds = _load_precomputed_prompt_embeds(
+                embeds_path, device=device, dtype=dtype
+            )
+            if prompt_embeds is None:
+                pipe, torch_mod, _device = self._runtime.get()
+        else:
+            prompt_embeds = None
+            pipe, torch_mod, _device = self._runtime.get()
         raise_if_cancelled()
         call_kwargs = self._build_call_kwargs(
             pipe=pipe,
@@ -677,6 +766,7 @@ class LocalImageEditEngine:
             work_image=work_image,
             prompt=prompt,
             model_config=model_config,
+            prompt_embeds=prompt_embeds,
         )
 
         try:

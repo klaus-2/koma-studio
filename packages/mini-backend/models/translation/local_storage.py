@@ -64,6 +64,66 @@ _LOCAL_TRANSLATION_MODELS: dict[str, dict[str, Any]] = {
         "files": ["Hunyuan-MT-7B-q4_k_m.gguf"],
         "kind": "gguf",
     },
+    "hy_mt3_1_8b": {
+        "repo": "tencent/Hy-MT3-1.8B-GGUF",
+        "files": ["Hy-MT3-1.8B-Q4_K_M.gguf"],
+        "kind": "gguf",
+    },
+    "hy_mt3_7b": {
+        "repo": "tencent/Hy-MT3-7B-GGUF",
+        "files": ["Hy-MT3-7B-Q4_K_M.gguf"],
+        "kind": "gguf",
+    },
+    "hy_mt3_30b_a3b": {
+        "repo": "tencent/Hy-MT3-30B-A3B-GGUF",
+        "files": ["Hy-MT3-30B-A3B-Q4_K_M.gguf"],
+        "kind": "gguf",
+    },
+    "gemma4_e4b_mt": {
+        "repo": "unsloth/gemma-4-E4B-it-GGUF",
+        "files": ["gemma-4-E4B-it-Q4_K_M.gguf", "mmproj-F16.gguf"],
+        "kind": "gguf",
+    },
+    "gemma4_12b_mt": {
+        "repo": "unsloth/gemma-4-12B-it-GGUF",
+        "files": ["gemma-4-12b-it-Q4_K_M.gguf", "mmproj-F16.gguf"],
+        "kind": "gguf",
+    },
+    "gemma4_26b_a4b_mt": {
+        "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+        "files": ["gemma-4-26B-A4B-it-UD-Q4_K_M.gguf", "mmproj-F16.gguf"],
+        "kind": "gguf",
+    },
+    "qwen3_8b_mt": {
+        "repo": "Qwen/Qwen3-8B-GGUF",
+        "files": ["Qwen3-8B-Q4_K_M.gguf"],
+        "kind": "gguf",
+    },
+    "eurollm_9b_2512": {
+        "repo": "mradermacher/EuroLLM-9B-Instruct-2512-GGUF",
+        "files": ["EuroLLM-9B-Instruct-2512.Q4_K_M.gguf"],
+        "kind": "gguf",
+    },
+    "translategemma_4b": {
+        "repo": "mradermacher/translategemma-4b-it-GGUF",
+        "files": ["translategemma-4b-it.Q4_K_M.gguf", "translategemma-4b-it.mmproj-Q8_0.gguf"],
+        "kind": "gguf",
+    },
+    "hunyuan_mt_chimera_7b": {
+        "repo": "Mungert/Hunyuan-MT-Chimera-7B-GGUF",
+        "files": ["Hunyuan-MT-Chimera-7B-q4_k_m.gguf"],
+        "kind": "gguf",
+    },
+    "galtransl_v4_4b": {
+        "repo": "SakuraLLM/GalTransl-v4-4B-2601",
+        "files": ["Galtransl-v4-4B-2601-Q5_K_S.gguf"],
+        "kind": "gguf",
+    },
+    "sakura_14b_qwen3": {
+        "repo": "SakuraLLM/Sakura-14B-Qwen3-v1.5-GGUF",
+        "files": ["sakura-14b-qwen3-v1.5-iq4xs.gguf"],
+        "kind": "gguf",
+    },
     # The transformers runtime loads every file from the model directory, so
     # the SentencePiece vocabs and both spm files are required, not optional.
     "opus-mt-ja-en": {

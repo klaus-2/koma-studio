@@ -160,6 +160,13 @@ export const ModelCardNoir = ({
               </Stamp>
             </div>
           )}
+          {model.nonCommercial && (
+            <div className="mt-2">
+              <Stamp tone="gold" title={t("modelCard.badge.nonCommercialHint")}>
+                {t("modelCard.badge.nonCommercial")}
+              </Stamp>
+            </div>
+          )}
           <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[10px] uppercase tracking-wider text-paper/45">
             <span>{modelStageLabel(model.stage)}</span>
             <span aria-hidden className="text-crimson/60">/</span>

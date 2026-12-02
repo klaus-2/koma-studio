@@ -32,6 +32,16 @@ export const SplitterSidebarToolboxClassic = ({
     [
       { value: 'smart', label: t('splitter.strategy.smart'), hint: t('splitter.strategy.smartHint') },
       {
+        value: 'low_energy_gutter',
+        label: t('splitter.strategy.lowEnergyGutter'),
+        hint: t('splitter.strategy.lowEnergyGutterHint'),
+      },
+      {
+        value: 'uniform_color',
+        label: t('splitter.strategy.uniformColor'),
+        hint: t('splitter.strategy.uniformColorHint'),
+      },
+      {
         value: 'advanced_desktop',
         label: t('splitter.strategy.advancedDesktop'),
         hint: t('splitter.strategy.advancedDesktopHint'),

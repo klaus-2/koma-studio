@@ -1,4 +1,5 @@
 import type { TranslationModel } from "./types";
+import { SOTA_ENHANCE_MODELS_REGISTRY } from "./enhance-sota-registry-data";
 
 const REGISTRY_VERSION = "1.1.0";
 
@@ -431,6 +432,7 @@ export const ENHANCE_IMAGE_MODELS_REGISTRY: TranslationModel[] = [
     docsUrl: "https://openmodeldb.info/models/4x-HFA2kLUDVAESwinIR_light",
     tooltipKey: "model.tooltip.4xhfa2kludvaeswinir_light",
   },
+  ...SOTA_ENHANCE_MODELS_REGISTRY,
 ];
 
 const ZERO_CHECKSUM = "0000000000000000000000000000000000000000000000000000000000000000";

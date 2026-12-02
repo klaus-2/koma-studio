@@ -37,6 +37,17 @@ from models.ocr.manga_ocr.storage import ensure_manga_ocr_models_installed
 from models.ocr.paddleocr_vl_manga.storage import ensure_paddleocr_vl_manga_installed
 from models.ocr.paddleocr.storage import ensure_paddleocr_models_installed
 from models.ocr.pororo.storage import ensure_pororo_models_installed
+from models.ocr.baberu import ensure_baberu_models_installed
+from models.ocr.charspot import ensure_charspot_models_installed
+from models.ocr.hayai import ensure_hayai_models_installed
+from models.ocr.hunyuan_gguf import ensure_hunyuan_ocr_gguf_installed
+from models.ocr.manga_ocr_mobile import ensure_manga_ocr_mobile_installed
+from models.ocr.ppocr_v6 import (
+    PPOCR_V6_MANGA_MODEL_ID,
+    PPOCR_V6_MEDIUM_MODEL_ID,
+    ensure_ppocr_v6_installed,
+)
+from models.ocr.script_router import OSD_ROUTER_MODEL_ID, ensure_osd_router_installed
 from models.ocr.transformers_vlm.storage import ensure_transformers_vlm_model_installed
 from models.segmentation.storage import ensure_segmentation_model_installed
 from models.translation.local_storage import ensure_local_translation_model_installed
@@ -189,6 +200,10 @@ def _install_managed_model(
         "waifu2x_swin_unet_art_scan_2x",
         "waifu2x_swin_unet_art_scan_4x",
         "waifu2x_swin_unet_art_2x",
+        "real_cugan_se_2x",
+        "clear_reality_v1_4x",
+        "anime_sharp_v4_2x",
+        "scunet_denoise_1x",
     }:
         return ensure_enhance_model_installed(normalized_model_id)
     if normalized_model_id in {"baka_content_cc", "ctd_text_seg", "comic_text_mask"}:
@@ -211,6 +226,18 @@ def _install_managed_model(
         "sakura_galtransl_7b_v3_7",
         "sakura_1_5b_qwen2_5_v1_0",
         "hunyuan_7b_mt_v1_0",
+        "hy_mt3_1_8b",
+        "hy_mt3_7b",
+        "hy_mt3_30b_a3b",
+        "gemma4_e4b_mt",
+        "gemma4_12b_mt",
+        "gemma4_26b_a4b_mt",
+        "qwen3_8b_mt",
+        "eurollm_9b_2512",
+        "translategemma_4b",
+        "hunyuan_mt_chimera_7b",
+        "galtransl_v4_4b",
+        "sakura_14b_qwen3",
         "opus-mt-ja-en",
         "opus-mt-zh-en",
         "nllb-200-3.3b",
@@ -221,8 +248,22 @@ def _install_managed_model(
         return ensure_local_translation_model_installed(normalized_model_id)
     if normalized_model_id == "pp_doclayout_v3":
         return ensure_detection_model_installed(normalized_model_id)
-    if normalized_model_id == "paddleocr_vl_1_5":
+    if normalized_model_id in {"paddleocr_vl_1_5", "paddleocr_vl_1_6", "qwen3_vl_4b"}:
         return ensure_transformers_vlm_model_installed(normalized_model_id)
+    if normalized_model_id == "osd_script_router":
+        return ensure_osd_router_installed()
+    if normalized_model_id == "baberu_ocr_v1_2":
+        return ensure_baberu_models_installed()
+    if normalized_model_id == "hayai_ocr_v2_7":
+        return ensure_hayai_models_installed()
+    if normalized_model_id in {"ppocr_v6_manga", "ppocr_v6_medium"}:
+        return ensure_ppocr_v6_installed(normalized_model_id)
+    if normalized_model_id == "hunyuan_ocr_1_5_gguf":
+        return ensure_hunyuan_ocr_gguf_installed()
+    if normalized_model_id == "manga_ocr_mobile":
+        return ensure_manga_ocr_mobile_installed()
+    if normalized_model_id == "manga_ocr_charspot":
+        return ensure_charspot_models_installed()
     if normalized_model_id in LOCAL_IMAGE_EDIT_MODEL_IDS:
         return ensure_local_image_edit_model_installed(normalized_model_id)
 

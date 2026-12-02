@@ -52,6 +52,38 @@ class SplitterAnalysisTests(unittest.TestCase):
         analysis = analyze_strip(rgb, SplitterRecipeModel(strategy="count", parts=4))
         self.assertEqual([cut.position for cut in analysis.cuts], [250, 500, 750])
 
+    def test_low_energy_gutter_finds_dark_and_gradient_gutters(self) -> None:
+        rng = np.random.default_rng(9)
+        rgb = rng.integers(30, 230, size=(2400, 300, 3), dtype=np.uint8)
+        rgb[980:1040, :, :] = 8
+        recipe = SplitterRecipeModel(
+            strategy="low_energy_gutter",
+            axis="vertical",
+            fixedHeight=1000,
+            minSegmentSize=400,
+            maxSegmentSize=1600,
+            edgeGuard=40,
+        )
+        analysis = analyze_strip(rgb, recipe)
+        positions = [cut.position for cut in analysis.cuts]
+        self.assertTrue(any(980 <= pos <= 1040 for pos in positions), f"cuts={positions}")
+
+    def test_uniform_color_finds_solid_dark_band(self) -> None:
+        rng = np.random.default_rng(17)
+        rgb = rng.integers(20, 240, size=(1800, 200, 3), dtype=np.uint8)
+        rgb[880:940, :, :] = (12, 18, 24)
+        recipe = SplitterRecipeModel(
+            strategy="uniform_color",
+            axis="vertical",
+            minSegmentSize=400,
+            maxSegmentSize=1600,
+            edgeGuard=40,
+        )
+        analysis = analyze_strip(rgb, recipe)
+        positions = [cut.position for cut in analysis.cuts]
+        self.assertEqual(len(positions), 1)
+        self.assertTrue(880 <= positions[0] <= 940)
+
 
 if __name__ == "__main__":
     unittest.main()

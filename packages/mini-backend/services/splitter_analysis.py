@@ -108,6 +108,110 @@ def _segments(total: int, cut_positions: list[int], overlap: int) -> list[Splitt
     return segments
 
 
+def _low_energy_gutter_positions(
+    gray: GrayImage, recipe: SplitterRecipeModel
+) -> tuple[list[int], float, int]:
+    work = gray if recipe.axis == "vertical" else np.ascontiguousarray(gray.T)
+    total = int(work.shape[0])
+    if total == 0:
+        return [], 0.0, 0
+    if work.shape[1] > 1:
+        diff = np.diff(work.astype(np.int16), axis=1)
+        energy = np.sum(np.square(diff, dtype=np.int64), axis=1).astype(np.float64)
+    else:
+        energy = np.zeros(total, dtype=np.float64)
+
+    min_size = max(_MIN_SEGMENT_FLOOR, recipe.minSegmentSize)
+    max_size = max(min_size + 1, recipe.maxSegmentSize)
+    step = max(min_size, min(max_size, recipe.fixedHeight))
+    edge_guard = max(_MIN_EDGE_GUARD, recipe.edgeGuard)
+
+    positions: list[int] = []
+    last_cut = 0
+    while last_cut + min_size < total - edge_guard:
+        target = last_cut + step
+        if target >= total - edge_guard:
+            break
+        win_start = max(last_cut + min_size, target - 500)
+        win_end = min(total - edge_guard, target + 500)
+        if win_end <= win_start:
+            break
+        window_energy = energy[win_start:win_end]
+        thresh = max(float(np.percentile(window_energy, 10)), 1e-6)
+        low_mask = window_energy <= thresh
+
+        best_start = 0
+        best_len = 0
+        run_start = -1
+        for idx, is_low in enumerate(low_mask):
+            if is_low and run_start < 0:
+                run_start = idx
+            elif not is_low and run_start >= 0:
+                run_len = idx - run_start
+                if run_len > best_len:
+                    best_len = run_len
+                    best_start = run_start
+                run_start = -1
+        if run_start >= 0:
+            run_len = len(low_mask) - run_start
+            if run_len > best_len:
+                best_len = run_len
+                best_start = run_start
+
+        cut_pos = win_start + best_start + (best_len // 2) if best_len > 0 else win_start + int(np.argmin(window_energy))
+        if total - cut_pos < min_size // 2:
+            break
+        positions.append(int(cut_pos))
+        last_cut = int(cut_pos)
+
+    avg_bright = float(work.mean()) if work.size else 0.0
+    candidates = int(np.count_nonzero(energy <= max(float(np.percentile(energy, 10)), 1e-6)))
+    return positions, avg_bright, candidates
+
+
+def _uniform_color_positions(
+    rgb: RGBImage, recipe: SplitterRecipeModel
+) -> tuple[list[int], float, int]:
+    work = rgb if recipe.axis == "vertical" else np.ascontiguousarray(rgb.transpose(1, 0, 2))
+    total = int(work.shape[0])
+    if total == 0:
+        return [], 0.0, 0
+    if work.shape[1] > 1:
+        max_diff = np.max(np.abs(np.diff(work.astype(np.int16), axis=1)), axis=(1, 2))
+    else:
+        max_diff = np.zeros(total, dtype=np.int16)
+
+    is_uniform = max_diff <= 10
+    min_size = max(_MIN_SEGMENT_FLOOR, recipe.minSegmentSize)
+    edge_guard = max(_MIN_EDGE_GUARD, recipe.edgeGuard)
+
+    runs: list[tuple[int, int]] = []
+    run_start = -1
+    for idx, flag in enumerate(is_uniform):
+        if flag and run_start < 0:
+            run_start = idx
+        elif not flag and run_start >= 0:
+            runs.append((run_start, idx - 1))
+            run_start = -1
+    if run_start >= 0:
+        runs.append((run_start, total - 1))
+
+    positions: list[int] = []
+    last_cut = 0
+    for r_start, r_end in runs:
+        mid = (r_start + r_end) // 2
+        if mid < min_size or mid >= total - edge_guard:
+            continue
+        if mid - last_cut < min_size or total - mid < min_size // 2:
+            continue
+        positions.append(mid)
+        last_cut = mid
+
+    avg_bright = float(work.mean()) if work.size else 0.0
+    candidates = int(np.count_nonzero(is_uniform))
+    return positions, avg_bright, candidates
+
+
 def analyze_strip(rgb: RGBImage, recipe: SplitterRecipeModel) -> SplitterAnalysis:
     gray = cast(GrayImage, cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY))
     total = int(gray.shape[0] if recipe.axis == "vertical" else gray.shape[1])
@@ -116,6 +220,10 @@ def analyze_strip(rgb: RGBImage, recipe: SplitterRecipeModel) -> SplitterAnalysi
         positions = _fixed_positions(total, recipe)
         average = float(gray.mean()) if gray.size else 0.0
         candidates = int(np.count_nonzero(gray >= _WHITESPACE_LEVEL))
+    elif recipe.strategy == "low_energy_gutter":
+        positions, average, candidates = _low_energy_gutter_positions(gray, recipe)
+    elif recipe.strategy == "uniform_color":
+        positions, average, candidates = _uniform_color_positions(rgb, recipe)
     else:
         positions, average, candidates = _smart_positions(gray, recipe)
 

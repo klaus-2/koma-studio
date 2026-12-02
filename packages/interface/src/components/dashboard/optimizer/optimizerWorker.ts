@@ -1,6 +1,8 @@
 import {
   applyOptimizerFilterChain,
   detectBorderCrop,
+  detectMonochromeImageData,
+  grayscalePixels,
 } from "./optimizerFilters";
 
 type RawOutputFormat = "png" | "jpeg" | "webp";
@@ -25,6 +27,7 @@ interface OptimizationWorkerJob {
   noiseReduction: boolean;
   noiseReductionStrength: number;
   rotation: 0 | 90 | 180 | 270;
+  autoBwColor?: boolean;
 }
 
 const getMimeType = (format: RawOutputFormat): "image/png" | "image/jpeg" | "image/webp" => {
@@ -122,10 +125,25 @@ self.onmessage = async (event: MessageEvent<OptimizationWorkerJob>) => {
     const finalWidth = rotated.width;
     const finalHeight = rotated.height;
 
+    let resolvedFormat: RawOutputFormat = job.outputFormat;
+    if (job.autoBwColor) {
+      const rotCtx = rotated.canvas.getContext("2d", { willReadFrequently: true });
+      if (rotCtx) {
+        const imgData = rotCtx.getImageData(0, 0, finalWidth, finalHeight);
+        if (detectMonochromeImageData(imgData.data, finalWidth, finalHeight)) {
+          grayscalePixels(imgData.data);
+          rotCtx.putImageData(imgData, 0, 0);
+          resolvedFormat = "png";
+        } else {
+          resolvedFormat = job.outputFormat === "png" ? "webp" : job.outputFormat;
+        }
+      }
+    }
+
     activeStage = "encode";
     const outputBlob = await rotated.canvas.convertToBlob({
-      type: getMimeType(job.outputFormat),
-      quality: job.outputFormat === "png" ? undefined : job.quality,
+      type: getMimeType(resolvedFormat),
+      quality: resolvedFormat === "png" ? undefined : job.quality,
     });
 
     self.postMessage({
@@ -134,6 +152,7 @@ self.onmessage = async (event: MessageEvent<OptimizationWorkerJob>) => {
       blob: outputBlob,
       width: finalWidth,
       height: finalHeight,
+      resolvedFormat,
     });
   } catch (error) {
     const detail = error instanceof Error ? error.message : "Optimizer worker failed.";

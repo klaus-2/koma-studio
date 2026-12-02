@@ -14,6 +14,7 @@ import numpy as np
 import onnxruntime as ort
 from PIL import Image
 
+from core.cancellation import raise_if_cancelled
 from core.device import (
     OnnxProviderSpec,
     get_device_info,
@@ -23,6 +24,7 @@ from models.detection.blank_bands import detect_blank_bands, filter_slices_throu
 from models.detection.slicing import compute_slice_bounds
 from models.onnx_utils import create_session_with_trt_fallback
 from models.ocr.base_ocr import BaseOCR, OCRInputRegion, OCRTextResult
+from models.ocr.postprocess import bucket_crops_by_width
 from models.ocr.common import (
     LazyRuntime,
     ModelFilesMissingError,
@@ -258,16 +260,20 @@ class PPOCRV5RecEngine(BaseOCR):
             return [], []
 
         ratios = [crop.shape[1] / float(max(1, crop.shape[0])) for crop in crops]
-        order = np.argsort(ratios)
         texts = [""] * len(crops)
         scores = [0.0] * len(crops)
         input_name = session.get_inputs()[0].name
         output_name = session.get_outputs()[0].name
-        c, h, w = self.img_shape
+        _, target_h, _ = self.img_shape
 
-        for start in range(0, len(crops), self.batch_size):
-            batch_indices = order[start : start + self.batch_size]
-            if batch_indices.size == 0:
+        buckets = bucket_crops_by_width(
+            crops,
+            target_height=target_h,
+            max_batch_size=self.batch_size,
+        )
+        for batch_indices in buckets:
+            raise_if_cancelled()
+            if not batch_indices:
                 continue
             max_ratio = max(ratios[idx] for idx in batch_indices)
             batch = [

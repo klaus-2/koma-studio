@@ -25,7 +25,7 @@ import ChapterOptimizerAdvancedSectionNoir from './ChapterOptimizerAdvancedSecti
 import ChapterOptimizerDimensionsSectionNoir from './ChapterOptimizerDimensionsSectionNoir';
 import ChapterOptimizerExecuteSectionNoir from './ChapterOptimizerExecuteSectionNoir';
 import ChapterOptimizerFiltersSectionNoir from './ChapterOptimizerFiltersSectionNoir';
-import { ControlSection, RangeControl } from './primitives';
+import { ControlSection, RangeControl, ToggleControl } from './primitives';
 
 type BatchProgress = {
   current: number;
@@ -248,6 +248,12 @@ export default function ChapterOptimizerControlPanelNoir({
                 value / 100,
               )
             }
+          />
+
+          <ToggleControl
+            label={t('optimizer.config.autoBwColor')}
+            checked={Boolean(recipe.autoBwColor)}
+            onChange={(checked) => onRecipeChange('autoBwColor', checked)}
           />
         </div>
       </ControlSection>

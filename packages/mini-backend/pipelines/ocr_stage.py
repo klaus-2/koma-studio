@@ -25,6 +25,13 @@ from core.device import DeviceInfo, release_gpu_memory
 from models.geometry import clip_bbox
 from models.ocr.base_ocr import BaseOCR, OCRInputRegion, to_rgb_array
 from models.ocr.factory import get_ocr_engine
+from models.ocr.postprocess import should_trigger_confidence_fallback
+from models.ocr.script_router import (
+    OSD_ROUTER_MODEL_ID,
+    OsdScriptRouter,
+    osd_router_runtime_ready,
+    recommend_ocr_model_for_region,
+)
 from pipelines.batch.records import (
     OCRRecord,
     OCRSeed,
@@ -301,13 +308,69 @@ async def run_cached_ocr(
         )
     if inputs:
         try:
+            active_image = working_image if working_image is not None else request.image
             results = await recognize_with_fallbacks(
                 engine=engine,
-                image=working_image if working_image is not None else request.image,
+                image=active_image,
                 regions=inputs,
                 language=request.language,
                 cancellation_event=request.cancellation_event,
             )
+            if (
+                resolve_engine is None
+                and request.language.strip().lower() == "auto"
+                and isinstance(active_image, Image.Image)
+            ):
+                low_conf_regions = [
+                    inp
+                    for inp, res in zip(inputs, results, strict=False)
+                    if should_trigger_confidence_fallback(res.text, res.score)
+                ]
+                if low_conf_regions and osd_router_runtime_ready():
+                    from core.models_store import resolve_model_dir
+
+                    router_dir = resolve_model_dir(OSD_ROUTER_MODEL_ID)
+                    if router_dir is not None:
+                        rgb_arr = to_rgb_array(active_image)
+                        router = OsdScriptRouter(router_dir)
+                        routed_groups: dict[str, list[OCRInputRegion]] = {}
+                        for region in low_conf_regions:
+                            x1, y1, x2, y2 = region.bbox
+                            crop_arr = rgb_arr[max(0, y1) : max(1, y2), max(0, x1) : max(1, x2)]
+                            det_lang = router.detect_script(crop_arr)
+                            rec_key = recommend_ocr_model_for_region(
+                                detected_language=det_lang,
+                                bbox=region.bbox,
+                                page_size=active_image.size,
+                                has_gpu=request.has_gpu,
+                            )
+                            if rec_key != engine.key:
+                                routed_groups.setdefault(rec_key, []).append(region)
+                        if routed_groups:
+                            by_id = {r.id: r for r in results}
+                            for rec_key, grp in routed_groups.items():
+                                try:
+                                    alt_engine = await asyncio.to_thread(
+                                        lambda k=rec_key: resolve(
+                                            language=request.language,
+                                            has_gpu=request.has_gpu,
+                                            model_key=k,
+                                            device_info=request.device_info,
+                                        )
+                                    )
+                                    alt_res = await recognize_with_fallbacks(
+                                        engine=alt_engine,
+                                        image=active_image,
+                                        regions=grp,
+                                        language=request.language,
+                                        cancellation_event=request.cancellation_event,
+                                    )
+                                    for item in alt_res:
+                                        if item.text.strip() and item.score >= by_id[item.id].score:
+                                            by_id[item.id] = item
+                                except Exception:  # noqa: BLE001
+                                    continue
+                            results = [by_id[inp.id] for inp in inputs]
         finally:
             if working_image is not None:
                 working_image.close()

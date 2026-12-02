@@ -1,4 +1,6 @@
 import type { TranslationModel } from "./types";
+import { SOTA_OCR_MODELS_REGISTRY } from "./ocr-sota-registry-data";
+import { SOTA_GGUF_TRANSLATION_MODELS_REGISTRY } from "./translation-gguf-sota-registry-data";
 
 const REGISTRY_VERSION = "1.1.0";
 
@@ -334,6 +336,7 @@ export const BASE_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     recommended: true,
     tooltipKey: "model.tooltip.hunyuan_7b_mt_v1_0",
   },
+  ...SOTA_GGUF_TRANSLATION_MODELS_REGISTRY,
 ];
 
 export const DETECT_TEXT_MODELS_REGISTRY: TranslationModel[] = [
@@ -807,4 +810,5 @@ export const RECOGNIZE_TEXT_MODELS_REGISTRY: TranslationModel[] = [
     docsUrl: "https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.5",
     tooltipKey: "model.tooltip.paddleocr_vl_1_5",
   },
+  ...SOTA_OCR_MODELS_REGISTRY,
 ];

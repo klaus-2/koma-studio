@@ -16,6 +16,13 @@ from models.errors import GpuOutOfMemoryError
 from models.image_edit.factory import get_local_image_edit_engine
 from models.image_edit.registry import extract_local_image_edit_model_id
 from models.image_edit.storage import local_image_edit_runtime_ready
+from services.image_edit_alignment import (
+    align_generated_crop,
+    is_monochrome_page,
+    pad_with_neutral_gray,
+    postprocess_generated_crop,
+    unpad_crop,
+)
 from utils.image_codec import MaskImage, RGBImage
 
 logger = logging.getLogger(__name__)
@@ -239,6 +246,7 @@ async def escalate_complex_clusters(
         )
 
     img_h, img_w = orig_rgb.shape[:2]
+    page_mono = is_monochrome_page(orig_rgb)
     result = base_inpainted_rgb.copy()
     escalated_count = 0
 
@@ -263,11 +271,15 @@ async def escalate_complex_clusters(
         if not np.any(cluster_mask_crop):
             continue
 
+        padded_crop, _padded_mask, pad_box = pad_with_neutral_gray(orig_crop, cluster_mask_crop)
+        pad_top, _pad_bottom, pad_left, _pad_right = pad_box
+        padded_w, padded_h = padded_crop.shape[1], padded_crop.shape[0]
+
         try:
             edited_bytes = await engine.edit_image_async(
-                image=Image.fromarray(orig_crop),
+                image=Image.fromarray(padded_crop),
                 mode="clean",
-                regions=[{"bbox": [rx1, ry1, rx2, ry2]}],
+                regions=[{"bbox": [rx1 + pad_left, ry1 + pad_top, rx2 + pad_left, ry2 + pad_top]}],
                 additional_instructions=(
                     "Clean only text inside the bbox; preserve surrounding artwork "
                     "and speech-bubble outlines strictly."
@@ -275,11 +287,12 @@ async def escalate_complex_clusters(
             )
             with Image.open(BytesIO(edited_bytes)) as edited_pil:
                 edited_rgb_pil = edited_pil.convert("RGB")
-                if edited_rgb_pil.size != (crop_w, crop_h):
+                if edited_rgb_pil.size != (padded_w, padded_h):
                     edited_rgb_pil = edited_rgb_pil.resize(
-                        (crop_w, crop_h), Image.Resampling.LANCZOS
+                        (padded_w, padded_h), Image.Resampling.LANCZOS
                     )
-                edited_crop = np.asarray(edited_rgb_pil, dtype=np.uint8)
+                edited_padded = np.asarray(edited_rgb_pil, dtype=np.uint8)
+                edited_crop = unpad_crop(edited_padded, pad_box)
         except ExecutionCancelledError:
             raise
         except GpuOutOfMemoryError:
@@ -296,9 +309,16 @@ async def escalate_complex_clusters(
             )
             continue
 
+        aligned = align_generated_crop(orig_crop, edited_crop, cluster_mask_crop)
+        adjusted_crop = postprocess_generated_crop(
+            orig_crop,
+            aligned.image_rgb,
+            cluster_mask_crop,
+            page_is_monochrome=page_mono,
+        )
         blended_crop = _blend_crop_inward(
             result[cy1:cy2, cx1:cx2],
-            edited_crop,
+            adjusted_crop,
             cluster_mask_crop,
             feather_px=4,
         )

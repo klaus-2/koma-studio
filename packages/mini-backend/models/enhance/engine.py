@@ -44,9 +44,14 @@ def _freeze_providers(providers: tuple) -> tuple:
 @lru_cache(maxsize=16)
 def _create_session(model_path: str, providers_key: tuple) -> ort.InferenceSession:
     session_options = build_default_session_options()
-    session_options.enable_cpu_mem_arena = True
-    session_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
     ort_providers = [_thaw_provider_entry(p) for p in providers_key]
+    cpu_only = bool(ort_providers) and all(
+        (p if isinstance(p, str) else p[0]) == "CPUExecutionProvider" for p in ort_providers
+    )
+    session_options.enable_cpu_mem_arena = not cpu_only
+    if cpu_only:
+        session_options.enable_mem_pattern = False
+    session_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
     return create_session_with_trt_fallback(
         model_path, ort_providers, sess_options=session_options
     )
@@ -72,7 +77,9 @@ class OnnxImageEnhancer(BaseEnhancer):
         self.providers = tuple(providers)
         self.tile_config = tile_config or EnhanceTileConfig()
         self.session = _create_session(self.model_path, _freeze_providers(self.providers))
-        self.input_name = self.session.get_inputs()[0].name
+        input_meta = self.session.get_inputs()[0]
+        self.input_name = input_meta.name
+        self.input_dtype = np.float16 if getattr(input_meta, "type", "") == "tensor(float16)" else np.float32
         self.output_name = self.session.get_outputs()[0].name
 
     def _pad_tile(self, rgb_tile: np.ndarray) -> tuple[np.ndarray, int, int]:
@@ -102,8 +109,11 @@ class OnnxImageEnhancer(BaseEnhancer):
         original_height, original_width = rgb_tile.shape[:2]
         padded_tile, _pad_bottom, _pad_right = self._pad_tile(rgb_tile)
         normalized = np.transpose(padded_tile.astype(np.float32) / 255.0, (2, 0, 1))[None, ...]
+        input_dtype = getattr(self, "input_dtype", np.float32)
+        if input_dtype != np.float32:
+            normalized = normalized.astype(input_dtype)
         output = self._run_inference(normalized)
-        image = np.transpose(output[0], (1, 2, 0))
+        image = np.transpose(output[0].astype(np.float32), (1, 2, 0))
         image = np.clip(image * 255.0, 0, 255).astype(np.uint8)
         expected_height = original_height * self.scale
         expected_width = original_width * self.scale

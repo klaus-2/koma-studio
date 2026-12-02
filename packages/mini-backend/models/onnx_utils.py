@@ -318,6 +318,11 @@ def _provider_name(spec: OnnxProviderSpec) -> str:
     return spec if isinstance(spec, str) else spec[0]
 
 
+def _is_cpu_only_providers(providers: Sequence[OnnxProviderSpec]) -> bool:
+    names = [_provider_name(spec) for spec in providers]
+    return bool(names) and all(name == _CPU_PROVIDER for name in names)
+
+
 _DENORMAL_AS_ZERO_CONFIG_KEY = "session.set_denormal_as_zero"
 
 
@@ -428,6 +433,9 @@ def create_session_with_trt_fallback(
     resolved_options = (
         sess_options if sess_options is not None else build_default_session_options()
     )
+    if sess_options is None and _is_cpu_only_providers(providers):
+        resolved_options.enable_cpu_mem_arena = False
+        resolved_options.enable_mem_pattern = False
     model_file = Path(model_path)
     if sess_options is None:
         apply_graph_cache(model_file, providers, resolved_options)

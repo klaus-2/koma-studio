@@ -50,7 +50,7 @@ describe('getRecommendedModelIdsForStage', () => {
       'sugoi_v4_ja_en_ct2',
     ]);
     expect(getRecommendedModelIdsForStage('translation', 'ja', 'pt-br')).toEqual([
-      'hunyuan_7b_mt_v1_0',
+      'hy_mt3_7b',
     ]);
     expect(getRecommendedModelIdsForStage('translation', 'ja', 'fi')).toEqual([
       'm2m100_1_2b_ct2',
@@ -59,7 +59,7 @@ describe('getRecommendedModelIdsForStage', () => {
 
   it('falls through when hunyuan does not cover the target', () => {
     expect(getRecommendedModelIdsForStage('translation', 'ko', 'en')).toEqual([
-      'hunyuan_7b_mt_v1_0',
+      'hy_mt3_7b',
     ]);
     expect(getRecommendedModelIdsForStage('translation', 'ko', 'fi')).toEqual([
       'm2m100_1_2b_ct2',
@@ -80,10 +80,10 @@ describe('getRecommendedModelIdsForStage', () => {
 
   it('recommends hunyuan or m2m100 for the remaining registry languages', () => {
     expect(getRecommendedModelIdsForStage('translation', 'ru', 'en')).toEqual([
-      'hunyuan_7b_mt_v1_0',
+      'hy_mt3_7b',
     ]);
     expect(getRecommendedModelIdsForStage('translation', 'zh', 'fr')).toEqual([
-      'hunyuan_7b_mt_v1_0',
+      'hy_mt3_7b',
     ]);
     expect(getRecommendedModelIdsForStage('translation', 'fr', 'fi')).toEqual([
       'm2m100_1_2b_ct2',
@@ -99,7 +99,7 @@ describe('getRecommendedModelIdsForStage', () => {
     expect(getRecommendedModelIdsForStage('translation', 'ja')).toEqual([
       'sakura_1_5b_qwen2_5_v1_0',
     ]);
-    expect(getRecommendedModelIdsForStage('translation', 'ko')).toEqual(['hunyuan_7b_mt_v1_0']);
+    expect(getRecommendedModelIdsForStage('translation', 'ko')).toEqual(['hy_mt3_7b']);
     expect(getRecommendedModelIdsForStage('translation', 'es')).toEqual(['nllb-200-600m-int8']);
   });
 
@@ -122,13 +122,13 @@ describe('getRecommendedModelIdsForStage', () => {
       'sakura_1_5b_qwen2_5_v1_0',
     ]);
     expect(getRecommendedModelIdsForStage('translation', 'ja', 'zh-tw')).toEqual([
-      'hunyuan_7b_mt_v1_0',
+      'hy_mt3_7b',
     ]);
   });
 
   it('normalizes mixed-case target languages', () => {
     expect(getRecommendedModelIdsForStage('translation', 'ja', 'pt-BR')).toEqual([
-      'hunyuan_7b_mt_v1_0',
+      'hy_mt3_7b',
     ]);
     expect(getRecommendedModelIdsForStage('translation', 'ja', 'EN')).toEqual([
       'sugoi_v4_ja_en_ct2',

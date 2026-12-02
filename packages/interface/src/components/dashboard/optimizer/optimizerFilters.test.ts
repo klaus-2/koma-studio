@@ -6,6 +6,7 @@ import {
   brightnessPixels,
   contrastPixels,
   detectBorderCrop,
+  detectMonochromeImageData,
   grayscalePixels,
   noiseReducePixels,
   sharpenPixels,
@@ -826,5 +827,27 @@ describe('applyOptimizerFilterChain dirty-flag orchestration', () => {
     expect(spy.getImageData).toHaveBeenCalledTimes(1);
     expect(spy.putImageData).toHaveBeenCalledTimes(1);
     expect(spy.written[0]).toEqual(expected);
+  });
+
+  it('detects monochrome vs colored pages accurately', () => {
+    const bw = new Uint8ClampedArray(64 * 64 * 4);
+    for (let i = 0; i < bw.length; i += 4) {
+      bw[i] = 180;
+      bw[i + 1] = 182;
+      bw[i + 2] = 179;
+      bw[i + 3] = 255;
+    }
+    expect(detectMonochromeImageData(bw, 64, 64)).toBe(true);
+
+    const color = bw.slice();
+    for (let y = 0; y < 32; y += 1) {
+      for (let x = 0; x < 32; x += 1) {
+        const idx = (y * 64 + x) * 4;
+        color[idx] = 220;
+        color[idx + 1] = 40;
+        color[idx + 2] = 60;
+      }
+    }
+    expect(detectMonochromeImageData(color, 64, 64)).toBe(false);
   });
 });

@@ -233,6 +233,14 @@ export const ModelCardClassic = ({
               {t('modelCard.badge.untested')}
             </span>
           )}
+          {model.nonCommercial && (
+            <span
+              className={styles.untestedBadge}
+              title={t('modelCard.badge.nonCommercialHint')}
+            >
+              {t('modelCard.badge.nonCommercial')}
+            </span>
+          )}
           <p className={styles.modelCardMeta}>
             {modelStageLabel(model.stage)}
             <span className={styles.metaDot} aria-hidden="true" />

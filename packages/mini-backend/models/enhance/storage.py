@@ -49,6 +49,60 @@ ENHANCE_MODEL_SPECS: dict[str, dict[str, Any]] = {
         "source_path": "20250502/onnx_models/swin_unet/art/scale2x.onnx",
         "recommended": False,
     },
+    "real_cugan_se_2x": {
+        "name": "Real-CUGAN SE 2x",
+        "scale": 2,
+        "profile": "manga_scan",
+        "runtime_family": "enhance_onnx_bundle",
+        "install_strategy": "backend_managed",
+        "repo": "Hoshino-Yumetsuki/Real-CUGAN-ONNX",
+        "revision": "main",
+        "target": "model.onnx",
+        "source_path": "weights_pro/pro-conservative-up2x.onnx",
+        "recommended": True,
+    },
+    "clear_reality_v1_4x": {
+        "name": "4x-ClearRealityV1",
+        "scale": 4,
+        "profile": "high_quality_4x",
+        "runtime_family": "enhance_onnx_bundle",
+        "install_strategy": "backend_managed",
+        "repo": "Kim2091/ClearRealityV1",
+        "revision": "main",
+        "target": "model.onnx",
+        "source_path": "ONNX/fp32/4x-ClearRealityV1-fp32-opset17.onnx",
+        "recommended": True,
+    },
+    "anime_sharp_v4_2x": {
+        "name": "2x-AnimeSharpV4 Fast",
+        "scale": 2,
+        "profile": "anime_art",
+        "runtime_family": "enhance_onnx_bundle",
+        "install_strategy": "backend_managed",
+        "repo": "Kim2091/2x-AnimeSharpV4",
+        "revision": "main",
+        "target": "model.onnx",
+        "source_path": "2x-AnimeSharpV4_Fast_RCAN_PU_fp16_opset17.onnx",
+        "recommended": False,
+    },
+    "scunet_denoise_1x": {
+        "name": "SCUNet 1x Denoise",
+        "scale": 1,
+        "profile": "denoise_1x",
+        "runtime_family": "enhance_onnx_bundle",
+        "install_strategy": "backend_managed",
+        "repo": "Heliosoph/scunet-onnx",
+        "revision": "main",
+        "target": "scunet_color_real_gan.onnx",
+        "source_path": "scunet_color_real_gan.onnx",
+        "extra_files": [
+            {
+                "source_path": "scunet_color_real_gan.onnx.data",
+                "target": "scunet_color_real_gan.onnx.data",
+            }
+        ],
+        "recommended": False,
+    },
     "4xnomos2_hq_mosr": {
         "name": "4xNomos2 HQ MOSR",
         "scale": 4,
@@ -156,11 +210,20 @@ def enhance_runtime_ready(model_id: str) -> bool:
     spec = get_enhance_model_spec(normalized)
     if str(spec.get("install_strategy") or "") != "backend_managed":
         return True
+    model_dir = model_path.parent
     assets_by_path = manifest_assets_by_path(normalized)
+    required_entries = [
+        {"source_path": str(spec["source_path"]), "target": str(spec.get("target", "model.onnx"))},
+        *list(spec.get("extra_files") or ()),
+    ]
     try:
-        asset = assets_by_path.get(str(spec["source_path"]))
-        if asset is not None and model_path.stat().st_size != int(asset["size"]):
-            return False
+        for entry in required_entries:
+            target_file = model_dir / str(entry["target"])
+            if not target_file.is_file():
+                return False
+            asset = assets_by_path.get(str(entry["source_path"]))
+            if asset is not None and target_file.stat().st_size != int(asset["size"]):
+                return False
     except OSError:
         return False
     except (KeyError, TypeError, ValueError):
@@ -185,35 +248,48 @@ def ensure_enhance_model_installed(model_id: str) -> dict[str, Any]:
         if bridge is not None:
             bridge.declare_total(total_bytes)
 
-    declared_asset = manifest_assets_by_path(normalized).get(str(spec["source_path"]))
-    if declared_asset is None or not manifest_asset_is_valid(declared_asset):
-        raise RuntimeError(
-            f"Enhance model '{normalized}' has a missing or malformed manifest "
-            "asset digest or size."
-        )
+    assets_by_path = manifest_assets_by_path(normalized)
+    entries = [
+        {"source_path": str(spec["source_path"]), "target": str(spec["target"])},
+        *list(spec.get("extra_files") or ()),
+    ]
+    for entry in entries:
+        declared_asset = assets_by_path.get(str(entry["source_path"]))
+        if declared_asset is None or not manifest_asset_is_valid(declared_asset):
+            raise RuntimeError(
+                f"Enhance model '{normalized}' has a missing or malformed manifest "
+                "asset digest or size."
+            )
 
     model_dir.mkdir(parents=True, exist_ok=True)
-    target_path = model_dir / str(spec["target"])
-    report_bridge_file(str(spec["target"]), 0, 1)
-    payload = ensure_file_from_hf(
-        repo=str(spec["repo"]),
-        candidate_paths=[str(spec["source_path"])],
-        target_path=target_path,
-        revision=str(spec.get("revision", "main")),
-        expected_sha256=str(declared_asset["sha256"]),
-        expected_size=int(declared_asset["size"]),
-    )
-    report_bridge_file(str(spec["target"]), 1, 1)
+    installed_files: list[dict[str, Any]] = []
+    for idx, entry in enumerate(entries):
+        src_path = str(entry["source_path"])
+        tgt_name = str(entry["target"])
+        declared_asset = assets_by_path[src_path]
+        target_path = model_dir / tgt_name
+        report_bridge_file(tgt_name, idx, len(entries))
+        payload = ensure_file_from_hf(
+            repo=str(spec["repo"]),
+            candidate_paths=[src_path],
+            target_path=target_path,
+            revision=str(spec.get("revision", "main")),
+            expected_sha256=str(declared_asset["sha256"]),
+            expected_size=int(declared_asset["size"]),
+        )
+        installed_files.append({
+            "target": tgt_name,
+            "source": payload["path"],
+            "sha256": payload["sha256"],
+            "downloaded": payload["downloaded"],
+        })
+    report_bridge_file(entries[-1]["target"], len(entries), len(entries))
 
     return {
         "modelId": normalized,
         "directory": str(model_dir),
-        "fileCount": 1,
-        "file": {
-            "target": str(spec["target"]),
-            "source": payload["path"],
-            "sha256": payload["sha256"],
-            "downloaded": payload["downloaded"],
-        },
+        "fileCount": len(installed_files),
+        "file": installed_files[0],
+        "files": installed_files,
         "repo": str(spec["repo"]),
     }

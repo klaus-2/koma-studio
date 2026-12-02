@@ -60,7 +60,7 @@ const JAPANESE_TRANSLATION_RECOMMENDED_BY_TARGET: Record<string, string[]> = {
 };
 
 const HUNYUAN_TARGET_LANGUAGES = new Set(
-  TRANSLATION_MODELS_BY_ID['hunyuan_7b_mt_v1_0']?.targetLanguages ?? [],
+  TRANSLATION_MODELS_BY_ID['hy_mt3_7b']?.targetLanguages ?? [],
 );
 
 const UNIVERSAL_TRANSLATION_FALLBACK = 'm2m100_1_2b_ct2';
@@ -86,7 +86,7 @@ const getTranslationRecommendation = (
   const target = normalizeLanguage(targetLanguage);
   if (!target) {
     if (source === 'ja') return ['sakura_1_5b_qwen2_5_v1_0'];
-    if (source === 'ko') return ['hunyuan_7b_mt_v1_0'];
+    if (source === 'ko') return ['hy_mt3_7b'];
     return TRANSLATION_RECOMMENDED_BY_LANGUAGE[source] ?? [];
   }
 
@@ -94,7 +94,7 @@ const getTranslationRecommendation = (
     return (
       JAPANESE_TRANSLATION_RECOMMENDED_BY_TARGET[target] ??
       (HUNYUAN_TARGET_LANGUAGES.has(target)
-        ? ['hunyuan_7b_mt_v1_0']
+        ? ['hy_mt3_7b']
         : [UNIVERSAL_TRANSLATION_FALLBACK])
     );
   }
@@ -106,7 +106,7 @@ const getTranslationRecommendation = (
   const staticPick = TRANSLATION_RECOMMENDED_BY_LANGUAGE[source];
   if (staticPick) return staticPick;
 
-  if (HUNYUAN_TARGET_LANGUAGES.has(target)) return ['hunyuan_7b_mt_v1_0'];
+  if (HUNYUAN_TARGET_LANGUAGES.has(target)) return ['hy_mt3_7b'];
   return [UNIVERSAL_TRANSLATION_FALLBACK];
 };
 

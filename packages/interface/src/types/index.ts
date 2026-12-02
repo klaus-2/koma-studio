@@ -657,6 +657,7 @@ export interface OptimizationRecipe {
   noiseReductionStrength: number;
   rotation: 0 | 90 | 180 | 270;
   renamePattern: string;
+  autoBwColor?: boolean;
 }
 
 export interface OptimizationResult {

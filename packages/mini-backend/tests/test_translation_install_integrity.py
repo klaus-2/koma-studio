@@ -512,9 +512,13 @@ class ManagedFamilyManifestPinTests(unittest.TestCase):
             if str(spec.get("install_strategy")) != "backend_managed":
                 continue
             assets = manifests.manifest_assets_by_path(model_id)
+            expected_keys = [str(spec["source_path"]), str(spec["target"])]
+            for extra in spec.get("extra_files") or ():
+                expected_keys.append(str(extra["source_path"]))
+                expected_keys.append(str(extra["target"]))
             self.assertEqual(
                 sorted(assets),
-                sorted([str(spec["source_path"]), str(spec["target"])]),
+                sorted(set(expected_keys)),
                 f"{model_id} asset join drifted",
             )
             for asset in assets.values():

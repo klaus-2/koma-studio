@@ -16,6 +16,7 @@ from PIL import Image, ImageDraw, ImageFilter, UnidentifiedImageError
 from core.cancellation import raise_if_cancelled
 from core.http_retry import post_with_retry
 from schemas.image_edit import AioAiOptions, ImageEditModelConfig
+from services.image_edit_alignment import align_generated_crop
 from services.openai_compatible import (
     build_openai_compatible_headers,
     resolve_openai_compatible_images_edits_endpoint,
@@ -371,7 +372,11 @@ def composite_preserved_artwork(
 
     if feather_px > 0:
         mask = mask.filter(ImageFilter.GaussianBlur(radius=feather_px))
-    return Image.composite(edited_rgb, orig_rgb, mask)
+    orig_arr = np.asarray(orig_rgb, dtype=np.uint8)
+    edited_arr = np.asarray(edited_rgb, dtype=np.uint8)
+    mask_arr = np.asarray(mask, dtype=np.uint8)
+    aligned = align_generated_crop(orig_arr, edited_arr, mask_arr)
+    return Image.composite(Image.fromarray(aligned.image_rgb), orig_rgb, mask)
 
 
 def validate_output_image_bytes(raw_bytes: bytes) -> Image.Image:

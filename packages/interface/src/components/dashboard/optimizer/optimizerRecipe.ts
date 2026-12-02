@@ -13,6 +13,7 @@ const DEFAULT_NEW_FIELDS = {
   noiseReductionStrength: 0.5,
   rotation: 0 as const,
   renamePattern: '{name}',
+  autoBwColor: false,
 };
 
 export const PRESET_RECIPES: Record<

@@ -171,6 +171,34 @@ export const autoLevelsPixels = (data: Uint8ClampedArray): boolean => {
   return true;
 };
 
+export const detectMonochromeImageData = (
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  threshold = 8,
+  ratio = 0.99,
+): boolean => {
+  if (width <= 0 || height <= 0 || data.length < 4) return true;
+  const grid = 32;
+  let total = 0;
+  let monoCount = 0;
+  for (let gy = 0; gy < grid; gy += 1) {
+    const y = Math.min(height - 1, Math.floor((gy * height) / grid));
+    for (let gx = 0; gx < grid; gx += 1) {
+      const x = Math.min(width - 1, Math.floor((gx * width) / grid));
+      const offset = (y * width + x) * 4;
+      const r = readChannel(data, offset);
+      const g = readChannel(data, offset + 1);
+      const b = readChannel(data, offset + 2);
+      if (Math.max(r, g, b) - Math.min(r, g, b) <= threshold) {
+        monoCount += 1;
+      }
+      total += 1;
+    }
+  }
+  return total === 0 || monoCount / total >= ratio;
+};
+
 export interface OptimizerPixelContext {
   getImageData(sx: number, sy: number, sw: number, sh: number): ImageData;
   putImageData(imageData: ImageData, dx: number, dy: number): void;

@@ -41,6 +41,8 @@ const STAGE_MIN_VRAM_GB: Readonly<Record<string, number>> = {
   qwen2_5_vl_3b: 8,
   glm_ocr_onnx: 8,
   paddleocr_vl_1_5: 8,
+  paddleocr_vl_1_6: 8,
+  qwen3_vl_4b: 8,
   paddleocr_vl_manga: 10,
   mangalmm: 14,
   rolmocr: 14,

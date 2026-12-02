@@ -1,6 +1,13 @@
 import type { PageFile } from '../../../utils/page-source';
 
-export type SplitStrategy = 'count' | 'fixed_height' | 'smart' | 'advanced_desktop' | 'manual';
+export type SplitStrategy =
+  | 'count'
+  | 'fixed_height'
+  | 'smart'
+  | 'advanced_desktop'
+  | 'manual'
+  | 'low_energy_gutter'
+  | 'uniform_color';
 
 export type SplitAxis = 'vertical' | 'horizontal';
 

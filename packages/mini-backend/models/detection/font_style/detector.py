@@ -13,13 +13,17 @@ from __future__ import annotations
 import json
 import logging
 import math
+from dataclasses import replace
 from pathlib import Path
+import statistics
 from typing import Protocol, Sequence
 
+import cv2
 import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
+from core.cancellation import raise_if_cancelled
 from core.device import (
     OnnxProviderSpec,
     get_device_info,
@@ -44,6 +48,105 @@ NEAR_WHITE_THRESHOLD = 12
 GRAY_NEAR_BLACK_THRESHOLD = 60
 GRAY_NEAR_WHITE_THRESHOLD = 60
 COLOR_SIMILARITY_THRESHOLD = 16
+_CROP_PADDINGS: tuple[float, ...] = (0.0, 0.03, 0.07, 0.12, 0.20)
+_EMPIRICAL_BAYES_ALPHA = 0.15
+_KANJI_MINCHO_FACTOR = 0.995
+_BOLD_STROKE_RATIO = 1.3
+
+
+def _han_ratio(text: str) -> float:
+    stripped = "".join(ch for ch in text if not ch.isspace())
+    if not stripped:
+        return 0.0
+    han_count = sum(1 for ch in stripped if "\u4e00" <= ch <= "\u9fff")
+    return han_count / len(stripped)
+
+
+def _is_mincho_candidate(candidate: FontCandidate) -> bool:
+    return candidate.serif or "mincho" in candidate.name.lower()
+
+
+def estimate_stroke_width(crop_rgb: np.ndarray) -> float:
+    if crop_rgb.size == 0:
+        return 0.0
+    gray = cv2.cvtColor(crop_rgb, cv2.COLOR_RGB2GRAY) if crop_rgb.ndim == 3 else crop_rgb
+    _, thresh = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    border = np.concatenate([thresh[0, :], thresh[-1, :], thresh[:, 0], thresh[:, -1]])
+    if float(np.mean(border)) < 128.0:
+        fg = np.where(thresh > 127, np.uint8(1), np.uint8(0))
+    else:
+        fg = np.where(thresh < 128, np.uint8(1), np.uint8(0))
+    if int(np.count_nonzero(fg)) < 4:
+        return 0.0
+    dist = cv2.distanceTransform(fg, cv2.DIST_L2, 3)
+    values = dist[fg > 0]
+    if values.size == 0:
+        return 0.0
+    return float(np.median(values) * 2.0)
+
+
+def _padded_crop_variants(image: Image.Image) -> list[Image.Image]:
+    rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
+    h, w = rgb.shape[:2]
+    variants: list[Image.Image] = []
+    for ratio in _CROP_PADDINGS:
+        if ratio <= 0.0:
+            variants.append(Image.fromarray(rgb))
+            continue
+        pad_y = max(1, int(round(h * ratio)))
+        pad_x = max(1, int(round(w * ratio)))
+        padded = cv2.copyMakeBorder(
+            rgb,
+            pad_y,
+            pad_y,
+            pad_x,
+            pad_x,
+            cv2.BORDER_REPLICATE,
+        )
+        variants.append(Image.fromarray(padded))
+    return variants
+
+
+def refine_page_font_styles(
+    predictions: Sequence[FontStylePrediction],
+    *,
+    ocr_texts: Sequence[str] | None = None,
+    stroke_widths: Sequence[float] | None = None,
+    smoothing_alpha: float = _EMPIRICAL_BAYES_ALPHA,
+) -> list[tuple[FontStylePrediction, bool]]:
+    if not predictions:
+        return []
+
+    prior_scores: dict[str, float] = {}
+    for pred in predictions:
+        for cand in pred.font_candidates:
+            key = "mincho" if _is_mincho_candidate(cand) else "gothic"
+            prior_scores[key] = prior_scores.get(key, 0.0) + cand.probability
+    total_prior = sum(prior_scores.values()) or 1.0
+    page_prior = {k: v / total_prior for k, v in prior_scores.items()}
+
+    valid_strokes = [w for w in (stroke_widths or ()) if w > 0.0]
+    dialogue_median = statistics.median(valid_strokes) if valid_strokes else 0.0
+
+    refined: list[tuple[FontStylePrediction, bool]] = []
+    for idx, pred in enumerate(predictions):
+        han_frac = _han_ratio(ocr_texts[idx]) if ocr_texts and idx < len(ocr_texts) else 0.0
+        updated_candidates: list[FontCandidate] = []
+        for cand in pred.font_candidates:
+            cat = "mincho" if _is_mincho_candidate(cand) else "gothic"
+            smoothed = (1.0 - smoothing_alpha) * cand.probability + smoothing_alpha * page_prior.get(cat, 0.5)
+            if han_frac >= 0.40 and cat == "mincho":
+                smoothed *= _KANJI_MINCHO_FACTOR
+            updated_candidates.append(replace(cand, probability=smoothed))
+        updated_candidates.sort(key=lambda item: item.probability, reverse=True)
+        is_bold = bool(
+            dialogue_median > 0.0
+            and stroke_widths is not None
+            and idx < len(stroke_widths)
+            and stroke_widths[idx] >= _BOLD_STROKE_RATIO * dialogue_median
+        )
+        refined.append((replace(pred, font_candidates=updated_candidates), is_bold))
+    return refined
 
 
 # ── Bundled model paths ─────────────────────────────────────────────────────
@@ -229,41 +332,66 @@ class YuzuFontStyleDetector:
         images: Sequence[Image.Image],
         original_widths: Sequence[int] | None = None,
         top_k: int = 1,
+        *,
+        multi_crop: bool = True,
     ) -> list[FontStylePrediction]:
-        """Run font/color/style detection on a batch of cropped text-block images.
-
-        Parameters
-        ----------
-        images : sequence of PIL Images
-            Cropped text-block images.
-        original_widths : sequence of int, optional
-            Original image width for each block (used to scale font size).
-            Falls back to the image width if not provided.
-        top_k : int
-            How many font candidates to return per block.
-
-        Returns
-        -------
-        list of FontStylePrediction
-        """
         if not images:
             return []
 
         self._ensure_loaded()
 
         widths = list(original_widths) if original_widths else [img.width for img in images]
-        batched = np.concatenate(
-            [_preprocess_image(img, MODEL_INPUT_SIZE) for img in images],
-            axis=0,
-        )
-
-        raw_output = self._run_model(batched.astype(np.float32))
-
         predictions: list[FontStylePrediction] = []
-        for i in range(len(images)):
-            row = raw_output[i]
-            prediction = self._decode_row(row, widths[i], top_k)
-            predictions.append(prediction)
+        if not multi_crop:
+            batched = np.concatenate(
+                [_preprocess_image(img, MODEL_INPUT_SIZE) for img in images],
+                axis=0,
+            )
+            raw_output = self._run_model(batched.astype(np.float32))
+            for i in range(len(images)):
+                predictions.append(self._decode_row(raw_output[i], widths[i], top_k))
+            return predictions
+
+        for i, img in enumerate(images):
+            raise_if_cancelled()
+            variants = _padded_crop_variants(img)
+            batched = np.concatenate(
+                [_preprocess_image(variant, MODEL_INPUT_SIZE) for variant in variants],
+                axis=0,
+            )
+            raw_output = self._run_model(batched.astype(np.float32))
+            averaged_row = np.mean(raw_output, axis=0)
+            predictions.append(self._decode_row(averaged_row, widths[i], top_k))
+        return predictions
+
+    def detect_with_page_context(
+        self,
+        page_rgb: np.ndarray,
+        bboxes: Sequence[tuple[int, int, int, int]],
+        top_k: int = 1,
+    ) -> list[FontStylePrediction]:
+        if not bboxes:
+            return []
+        self._ensure_loaded()
+        img_h, img_w = page_rgb.shape[:2]
+        predictions: list[FontStylePrediction] = []
+        for x1, y1, x2, y2 in bboxes:
+            raise_if_cancelled()
+            bw = max(1, x2 - x1)
+            bh = max(1, y2 - y1)
+            tensors: list[np.ndarray] = []
+            for ratio in _CROP_PADDINGS:
+                pad_x = int(round(bw * ratio))
+                pad_y = int(round(bh * ratio))
+                cx1 = max(0, x1 - pad_x)
+                cy1 = max(0, y1 - pad_y)
+                cx2 = min(img_w, x2 + pad_x)
+                cy2 = min(img_h, y2 + pad_y)
+                crop = Image.fromarray(page_rgb[cy1:cy2, cx1:cx2])
+                tensors.append(_preprocess_image(crop, MODEL_INPUT_SIZE))
+            raw_output = self._run_model(np.concatenate(tensors, axis=0).astype(np.float32))
+            averaged_row = np.mean(raw_output, axis=0)
+            predictions.append(self._decode_row(averaged_row, bw, top_k))
         return predictions
 
     def _decode_row(self, row: np.ndarray, original_width: int, top_k: int) -> FontStylePrediction:

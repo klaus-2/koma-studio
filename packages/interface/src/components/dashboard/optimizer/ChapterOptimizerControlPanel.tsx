@@ -138,6 +138,17 @@ export default function ChapterOptimizerControlPanel({
               onChange={(e) => onRecipeChange('quality', Number(e.target.value) / 100)}
             />
           </label>
+          <label className="koma-field koma-field--toggle">
+            <input
+              type="checkbox"
+              checked={Boolean(recipe.autoBwColor)}
+              onChange={(e) => onRecipeChange('autoBwColor', e.target.checked)}
+            />
+            <span className="koma-optim__toggle-track">
+              <span className="koma-optim__toggle-thumb" />
+            </span>
+            <span className="koma-field__label">{t('optimizer.config.autoBwColor')}</span>
+          </label>
         </div>
       </div>
 

@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from core.cancellation import raise_if_cancelled
 from models.translation.errors import LocalModelError
 from models.translation.json_types import JsonValue
 
@@ -73,6 +74,8 @@ def build_llama_server_command(
     n_ctx: int,
     n_gpu_layers: int,
     n_threads: int | None = None,
+    cpu_moe: bool = False,
+    mmproj_path: Path | None = None,
 ) -> list[str]:
     command = [
         str(binary_path),
@@ -93,6 +96,10 @@ def build_llama_server_command(
     ]
     if n_threads is not None and n_threads > 0:
         command.extend(["-t", str(n_threads)])
+    if cpu_moe:
+        command.append("--cpu-moe")
+    if mmproj_path is not None:
+        command.extend(["--mmproj", str(mmproj_path)])
     return command
 
 
@@ -113,6 +120,8 @@ class LlamaServerChatModel:
         n_ctx: int = 2048,
         n_gpu_layers: int = -1,
         n_threads: int | None = None,
+        cpu_moe: bool = False,
+        mmproj_path: Path | None = None,
         startup_timeout_seconds: float = _DEFAULT_STARTUP_TIMEOUT_SECONDS,
         request_timeout_seconds: float = _DEFAULT_REQUEST_TIMEOUT_SECONDS,
     ) -> None:
@@ -144,6 +153,8 @@ class LlamaServerChatModel:
             n_ctx=n_ctx,
             n_gpu_layers=n_gpu_layers,
             n_threads=n_threads,
+            cpu_moe=cpu_moe,
+            mmproj_path=mmproj_path,
         )
         creationflags = (
             getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
@@ -217,6 +228,7 @@ class LlamaServerChatModel:
         deadline = time.monotonic() + max(0.5, timeout_seconds)
         health_url = f"{self.base_url}/health"
         while time.monotonic() < deadline:
+            raise_if_cancelled()
             proc = self._process
             if proc is not None:
                 exit_code = proc.poll()
@@ -237,16 +249,27 @@ class LlamaServerChatModel:
         raise LocalModelError("Timed out waiting for llama-server /health.")
 
     def create_chat_completion(
-        self, *, messages: list[dict[str, str]], temperature: float, max_tokens: int
+        self,
+        *,
+        messages: list[dict[str, object]],
+        temperature: float,
+        max_tokens: int,
+        response_format: dict[str, object] | None = None,
+        json_schema: dict[str, object] | None = None,
     ) -> JsonValue:
         if self._closed:
             raise LocalModelError("llama-server runtime has been closed.")
+        raise_if_cancelled()
         payload: dict[str, object] = {
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
             "cache_prompt": True,
         }
+        if response_format is not None:
+            payload["response_format"] = response_format
+        if json_schema is not None:
+            payload["json_schema"] = json_schema
         try:
             response = self._client.post(
                 f"{self.base_url}/v1/chat/completions",

@@ -7,6 +7,7 @@ export type WorkerSuccess = {
   blob: Blob;
   width: number;
   height: number;
+  resolvedFormat?: 'png' | 'jpeg' | 'webp';
 };
 
 export const OPTIMIZER_JOB_TIMEOUT_MS = 120_000;
@@ -76,6 +77,7 @@ export const runOptimizerJob = (
         blob?: Blob;
         width?: number;
         height?: number;
+        resolvedFormat?: 'png' | 'jpeg' | 'webp';
         error?: string;
       }>,
     ) => {
@@ -103,6 +105,7 @@ export const runOptimizerJob = (
           blob: event.data.blob,
           width: event.data.width,
           height: event.data.height,
+          ...(event.data.resolvedFormat ? { resolvedFormat: event.data.resolvedFormat } : {}),
         },
       });
     };

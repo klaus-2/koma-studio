@@ -335,6 +335,103 @@ def test_engine_inference_forwards_config_restores_size_and_maps_oom(
     assert get_local_image_edit_cache_size() == 0
 
 
+def test_flux2_klein_uses_precomputed_embeds_only_for_plain_clean(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("KOMA_MODELS_ROOT", str(tmp_path))
+    clear_image_edit_cache()
+    model_dir = _populate_dummy_model_files(tmp_path, "flux2_klein_4b_gguf_q4")
+    embeds_path = model_dir / "flux2_prompt_textremoval.safetensors"
+    embeds_path.write_bytes(b"stub-embeds")
+
+    load_calls: list[dict[str, Any]] = []
+    pipe_calls: list[dict[str, Any]] = []
+
+    class _DummyCtx:
+        def __enter__(self) -> None:
+            return None
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    class _FakeGenerator:
+        def __init__(self, device: str = "cpu") -> None:
+            self.device = device
+
+        def manual_seed(self, seed: int) -> _FakeGenerator:
+            return self
+
+    fake_torch = SimpleNamespace(
+        cuda=SimpleNamespace(
+            is_available=lambda: False,
+            empty_cache=lambda: None,
+            ipc_collect=lambda: None,
+        ),
+        backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
+        float32="float32",
+        Generator=_FakeGenerator,
+        inference_mode=lambda: _DummyCtx(),
+    )
+
+    class _FakePipe:
+        def __call__(
+            self,
+            *,
+            image: Image.Image,
+            num_inference_steps: int,
+            guidance_scale: float,
+            width: int,
+            height: int,
+            prompt: str | None = None,
+            prompt_embeds: Any = None,
+        ) -> Any:
+            pipe_calls.append({"prompt": prompt, "prompt_embeds": prompt_embeds})
+            return SimpleNamespace(images=[Image.new("RGB", (width, height), (255, 255, 255))])
+
+    class _FakeKleinPipe:
+        @classmethod
+        def from_pretrained(cls, _path: str, **kwargs: Any) -> _FakePipe:
+            load_calls.append(kwargs)
+            return _FakePipe()
+
+    fake_diffusers = SimpleNamespace(
+        GGUFQuantizationConfig=lambda compute_dtype: {"compute_dtype": compute_dtype},
+        Flux2Transformer2DModel=SimpleNamespace(from_single_file=lambda *a, **kw: "tr"),
+        Flux2KleinPipeline=_FakeKleinPipe,
+    )
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "diffusers", fake_diffusers)
+    monkeypatch.setitem(
+        sys.modules,
+        "safetensors.torch",
+        SimpleNamespace(load_file=lambda _path, device="cpu": {"prompt_embeds": "fake-tensor"}),
+    )
+
+    engine = get_local_image_edit_engine("local_image_edit:flux2_klein_4b_gguf_q4")
+    engine.edit_image_sync(
+        image=Image.new("RGB", (32, 32), (240, 240, 240)),
+        mode="clean",
+        regions=[],
+        additional_instructions="",
+    )
+    assert load_calls[-1].get("text_encoder") is None
+    assert load_calls[-1].get("tokenizer") is None
+    assert pipe_calls[-1]["prompt_embeds"] == "fake-tensor"
+    assert pipe_calls[-1]["prompt"] is None
+
+    engine.edit_image_sync(
+        image=Image.new("RGB", (32, 32), (240, 240, 240)),
+        mode="clean",
+        regions=[],
+        additional_instructions="Keep border",
+    )
+    assert "text_encoder" not in load_calls[-1]
+    assert pipe_calls[-1]["prompt_embeds"] is None
+    assert isinstance(pipe_calls[-1]["prompt"], str)
+    clear_image_edit_cache()
+
+
 @pytest.mark.asyncio
 async def test_services_and_routes_integrate_local_image_edit(
     monkeypatch: pytest.MonkeyPatch,

@@ -6,7 +6,15 @@ from pydantic import BaseModel, Field
 
 
 class SplitterRecipeModel(BaseModel):
-    strategy: Literal["count", "fixed_height", "smart", "advanced_desktop", "manual"] = "smart"
+    strategy: Literal[
+        "count",
+        "fixed_height",
+        "smart",
+        "advanced_desktop",
+        "manual",
+        "low_energy_gutter",
+        "uniform_color",
+    ] = "smart"
     axis: Literal["vertical", "horizontal"] = "vertical"
     parts: int = Field(default=3, ge=1, le=64)
     fixedHeight: int = Field(default=1600, ge=100)
@@ -50,7 +58,15 @@ class SplitterAnalysisResponse(BaseModel):
     imageId: str
     width: int
     height: int
-    strategy: Literal["count", "fixed_height", "smart", "advanced_desktop", "manual"]
+    strategy: Literal[
+        "count",
+        "fixed_height",
+        "smart",
+        "advanced_desktop",
+        "manual",
+        "low_energy_gutter",
+        "uniform_color",
+    ]
     cuts: list[SplitterCutLineModel]
     segments: list[SplitterSegmentModel]
     warnings: list[str]

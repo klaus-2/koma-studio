@@ -74,6 +74,7 @@ export interface TranslationModel {
   licenseNotes?: string;
   artifactManifest?: ModelArtifactFile[];
   recommended?: boolean;
+  nonCommercial?: boolean;
   notes?: string;
   tooltipKey?: string;
 }
