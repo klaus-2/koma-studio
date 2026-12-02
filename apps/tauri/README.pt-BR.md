@@ -8,10 +8,9 @@
 
 [English](./README.md) · **Português (BR)** · [Español](./README.es.md) · [日本語](./README.ja.md)
 
-> ### ⚠️ Esta branch é a v2 — em desenvolvimento
-> A KŌMA Studio v2 é uma reescrita completa em **Tauri 2 + React 18**, substituindo a v1 em Electron.
-> **Não está pronta para produção**: espere mudanças incompatíveis, recursos incompletos e arestas.
-> Versão: `1.1.0`.
+> ### 🚀 Shell Desktop Ativo (v2 · `1.5.0`)
+> O KŌMA Studio v2 roda em **Tauri 2 + React 19** com sidecar Python de IA em 2 camadas,
+> atualizações híbridas OTA de UI/backend e deltas binários Zstd.
 
 ---
 
@@ -36,17 +35,17 @@ através de um sidecar Python. Os pesos dos modelos são baixados sob demanda de
 
 | Etapa | O que faz |
 | --- | --- |
-| **Ingestão** | Importa imagens, PDF, PSD, CBZ/7z; fatia tiras de webtoon em páginas |
-| **Detecção** | Localiza balões e texto solto (Comic Text Detector, ONNX) |
-| **OCR** | Lê texto em JA / KO / ZH / EN e outros (Manga OCR, PaddleOCR, EasyOCR, Pororo) |
-| **Tradução** | Modelos offline (CTranslate2 / llama.cpp) ou provedores de nuvem com sua chave |
-| **Segmentação e limpeza** | Cria máscara do texto original e reconstrói o fundo (LaMa, ONNX) |
-| **Diagramação** | Detecção de estilo de fonte, efeitos de texto, ferramentas de layout, edição inline |
-| **Exportação** | PSD com camadas e metadados, imagens achatadas, ZIP em lote |
-| **AIO** | Roda o pipeline inteiro em lote, automático ou etapa por etapa |
+| **Ingestão** | Importa imagens, PDF, PSD, CBZ/7z, projetos `.koma` (SQLite) e tiras de webtoon (`VirtualPage`) com Smart Split e alinhamento ORB+RANSAC |
+| **Detecção** | `RT-DETR v2`, `Koharu Layout HighRes`, `Split Detector CPU`, `YSGYolo OBB` e `Text Style Classifier 8-Head` |
+| **OCR** | `Hayai OCR v2.7`, `Baberu OCR v1.2`, `PP-OCRv6`, `PaddleOCR-VL 1.6`, `HunyuanOCR 1.5 GGUF`, `Qwen3-VL 4B`, `Manga OCR Mobile`, `CharSpot`, `Meiki OCR`, `OSD Script Router` |
+| **Tradução** | Offline GGUF/CT2 (`Hy-MT3`, `Gemma 4`, `Qwen3 8B`, `EuroLLM 9B`, `TranslateGemma 4B`, `GalTransl v4`, `Sakura 14B`) ou nuvem BYOK com contexto em mosaico VLM, memória compacta, atribuição de falantes ILP, auto-glossário e pool de 30 chaves |
+| **Segmentação e limpeza** | `Koharu Hi-SAM (PageGlyphMap)`, `SAM 2.1 Tiny`, `CTD Text Mask` e limpeza em 3 camadas matemática + neural (`LaMa Large Dynamic`, `LaMa Manga INT8`, `MI-GAN`, edição local `sd.cpp`) |
+| **Diagramação e revisão** | Tipografia v2 (texto curvo/arco, gradientes, sombra 3D, presets), ferramentas manuais de scanlator, Compare Review em 5 modos, Localizar/Substituir em lote, leitor Book-Spread e Colorizer |
+| **Exportação e automação** | PSD bidirecional, interoperabilidade `BallonsTranslator`/`comic-translate`/`LabelPlus`/`.koma`, servidor MCP Streamable HTTP, CLI headless e extensão MV3 para navegador |
+| **AIO** | Pipeline Fork-Join em lote com badges de VRAM por hardware (`Acima do seu hardware`), fallback automático para pouca VRAM e controle por etapa |
 
-Além disso: 14 idiomas de interface, feed da comunidade, guias de recursos, gerenciador de modelos,
-atalhos de teclado, Discord Rich Presence e atualizador incremental.
+Além disso: 14 idiomas de interface, feed da comunidade, guias de recursos, Model Vault com diretório customizável,
+atalhos de teclado, Discord Rich Presence e atualizador híbrido OTA/Zstd.
 
 ## Arquitetura
 
@@ -55,7 +54,7 @@ atalhos de teclado, Discord Rich Presence e atualizador incremental.
 │ Shell desktop — Tauri 2 (Rust)                            │
 │  · janela/updater/deep links · IPC seguro · cert pinning  │
 │  ┌─────────────────────────────────────────────────────┐  │
-│  │ UI — React 18 + Vite 6 + TypeScript + Zustand       │  │
+│  │ UI — React 19 + Vite 6 + TypeScript + Zustand       │  │
 │  └─────────────────────────────────────────────────────┘  │
 │  ┌─────────────────────────────────────────────────────┐  │
 │  │ Sidecar — FastAPI "mini-backend" (127.0.0.1)        │  │

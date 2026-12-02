@@ -9,10 +9,9 @@
 
 **English** · [Português (BR)](./README.pt-BR.md) · [Español](./README.es.md) · [日本語](./README.ja.md)
 
-> ### ⚠️ This branch is v2: work in progress
-> KŌMA Studio v2 is a full rewrite on **Tauri 2 + React 19**, replacing the Electron-based v1.
-> It is **not production ready**: expect breaking changes, incomplete features and rough edges.
-> Version: `1.3.1`.
+> ### 🚀 Active Desktop Shell (v2 · `1.5.0`)
+> KŌMA Studio v2 runs on **Tauri 2 + React 19** with a 2-layer relocatable Python AI sidecar,
+> hybrid OTA UI/backend updates, and Zstd binary deltas.
 
 ---
 
@@ -37,17 +36,17 @@ repositories (Hugging Face, ModelScope, GitHub releases) and cached locally.
 
 | Stage | What it does |
 | --- | --- |
-| **Ingest** | Import images, PDF, PSD, CBZ/7z archives; split webtoon strips into pages |
-| **Detection** | Locate speech bubbles and free text (Comic Text Detector, ONNX) |
-| **OCR** | Read text in JA / KO / ZH / EN and more (Manga OCR, PaddleOCR, EasyOCR, Pororo) |
-| **Translation** | Offline models (CTranslate2 / llama.cpp) or bring-your-own-key cloud providers |
-| **Segmentation & cleaning** | Mask the original text and inpaint the background (LaMa, ONNX) |
-| **Typesetting** | Font style detection, text effects, layout tools, inline editing |
-| **Export** | PSD with layers and metadata, flattened images, batch ZIP output |
-| **AIO** | Run the whole pipeline over a batch, automatically or stage by stage |
+| **Ingest** | Import images, PDF, PSD, CBZ/7z, `.koma` SQLite projects, or webtoon `VirtualPage` strips with Smart Split & ORB+RANSAC alignment |
+| **Detection** | `RT-DETR v2`, `Koharu Layout HighRes`, `Split Detector CPU`, `YSGYolo OBB`, and `Text Style Classifier 8-Head` |
+| **OCR** | `Hayai OCR v2.7`, `Baberu OCR v1.2`, `PP-OCRv6`, `PaddleOCR-VL 1.6`, `HunyuanOCR 1.5 GGUF`, `Qwen3-VL 4B`, `Manga OCR Mobile`, `CharSpot`, `Meiki OCR`, `OSD Script Router` |
+| **Translation** | Offline GGUF/CT2 (`Hy-MT3`, `Gemma 4`, `Qwen3 8B`, `EuroLLM 9B`, `TranslateGemma 4B`, `GalTransl v4`, `Sakura 14B`) or BYOK cloud with VLM mosaic context, compact memory, ILP speaker attribution, auto-glossary & 30-key pool |
+| **Segmentation & cleaning** | `Koharu Hi-SAM (PageGlyphMap)`, `SAM 2.1 Tiny`, `CTD Text Mask`, and 3-tier mathematical + neural cleaning (`LaMa Large Dynamic`, `LaMa Manga INT8`, `MI-GAN`, `sd.cpp` edit) |
+| **Typesetting & review** | Typography v2 (curved/arch, gradients, 3D shadow, presets), manual scanlator tools, 5-mode Compare Review, Search/Replace & Batch Editor, Book-Spread Reader, Colorizer |
+| **Export & automation** | Bidirectional PSD, `BallonsTranslator`/`comic-translate`/`LabelPlus`/`.koma` interop, Streamable HTTP MCP server, Headless CLI, and MV3 Browser Companion |
+| **AIO** | Fork-Join batch pipeline with hardware-aware VRAM badges (`Above your hardware`), automatic low-VRAM fallback, and per-stage control |
 
-Plus: 14 UI languages, a community feed, resource guides, a model manager, keyboard shortcuts,
-Discord Rich Presence, and an incremental updater.
+Plus: 14 UI languages, community feed, resource guides, Model Vault with custom storage directory,
+keyboard shortcuts, Discord Rich Presence, and hybrid OTA UI/backend + Zstd delta updater.
 
 ## Architecture
 

@@ -32,6 +32,9 @@ export const UNTESTED_MODEL_KEYS: ReadonlySet<string> = new Set<string>([
   "flux3_klein_sdcpp",
   "qwen_image_2_1_sdcpp",
   "qwen_controlnet_inpaint",
+  "vntl_llama3_8b_v2",
+  "nllb-200-3.3b",
+  "rorem_sdcpp",
 ]);
 
 export const TESTED_MODEL_KEYS: ReadonlySet<string> = new Set<string>([]);

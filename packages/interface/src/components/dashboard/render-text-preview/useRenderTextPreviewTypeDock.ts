@@ -127,11 +127,18 @@ export const useRenderTextPreviewTypeDock = ({
       const rectBottom = rect.bottom / cssZoom;
       const viewportHeight = window.innerHeight / cssZoom;
       const dockHeight = dockRef.current?.offsetHeight ?? 120;
-      const dockTop = rectTop + dockAnchor.y;
-      const dockBottom = dockTop + dockHeight;
-      const dockWithinCard = dockTop >= rectTop && dockBottom <= rectBottom;
+      const rawDockTop = rectTop + dockAnchor.y;
+      const clampedDockTop =
+        dockHeight < viewportHeight
+          ? Math.max(8, Math.min(rawDockTop, viewportHeight - dockHeight - 8))
+          : rawDockTop;
+      const dockBottom = clampedDockTop + dockHeight;
+      const dockInViewport = dockBottom > 0 && clampedDockTop < viewportHeight;
       const cardInViewport = rectTop < viewportHeight && rectBottom > 0;
-      setDockVisible(dockWithinCard && cardInViewport);
+      setDockVisible(dockInViewport && cardInViewport);
+      if (dockRef.current) {
+        dockRef.current.style.top = `${clampedDockTop}px`;
+      }
     };
 
     let frameId: number | null = null;
@@ -147,13 +154,17 @@ export const useRenderTextPreviewTypeDock = ({
       const rectBottom = rect.bottom / cssZoom;
       const viewportHeight = window.innerHeight / cssZoom;
       const dockHeight = node.offsetHeight;
+      const rawDockTop = rectTop + dockAnchor.y;
+      const clampedDockTop =
+        dockHeight < viewportHeight
+          ? Math.max(8, Math.min(rawDockTop, viewportHeight - dockHeight - 8))
+          : rawDockTop;
       node.style.left = `${rectLeft + dockAnchor.x}px`;
-      node.style.top = `${rectTop + dockAnchor.y}px`;
-      const dockTop = rectTop + dockAnchor.y;
-      const dockBottom = dockTop + dockHeight;
-      const dockWithinCard = dockTop >= rectTop && dockBottom <= rectBottom;
+      node.style.top = `${clampedDockTop}px`;
+      const dockBottom = clampedDockTop + dockHeight;
+      const dockInViewport = dockBottom > 0 && clampedDockTop < viewportHeight;
       const cardInViewport = rectTop < viewportHeight && rectBottom > 0;
-      setDockVisible(dockWithinCard && cardInViewport);
+      setDockVisible(dockInViewport && cardInViewport);
     };
 
     const handleStageScroll = () => {
@@ -499,7 +510,40 @@ export const useRenderTextPreviewTypeDock = ({
       return;
     }
 
-    setDockAnchor((current) => (current === null ? current : null));
+    const computeOverlapArea = (x: number, y: number): number => {
+      const ix = Math.max(0, Math.min(x + dockWidth, blockedRect.right) - Math.max(x, blockedRect.left));
+      const iy = Math.max(0, Math.min(y + dockHeight, blockedRect.bottom) - Math.max(y, blockedRect.top));
+      return ix * iy;
+    };
+
+    const fallbackPool = [
+      ...orderedCandidates
+        .filter((c): c is NonNullable<typeof c> => Boolean(c))
+        .map((c) => ({
+          x: clampX(c.x),
+          y: clampY(c.y),
+          placement: c.placement,
+        })),
+      ...corners,
+    ];
+
+    let bestAnchor = fallbackPool[0] ?? { x: margin, y: margin, placement: 'bottom' as const };
+    let bestInside = isInsidePlacementEnvelope(bestAnchor.x, bestAnchor.y);
+    let bestOverlap = computeOverlapArea(bestAnchor.x, bestAnchor.y);
+
+    for (const candidate of fallbackPool.slice(1)) {
+      const inside = isInsidePlacementEnvelope(candidate.x, candidate.y);
+      const overlap = computeOverlapArea(candidate.x, candidate.y);
+      if ((inside && !bestInside) || (inside === bestInside && overlap < bestOverlap)) {
+        bestAnchor = candidate;
+        bestInside = inside;
+        bestOverlap = overlap;
+      }
+    }
+
+    setDockAnchor((current) =>
+      areDockAnchorsEqual(current, bestAnchor) ? current : bestAnchor,
+    );
   }, [
     dockExpanded,
     dockSizeRevision,

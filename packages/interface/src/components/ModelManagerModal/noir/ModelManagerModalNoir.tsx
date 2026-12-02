@@ -14,6 +14,7 @@ import {
   listRegistryLanguages,
   modelStageLabel,
 } from '../../../models/translation-models-registry';
+import { isLocalModelOptionKey } from '../../../models/aioStageCatalog.data';
 import type {
   AioLocalModelStage,
   DiskSpaceInfo,
@@ -371,7 +372,12 @@ export const ModelManagerModalNoir = ({
                       <ModelCard key={entry.model.id} entry={entry}
                         focused={focusedModelId === entry.model.id || selectedModelId === entry.model.id}
                         selected={selectedModelId === entry.model.id}
-                        selectable={entry.model.stage === selectionStage}
+                        selectable={
+                          entry.model.stage === selectionStage &&
+                          (selectionStage === 'imageEdit' ||
+                            selectionStage === 'enhanceImage' ||
+                            isLocalModelOptionKey(entry.model.id))
+                        }
                         {...cardProps} />
                     ))}
                   </m.div>

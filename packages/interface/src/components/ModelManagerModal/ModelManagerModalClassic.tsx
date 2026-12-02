@@ -11,6 +11,7 @@ import {
   formatBytes,
 } from '../../models/model-storage';
 import { listRegistryLanguages, modelStageLabel } from '../../models/translation-models-registry';
+import { isLocalModelOptionKey } from '../../models/aioStageCatalog.data';
 import type {
   AioLocalModelStage,
   DiskSpaceInfo,
@@ -321,7 +322,12 @@ export const ModelManagerModalClassic = ({
                       selectedModelId === entry.model.id
                     }
                     selected={selectedModelId === entry.model.id}
-                    selectable={entry.model.stage === selectionStage}
+                    selectable={
+                      entry.model.stage === selectionStage &&
+                      (selectionStage === 'imageEdit' ||
+                        selectionStage === 'enhanceImage' ||
+                        isLocalModelOptionKey(entry.model.id))
+                    }
                     onInstall={onInstallModel}
                     onUpdate={onUpdateModel}
                     onUninstall={onUninstallModel}

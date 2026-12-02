@@ -147,12 +147,12 @@ describe('isStageOptionSelectable', () => {
 });
 
 describe('buildAioStageCatalog', () => {
-  it('never offers the unimplemented sam2_text segmentation engine', () => {
+  it('offers implemented segmentation engines including sam2_text', () => {
     const catalog = buildAioStageCatalog({ sourceLanguage: 'ja' });
 
     expect(
       catalog.segmentText.some((option) => option.key === 'sam2_text'),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       DEFAULT_AIO_STAGE_OPTIONS.segmentText.every(
         (option) => option.implemented,
@@ -343,5 +343,18 @@ describe('translation service availability hydration', () => {
     );
     expect(nllb?.available).toBe(false);
     expect(isStageOptionSelectable(nllb, {})).toBe(false);
+  });
+
+  it('includes osd_script_router in recognizeText and excludes auxiliary style_classifier_8head from primary options', () => {
+    const osd = DEFAULT_AIO_STAGE_OPTIONS.recognizeText.find(
+      (candidate) => candidate.key === 'osd_script_router',
+    );
+    expect(osd).toBeDefined();
+    expect(osd?.implemented).toBe(true);
+
+    const styleClassifier = DEFAULT_AIO_STAGE_OPTIONS.detectText.find(
+      (candidate) => candidate.key === 'style_classifier_8head',
+    );
+    expect(styleClassifier).toBeUndefined();
   });
 });

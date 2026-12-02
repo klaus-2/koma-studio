@@ -22,7 +22,7 @@ const FALLBACK_POSITION: KomaCompanionPosition = { right: 16, bottom: 44 };
 const ANCHOR_CLASS = 'pointer-events-none absolute bottom-11 right-4 h-0 w-0';
 const DRAG_THRESHOLD_PX = 4;
 const KEY_STEP_PX = 16;
-const LAYER_CLASS = 'pointer-events-none fixed z-[1200]';
+const LAYER_CLASS = 'pointer-events-none fixed z-[40]';
 
 interface PetBurst {
   readonly id: number;

@@ -10,13 +10,15 @@ import numpy as np
 import onnxruntime as ort
 from PIL import Image
 
-from core.device import get_device_info, get_onnx_execution_providers, register_gpu_cache_releaser
+from core.device import get_device_info, is_low_vram_gpu, register_gpu_cache_releaser
 from core.engine_idle import register_idle_cache
 from core.hf_download import ensure_file_from_hf, progress_bridge_var, report_bridge_file
 from core.models_store import model_is_installed, resolve_model_dir
 from models.engine_cache import LruEngineCache
 from models.manifests import manifest_asset_is_valid, manifest_assets_by_path, manifest_declared_total
 from models.onnx_utils import create_session_with_trt_fallback
+from models.ocr.base_ocr import BaseOCR, OCRInputRegion, OCRTextResult
+from models.ocr.common import ModelFilesMissingError, missing_files
 
 logger = logging.getLogger(__name__)
 
@@ -35,10 +37,14 @@ _SCRIPT_TO_LANGUAGE: dict[str, str] = {
     "hant_vert": "zh-tw",
     "cyrillic": "ru",
     "latin": "en",
+    "fraktur": "en",
+    "common": "en",
     "vietnamese": "vi",
     "arabic": "ar",
     "thai": "th",
 }
+
+_NON_SCRIPT_LABELS: frozenset[str] = frozenset({"null", "joined", "broken", "common", "common-dn"})
 
 
 def compute_black_white_crop(crop_rgb: np.ndarray) -> np.ndarray:
@@ -99,7 +105,7 @@ def ensure_osd_router_installed() -> dict[str, Any]:
 class OsdScriptRouter:
     def __init__(self, model_dir: Path, providers: list[Any] | None = None) -> None:
         self._model_dir = model_dir
-        self._providers = providers or list(get_onnx_execution_providers(get_device_info()))
+        self._providers = providers or ["CPUExecutionProvider"]
         self._session: ort.InferenceSession | None = None
         self._labels: list[str] = []
 
@@ -122,11 +128,18 @@ class OsdScriptRouter:
         target_h = int(shape[2]) if len(shape) >= 4 and isinstance(shape[2], int) else 48
         w = max(16, int(round(gray.shape[1] * (target_h / float(max(1, gray.shape[0]))))))
         resized = cv2.resize(gray, (w, target_h), interpolation=cv2.INTER_LINEAR)
-        tensor = (resized.astype(np.float32) / 255.0)[None, None, :, :]
+        tensor = ((resized.astype(np.float32) / 127.5) - 1.0)[None, None, :, :]
         if len(shape) >= 4 and shape[1] == 3:
             tensor = np.repeat(tensor, 3, axis=1)
         out = np.asarray(session.run(None, {inp.name: tensor})[0])
-        logits = out.reshape(-1)
+        if out.ndim >= 2:
+            logits = out.reshape(-1, out.shape[-1]).mean(axis=0).astype(np.float32, copy=True)
+        else:
+            logits = out.reshape(-1).astype(np.float32, copy=True)
+        if labels and len(logits) >= len(labels):
+            for idx, lbl in enumerate(labels):
+                if lbl.lower() in _NON_SCRIPT_LABELS:
+                    logits[idx] = -np.inf
         idx = int(np.argmax(logits))
         label = labels[idx] if idx < len(labels) else "Latin"
         normalized = label.lower().removesuffix("-dn")
@@ -150,6 +163,7 @@ def recommend_ocr_model_for_region(
     bbox: tuple[int, int, int, int],
     page_size: tuple[int, int],
     has_gpu: bool,
+    low_vram: bool = False,
     is_installed_fn: Any = None,
 ) -> str:
     check_installed = is_installed_fn or (lambda key: model_is_installed(key))
@@ -161,13 +175,17 @@ def recommend_ocr_model_for_region(
 
     lang = detected_language.lower()
     if lang == "ja":
-        if has_gpu and check_installed("hayai_ocr_v2_7"):
+        if has_gpu and not low_vram and check_installed("hayai_ocr_v2_7"):
             return "hayai_ocr_v2_7"
         if check_installed("baberu_ocr_v1_2"):
             return "baberu_ocr_v1_2"
         if check_installed("ppocr_v6_manga"):
             return "ppocr_v6_manga"
-        return "meiki_ocr" if check_installed("meiki_ocr") else "manga_ocr"
+        if check_installed("meiki_ocr"):
+            return "meiki_ocr"
+        if check_installed("manga_ocr_mobile"):
+            return "manga_ocr_mobile"
+        return "manga_ocr"
     if lang == "ko":
         return "pororo"
     if lang in {"zh", "zh-cn", "zh-tw"}:
@@ -175,3 +193,98 @@ def recommend_ocr_model_for_region(
     if lang == "ru":
         return "paddleocr"
     return "paddleocr_en_v5" if lang == "en" else "paddleocr_latin_v5"
+
+
+class OsdScriptRouterOcrEngine(BaseOCR):
+    key = OSD_ROUTER_MODEL_ID
+    name = "OSD Script Router (ONNX)"
+    batch_size = 8
+
+    def __init__(
+        self,
+        *,
+        model_dir: str | Path | None = None,
+        use_gpu: bool = True,
+    ) -> None:
+        resolved = Path(model_dir).expanduser().resolve() if model_dir is not None else resolve_model_dir(OSD_ROUTER_MODEL_ID)
+        if resolved is None:
+            raise RuntimeError("KOMA_MODELS_ROOT is not configured for osd_script_router.")
+        self.model_dir = resolved
+        self.use_gpu = use_gpu
+        self._router: OsdScriptRouter | None = None
+
+    def _get_router(self) -> OsdScriptRouter:
+        if self._router is None:
+            missing = missing_files(self.model_dir, _OSD_FILES)
+            if missing:
+                raise ModelFilesMissingError(self.model_dir, missing)
+            self._router = OsdScriptRouter(self.model_dir)
+        return self._router
+
+    def _resolve_target_model(
+        self,
+        detected_language: str,
+        bbox: tuple[int, int, int, int],
+        page_size: tuple[int, int],
+    ) -> str:
+        from models.ocr import factory as ocr_factory  # noqa: PLC0415
+
+        candidate = recommend_ocr_model_for_region(
+            detected_language=detected_language,
+            bbox=bbox,
+            page_size=page_size,
+            has_gpu=self.use_gpu,
+            low_vram=is_low_vram_gpu(get_device_info()),
+        )
+        if candidate != self.key:
+            meta = ocr_factory.OCR_MODELS.get(candidate)
+            if meta is not None and ocr_factory._model_is_implemented(candidate, {**meta, "_runtime_language": detected_language}):
+                return candidate
+        for fallback in ocr_factory._default_model_candidates_for_language(detected_language):
+            if fallback == self.key:
+                continue
+            meta = ocr_factory.OCR_MODELS.get(fallback)
+            if meta is not None and ocr_factory._model_is_implemented(fallback, {**meta, "_runtime_language": detected_language}):
+                return fallback
+        raise RuntimeError(
+            f"No installed target OCR model available for detected script '{detected_language}'."
+        )
+
+    def _recognize(
+        self,
+        image: Image.Image,
+        regions: list[OCRInputRegion],
+        language: str = "ja",
+    ) -> list[OCRTextResult]:
+        _ = language
+        from models.ocr import factory as ocr_factory  # noqa: PLC0415
+
+        router = self._get_router()
+        rgb = image.convert("RGB")
+        results: list[OCRTextResult | None] = [None] * len(regions)
+        grouped: dict[tuple[str, str], list[tuple[int, OCRInputRegion]]] = {}
+
+        for idx, region in enumerate(regions):
+            x1, y1, x2, y2 = region.bbox
+            crop = rgb.crop((max(0, x1), max(0, y1), min(rgb.width, x2), min(rgb.height, y2)))
+            if crop.width <= 0 or crop.height <= 0:
+                results[idx] = OCRTextResult.empty(region, model_key=self.key)
+                continue
+            detected_lang = router.detect_script(np.asarray(crop))
+            target_key = self._resolve_target_model(detected_lang, region.bbox, (rgb.width, rgb.height))
+            grouped.setdefault((target_key, detected_lang), []).append((idx, region))
+
+        for (target_key, detected_lang), entries in grouped.items():
+            engine = ocr_factory.get_ocr_engine(detected_lang, has_gpu=self.use_gpu, model_key=target_key)
+            group_regions = [region for _, region in entries]
+            group_results = engine._recognize(rgb, group_regions, language=detected_lang)
+            for (orig_idx, _), item in zip(entries, group_results, strict=False):
+                results[orig_idx] = item
+
+        return [
+            item if item is not None else OCRTextResult.empty(regions[idx], model_key=self.key)
+            for idx, item in enumerate(results)
+        ]
+
+    def release(self) -> None:
+        self._router = None

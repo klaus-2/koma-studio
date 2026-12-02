@@ -128,6 +128,7 @@ class LaMaLargeOnnxInpainter(LaMaInpainter):
         mask: MaskU8,
         config: InpaintConfig,
     ) -> ImageU8:
+        orig_h, orig_w = image.shape[:2]
         binary = (mask >= 128).astype(np.uint8) * 255
         k_ring = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
         ring = (cv2.dilate(binary, k_ring) > 0) & (binary == 0)
@@ -138,5 +139,16 @@ class LaMaLargeOnnxInpainter(LaMaInpainter):
         )
         pad_px = adaptive_reflect_pad_radius(border_sigma)
         padded_img, padded_mask = joint_reflect_pad(image, mask, pad_px)
+        rem_h = (-padded_img.shape[0]) % self.pad_mod
+        rem_w = (-padded_img.shape[1]) % self.pad_mod
+        if rem_h or rem_w:
+            padded_img = np.asarray(
+                cv2.copyMakeBorder(padded_img, 0, rem_h, 0, rem_w, cv2.BORDER_REFLECT_101),
+                dtype=np.uint8,
+            )
+            padded_mask = np.asarray(
+                cv2.copyMakeBorder(padded_mask, 0, rem_h, 0, rem_w, cv2.BORDER_REFLECT_101),
+                dtype=np.uint8,
+            )
         pred_padded = super().forward(padded_img, padded_mask, config)
-        return unpad_reflect(pred_padded, pad_px)
+        return pred_padded[pad_px : pad_px + orig_h, pad_px : pad_px + orig_w].copy()

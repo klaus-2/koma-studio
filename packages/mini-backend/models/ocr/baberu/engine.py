@@ -134,7 +134,7 @@ class BaberuOcrEngine(BaseOCR):
                 results.append(OCRTextResult.empty(region, model_key=self.key))
                 continue
             text = self._decode_crop(crop).strip()
-            results.append(build_result(region, text, 0.92 if text else 0.0, self.key))
+            results.append(build_result(region, model_key=self.key, text=text, score=0.92 if text else 0.0))
         return results
 
     def release(self) -> None:

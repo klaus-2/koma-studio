@@ -562,13 +562,44 @@ class ImageMaskOnnxModel:
                     ),
                 )
             except ONNX_RUNTIME_ERRORS as exc:
-                if is_out_of_memory_error(exc):
+                msg = str(exc).lower()
+                if (
+                    "notimplemented" in msg
+                    or "not_implemented" in msg
+                    or "could not find an implementation" in msg
+                ) and ("cos(" in msg or "sin(" in msg or "double" in msg):
+                    from models.onnx_f32_patch import ensure_float32_cast_onnx  # noqa: PLC0415
+
+                    patched_path = ensure_float32_cast_onnx(self._path)
+                    if patched_path != self._path:
+                        try:
+                            session = cast(
+                                OnnxSession,
+                                create_session_with_trt_fallback(
+                                    str(patched_path),
+                                    self._providers,
+                                ),
+                            )
+                        except ONNX_RUNTIME_ERRORS as retry_exc:
+                            if is_out_of_memory_error(retry_exc):
+                                raise GpuOutOfMemoryError(
+                                    f"{self._model_key}: memory allocation failed while loading"
+                                ) from retry_exc
+                            raise IncompatibleModelError(
+                                f"{self._model_key}: failed to load ONNX graph"
+                            ) from retry_exc
+                    else:
+                        raise IncompatibleModelError(
+                            f"{self._model_key}: failed to load ONNX graph"
+                        ) from exc
+                elif is_out_of_memory_error(exc):
                     raise GpuOutOfMemoryError(
                         f"{self._model_key}: memory allocation failed while loading"
                     ) from exc
-                raise IncompatibleModelError(
-                    f"{self._model_key}: failed to load ONNX graph"
-                ) from exc
+                else:
+                    raise IncompatibleModelError(
+                        f"{self._model_key}: failed to load ONNX graph"
+                    ) from exc
 
             inputs = session.get_inputs()
             image_input, mask_input = resolve_image_and_mask_inputs(inputs)

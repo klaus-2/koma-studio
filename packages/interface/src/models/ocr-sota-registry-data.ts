@@ -26,7 +26,6 @@ export const SOTA_OCR_MODELS_REGISTRY: TranslationModel[] = [
     backendInstallEndpoint: "/models/install",
     docsUrl: "https://huggingface.co/ogkalu/image-script-identification",
     licenseNotes: "Apache-2.0. Automatic script identification for Auto OCR routing.",
-    recommended: true,
     tooltipKey: "model.tooltip.osd_script_router",
   },
   {
@@ -39,10 +38,11 @@ export const SOTA_OCR_MODELS_REGISTRY: TranslationModel[] = [
     targetLanguages: ["*"],
     requirements: {
       gpu: true,
-      vramMin: "2GB",
-      ramMin: "4GB RAM",
+      vramMin: "6GB",
+      ramMin: "8GB RAM",
       diskSpace: "605.57MB",
     },
+    minVramGb: 6,
     speed: "fast",
     downloadUrl: "https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova/resolve/main/model.safetensors",
     checksumSHA256: "e5cf0e59b888ef29155edb40b28f42184b1e22523fca3b38ba62261e743cb91b",
@@ -52,7 +52,6 @@ export const SOTA_OCR_MODELS_REGISTRY: TranslationModel[] = [
     backendInstallEndpoint: "/models/install",
     docsUrl: "https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova",
     licenseNotes: "Apache-2.0. #1 SOTA Japanese manga OCR (95.7% EM).",
-    recommended: true,
     tooltipKey: "model.tooltip.hayai_ocr_v2_7",
   },
   {
@@ -192,11 +191,11 @@ export const SOTA_OCR_MODELS_REGISTRY: TranslationModel[] = [
     targetLanguages: ["*"],
     requirements: {
       gpu: true,
-      vramMin: "8GB",
+      vramMin: "12GB",
       ramMin: "16GB RAM",
       diskSpace: "8.28GB",
     },
-    minVramGb: 8,
+    minVramGb: 12,
     speed: "ok",
     downloadUrl: "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct/resolve/main/model.safetensors.index.json",
     checksumSHA256: "6f8a6a55027e3da5160105556cda5dd69f6423f1c32645f6730d32de7773d0c4",

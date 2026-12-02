@@ -270,7 +270,7 @@ export const BASE_AIO_STAGE_OPTIONS: AioStageOptionMap = {
       languages: ['multi'],
       available: false,
       implemented: true,
-      minVramGb: 8,
+      minVramGb: 12,
     },
     {
       key: 'hayai_ocr_v2_7',
@@ -280,6 +280,7 @@ export const BASE_AIO_STAGE_OPTIONS: AioStageOptionMap = {
       languages: ['ja'],
       available: false,
       implemented: true,
+      minVramGb: 6,
     },
     {
       key: 'baberu_ocr_v1_2',
@@ -332,6 +333,15 @@ export const BASE_AIO_STAGE_OPTIONS: AioStageOptionMap = {
       device: 'cpu_gpu',
       use_case: 'Opt-in CC-BY-NC-SA single-pass non-AR Japanese OCR',
       languages: ['ja'],
+      available: false,
+      implemented: true,
+    },
+    {
+      key: 'osd_script_router',
+      name: 'OSD Script Router (ONNX)',
+      device: 'cpu_gpu',
+      use_case: 'Auto-routes each text region to the best installed OCR model by detected script',
+      languages: ['multi'],
       available: false,
       implemented: true,
     },

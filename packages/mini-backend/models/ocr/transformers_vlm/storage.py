@@ -36,7 +36,7 @@ VLM_MIN_VRAM_BYTES: Final[dict[str, int]] = {
     "glm_ocr_onnx": 8 * 1024**3,
     "paddleocr_vl_1_5": 8 * 1024**3,
     "paddleocr_vl_1_6": 8 * 1024**3,
-    "qwen3_vl_4b": 8 * 1024**3,
+    "qwen3_vl_4b": 12 * 1024**3,
     "paddleocr_vl_manga": 10 * 1024**3,
     "mangalmm": 14 * 1024**3,
     "rolmocr": 14 * 1024**3,

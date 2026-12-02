@@ -71,23 +71,82 @@ class CharspotOcrEngine(BaseOCR):
         missing = missing_files(self.model_dir, CHARSPOT_FILES)
         if missing:
             raise ModelFilesMissingError(self.model_dir, missing)
-        session = create_session_with_trt_fallback(str(self.model_dir / "model.onnx"), self.providers)
+        sess_options = ort.SessionOptions()
+        sess_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+        session = create_session_with_trt_fallback(
+            str(self.model_dir / "model.onnx"),
+            self.providers,
+            sess_options=sess_options,
+        )
         vocab_raw = json.loads((self.model_dir / "vocab.json").read_text(encoding="utf-8"))
-        vocab = list(vocab_raw) if isinstance(vocab_raw, list) else [vocab_raw[str(i)] for i in range(len(vocab_raw))]
+        if isinstance(vocab_raw, dict) and isinstance(vocab_raw.get("characters"), list):
+            vocab = [str(ch) for ch in vocab_raw["characters"]]
+        elif isinstance(vocab_raw, list):
+            vocab = [str(ch) for ch in vocab_raw]
+        else:
+            vocab = [str(vocab_raw[str(i)]) for i in range(len(vocab_raw))]
         cfg = json.loads((self.model_dir / "config.json").read_text(encoding="utf-8"))
         return session, vocab, cfg
 
+    @staticmethod
+    def _prepare_charspot_input(
+        rgb: Image.Image,
+        cfg: dict[str, object],
+    ) -> np.ndarray:
+        raw_input = cfg.get("input")
+        input_cfg = raw_input if isinstance(raw_input, dict) else {}
+        cell = max(1, int(input_cfg.get("cell", 16)))
+        budget_cells = max(1, int(input_cfg.get("budget_cells", 256)))
+
+        w, h = rgb.size
+        scale = min(1.0, ((budget_cells * cell * cell) / float(max(1, w * h))) ** 0.5)
+        rw = max(1, int(round(w * scale)))
+        rh = max(1, int(round(h * scale)))
+        while ((rw + cell - 1) // cell) * ((rh + cell - 1) // cell) > budget_cells and max(rw, rh) > cell:
+            scale *= 0.9
+            rw = max(1, int(round(w * scale)))
+            rh = max(1, int(round(h * scale)))
+
+        resized = rgb if (rw, rh) == (w, h) else rgb.resize((rw, rh), Image.Resampling.BICUBIC)
+        pw = max(cell, ((rw + cell - 1) // cell) * cell)
+        ph = max(cell, ((rh + cell - 1) // cell) * cell)
+        if (pw, ph) == (rw, rh):
+            canvas = np.asarray(resized, dtype=np.float32)
+        else:
+            arr_resized = np.asarray(resized, dtype=np.uint8)
+            border_pixels = np.concatenate(
+                [arr_resized[0, :], arr_resized[-1, :], arr_resized[:, 0], arr_resized[:, -1]],
+                axis=0,
+            )
+            median_rgb = np.median(border_pixels, axis=0).astype(np.uint8)
+            canvas_u8 = np.empty((ph, pw, 3), dtype=np.uint8)
+            canvas_u8[:, :] = median_rgb
+            canvas_u8[:rh, :rw] = arr_resized
+            canvas = canvas_u8.astype(np.float32)
+        return np.ascontiguousarray(canvas.transpose(2, 0, 1)[None])
+
     def _decode_crop(self, crop: Image.Image) -> tuple[str, float]:
-        session, vocab, _cfg = self._runtime.get()
+        session, vocab, cfg = self._runtime.get()
         rgb = crop.convert("RGB")
         w, h = rgb.size
-        scale = min(1.0, 256.0 / max(1, max(w, h)))
-        nw = max(16, ((int(round(w * scale)) + 15) // 16) * 16)
-        nh = max(16, ((int(round(h * scale)) + 15) // 16) * 16)
-        resized = rgb.resize((nw, nh), Image.Resampling.BICUBIC)
-        arr = np.asarray(resized, dtype=np.float32).transpose(2, 0, 1)[None]
+        arr = self._prepare_charspot_input(rgb, cfg)
         inp_name = session.get_inputs()[0].name
         outputs = session.run(None, {inp_name: arr})
+        if len(outputs) >= 4:
+            scores_arr = np.asarray(outputs[1]).reshape(-1)
+            ids_arr = np.asarray(outputs[2]).reshape(-1)
+            order_arr = np.asarray(outputs[3]).reshape(-1)
+            chars: list[str] = []
+            confs: list[float] = []
+            for raw_idx in order_arr:
+                idx = int(raw_idx)
+                if 0 <= idx < len(ids_arr):
+                    cid = int(ids_arr[idx])
+                    if 0 <= cid < len(vocab):
+                        chars.append(vocab[cid])
+                        confs.append(float(scores_arr[idx]) if idx < len(scores_arr) else 0.9)
+            return "".join(chars), (float(np.mean(confs)) if confs else 0.0)
+
         logits = np.asarray(outputs[0])[0]
         if logits.ndim < 3:
             return "", 0.0
@@ -103,8 +162,8 @@ class CharspotOcrEngine(BaseOCR):
         vertical = h > w * 1.2
         kept.sort(key=(lambda i: (-xs[i], ys[i])) if vertical else (lambda i: (ys[i], xs[i])))
         cls_map = logits[1:]
-        chars: list[str] = []
-        confs: list[float] = []
+        chars = []
+        confs = []
         for idx in kept:
             y, x = int(ys[idx]), int(xs[idx])
             if cls_map.shape[0] > 0:
@@ -131,7 +190,7 @@ class CharspotOcrEngine(BaseOCR):
                 results.append(OCRTextResult.empty(region, model_key=self.key))
                 continue
             text, score = self._decode_crop(crop)
-            results.append(build_result(region, text.strip(), score, self.key))
+            results.append(build_result(region, model_key=self.key, text=text.strip(), score=score))
         return results
 
     def release(self) -> None:

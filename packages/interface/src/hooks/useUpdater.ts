@@ -280,22 +280,9 @@ const parseGithubReleaseJson = (
   return null;
 };
 
-const staticManifestUrlForChannel = (channel: UpdaterChannel): string =>
-  channel === "beta"
-    ? `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/download/beta/koma-release-manifest.json`
-    : `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest/download/koma-release-manifest.json`;
-
 const fetchGithubRelease = async (
   channel: UpdaterChannel,
 ): Promise<GithubReleasePayload | null> => {
-  try {
-    const staticRes = await fetchWithTimeoutAndRetry(staticManifestUrlForChannel(channel));
-    if (staticRes.ok) {
-      return parseGithubReleaseJson(await staticRes.json(), channel);
-    }
-  } catch {
-  }
-
   const headers = {
     Accept: "application/vnd.github+json",
     "X-GitHub-Api-Version": "2022-11-28",

@@ -128,6 +128,27 @@ class Phase2CleaningAndSdCppTests(unittest.TestCase):
         self.assertEqual(int(seen_masks[0][0, 0, 20, 20]), 0)
         self.assertEqual(int(seen_masks[0][0, 0, 0, 0]), 255)
 
+    def test_lama_large_onnx_pads_non_mod8_to_8x_and_crops_back(self) -> None:
+        from unittest.mock import patch  # noqa: PLC0415
+        from models.inpainting.lama_large_onnx import LaMaLargeOnnxInpainter  # noqa: PLC0415
+
+        seen_shapes: list[tuple[int, int]] = []
+
+        def fake_super_forward(_self, padded_img, _padded_mask, _config):
+            seen_shapes.append(padded_img.shape[:2])
+            return padded_img.copy()
+
+        inpainter = LaMaLargeOnnxInpainter("lama_large.onnx", ("CPUExecutionProvider",))
+        img = np.full((113, 137, 3), 180, dtype=np.uint8)
+        mask = np.zeros((113, 137), dtype=np.uint8)
+        mask[30:60, 40:80] = 255
+        with patch("models.inpainting.lama.inpainter.LaMaInpainter.forward", fake_super_forward):
+            out = inpainter.forward(img, mask, InpaintConfig())
+        self.assertEqual(len(seen_shapes), 1)
+        self.assertEqual(seen_shapes[0][0] % 8, 0)
+        self.assertEqual(seen_shapes[0][1] % 8, 0)
+        self.assertEqual(out.shape, (113, 137, 3))
+
     def test_sdcpp_manager_stops_cleanly(self) -> None:
         mgr = SdCppServerManager()
         self.assertFalse(mgr.is_running)

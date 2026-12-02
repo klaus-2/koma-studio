@@ -130,7 +130,7 @@ TRANSLATION_MODELS: dict[str, TranslationModelMeta] = {
     "vntl_llama3_8b_v2": {
         "name": "VNTL Llama3 8B v2", "device": "cpu_gpu",
         "use_case": "High-quality local JA->EN translation via GGUF (~8.5GB Q8_0).",
-        "implemented": True, "kind": "local_gguf", "requires": [],
+        "implemented": True, "kind": "local_gguf", "requires": [], "min_vram_gb": 10.0,
     },
     "lfm2_350m_enjp_mt": {
         "name": "LFM2 350M EN-JP MT", "device": "cpu_gpu",
@@ -151,7 +151,7 @@ TRANSLATION_MODELS: dict[str, TranslationModelMeta] = {
     "hunyuan_7b_mt_v1_0": {
         "name": "Hunyuan MT 7B v1.0", "device": "cpu_gpu",
         "use_case": "Local multilingual translation (44 languages) via GGUF (~6.3GB).",
-        "implemented": True, "kind": "local_gguf", "requires": [],
+        "implemented": True, "kind": "local_gguf", "requires": [], "min_vram_gb": 6.0,
     },
     "hy_mt3_1_8b": {
         "name": "Hy-MT3 1.8B (GGUF)", "device": "cpu_gpu",
@@ -171,7 +171,7 @@ TRANSLATION_MODELS: dict[str, TranslationModelMeta] = {
     "gemma4_e4b_mt": {
         "name": "Gemma 4 E4B IT (GGUF)", "device": "cpu_gpu",
         "use_case": "Multimodal Gemma 4 E4B translation with vision mmproj (~5.6GB).",
-        "implemented": True, "kind": "local_gguf", "requires": [], "min_vram_gb": 6.0,
+        "implemented": True, "kind": "local_gguf", "requires": [], "min_vram_gb": 8.0,
     },
     "gemma4_12b_mt": {
         "name": "Gemma 4 12B IT (GGUF)", "device": "cpu_gpu",
@@ -196,7 +196,7 @@ TRANSLATION_MODELS: dict[str, TranslationModelMeta] = {
     "translategemma_4b": {
         "name": "TranslateGemma 4B (GGUF)", "device": "cpu_gpu",
         "use_case": "Compact multimodal MT + vision model (~2.9GB).",
-        "implemented": True, "kind": "local_gguf", "requires": [],
+        "implemented": True, "kind": "local_gguf", "requires": [], "min_vram_gb": 6.0,
     },
     "hunyuan_mt_chimera_7b": {
         "name": "Hunyuan MT Chimera 7B (GGUF)", "device": "cpu_gpu",
@@ -206,7 +206,7 @@ TRANSLATION_MODELS: dict[str, TranslationModelMeta] = {
     "galtransl_v4_4b": {
         "name": "GalTransl v4 4B (GGUF, NC)", "device": "cpu_gpu",
         "use_case": "Opt-in CC-BY-NC-SA JA->ZH-CN specialist (~2.7GB).",
-        "implemented": True, "kind": "local_gguf", "requires": [],
+        "implemented": True, "kind": "local_gguf", "requires": [], "min_vram_gb": 4.0,
     },
     "sakura_14b_qwen3": {
         "name": "Sakura 14B Qwen3 v1.5 (GGUF, NC)", "device": "cpu_gpu",
@@ -226,7 +226,7 @@ TRANSLATION_MODELS: dict[str, TranslationModelMeta] = {
     "nllb-200-3.3b": {
         "name": "NLLB-200 3.3B", "device": "cpu",
         "use_case": "Local multilingual translation via NLLB-200 3.3B (CPU, fp32).",
-        "implemented": True, "kind": "local_transformers", "requires": [],
+        "implemented": True, "kind": "local_transformers", "requires": [], "min_vram_gb": 16.0,
     },
     "nllb-200-600m-int8": {
         "name": "NLLB-200 600M int8", "device": "cpu",
@@ -236,7 +236,7 @@ TRANSLATION_MODELS: dict[str, TranslationModelMeta] = {
     "nllb-200-1.3b": {
         "name": "NLLB-200 1.3B", "device": "cpu",
         "use_case": "Offline local multilingual translation via NLLB-200 1.3B distilled (CPU, fp32).",
-        "implemented": True, "kind": "local_transformers", "requires": [],
+        "implemented": True, "kind": "local_transformers", "requires": [], "min_vram_gb": 6.0,
     },
     "nllb-200-1.3b-int8-ct2": {
         "name": "NLLB-200 1.3B int8 CT2", "device": "cpu",

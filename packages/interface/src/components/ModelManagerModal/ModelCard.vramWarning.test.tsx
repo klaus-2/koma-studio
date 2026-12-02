@@ -134,6 +134,18 @@ describe("above-hardware VRAM warning (warn-not-block)", () => {
 
     expect(screen.queryByText(ABOVE_HARDWARE)).toBeNull();
   });
+
+  it("hides the Recommended badge when the model exceeds device VRAM (classic & noir)", () => {
+    setDevice(4);
+    const classic = renderClassic("hy_mt3_7b");
+    expect(screen.getByText(ABOVE_HARDWARE)).toBeDefined();
+    expect(screen.queryByText("Recommended")).toBeNull();
+    classic.unmount();
+
+    renderNoir("hy_mt3_7b");
+    expect(screen.getByText(ABOVE_HARDWARE)).toBeDefined();
+    expect(screen.queryByText("Recommended")).toBeNull();
+  });
 });
 
 describe("maintainer untested badge", () => {

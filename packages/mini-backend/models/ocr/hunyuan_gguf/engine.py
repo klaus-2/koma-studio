@@ -83,7 +83,7 @@ class HunyuanGgufOcrEngine(BaseOCR):
                     msg = choices[0].get("message") if isinstance(choices[0], dict) else None
                     if isinstance(msg, dict) and isinstance(msg.get("content"), str):
                         text = str(msg["content"]).strip()
-            results.append(build_result(region, text, 0.90 if text else 0.0, self.key))
+            results.append(build_result(region, model_key=self.key, text=text, score=0.90 if text else 0.0))
         return results
 
     def release(self) -> None:

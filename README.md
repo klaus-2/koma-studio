@@ -34,18 +34,23 @@ The whole job is one pipeline, six stages, in this order:
 
 | Stage | What happens |
 |---|---|
-| **Detect** | Locate bubbles, narration, HUD boxes, and SFX — plus classify bubble shapes (`speech`, `thought`, `scream`, `whisper`, `narration`, `system_box`) |
-| **OCR** | Extract the textual content of each region |
-| **Translate** | Translate it with the model or service you picked |
-| **Segment** | Generate pixel-level text masks (`CTD Text Mask`, `Comic Text Mask`, or built-in CC heuristic) |
-| **Clean** | Reconstruct underlying artwork safely inside masks (`LaMa Manga`, `LaMa FP32 512`, `AOT`, or AI Clean) |
-| **Render** | Draw the translated text back into `inner_box` bubble bounds |
+| **Detect** | Locate bubbles, narration, HUD boxes, panels, and SFX — `RT-DETR v2`, `Koharu Layout HighRes`, `Split Detector CPU`, `YSGYolo OBB`, and `Text Style Classifier 8-Head` |
+| **OCR** | Extract text per region — `Hayai OCR v2.7`, `Baberu OCR v1.2`, `PP-OCRv6`, `PaddleOCR-VL 1.6`, `HunyuanOCR 1.5 GGUF`, `Qwen3-VL 4B`, `Manga OCR Mobile`, `CharSpot`, `Meiki OCR`, `OSD Script Router` |
+| **Translate** | Offline GGUF/CT2 (`Hy-MT3`, `Gemma 4`, `Qwen3 8B`, `EuroLLM 9B`, `TranslateGemma 4B`, `GalTransl v4`, `Sakura 14B`, `Sugoi v4`) or cloud BYOK with VLM mosaic context, compact memory, ILP speaker attribution, auto-glossary & 30-key pool |
+| **Segment** | Generate pixel-level text masks (`Koharu Hi-SAM / PageGlyphMap`, `SAM 2.1 Tiny`, `CTD Text Mask`, `Comic Text Mask`, or `Baka Content CC`) |
+| **Clean** | 3-tier mathematical + neural background reconstruction (`LaMa Large Dynamic`, `LaMa Manga INT8`, `MI-GAN`, `LaMa FP32 512`, `AOT`, local `sd.cpp` edit, or AI Clean) |
+| **Render** | Typeset translated text into `inner_box` bounds with Typography v2 (curved/arch, gradients, 3D shadow, presets) |
 
 Run it end to end in one click (**AIO automatic**), or open it up and take
 manual control of each stage — rewind, re-run, skip, adjust the region on the
-page, then continue. Below the pipeline sit the individual tools: **Cleaner &
-Redrawer**, **Typesetter**, **Translator**, **Stitch**, **Smart Split**,
-**Watermark**, **Enhance**, **Chapter Optimizer**, plus **Blogger CDN** and
+page, then continue. Below the pipeline sit the individual studio tools:
+**Cleaner & Redrawer**, **Typesetter** (Typography v2 + manual scanlator tools),
+**5-Mode Compare Review**, **Search/Replace & Batch Editor**, **Book-Spread Reader**,
+**Colorizer**, **ORB+RANSAC Alignment**, **Stitch**, **Webtoon VirtualPage & Smart Split**,
+**Watermark**, **Enhance** (`Real-CUGAN SE`, `ClearRealityV1`, `AnimeSharpV4`, `SCUNet`),
+**Chapter Optimizer**, native **Bidirectional PSD & Scanlation Interop** (`BallonsTranslator`,
+`comic-translate`, `LabelPlus`, deduplicated `.koma` SQLite project), **Headless CLI**,
+**Streamable HTTP MCP Server**, **MV3 Browser Extension**, plus **Blogger CDN** and
 **Imgur** publishing.
 
 - **100% free.** No plans, tiers, quotas, credits or paid features. If you bring your
@@ -151,6 +156,7 @@ details.
 | Path | Package | What it is |
 |---|---|---|
 | [`apps/tauri`](./apps/tauri) | `@koma/tauri` | Active desktop shell **v2** |
+| [`apps/browser-extension`](./apps/browser-extension) | `@koma/browser-extension` | MV3 Browser Companion extension for one-click page capture to local KŌMA |
 | [`apps/electron`](./apps/electron) | `@koma/electron` | Legacy desktop shell **v1** (frozen) |
 | [`apps/landing`](./apps/landing) | `@koma/landing` | Landing page (Next.js + React 19) |
 | [`apps/auth-server`](./apps/auth-server) | `@koma/auth-server` | Auth API (Express + Better Auth + Drizzle + Postgres/Redis) |

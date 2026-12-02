@@ -133,7 +133,7 @@ export const ModelCardNoir = ({
         <div className="min-w-0">
           <h4 className="flex flex-wrap items-center gap-2 font-display text-sm font-extrabold uppercase tracking-tight text-paper">
             {model.name}
-            {model.recommended && (
+            {model.recommended && !aboveHardware && (
               <span className="stamp inline-flex items-center gap-1 !border-gold/60 !bg-gold/10 !text-gold">
                 <Star size={8} fill="currentColor" /> {t("modelCard.recommended")}
               </span>

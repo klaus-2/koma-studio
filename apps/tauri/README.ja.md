@@ -8,10 +8,9 @@
 
 [English](./README.md) · [Português (BR)](./README.pt-BR.md) · [Español](./README.es.md) · **日本語**
 
-> ### ⚠️ このブランチは v2：開発中です
-> KŌMA Studio v2 は **Tauri 2 + React 18** による完全な書き直しで、Electron ベースの v1 を置き換えます。
-> **本番環境向けではありません**。破壊的変更、未完成の機能、粗い部分があります。
-> バージョン: `1.1.0`。
+> ### 🚀 アクティブデスクトップシェル (v2 · `1.5.0`)
+> KŌMA Studio v2 は **Tauri 2 + React 19** 上で動作し、2 層構造の Python AI サイドカー、
+> ハイブリッド OTA UI/バックエンド更新、Zstd バイナリ差分アップデートを備えています。
 
 ---
 
@@ -36,17 +35,17 @@ ModelScope、GitHub リリース）から必要に応じてダウンロードさ
 
 | 工程 | 内容 |
 | --- | --- |
-| **取り込み** | 画像・PDF・PSD・CBZ/7z の読み込み、ウェブトゥーンの縦長画像のページ分割 |
-| **検出** | 吹き出しと欄外テキストの検出（Comic Text Detector、ONNX） |
-| **OCR** | 日本語・韓国語・中国語・英語ほかの読み取り（Manga OCR、PaddleOCR、EasyOCR、Pororo） |
-| **翻訳** | オフラインモデル（CTranslate2 / llama.cpp）または自分のキーによるクラウド翻訳 |
-| **セグメンテーションとクリーニング** | 元テキストのマスク生成と背景の復元（LaMa、ONNX） |
-| **写植** | フォントスタイル検出、テキストエフェクト、レイアウトツール、インライン編集 |
-| **書き出し** | レイヤーとメタデータ付き PSD、統合画像、バッチ ZIP 出力 |
-| **AIO** | バッチ全体に対してパイプラインを自動または工程ごとに実行 |
+| **取り込み** | 画像・PDF・PSD・CBZ/7z・`.koma` SQLite プロジェクト、縦長ウェブトゥーン (`VirtualPage`) の Smart Split と ORB+RANSAC 位置合わせ |
+| **検出** | `RT-DETR v2`、`Koharu Layout HighRes`、`Split Detector CPU`、`YSGYolo OBB`、`Text Style Classifier 8-Head` |
+| **OCR** | `Hayai OCR v2.7`、`Baberu OCR v1.2`、`PP-OCRv6`、`PaddleOCR-VL 1.6`、`HunyuanOCR 1.5 GGUF`、`Qwen3-VL 4B`、`Manga OCR Mobile`、`CharSpot`、`Meiki OCR`、`OSD Script Router` |
+| **翻訳** | オフライン GGUF/CT2 (`Hy-MT3`、`Gemma 4`、`Qwen3 8B`、`EuroLLM 9B`、`TranslateGemma 4B`、`GalTransl v4`、`Sakura 14B`) または BYOK クラウド、VLM モザイク文脈、軽量チャプターメモリ、ILP 話者推定、自動用語集、30 キーローテーション |
+| **セグメンテーション・クリーニング** | `Koharu Hi-SAM (PageGlyphMap)`、`SAM 2.1 Tiny`、`CTD Text Mask`、3 段階の数理＋ニューラル消去 (`LaMa Large Dynamic`、`LaMa Manga INT8`、`MI-GAN`、ローカル `sd.cpp`) |
+| **写植・レビュー** | Typography v2（曲線・アーチ、グラデーション、3D シャドウ、プリセット）、手動スキャンレーターツール、5 モード比較レビュー、一括検索置換、見開きリーダー、自動彩色 (Colorizer) |
+| **書き出し・自動化** | 双方向 PSD、`BallonsTranslator`/`comic-translate`/`LabelPlus`/`.koma` 相互運用、Streamable HTTP MCP サーバー、ヘッドレス CLI、MV3 ブラウザ拡張 |
+| **AIO** | Fork-Join バッチ実行、ハードウェア別 VRAM バッジ (`Above your hardware`)、低 VRAM 自動フォールバック、工程別コントロール |
 
-さらに: 14 言語の UI、コミュニティフィード、リソースガイド、モデルマネージャー、キーボードショート
-カット、Discord リッチプレゼンス、差分アップデーター。
+さらに: 14 言語の UI、コミュニティフィード、リソースガイド、保存先変更対応の Model Vault、
+キーボードショートカット、Discord リッチプレゼンス、ハイブリッド OTA/Zstd アップデーター。
 
 ## アーキテクチャ
 
@@ -55,7 +54,7 @@ ModelScope、GitHub リリース）から必要に応じてダウンロードさ
 │ デスクトップシェル — Tauri 2 (Rust)                         │
 │  · ウィンドウ/更新/ディープリンク · 安全な IPC · 証明書ピン留め │
 │  ┌─────────────────────────────────────────────────────┐  │
-│  │ UI — React 18 + Vite 6 + TypeScript + Zustand       │  │
+│  │ UI — React 19 + Vite 6 + TypeScript + Zustand       │  │
 │  └─────────────────────────────────────────────────────┘  │
 │  ┌─────────────────────────────────────────────────────┐  │
 │  │ サイドカー — FastAPI "mini-backend" (127.0.0.1)      │  │

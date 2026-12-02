@@ -203,7 +203,7 @@ export const ModelCardClassic = ({
               📦
             </span>
             {model.name}
-            {model.recommended && (
+            {model.recommended && !aboveHardware && (
               <span className={styles.recommendedBadge}>
                 <Star size={7} /> {t('modelCard.recommended')}
               </span>

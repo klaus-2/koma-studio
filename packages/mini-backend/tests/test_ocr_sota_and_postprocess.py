@@ -86,6 +86,16 @@ def test_confidence_fallback_and_script_router() -> None:
     )
     assert rec_ja_gpu == "hayai_ocr_v2_7"
 
+    rec_ja_low_vram = recommend_ocr_model_for_region(
+        detected_language="ja",
+        bbox=(10, 10, 50, 120),
+        page_size=(1000, 1000),
+        has_gpu=True,
+        low_vram=True,
+        is_installed_fn=lambda key: key in {"hayai_ocr_v2_7", "baberu_ocr_v1_2"},
+    )
+    assert rec_ja_low_vram == "baberu_ocr_v1_2"
+
 
 def test_sota_ocr_models_registered_in_factory() -> None:
     for key in (
@@ -98,5 +108,158 @@ def test_sota_ocr_models_registered_in_factory() -> None:
         "qwen3_vl_4b",
         "manga_ocr_mobile",
         "manga_ocr_charspot",
+        "osd_script_router",
     ):
         assert key in OCR_MODELS
+
+
+def test_hayai_ocr_prefers_model_ocr_and_kwarg_build_result(tmp_path: Path) -> None:
+    from PIL import Image  # noqa: PLC0415
+    from models.ocr.base_ocr import OCRInputRegion  # noqa: PLC0415
+    from models.ocr.hayai.engine import HayaiOcrEngine  # noqa: PLC0415
+
+    class _FakeTorch:
+        class _Ctx:
+            def __enter__(self) -> None:
+                return None
+
+            def __exit__(self, *_args: object) -> None:
+                return None
+
+        @staticmethod
+        def inference_mode() -> _Ctx:
+            return _FakeTorch._Ctx()
+
+    class _FakeModel:
+        def ocr(self, images, _processor, **_kwargs) -> list[str]:
+            return ["テスト" for _ in images]
+
+    engine = HayaiOcrEngine(model_dir=tmp_path, use_gpu=False)
+    engine._runtime._value = (_FakeModel(), object(), _FakeTorch(), "cpu", "float32", False, 8)  # type: ignore[attr-defined]
+    img = Image.new("RGB", (64, 64), (255, 255, 255))
+    results = engine._recognize(img, [OCRInputRegion(id="r1", bbox=(0, 0, 32, 32))])
+    assert len(results) == 1
+    assert results[0].text == "テスト"
+    assert results[0].model_key == "hayai_ocr_v2_7"
+
+
+def test_manga_ocr_mobile_static_kv_cache_and_position_ids(tmp_path: Path) -> None:
+    from PIL import Image  # noqa: PLC0415
+    from models.ocr.base_ocr import OCRInputRegion  # noqa: PLC0415
+    from models.ocr.manga_ocr_mobile.engine import MangaOcrMobileEngine  # noqa: PLC0415
+
+    seen_positions: list[int] = []
+
+    class _FakeInp:
+        def __init__(self, name: str, shape: list[int]) -> None:
+            self.name = name
+            self.shape = shape
+
+    class _FakeEnc:
+        def get_inputs(self):
+            return [_FakeInp("img", [1, 3, 224, 224])]
+
+        def run(self, _out, _feed):
+            return [np.zeros((1, 196, 256), dtype=np.float32)]
+
+    class _FakeDecInit:
+        def get_inputs(self):
+            return [_FakeInp("encoder_hidden_states", [1, 196, 256]), _FakeInp("input_ids", [1, 1])]
+
+        def run(self, _out, _feed):
+            logits = np.full((1, 6), -10.0, dtype=np.float32)
+            logits[0, 4] = 10.0
+            return [
+                logits,
+                np.zeros((1, 1, 1, 1, 4), dtype=np.float32),
+                np.zeros((1, 1, 1, 1, 4), dtype=np.float32),
+                np.zeros((1, 1, 1, 196, 4), dtype=np.float32),
+                np.zeros((1, 1, 1, 196, 4), dtype=np.float32),
+            ]
+
+    class _FakeDecStep:
+        def get_inputs(self):
+            return [
+                _FakeInp("encoder_hidden_states", [1, 196, 256]),
+                _FakeInp("input_ids", [1, 1]),
+                _FakeInp("position_ids", [1, 1]),
+                _FakeInp("self_k_cache", [1, 1, 1, 16, 4]),
+                _FakeInp("self_v_cache", [1, 1, 1, 16, 4]),
+                _FakeInp("cross_k_cache", [1, 1, 1, 196, 4]),
+                _FakeInp("cross_v_cache", [1, 1, 1, 196, 4]),
+            ]
+
+        def run(self, _out, feed):
+            seen_positions.append(int(feed["position_ids"][0, 0]))
+            logits = np.full((1, 6), -10.0, dtype=np.float32)
+            logits[0, 5 if len(seen_positions) == 1 else 3] = 10.0
+            return [
+                logits,
+                np.zeros((1, 1, 1, 1, 4), dtype=np.float32),
+                np.zeros((1, 1, 1, 1, 4), dtype=np.float32),
+            ]
+
+    vocab = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", "あ", "い"]
+    engine = MangaOcrMobileEngine(providers=["CPUExecutionProvider"], model_dir=tmp_path)
+    engine._runtime._value = (_FakeEnc(), _FakeDecInit(), _FakeDecStep(), vocab)  # type: ignore[attr-defined]
+    img = Image.new("RGB", (64, 64), (255, 255, 255))
+    results = engine._recognize(img, [OCRInputRegion(id="r1", bbox=(0, 0, 32, 32))])
+    assert results[0].text == "あい"
+    assert seen_positions == [2, 3]
+
+
+def test_charspot_decodes_four_outputs_and_characters_vocab(tmp_path: Path) -> None:
+    import json  # noqa: PLC0415
+    from PIL import Image  # noqa: PLC0415
+    from models.ocr.base_ocr import OCRInputRegion  # noqa: PLC0415
+    from models.ocr.charspot.engine import CharspotOcrEngine  # noqa: PLC0415
+
+    class _FakeInp:
+        name = "img"
+
+    class _FakeSess:
+        def get_inputs(self):
+            return [_FakeInp()]
+
+        def run(self, _out, _feed):
+            boxes = np.zeros((2, 4), dtype=np.float32)
+            scores = np.array([0.8, 0.9], dtype=np.float32)
+            ids = np.array([1, 0], dtype=np.int64)
+            order = np.array([1, 0], dtype=np.int64)
+            return [boxes, scores, ids, order]
+
+    cfg = {"input": {"cell": 16, "budget_cells": 256}}
+    vocab = ["あ", "い"]
+    engine = CharspotOcrEngine(providers=["CPUExecutionProvider"], model_dir=tmp_path)
+    engine._runtime._value = (_FakeSess(), vocab, cfg)  # type: ignore[attr-defined]
+    img = Image.new("RGB", (64, 64), (255, 255, 255))
+    results = engine._recognize(img, [OCRInputRegion(id="r1", bbox=(0, 0, 40, 40))])
+    assert results[0].text == "あい"
+    assert abs(results[0].score - 0.85) < 1e-5
+
+
+def test_osd_router_masks_non_script_classes_over_timesteps(tmp_path: Path) -> None:
+    from models.ocr.script_router import OsdScriptRouter  # noqa: PLC0415
+
+    labels = ["NULL", "Joined", "Broken", "Japanese", "Latin", "Common"]
+
+    class _FakeInp:
+        name = "image"
+        shape = [1, 1, 48, "width"]
+
+    class _FakeSess:
+        def get_inputs(self):
+            return [_FakeInp()]
+
+        def run(self, _out, _feed):
+            out = np.zeros((5, len(labels)), dtype=np.float32)
+            out[:, 2] = 0.9  # Broken
+            out[:, 5] = 0.5  # Common
+            out[:, 3] = 0.3  # Japanese
+            return [out]
+
+    router = OsdScriptRouter(tmp_path, providers=["CPUExecutionProvider"])
+    router._session = _FakeSess()  # type: ignore[assignment]
+    router._labels = labels
+    crop = np.full((48, 96, 3), 255, dtype=np.uint8)
+    assert router.detect_script(crop) == "ja"

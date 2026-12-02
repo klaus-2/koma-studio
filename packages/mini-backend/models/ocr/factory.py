@@ -16,7 +16,7 @@ from core.device import (
     get_device_info,
 )
 from core.engine_idle import register_idle_cache
-from core.models_store import model_is_installed
+from core.models_store import model_is_installed, resolve_model_dir
 from models.engine_cache import LruEngineCache
 from models.ocr.base_ocr import BaseOCR
 from models.ocr.easyocr import EasyOCREngine
@@ -73,6 +73,11 @@ from models.ocr.ppocr_v6 import (
     PPOCRV6MediumEngine,
     ppocr_v6_runtime_ready,
     resolve_ppocr_v6_model_dir,
+)
+from models.ocr.script_router import (
+    OSD_ROUTER_MODEL_ID,
+    OsdScriptRouterOcrEngine,
+    osd_router_runtime_ready,
 )
 from models.ocr.transformers_vlm import TransformersVlmOcrEngine
 from models.ocr.transformers_vlm.storage import (
@@ -155,6 +160,7 @@ _RUNTIME_READY: Mapping[str, _ReadyCheck] = {
     "hunyuan_ocr_1_5_gguf": _language_agnostic(hunyuan_ocr_gguf_runtime_ready),
     "manga_ocr_mobile": _language_agnostic(manga_ocr_mobile_runtime_ready),
     "manga_ocr_charspot": _language_agnostic(charspot_runtime_ready),
+    "osd_script_router": _language_agnostic(osd_router_runtime_ready),
 }
 
 
@@ -212,7 +218,7 @@ _SPECS: tuple[_OcrModelSpec, ...] = (
     _OcrModelSpec("qwen3_vl_4b", "Qwen3-VL 4B", (_MULTI,), "gpu_8gb+", "VLM OCR geral",
                   "Multimodal Qwen3-VL 4B OCR.", min_vram_gb=_vram_gb("qwen3_vl_4b")),
     _OcrModelSpec("hayai_ocr_v2_7", "Hayai OCR v2.7 Supernova", ("ja",), "gpu", "SOTA Manga OCR",
-                  "SOTA Japanese manga OCR (95.7% EM) via PyTorch."),
+                  "SOTA Japanese manga OCR (95.7% EM) via PyTorch.", min_vram_gb=6.0),
     _OcrModelSpec("baberu_ocr_v1_2", "Baberu OCR v1.2 (ONNX)", ("ja", "zh", "en"), "cpu_gpu", "SOTA ONNX OCR",
                   "Pure ONNX KV-cache manga OCR for JA/ZH/EN."),
     _OcrModelSpec("ppocr_v6_manga", "PP-OCRv6 Manga (ONNX)", ("ja",), "cpu_gpu", "Fast webtoon/manga OCR",
@@ -225,6 +231,8 @@ _SPECS: tuple[_OcrModelSpec, ...] = (
                   "Split KV-cache ONNX Japanese manga OCR (~62 MB)."),
     _OcrModelSpec("manga_ocr_charspot", "Manga OCR CharSpot (ONNX, NC)", ("ja",), "cpu_gpu", "Non-AR JA OCR (NC)",
                   "Opt-in CC-BY-NC-SA single-pass heatmap Japanese OCR."),
+    _OcrModelSpec("osd_script_router", "OSD Script Router (ONNX)", (_MULTI,), "cpu_gpu", "Auto-route per region",
+                  "Detects each region's script via OSD LSTM and routes to the best installed OCR engine."),
 )
 
 
@@ -406,6 +414,8 @@ def _build_ocr_engine(model_key: str, device_info: DeviceInfo, language: str) ->
         return MangaOcrMobileEngine(providers=providers, model_dir=resolve_manga_ocr_mobile_model_dir())
     if model_key == "manga_ocr_charspot":
         return CharspotOcrEngine(providers=providers, model_dir=resolve_charspot_model_dir())
+    if model_key == OSD_ROUTER_MODEL_ID:
+        return OsdScriptRouterOcrEngine(model_dir=resolve_model_dir(OSD_ROUTER_MODEL_ID), use_gpu=device_info.has_gpu)
     if model_key == "pororo":
         return PororoOCREngine(language="ko")
     if model_key == "paddleocr_en_v5":

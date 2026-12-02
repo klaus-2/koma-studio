@@ -63,7 +63,7 @@ Object.defineProperty(window, "localStorage", {
 });
 
 const getAppVersionMock = vi.fn<() => string | null>(() => null);
-const fetchReleaseMock = vi.fn<() => Promise<ReleaseResponse>>();
+const fetchReleaseMock = vi.fn<(url?: string) => Promise<ReleaseResponse>>();
 
 type BridgeStateMock = ReturnType<
   typeof vi.fn<() => Promise<UpdaterStatusPayload | null>>
@@ -143,7 +143,7 @@ vi.mock("../i18n", () => ({
 }));
 
 vi.mock("../utils/http", () => ({
-  fetchWithTimeoutAndRetry: () => fetchReleaseMock(),
+  fetchWithTimeoutAndRetry: (url: string) => fetchReleaseMock(url),
 }));
 
 vi.mock("@/lib/desktop-bridge", () => ({
@@ -833,5 +833,19 @@ describe("useUpdater", () => {
       window.dispatchEvent(new Event("focus"));
     });
     expect(fetchReleaseMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("queries GitHub API directly without requesting CORS-blocked static download manifest", async () => {
+    getAppVersionMock.mockReturnValue("1.4.0");
+    fetchReleaseMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => buildListedRelease("v1.4.1"),
+    });
+
+    await checkForUpdate();
+    expect(fetchReleaseMock).toHaveBeenCalledTimes(1);
+    const requestedUrls = fetchReleaseMock.mock.calls.map((call) => String((call as unknown[])[0] ?? ""));
+    expect(requestedUrls.some((url) => url.includes("koma-release-manifest.json"))).toBe(false);
+    expect(requestedUrls[0]).toContain("https://api.github.com/repos/");
   });
 });

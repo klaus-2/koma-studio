@@ -266,6 +266,7 @@ class TranslationRegistrySnapshotTests(unittest.TestCase):
                 "implemented": True,
                 "kind": "local_gguf",
                 "requires": [],
+                "min_vram_gb": 6.0,
             },
         )
 
