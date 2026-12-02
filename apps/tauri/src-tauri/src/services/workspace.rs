@@ -1,8 +1,3 @@
-//! Workspace `.koma` package read/write over in-memory buffers (the wire
-//! contract shared with the Electron shell), with archive hardening: entry
-//! count, per-asset and total size caps, compression-ratio checks and
-//! normalize-then-verify of every path.
-
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions},
@@ -466,8 +461,6 @@ pub(crate) fn open_workspace_archive(
             ));
         }
 
-        // ZIP headers can lie about the uncompressed size; the reader must be
-        // hard-capped instead of trusting the declared value.
         let declared = manifest_file.size() as usize;
         let mut limited = manifest_file.take(MAX_MANIFEST_BYTES + 1);
         let mut bytes = Vec::with_capacity(declared);
@@ -490,7 +483,6 @@ pub(crate) fn open_workspace_archive(
     let manifest = normalized_manifest(&manifest)?;
     validate_manifest_entries(&manifest)?;
 
-    // Every archive entry must be declared by the manifest and vice versa.
     {
         let mut expected: HashSet<String> = std::iter::once(MANIFEST_PATH.to_string())
             .chain(manifest.assets.iter().map(|entry| entry.path.clone()))
@@ -503,10 +495,15 @@ pub(crate) fn open_workspace_archive(
                     "Workspace contains unexpected or duplicated entries.".to_string(),
                 ));
             }
-            let name = if file.name() == MANIFEST_PATH {
+            let raw_name = file.name().map_err(|_| {
+                AppError::Archive(
+                    "Workspace contains unexpected or duplicated entries.".to_string(),
+                )
+            })?;
+            let name = if raw_name.as_ref() == MANIFEST_PATH {
                 MANIFEST_PATH.to_string()
             } else {
-                normalize_asset_path(file.name()).map_err(|_| {
+                normalize_asset_path(raw_name.as_ref()).map_err(|_| {
                     AppError::Archive(
                         "Workspace contains unexpected or duplicated entries.".to_string(),
                     )
@@ -573,8 +570,6 @@ pub fn read_workspace_package(file_path: &Path) -> AppResult<LoadedWorkspace> {
             entry,
         )?;
 
-        // Same hard cap as the manifest: never read past declared + 1 byte,
-        // regardless of what the compressed stream actually inflates to.
         let mut limited = source.take(entry.byte_length.saturating_add(1));
         let mut buffer = Vec::with_capacity(entry.byte_length as usize);
         limited.read_to_end(&mut buffer)?;
@@ -623,7 +618,6 @@ mod tests {
         assert!(rendered.ends_with(".koma"));
         assert!(!rendered.contains("user-1"));
 
-        // Guests and empty ids share the same slot.
         assert_eq!(
             workspace_autosave_path(Path::new("w"), None),
             workspace_autosave_path(Path::new("w"), Some("  "))

@@ -4,7 +4,7 @@ version = "1.5.0"
 description = "KŌMA Studio v2 — Tauri shell"
 authors = ["KŌMA Studio"]
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 autobins = false
 default-run = "koma-studio-v2"
 
@@ -20,7 +20,7 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-shell = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-log = "2"
@@ -57,7 +57,7 @@ keyring = { version = "3.6", default-features = false, features = [
   "crypto-rust"
 ] }
 
-infer = "0.19"
+infer = "0.22"
 mime_guess = "2"
 
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "multipart"] }
@@ -79,7 +79,7 @@ url = "2"
 
 tempfile = "3"
 fs2 = "0.4"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 tar = "0.4"
 zstd = "0.13"
 minisign-verify = "0.2"
@@ -87,7 +87,7 @@ semver = { version = "1", features = ["serde"] }
 
 notify = "7"
 
-discord-rich-presence = { version = "0.2", optional = true }
+discord-rich-presence = { version = "1.1", optional = true }
 
 zeroize = "1"
 

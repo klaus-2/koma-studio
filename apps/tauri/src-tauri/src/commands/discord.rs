@@ -579,7 +579,7 @@ mod transport {
         }
 
         pub fn connect(&mut self, client_id: &str) -> Result<(), String> {
-            let mut client = DiscordIpcClient::new(client_id).map_err(|e| e.to_string())?;
+            let mut client = DiscordIpcClient::new(client_id);
             client.connect().map_err(|e| e.to_string())?;
             self.client = Some(client);
             Ok(())
