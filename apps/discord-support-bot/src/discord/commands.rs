@@ -15,6 +15,8 @@ use tracing::{error, warn};
 use crate::ai::run_support_agent;
 use crate::discord::formatting::{compose_discord_reply, prepare_text_for_tts};
 use crate::discord::prompts::truncate_chars;
+use crate::discord::release_commands::{handle_release, register_release_command};
+use crate::discord::releases::effective_release_channel_id;
 use crate::discord::BotState;
 use crate::github::{evaluate_viability, GitHubClient};
 use crate::rag::repo_tools::build_repo_snapshot;
@@ -130,6 +132,7 @@ pub fn register_commands_payload() -> Vec<CreateCommand> {
             ),
         CreateCommand::new("modstatus")
             .description("[Staff] Show moderation filter configuration and live counters"),
+        register_release_command(),
     ]
 }
 
@@ -142,6 +145,7 @@ pub async fn handle_slash_command(ctx: &Context, cmd: &CommandInteraction, state
         "status" => handle_status(ctx, cmd, &state).await,
         "reindex" => handle_reindex(ctx, cmd, &state).await,
         "modstatus" => handle_modstatus(ctx, cmd, &state).await,
+        "release" => handle_release(ctx, cmd, &state).await,
         other => {
             let _ = cmd
                 .create_response(
@@ -766,6 +770,26 @@ async fn handle_status(ctx: &Context, cmd: &CommandInteraction, state: &BotState
                 uptime_secs % 60
             ),
             true,
+        )
+        .field(
+            "Release Watcher",
+            {
+                let ch = effective_release_channel_id(state)
+                    .map(|id| format!("<#{id}>"))
+                    .unwrap_or_else(|| "unset".to_string());
+                let last = state
+                    .rag
+                    .latest_announced_release()
+                    .ok()
+                    .flatten()
+                    .map(|(tag, _)| format!("`{tag}`"))
+                    .unwrap_or_else(|| "none".to_string());
+                format!(
+                    "Channel: {ch} • Interval: `{}s` • Last: {last}",
+                    state.config.release_check_interval_secs
+                )
+            },
+            false,
         );
 
     cmd.edit_response(&ctx.http, EditInteractionResponse::new().embed(embed))
@@ -862,7 +886,7 @@ async fn handle_modstatus(ctx: &Context, cmd: &CommandInteraction, state: &BotSt
     Ok(())
 }
 
-fn is_staff_member(cmd: &CommandInteraction, staff_role_ids: &[u64]) -> bool {
+pub(super) fn is_staff_member(cmd: &CommandInteraction, staff_role_ids: &[u64]) -> bool {
     let Some(member) = cmd.member.as_ref() else {
         return false;
     };
@@ -879,7 +903,7 @@ fn is_staff_member(cmd: &CommandInteraction, staff_role_ids: &[u64]) -> bool {
         .any(|r| staff_role_ids.contains(&r.get()))
 }
 
-fn get_str_opt(options: &[ResolvedOption<'_>], name: &str) -> Option<String> {
+pub(super) fn get_str_opt(options: &[ResolvedOption<'_>], name: &str) -> Option<String> {
     options.iter().find_map(|opt| {
         if opt.name == name {
             if let ResolvedValue::String(s) = opt.value {
@@ -890,7 +914,7 @@ fn get_str_opt(options: &[ResolvedOption<'_>], name: &str) -> Option<String> {
     })
 }
 
-fn get_bool_opt(options: &[ResolvedOption<'_>], name: &str) -> Option<bool> {
+pub(super) fn get_bool_opt(options: &[ResolvedOption<'_>], name: &str) -> Option<bool> {
     options.iter().find_map(|opt| {
         if opt.name == name {
             if let ResolvedValue::Boolean(b) = opt.value {

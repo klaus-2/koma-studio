@@ -21,6 +21,9 @@ AI-powered agentic technical support, identifier-aware repository RAG search, in
 - **GitHub Viability Triage & User-Confirmed Issue / Draft PR Creation**:
   - Proactively flags genuine bugs or feature ideas during support conversations or via `/suggest` and asks for user confirmation before publishing anything.
   - Falls back to a 1-click pre-filled **Open on GitHub** link button if `GITHUB_TOKEN` is unset.
+- **Release Announcements & Hourly Auto-Watcher (`/release`)**:
+  - Automatically checks GitHub every hour (`RELEASE_CHECK_INTERVAL_SECS=3600`) for newly published releases and posts a rich KŌMA-styled embed with platform download links, changelog formatting, interactive **All Files** / **How to Update** buttons, optional role pings, and automatic Announcement channel crossposting.
+  - Staff can also use `/release post`, `/release create` (with optional GitHub Release creation or interactive multi-line modal), `/release check`, `/release config`, and `/release status`.
 - **Community Moderation**:
   - Sliding-window flood/spam rate limiting, unauthorized Discord invite filtering, phishing/scam URL heuristics, mass-mention protection, and structured mod-log embeds.
 

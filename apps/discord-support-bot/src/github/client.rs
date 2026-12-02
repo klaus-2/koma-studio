@@ -22,6 +22,48 @@ pub struct CreatedGitHubItem {
     pub branch_name: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReleaseAuthor {
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReleaseAsset {
+    pub name: String,
+    pub size: u64,
+    pub browser_download_url: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct GitHubRelease {
+    pub id: u64,
+    pub tag_name: String,
+    pub name: Option<String>,
+    pub body: Option<String>,
+    pub html_url: String,
+    pub draft: bool,
+    pub prerelease: bool,
+    pub published_at: Option<String>,
+    pub created_at: Option<String>,
+    pub author: Option<ReleaseAuthor>,
+    #[serde(default)]
+    pub assets: Vec<ReleaseAsset>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CreateGitHubReleaseRequest<'a> {
+    pub tag_name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_commitish: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<&'a str>,
+    pub draft: bool,
+    pub prerelease: bool,
+    pub generate_release_notes: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct GitHubClient {
     http: Client,
@@ -149,6 +191,87 @@ impl GitHubClient {
 
     pub fn repo_slug(&self) -> String {
         format!("{}/{}", self.owner, self.repo)
+    }
+
+    pub fn repo_url(&self) -> String {
+        format!("https://github.com/{}/{}", self.owner, self.repo)
+    }
+
+    pub async fn fetch_latest_release(&self) -> Result<Option<GitHubRelease>> {
+        let url = format!(
+            "https://api.github.com/repos/{}/{}/releases/latest",
+            self.owner, self.repo
+        );
+        let resp = self.http.get(&url).send().await?;
+        let status = resp.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let text = resp.text().await?;
+        if !status.is_success() {
+            anyhow::bail!("GitHub latest release fetch failed ({status}): {text}");
+        }
+        let release: GitHubRelease = serde_json::from_str(&text)?;
+        Ok(Some(release))
+    }
+
+    pub async fn fetch_releases(&self, limit: usize) -> Result<Vec<GitHubRelease>> {
+        let per_page = limit.clamp(1, 25);
+        let url = format!(
+            "https://api.github.com/repos/{}/{}/releases?per_page={per_page}",
+            self.owner, self.repo
+        );
+        let resp = self.http.get(&url).send().await?;
+        let status = resp.status();
+        let text = resp.text().await?;
+        if !status.is_success() {
+            anyhow::bail!("GitHub releases list failed ({status}): {text}");
+        }
+        let releases: Vec<GitHubRelease> = serde_json::from_str(&text)?;
+        Ok(releases)
+    }
+
+    pub async fn fetch_release_by_tag(&self, tag: &str) -> Result<Option<GitHubRelease>> {
+        let clean = tag.trim();
+        if clean.is_empty() {
+            return Ok(None);
+        }
+        let url = format!(
+            "https://api.github.com/repos/{}/{}/releases/tags/{}",
+            self.owner, self.repo, clean
+        );
+        let resp = self.http.get(&url).send().await?;
+        let status = resp.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let text = resp.text().await?;
+        if !status.is_success() {
+            anyhow::bail!("GitHub release lookup for `{clean}` failed ({status}): {text}");
+        }
+        let release: GitHubRelease = serde_json::from_str(&text)?;
+        Ok(Some(release))
+    }
+
+    pub async fn create_release(
+        &self,
+        req: &CreateGitHubReleaseRequest<'_>,
+    ) -> Result<GitHubRelease> {
+        if !self.configured {
+            anyhow::bail!("GITHUB_TOKEN is not configured on the bot");
+        }
+        let url = format!(
+            "https://api.github.com/repos/{}/{}/releases",
+            self.owner, self.repo
+        );
+        let resp = self.http.post(&url).json(req).send().await?;
+        let status = resp.status();
+        let text = resp.text().await?;
+        if !status.is_success() {
+            anyhow::bail!("GitHub release creation failed ({status}): {text}");
+        }
+        let created: GitHubRelease = serde_json::from_str(&text)?;
+        Ok(created)
     }
 
     pub async fn check_auth(&self) -> Result<String> {

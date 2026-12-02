@@ -22,6 +22,7 @@ use crate::discord::prompts::{
     build_thread_title, should_open_support_thread, should_respond_to_message, truncate_chars,
     ThreadPolicy,
 };
+use crate::discord::releases::spawn_release_watcher;
 use crate::discord::BotState;
 use crate::moderation::ModAction;
 use crate::rag::sync_repository;
@@ -135,6 +136,8 @@ impl EventHandler for Handler {
                 }
             });
         }
+
+        spawn_release_watcher(Arc::clone(&ctx.http), Arc::clone(&self.state));
     }
 
     async fn message(&self, ctx: Context, msg: Message) {

@@ -39,6 +39,11 @@ pub struct AppConfig {
     pub github_repo: String,
     pub github_base_branch: String,
 
+    pub release_channel_id: Option<u64>,
+    pub release_check_interval_secs: u64,
+    pub release_ping_role_id: Option<u64>,
+    pub release_include_prereleases: bool,
+
     pub moderation_enabled: bool,
     pub mod_flood_max_msgs: usize,
     pub mod_flood_window_secs: u64,
@@ -129,6 +134,11 @@ impl AppConfig {
             github_repo: env::var("GITHUB_REPO").unwrap_or_else(|_| "koma-studio".to_string()),
             github_base_branch: env::var("GITHUB_BASE_BRANCH")
                 .unwrap_or_else(|_| "main".to_string()),
+
+            release_channel_id: parse_opt_u64("RELEASE_CHANNEL_ID"),
+            release_check_interval_secs: parse_u64("RELEASE_CHECK_INTERVAL_SECS", 3600),
+            release_ping_role_id: parse_opt_u64("RELEASE_PING_ROLE_ID"),
+            release_include_prereleases: parse_bool("RELEASE_INCLUDE_PRERELEASES", false),
 
             moderation_enabled: parse_bool("MODERATION_ENABLED", true),
             mod_flood_max_msgs: parse_usize("MOD_FLOOD_MAX_MSGS", 6).max(2),

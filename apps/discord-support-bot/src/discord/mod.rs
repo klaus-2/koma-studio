@@ -3,6 +3,8 @@ pub mod formatting;
 pub mod handler;
 pub mod interactions;
 pub mod prompts;
+pub mod release_commands;
+pub mod releases;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -31,6 +33,7 @@ pub struct BotState {
     pub bot_user_id: AtomicU64,
     pub status_task_started: AtomicBool,
     pub rag_sync_task_started: AtomicBool,
+    pub release_watcher_task_started: AtomicBool,
 }
 
 impl BotState {
@@ -53,6 +56,7 @@ impl BotState {
             bot_user_id: AtomicU64::new(0),
             status_task_started: AtomicBool::new(false),
             rag_sync_task_started: AtomicBool::new(false),
+            release_watcher_task_started: AtomicBool::new(false),
         }
     }
 

@@ -19,6 +19,10 @@ pub async fn handle_component_interaction(
     comp: &ComponentInteraction,
     state: Arc<BotState>,
 ) {
+    if crate::discord::releases::handle_release_component(ctx, comp, Arc::clone(&state)).await {
+        return;
+    }
+
     let custom_id = comp.data.custom_id.as_str();
     let Some((action, proposal_id)) = custom_id.split_once(':') else {
         return;
@@ -215,6 +219,10 @@ pub async fn handle_modal_interaction(
     modal: &ModalInteraction,
     state: Arc<BotState>,
 ) {
+    if crate::discord::releases::handle_release_modal(ctx, modal, Arc::clone(&state)).await {
+        return;
+    }
+
     let Some(proposal_id) = modal.data.custom_id.strip_prefix("gh_edit_modal:") else {
         return;
     };

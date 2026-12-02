@@ -141,6 +141,14 @@ impl RagStore {
                 thread_id TEXT PRIMARY KEY,
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS announced_releases (
+                tag_name TEXT PRIMARY KEY,
+                release_id INTEGER,
+                channel_id TEXT NOT NULL,
+                message_id TEXT,
+                announced_at TEXT NOT NULL
+            );
             ",
         )
         .context("failed initializing SQLite RAG base tables")?;
@@ -864,6 +872,57 @@ impl RagStore {
             )
             .optional()?;
         Ok(found.is_some())
+    }
+
+    pub fn is_release_announced(&self, tag_name: &str) -> Result<bool> {
+        let conn = self.conn.lock().expect("RAG SQLite mutex poisoned");
+        let found: Option<String> = conn
+            .query_row(
+                "SELECT tag_name FROM announced_releases WHERE tag_name = ?1",
+                params![tag_name],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(found.is_some())
+    }
+
+    pub fn record_announced_release(
+        &self,
+        tag_name: &str,
+        release_id: Option<u64>,
+        channel_id: u64,
+        message_id: Option<u64>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().expect("RAG SQLite mutex poisoned");
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO announced_releases (tag_name, release_id, channel_id, message_id, announced_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(tag_name) DO UPDATE SET
+               release_id = COALESCE(excluded.release_id, announced_releases.release_id),
+               channel_id = excluded.channel_id,
+               message_id = COALESCE(excluded.message_id, announced_releases.message_id),
+               announced_at = excluded.announced_at",
+            params![
+                tag_name,
+                release_id.map(|id| id as i64),
+                channel_id.to_string(),
+                message_id.map(|id| id.to_string()),
+                now,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn latest_announced_release(&self) -> Result<Option<(String, String)>> {
+        let conn = self.conn.lock().expect("RAG SQLite mutex poisoned");
+        conn.query_row(
+            "SELECT tag_name, announced_at FROM announced_releases ORDER BY announced_at DESC LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(Into::into)
     }
 }
 
