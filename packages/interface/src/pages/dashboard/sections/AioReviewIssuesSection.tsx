@@ -152,6 +152,19 @@ export default function AioReviewIssuesSection(props: {
   const aioTgtLang = useAioPipelineStore((s) => s.aioTgtLang);
   const setActiveStageTab = useUiShellStore((s) => s.setActiveStageTab);
   const { focusRegion } = useRegionFocusScroll();
+  const [showBilingualSpread, setShowBilingualSpread] = useState(false);
+  const bilingualRows = useMemo(
+    () =>
+      images.flatMap((image) =>
+        (aioDetectionsByImage[image.id] ?? EMPTY_AIO_REGIONS).map((region) => ({
+          imageId: image.id,
+          regionId: region.id,
+          original: (region.recognizedText ?? '').trim(),
+          translated: (region.renderText ?? region.translatedText ?? '').trim(),
+        })),
+      ),
+    [images, aioDetectionsByImage],
+  );
   const regionIssues = useMemo(
     () =>
       images.flatMap((image) =>
@@ -308,7 +321,42 @@ export default function AioReviewIssuesSection(props: {
             {filterCounts[kind]}
           </button>
         ))}
+        <button
+          type="button"
+          className={skin.ghostButton}
+          aria-pressed={showBilingualSpread}
+          onClick={() => setShowBilingualSpread((prev) => !prev)}
+        >
+          {t('dashboard.aio.review.bilingualSpread')}
+        </button>
       </div>
+      {showBilingualSpread && bilingualRows.length > 0 && (
+        <div className="mt-2 max-h-60 overflow-y-auto border border-current/15 p-2 text-xs">
+          <div className="grid grid-cols-2 gap-2 border-b border-current/15 pb-1 font-semibold">
+            <span>{t('dashboard.aio.review.bilingualOriginal')}</span>
+            <span>{t('dashboard.aio.review.bilingualTranslated')}</span>
+          </div>
+          {bilingualRows.map((row) => (
+            <button
+              key={`${row.imageId}-${row.regionId}`}
+              type="button"
+              className="grid w-full grid-cols-2 gap-2 border-b border-current/10 py-1 text-left hover:bg-current/5"
+              onClick={() => {
+                setActiveId(row.imageId);
+                setAioSelectedRegionByImage((prev) => ({
+                  ...prev,
+                  [row.imageId]: row.regionId,
+                }));
+                setActiveStageTab('getTranslations');
+                void focusRegion({ imageId: row.imageId, regionId: row.regionId });
+              }}
+            >
+              <span className="truncate">{row.original || '—'}</span>
+              <span className="truncate">{row.translated || '—'}</span>
+            </button>
+          ))}
+        </div>
+      )}
       {pageOverflowActions.length > 0 && (
         <div className="koma-aio-pipeline-controls">
           {pageOverflowActions.map((action) => (

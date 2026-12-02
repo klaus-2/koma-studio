@@ -1,6 +1,6 @@
 import logging
 from abc import abstractmethod
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import ClassVar
 
@@ -16,6 +16,7 @@ from models.translation.base_translator import (
 )
 from models.translation.chunking import estimate_tokens, split_regions_by_token_budget
 from models.translation.json_types import JsonValue
+from models.translation.multimodal import build_prompt_cache_messages
 from models.translation.parsing import (
     _parse_llm_translation_map,
     dedupe_translation_notes_across_regions,
@@ -30,6 +31,44 @@ from models.translation.providers._common import (
 logger = logging.getLogger(__name__)
 
 LLM_MAX_OUTPUT_TOKENS = 4096
+
+
+def is_context_length_error(exc: BaseException) -> bool:
+    msg = str(exc).lower()
+    return any(
+        marker in msg
+        for marker in (
+            "context_length_exceeded",
+            "context length",
+            "maximum context length",
+            "prompt is too long",
+            "too many tokens",
+        )
+    )
+
+
+def build_openai_multimodal_payload(
+    *,
+    model_name: str,
+    system_rules: str,
+    glossary_and_memory: str,
+    recent_history: Sequence[tuple[str, str]],
+    user_prompt: str,
+    temperature: float,
+    image_bytes: bytes | None = None,
+) -> dict[str, object]:
+    return {
+        "model": model_name,
+        "messages": build_prompt_cache_messages(
+            system_rules=system_rules,
+            glossary_and_memory=glossary_and_memory,
+            recent_history=recent_history,
+            current_page_prompt=user_prompt,
+            image_bytes=image_bytes,
+        ),
+        "temperature": temperature,
+        "response_format": {"type": "json_object"},
+    }
 
 
 @dataclass(frozen=True, slots=True)

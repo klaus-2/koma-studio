@@ -54,6 +54,14 @@ CREATE TABLE IF NOT EXISTS tm (
     updated_at REAL,
     PRIMARY KEY (nfkc_key, src_lang, tgt_lang)
 );
+CREATE TABLE IF NOT EXISTS compact_memory (
+    work_id TEXT NOT NULL,
+    chapter_id TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    token_count INTEGER NOT NULL DEFAULT 0,
+    updated_at REAL NOT NULL,
+    PRIMARY KEY (work_id, chapter_id)
+);
 """
 
 
@@ -83,6 +91,15 @@ class CacheRow:
     notes: tuple[str, ...]
     engine_key: str
     created_at: float = field(default_factory=time.time)
+
+
+@dataclass(frozen=True)
+class CompactMemoryRow:
+    work_id: str
+    chapter_id: str
+    summary: str
+    token_count: int
+    updated_at: float = field(default_factory=time.time)
 
 
 def normalize_source_text(text: str) -> str:
@@ -175,6 +192,7 @@ class TranslationStore:
             if version == 0:
                 self._conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
             self._conn.commit()
+
         except Exception:
             self._conn.close()
             raise
@@ -232,6 +250,7 @@ class TranslationStore:
                 payload,
             )
             self._conn.commit()
+
         return len(payload)
 
     # ------------------------------------------------------------------- tm
@@ -299,6 +318,7 @@ class TranslationStore:
             )
             self._conn.commit()
 
+
     def bump_tm_hits(self, keys: Sequence[tuple[str, str, str]]) -> None:
         if not keys:
             return
@@ -309,6 +329,7 @@ class TranslationStore:
                 list(keys),
             )
             self._conn.commit()
+
 
     # ------------------------------------------------------------- lifecycle
 
@@ -346,6 +367,7 @@ class TranslationStore:
         before = self._db_path.stat().st_size
         with self._lock:
             self._conn.commit()
+
             self._conn.execute("VACUUM")
         return (before, self._db_path.stat().st_size)
 
@@ -366,7 +388,43 @@ class TranslationStore:
                 (bounded,),
             ).rowcount
             self._conn.commit()
+
         return int(removed_cache) + int(removed_tm)
+
+    def get_compact_memory(
+        self, work_id: str, chapter_id: str
+    ) -> CompactMemoryRow | None:
+        if not work_id or not chapter_id:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT summary, token_count, updated_at FROM compact_memory"
+                " WHERE work_id = ? AND chapter_id = ?",
+                (work_id, chapter_id),
+            ).fetchone()
+        if row is None:
+            return None
+        return CompactMemoryRow(
+            work_id=work_id,
+            chapter_id=chapter_id,
+            summary=str(row[0] or ""),
+            token_count=int(row[1] or 0),
+            updated_at=float(row[2] or 0.0),
+        )
+
+    def put_compact_memory(
+        self, work_id: str, chapter_id: str, summary: str, token_count: int
+    ) -> None:
+        if not work_id or not chapter_id:
+            return
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO compact_memory"
+                " (work_id, chapter_id, summary, token_count, updated_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (work_id, chapter_id, summary, max(0, int(token_count)), time.time()),
+            )
+            self._conn.commit()
 
     def close(self) -> None:
         with self._lock:

@@ -53,6 +53,8 @@ export const WorkGlossaryEditor = memo(({ noir }: WorkGlossaryEditorProps) => {
   const deleteWork = useWorksStore((s) => s.deleteWork);
   const assignChapterToWork = useWorksStore((s) => s.assignChapterToWork);
   const setWorkTerms = useWorksStore((s) => s.setWorkTerms);
+  const acceptPendingGlossary = useWorksStore((s) => s.acceptPendingGlossary);
+  const dismissPendingGlossary = useWorksStore((s) => s.dismissPendingGlossary);
   const images = useImageCollectionStore((s) => s.images);
 
   const [selectedWorkId, setSelectedWorkId] = useState<string | null>(null);
@@ -285,6 +287,40 @@ export const WorkGlossaryEditor = memo(({ noir }: WorkGlossaryEditorProps) => {
           >
             {t('dashboard.aio.glossary.add')}
           </button>
+
+          {(selectedWork.pendingGlossary ?? []).length > 0 && (
+            <div className="mt-2 flex flex-col gap-1.5 border-t border-current/10 pt-2">
+              <span className={classes.label}>
+                {t('dashboard.aio.works.pendingGlossaryTitle')}
+              </span>
+              {(selectedWork.pendingGlossary ?? []).map((cand) => (
+                <div
+                  key={cand.id}
+                  className="flex items-center justify-between gap-2 text-xs"
+                >
+                  <span className="min-w-0 flex-1 truncate">
+                    [{cand.category}] {cand.source} → {cand.target}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      className={classes.ghostButton}
+                      onClick={() => acceptPendingGlossary(selectedWork.id, cand.id)}
+                    >
+                      {t('dashboard.aio.works.pendingAccept')}
+                    </button>
+                    <button
+                      type="button"
+                      className={classes.ghostButton}
+                      onClick={() => dismissPendingGlossary(selectedWork.id, cand.id)}
+                    >
+                      {t('dashboard.aio.works.pendingIgnore')}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
           <span className={classes.label}>{t('dashboard.aio.works.chaptersTitle')}</span>
           {chapters.length === 0 ? (

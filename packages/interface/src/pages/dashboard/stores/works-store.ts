@@ -11,11 +11,32 @@ import { isRecord } from '../../../utils/guards';
  * labels carried by loaded images; the implicit direct-images group uses the
  * `DIRECT_IMAGES_CHAPTER_ID` constant) — no separate chapter system.
  */
+export type CharacterRegister = 'formal' | 'informal' | 'neutral';
+
+export interface WorkCharacterProfile {
+  id: string;
+  name: string;
+  pronouns: string;
+  register: CharacterRegister;
+  portraitDataUrl?: string;
+}
+
+export interface PendingGlossaryCandidate {
+  id: string;
+  category: string;
+  source: string;
+  target: string;
+  aliases: string[];
+  note: string;
+}
+
 export interface WorkRecord {
   id: string;
   name: string;
   chapterLabels: string[];
   terms: GlossaryTerm[];
+  characters?: WorkCharacterProfile[];
+  pendingGlossary?: PendingGlossaryCandidate[];
 }
 
 export interface WorksStore {
@@ -33,6 +54,10 @@ export interface WorksStore {
    */
   assignChapterToWork: (chapterLabel: string, workId: string | null) => void;
   setWorkTerms: (workId: string, terms: GlossaryTerm[]) => void;
+  setWorkCharacters: (workId: string, characters: WorkCharacterProfile[]) => void;
+  setPendingGlossary: (workId: string, candidates: PendingGlossaryCandidate[]) => void;
+  acceptPendingGlossary: (workId: string, candidateId: string) => void;
+  dismissPendingGlossary: (workId: string, candidateId: string) => void;
 }
 
 const WORKS_STORAGE_KEY = 'koma-studio.works.v1';
@@ -161,6 +186,56 @@ export const useWorksStore = create<WorksStore>()(
         set((state) => ({
           works: state.works.map((work) =>
             work.id === workId ? { ...work, terms } : work,
+          ),
+        })),
+      setWorkCharacters: (workId, characters) =>
+        set((state) => ({
+          works: state.works.map((work) =>
+            work.id === workId ? { ...work, characters } : work,
+          ),
+        })),
+      setPendingGlossary: (workId, candidates) =>
+        set((state) => ({
+          works: state.works.map((work) =>
+            work.id === workId ? { ...work, pendingGlossary: candidates } : work,
+          ),
+        })),
+      acceptPendingGlossary: (workId, candidateId) =>
+        set((state) => ({
+          works: state.works.map((work) => {
+            if (work.id !== workId) return work;
+            const pending = work.pendingGlossary ?? [];
+            const chosen = pending.find((c) => c.id === candidateId);
+            if (!chosen) return work;
+            const nextTerms = clampGlossary([
+              ...work.terms,
+              {
+                source: chosen.source,
+                target: chosen.target,
+                never_translate: false,
+                aliases: chosen.aliases,
+                note: chosen.note,
+                category: chosen.category,
+              },
+            ]);
+            return {
+              ...work,
+              terms: nextTerms,
+              pendingGlossary: pending.filter((c) => c.id !== candidateId),
+            };
+          }),
+        })),
+      dismissPendingGlossary: (workId, candidateId) =>
+        set((state) => ({
+          works: state.works.map((work) =>
+            work.id === workId
+              ? {
+                  ...work,
+                  pendingGlossary: (work.pendingGlossary ?? []).filter(
+                    (c) => c.id !== candidateId,
+                  ),
+                }
+              : work,
           ),
         })),
     }),

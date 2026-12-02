@@ -13,7 +13,9 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
+import json
 import re
+from typing import Final
 import unicodedata
 
 from core.config import GlossaryTerm
@@ -319,6 +321,8 @@ def run_translation_qa(
     *,
     target_language: str,
     translation_mode: str,
+    region_role: str | None = None,
+    check_structure: bool = False,
 ) -> QAOutcome:
     """Detectors + deterministic echo collapse for one (source, target) pair.
 
@@ -355,10 +359,24 @@ def run_translation_qa(
         if echo is not None:
             flags.add("repeated_word")
             notes.append(f"NT: Possível eco do modelo: '{echo}' repetido.")
-        ratio = length_ratio_flag(source, text)
+        ratio = (
+            role_length_ratio_flag(source, text, region_role)
+            if region_role is not None
+            else length_ratio_flag(source, text)
+        )
         if ratio is not None:
             flags.add("length_ratio")
             notes.append(f"NT: Comprimento suspeito ({ratio:.2f}x o original).")
+
+    if check_structure:
+        lm = line_count_mismatch(source, text)
+        if lm is not None:
+            flags.add("LINE_COUNT_MISMATCH")
+            notes.append(f"NT: Quebras de linha divergentes ({lm[0]} origem vs {lm[1]} tradução).")
+        pm = punctuation_mismatch(source, text)
+        if pm is not None:
+            flags.add("PUNCTUATION_MISMATCH")
+            notes.append(f"NT: Pontuação terminal divergente ({pm}).")
 
     return QAOutcome(
         text=text,
@@ -366,3 +384,150 @@ def run_translation_qa(
         notes=tuple(notes),
         repaired=repaired,
     )
+
+
+ROLE_LENGTH_PROFILES: Final[dict[str, float]] = {
+    "dialogue": 1.7,
+    "narration": 2.2,
+    "sfx": 1.3,
+    "signboard": 1.9,
+}
+
+_PUNCT_GROUPS: Final[dict[str, str]] = {
+    "?": "?",
+    "？": "?",
+    "!": "!",
+    "！": "!",
+    "…": "...",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class NameConsistencyFinding:
+    source_term: str
+    majority_rendering: str
+    divergent_id: str
+    divergent_text: str
+
+
+@dataclass(frozen=True, slots=True)
+class BilingualSpreadRow:
+    id: str
+    original: str
+    translated: str
+    role: str
+    flags: tuple[str, ...]
+
+
+def line_count_mismatch(source: str, target: str) -> tuple[int, int] | None:
+    src_lines = [ln for ln in source.splitlines() if ln.strip()]
+    tgt_lines = [ln for ln in target.splitlines() if ln.strip()]
+    if len(src_lines) >= 3 and len(tgt_lines) >= 1:
+        if abs(len(src_lines) - len(tgt_lines)) >= max(2, len(src_lines) // 2 + 1):
+            return len(src_lines), len(tgt_lines)
+    return None
+
+
+def punctuation_mismatch(source: str, target: str) -> str | None:
+    s = source.strip()
+    t = target.strip()
+    if not s or not t:
+        return None
+    s_last = _PUNCT_GROUPS.get(s[-1], "")
+    t_last = _PUNCT_GROUPS.get(t[-1], "")
+    if s_last in {"?", "!"} and t_last != s_last and s_last not in t:
+        return f"expected '{s_last}'"
+    return None
+
+
+def role_length_ratio_flag(source: str, target: str, role: str) -> float | None:
+    if len(source) < 6:
+        return None
+    norm_role = role.strip().lower()
+    cap = ROLE_LENGTH_PROFILES.get(norm_role, 2.0)
+    ratio = len(target) / float(max(1, len(source)))
+    if ratio > cap * 2.0 or ratio < 0.2:
+        return ratio
+    return None
+
+
+def audit_chapter_name_consistency(
+    items: Sequence[tuple[str, str, str]],
+) -> list[NameConsistencyFinding]:
+    proper_re = re.compile(r"\b[A-Z][a-z]{2,}\b")
+    renderings_by_source: dict[str, list[tuple[str, str]]] = {}
+    for rid, src, tgt in items:
+        clean_src = src.strip()
+        if not clean_src or not tgt.strip():
+            continue
+        names = proper_re.findall(tgt)
+        if not names:
+            continue
+        renderings_by_source.setdefault(clean_src, []).append((rid, names[0]))
+
+    findings: list[NameConsistencyFinding] = []
+    for src_term, entries in renderings_by_source.items():
+        if len(entries) < 2:
+            continue
+        counts = Counter(name for _, name in entries)
+        if len(counts) <= 1:
+            continue
+        majority, _ = counts.most_common(1)[0]
+        for rid, name in entries:
+            if name != majority:
+                findings.append(
+                    NameConsistencyFinding(
+                        source_term=src_term,
+                        majority_rendering=majority,
+                        divergent_id=rid,
+                        divergent_text=name,
+                    )
+                )
+    return findings
+
+
+def build_proofreading_prompt(
+    items: Sequence[tuple[str, str, str]],
+    target_language: str,
+) -> str:
+    payload = [{"id": rid, "source": src, "draft": tgt} for rid, src, tgt in items]
+    return (
+        f"Proofread these manga translations into natural {target_language}. Fix awkward phrasing, "
+        "inconsistent character names, or punctuation mismatches. Return JSON:\n"
+        '{"corrections":[{"id":"<id>","text":"<improved_text>"}]}\n'
+        f"Input:\n{json.dumps(payload, ensure_ascii=False)}"
+    )
+
+
+def parse_proofreading_response(raw_json: str) -> dict[str, str]:
+    try:
+        data = json.loads(raw_json)
+    except json.JSONDecodeError:
+        return {}
+    items = data.get("corrections") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return {}
+    out: dict[str, str] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        rid = str(item.get("id") or "").strip()
+        text = str(item.get("text") or "").strip()
+        if rid and text:
+            out[rid] = text
+    return out
+
+
+def build_bilingual_spread_rows(
+    items: Sequence[tuple[str, str, str, str, tuple[str, ...]]],
+) -> list[BilingualSpreadRow]:
+    return [
+        BilingualSpreadRow(
+            id=rid,
+            original=src,
+            translated=tgt,
+            role=role,
+            flags=flags,
+        )
+        for rid, src, tgt, role, flags in items
+    ]

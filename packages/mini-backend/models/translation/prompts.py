@@ -233,3 +233,17 @@ def compose_translation_extra_context(
         str(neighbor_context or "").strip(),
     ]
     return "\n\n".join(block for block in blocks if block)
+
+
+def format_speaker_tag(
+    name: str,
+    pronouns: str = "",
+    register: str = "neutral",
+) -> str:
+    cleaned = name.strip()
+    if not cleaned:
+        return ""
+    meta = [part.strip() for part in (pronouns, register) if part and part.strip()]
+    if meta:
+        return f"[Speaker: {cleaned} ({'/'.join(meta)})]"
+    return f"[Speaker: {cleaned}]"

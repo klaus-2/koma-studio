@@ -29,14 +29,45 @@ class MaskedSegment:
     run_texts: tuple[str, ...]
 
 
-def build_term_pattern(terms: Sequence[str]) -> re.Pattern[str]:
+def _compile_regex_fragment(raw: str) -> str | None:
+    pattern = raw.strip()
+    if len(pattern) >= 2 and pattern.startswith("/") and pattern.endswith("/"):
+        pattern = pattern[1:-1]
+    if not pattern:
+        return None
+    try:
+        re.compile(pattern, re.IGNORECASE)
+        return f"(?:{pattern})"
+    except re.error:
+        return None
+
+
+def build_term_pattern(
+    terms: Sequence[str],
+    *,
+    regex_patterns: Sequence[str] = (),
+) -> re.Pattern[str]:
     """Case-insensitive word-boundary alternation, longest term first."""
-    escaped = sorted(
-        (re.escape(term.strip()) for term in terms if term.strip()),
+    fragments: list[str] = []
+    literal_terms = sorted(
+        (term.strip() for term in terms if term.strip()),
         key=len,
         reverse=True,
     )
-    return re.compile(r"(?<!\w)(" + "|".join(escaped) + r")(?!\w)", re.IGNORECASE)
+    for term in literal_terms:
+        if len(term) >= 3 and term.startswith("/") and term.endswith("/"):
+            compiled = _compile_regex_fragment(term)
+            if compiled is not None:
+                fragments.append(compiled)
+            continue
+        fragments.append(rf"(?<!\w){re.escape(term)}(?!\w)")
+    for raw_pat in regex_patterns:
+        compiled = _compile_regex_fragment(raw_pat)
+        if compiled is not None:
+            fragments.append(compiled)
+    if not fragments:
+        return re.compile(r"(?!x)x")
+    return re.compile("(" + "|".join(fragments) + ")", re.IGNORECASE)
 
 
 def _add_plain(
@@ -60,13 +91,18 @@ def _add_plain(
     steps.append(MaskStep(kind="run", text=core, pre=pre, post=post))
 
 
-def plan_masked_segment(text: str, terms: Sequence[str]) -> MaskedSegment:
+def plan_masked_segment(
+    text: str,
+    terms: Sequence[str],
+    *,
+    regex_patterns: Sequence[str] = (),
+) -> MaskedSegment:
     """Split ``text`` around the never-translate term occurrences."""
     steps: list[MaskStep] = []
     run_texts: list[str] = []
     run_pos: dict[str, int] = {}
-    if any(term.strip() for term in terms):
-        pattern = build_term_pattern(terms)
+    if any(term.strip() for term in terms) or any(pat.strip() for pat in regex_patterns):
+        pattern = build_term_pattern(terms, regex_patterns=regex_patterns)
         pos = 0
         for match in pattern.finditer(text):
             if match.start() > pos:

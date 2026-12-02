@@ -5814,4 +5814,10 @@ export const ptBrMessages: TranslationCatalog = {
   "model.tooltip.qwen_image_2_1_sdcpp": "4,20 GB Qwen-Image 2.1 Turbo Q4_K_M GGUF para sd.cpp.",
   "model.qwen_controlnet_inpaint.description": "Inpainting Qwen-Image ControlNet condicionado por máscara para fundos ilustrados complexos.",
   "model.tooltip.qwen_controlnet_inpaint": "4,23 GB Apache-2.0 Qwen-Image ControlNet Inpainting.",
+  'dashboard.aio.works.pendingGlossaryTitle': 'Termos Sugeridos no Glossário',
+  'dashboard.aio.works.pendingAccept': 'Aceitar',
+  'dashboard.aio.works.pendingIgnore': 'Ignorar',
+  'dashboard.aio.review.bilingualSpread': 'Spread Bilíngue',
+  'dashboard.aio.review.bilingualOriginal': 'Original',
+  'dashboard.aio.review.bilingualTranslated': 'Traduzido',
 } as const;

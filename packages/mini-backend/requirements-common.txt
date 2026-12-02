@@ -26,3 +26,4 @@ gguf>=0.14.0
 pyinstaller
 psutil>=5.9.0
 llama-cpp-python>=0.3.14
+pulp>=2.8.0

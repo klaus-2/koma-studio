@@ -4,6 +4,10 @@ export interface GlossaryTerm {
   source: string;
   target: string;
   never_translate: boolean;
+  is_regex?: boolean;
+  aliases?: string[];
+  note?: string;
+  category?: string;
 }
 
 export const GLOSSARY_MAX_TERMS = 200;
@@ -27,10 +31,20 @@ export const clampGlossary = (terms: unknown): GlossaryTerm[] => {
       .slice(0, GLOSSARY_TARGET_MAX_CHARS);
     if (!source || !target || seen.has(source)) continue;
     seen.add(source);
+    const aliases = Array.isArray(entry.aliases)
+      ? entry.aliases.map((item) => String(item ?? "").trim()).filter(Boolean)
+      : undefined;
+    const note = typeof entry.note === "string" && entry.note.trim() ? entry.note.trim() : undefined;
+    const category =
+      typeof entry.category === "string" && entry.category.trim() ? entry.category.trim() : undefined;
     result.push({
       source,
       target,
       never_translate: entry.never_translate === true,
+      ...(entry.is_regex === true ? { is_regex: true } : {}),
+      ...(aliases && aliases.length > 0 ? { aliases } : {}),
+      ...(note ? { note } : {}),
+      ...(category ? { category } : {}),
     });
     if (result.length >= GLOSSARY_MAX_TERMS) break;
   }

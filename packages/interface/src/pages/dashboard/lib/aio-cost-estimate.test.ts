@@ -122,4 +122,25 @@ describe('estimateAioBatchCost', () => {
     expect(result.translationCost).toBeNull();
     expect(result.totalCost).toBeNull();
   });
+
+  it('projects empirical tokens, cost, and duration from trialSample when provided', () => {
+    const result = estimateAioBatchCost({
+      ...baseInput,
+      imageCount: 20,
+      trialSample: {
+        pagesSampled: 2,
+        totalInputTokens: 3000,
+        totalOutputTokens: 1000,
+        totalElapsedMs: 4000,
+        totalOcrCost: 0.004,
+      },
+    });
+
+    expect(result.isEmpiricalProjection).toBe(true);
+    expect(result.translationInputTokens).toBe(30_000);
+    expect(result.translationOutputTokens).toBe(10_000);
+    expect(result.ocrCost).toBeCloseTo(0.04, 6);
+    expect(result.translationCost).toBeCloseTo(20.0, 6);
+    expect(result.estimatedDurationSeconds).toBe(40);
+  });
 });

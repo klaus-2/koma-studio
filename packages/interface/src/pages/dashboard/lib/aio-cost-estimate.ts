@@ -13,6 +13,14 @@ export interface CostEstimateRates {
   readonly translationPer1kTokens: number;
 }
 
+export interface EmpiricalTrialSample {
+  readonly pagesSampled: number;
+  readonly totalInputTokens: number;
+  readonly totalOutputTokens: number;
+  readonly totalElapsedMs: number;
+  readonly totalOcrCost?: number;
+}
+
 export interface CostEstimateInput {
   readonly imageCount: number;
   readonly imagesWithKnownText: number;
@@ -22,6 +30,7 @@ export interface CostEstimateInput {
   readonly maxOutputTokens: number;
   readonly cloudOcrSelected: boolean;
   readonly cloudTranslationSelected: boolean;
+  readonly trialSample?: EmpiricalTrialSample | null;
 }
 
 export interface CostEstimateResult {
@@ -32,6 +41,8 @@ export interface CostEstimateResult {
   readonly translationOutputTokens: number;
   readonly textVolumeKnown: boolean;
   readonly knownTextCharsRange: readonly [number, number] | null;
+  readonly isEmpiricalProjection?: boolean;
+  readonly estimatedDurationSeconds?: number | null;
 }
 
 const clampPositive = (value: number): number =>
@@ -41,6 +52,39 @@ export function estimateAioBatchCost(
   input: CostEstimateInput,
 ): CostEstimateResult {
   const imageCount = clampPositive(input.imageCount);
+  const trial = input.trialSample;
+  if (trial && trial.pagesSampled > 0 && imageCount > 0) {
+    const pagesSampled = clampPositive(trial.pagesSampled);
+    const avgInput = clampPositive(trial.totalInputTokens) / pagesSampled;
+    const avgOutput = clampPositive(trial.totalOutputTokens) / pagesSampled;
+    const avgMs = clampPositive(trial.totalElapsedMs) / pagesSampled;
+    const translationInputTokens = Math.round(avgInput * imageCount);
+    const translationOutputTokens = Math.round(avgOutput * imageCount);
+    const ocrCost = input.cloudOcrSelected
+      ? trial.totalOcrCost !== undefined
+        ? (clampPositive(trial.totalOcrCost) / pagesSampled) * imageCount
+        : clampPositive(input.rates.ocrPerImage) * imageCount
+      : null;
+    const translationCost = input.cloudTranslationSelected
+      ? clampPositive(input.rates.translationPer1kTokens) *
+        ((translationInputTokens + translationOutputTokens) / 1000)
+      : null;
+    const totalCost =
+      ocrCost === null && translationCost === null
+        ? null
+        : (ocrCost ?? 0) + (translationCost ?? 0);
+    return {
+      ocrCost,
+      translationCost,
+      totalCost,
+      translationInputTokens,
+      translationOutputTokens,
+      textVolumeKnown: true,
+      knownTextCharsRange: null,
+      isEmpiricalProjection: true,
+      estimatedDurationSeconds: Math.round((avgMs * imageCount) / 1000),
+    };
+  }
   const knownImages = Math.min(
     clampPositive(input.imagesWithKnownText),
     imageCount,

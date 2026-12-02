@@ -5484,4 +5484,10 @@ export const hiMessages: TranslationCatalog = {
   "model.tooltip.qwen_image_2_1_sdcpp": "4.20 GB Qwen-Image 2.1 Turbo Q4_K_M GGUF for sd.cpp.",
   "model.qwen_controlnet_inpaint.description": "Mask-conditioned Qwen-Image ControlNet inpainting for complex illustrated backgrounds.",
   "model.tooltip.qwen_controlnet_inpaint": "4.23 GB Apache-2.0 Qwen-Image ControlNet Inpainting.",
+  'dashboard.aio.works.pendingGlossaryTitle': 'Suggested Glossary Terms',
+  'dashboard.aio.works.pendingAccept': 'Accept',
+  'dashboard.aio.works.pendingIgnore': 'Ignore',
+  'dashboard.aio.review.bilingualSpread': 'Bilingual Spread',
+  'dashboard.aio.review.bilingualOriginal': 'Original',
+  'dashboard.aio.review.bilingualTranslated': 'Translated',
 } as const;
