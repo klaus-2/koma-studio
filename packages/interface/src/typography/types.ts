@@ -18,6 +18,12 @@ export interface TypographyDetectedGradient {
   angle: number;
 }
 
+export interface TypographyBezierNode {
+  anchor: TypographyPoint;
+  inHandle: TypographyPoint;
+  outHandle: TypographyPoint;
+}
+
 export interface TypographyShape {
   kind: TypographyShapeKind;
   source: TypographyShapeSource;
@@ -26,6 +32,7 @@ export interface TypographyShape {
   fitProfile: number[];
   confidence?: number;
   maskPolygon?: TypographyPoint[];
+  bezierNodes?: TypographyBezierNode[];
 }
 
 export interface TranslationNoteOverlayConfig {

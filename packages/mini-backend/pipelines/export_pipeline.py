@@ -40,6 +40,7 @@ from utils.photoshop_text_layers import (
 )
 from utils.psd_metadata import export_metadata
 from utils.psd_exporter import PSDExporter
+from utils.psd_native_io import NativeTextLayerSpec, export_native_psd
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +105,39 @@ def _export_psd_sync(
     try:
         exporter = PSDExporter(compression=options.compression.value)
         psd_path = output_dir / "export.psd"
-        exporter.export(result, psd_path, options)
+        if options.text_layer_engine == TextLayerEngine.NATIVE:
+            specs: list[NativeTextLayerSpec] = []
+            for idx, entry in enumerate(result.render_text_layers or []):
+                raw_style = entry.get("style")
+                style = raw_style if isinstance(raw_style, dict) else {}
+                specs.append(
+                    NativeTextLayerSpec(
+                        name=str(entry.get("name", f"text_{idx:03d}")),
+                        text=str(entry.get("text", "")),
+                        left=int(entry.get("left", 0)),
+                        top=int(entry.get("top", 0)),
+                        width=max(1, int(entry.get("width", 100))),
+                        height=max(1, int(entry.get("height", 40))),
+                        font_family=str(style.get("fontFamily", "Arial")),
+                        font_size=float(style.get("fontSize", 16.0)),
+                        alignment=str(style.get("alignment", "center")),
+                        bold=bool(style.get("bold", False)),
+                        italic=bool(style.get("italic", False)),
+                        outline_width=float(style.get("outlineWidth", 0.0)),
+                        image=entry.get("image"),
+                    )
+                )
+            export_native_psd(
+                original=result.original,
+                cleaned=result.cleaned,
+                text_layers=specs,
+                output_path=psd_path,
+                compression=options.compression.value,
+            )
+            exporter.last_group_count = 3
+            exporter.last_layer_count = 2 + len(specs)
+        else:
+            exporter.export(result, psd_path, options)
     except PsdExportError:
         raise
     except Exception as exc:  # noqa: BLE001 — translated to the domain error below

@@ -13,9 +13,9 @@ from typing import Any
 import zipfile
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from PIL import Image, UnidentifiedImageError
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from models.errors import ExportError, PsdExportError
 from models.execution import InferenceBusyError
@@ -567,10 +567,10 @@ async def get_export_formats() -> dict[str, object]:
     """Return the export capabilities and limits supported by the backend."""
 
     return {
-        "formats": ["psd"],
+        "formats": ["psd", "labelplus", "xliff", "tmx", "docx", "mokuro", "epub", "svg", "proof_sheet"],
         "compression_options": ["rle", "zip", "raw"],
-        "text_layer_engines": ["photoshop", "raster"],
-        "photoshop_required_for_editable_text_layers": True,
+        "text_layer_engines": ["native", "photoshop", "raster"],
+        "photoshop_required_for_editable_text_layers": False,
         "photoshop_versions_tested": list(SUPPORTED_PHOTOSHOP_VERSIONS),
         "max_file_size_mb": 50,
         "accepted_input_formats": ["png", "jpeg", "webp"],
@@ -583,7 +583,124 @@ async def get_export_formats() -> dict[str, object]:
             "GIMP 2.10+",
         ],
         "notes": {
-            "layers": "The 'raster' engine produces PixelLayers. The 'photoshop' engine requires a local Adobe Photoshop install for editable text layers.",
+            "layers": "The 'native' engine creates bidirectional PSDs without Adobe Photoshop. The 'raster' engine produces PixelLayers. The 'photoshop' engine uses legacy Adobe Photoshop COM.",
             "color_mode": "RGB 8-bit",
         },
     }
+
+
+class InterchangeExportUnit(BaseModel):
+    unit_id: str
+    page: str = "page-1.png"
+    source: str = ""
+    target: str = ""
+    note: str = ""
+    bbox: list[int] = Field(default_factory=lambda: [0, 0, 100, 40])
+    vertical: bool = False
+    font_size: int = 16
+
+
+class InterchangeExportRequest(BaseModel):
+    format: str
+    title: str = "KOMA Export"
+    source_lang: str = "ja"
+    target_lang: str = "en"
+    width: int = 800
+    height: int = 1200
+    units: list[InterchangeExportUnit] = Field(default_factory=list)
+
+
+@router.post("/export/interchange")
+async def export_interchange(payload: InterchangeExportRequest) -> Response:
+    from utils.docx_io import DocxReviewRow, export_review_docx
+    from utils.labelplus_io import (
+        LabelPlusDocument,
+        LabelPlusEntry,
+        LabelPlusPage,
+        export_labelplus,
+    )
+    from utils.mokuro_export import (
+        InteropPageSpec,
+        InteropRegion,
+        export_fixed_layout_epub,
+        export_mokuro_json,
+        export_svg_text_handoff,
+    )
+    from utils.xliff_io import TranslationUnit, export_tmx, export_xliff_12
+
+    fmt = payload.format.strip().lower()
+    if fmt == "xliff":
+        units = [TranslationUnit(u.unit_id, u.source, u.target, u.note) for u in payload.units]
+        xml_str = export_xliff_12(
+            units,
+            source_lang=payload.source_lang,
+            target_lang=payload.target_lang,
+            original_file=payload.title,
+        )
+        return Response(content=xml_str, media_type="application/xliff+xml")
+    if fmt == "tmx":
+        units = [TranslationUnit(u.unit_id, u.source, u.target, u.note) for u in payload.units]
+        return Response(
+            content=export_tmx(units, source_lang=payload.source_lang, target_lang=payload.target_lang),
+            media_type="application/xml",
+        )
+    if fmt == "docx":
+        rows = [
+            DocxReviewRow(page=u.page, region_id=u.unit_id, source=u.source, translation=u.target, notes=u.note)
+            for u in payload.units
+        ]
+        return Response(
+            content=export_review_docx(rows),
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+    if fmt == "labelplus":
+        pages_map: dict[str, list[LabelPlusEntry]] = {}
+        for idx, u in enumerate(payload.units, start=1):
+            bx = u.bbox if len(u.bbox) == 4 else [0, 0, 100, 40]
+            cx = ((bx[0] + bx[2]) / 2.0) / max(1, payload.width)
+            cy = ((bx[1] + bx[3]) / 2.0) / max(1, payload.height)
+            pages_map.setdefault(u.page, []).append(
+                LabelPlusEntry(index=idx, x=cx, y=cy, group=1, text=u.target or u.source)
+            )
+        doc = LabelPlusDocument(
+            pages=[LabelPlusPage(filename=fn, entries=ents) for fn, ents in pages_map.items()]
+        )
+        return Response(content=export_labelplus(doc), media_type="text/plain; charset=utf-8")
+    if fmt == "mokuro":
+        regions = [
+            InteropRegion(
+                region_id=u.unit_id,
+                bbox=(u.bbox[0], u.bbox[1], u.bbox[2], u.bbox[3]) if len(u.bbox) == 4 else (0, 0, 100, 40),
+                text=u.target or u.source,
+                vertical=u.vertical,
+                font_size=u.font_size,
+            )
+            for u in payload.units
+        ]
+        mokuro_data = export_mokuro_json(
+            payload.title,
+            [InteropPageSpec(img_path="page-1.png", width=payload.width, height=payload.height, regions=regions)],
+        )
+        return Response(content=json.dumps(mokuro_data, ensure_ascii=False), media_type="application/json")
+    if fmt == "epub":
+        epub_bytes = export_fixed_layout_epub(
+            payload.title,
+            [InteropPageSpec(img_path="page-1.png", width=payload.width, height=payload.height)],
+        )
+        return Response(content=epub_bytes, media_type="application/epub+zip")
+    if fmt == "svg":
+        regions = [
+            InteropRegion(
+                region_id=u.unit_id,
+                bbox=(u.bbox[0], u.bbox[1], u.bbox[2], u.bbox[3]) if len(u.bbox) == 4 else (0, 0, 100, 40),
+                text=u.target or u.source,
+                vertical=u.vertical,
+                font_size=u.font_size,
+            )
+            for u in payload.units
+        ]
+        return Response(
+            content=export_svg_text_handoff(payload.width, payload.height, regions),
+            media_type="image/svg+xml",
+        )
+    raise HTTPException(status_code=422, detail=f"Unsupported interchange format: {payload.format}")

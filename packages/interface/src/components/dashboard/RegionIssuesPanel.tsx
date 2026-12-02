@@ -29,6 +29,8 @@ const KIND_LABEL_KEYS: Record<RegionIssueKind, TranslationKey> = {
   empty: 'dashboard.aio.review.kind.empty',
   cjk_leftover: 'dashboard.aio.review.kind.cjkLeftover',
   overflow: 'dashboard.aio.review.kind.overflow',
+  missing_glyph: 'dashboard.aio.review.kind.missingGlyph',
+  low_contrast: 'dashboard.aio.review.kind.lowContrast',
 };
 
 interface RegionIssueGroup {

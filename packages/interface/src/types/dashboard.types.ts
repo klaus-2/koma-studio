@@ -57,7 +57,19 @@ export type TranslatorVisualProcessingMode = "standard" | "ai_sfx";
 
 export type ViewMode = "paginated" | "long_strip";
 
-export type CompareReviewView = "original" | "mask" | "rendered";
+export type CompareReviewView =
+  | "original"
+  | "mask"
+  | "rendered"
+  | "onion"
+  | "difference"
+  | "overlay";
+
+export type ErgonomicWorkflowMode =
+  | "label"
+  | "translate"
+  | "proofread"
+  | "typeset";
 
 export interface ComparePanOffset {
   x: number;
@@ -66,7 +78,15 @@ export interface ComparePanOffset {
 
 export type SegmentEditTool = "select" | "brush" | "eraser";
 
-export type ManualImageEditTool = "none" | "paint" | "paint_eraser" | "healing_brush" | "magic_wand";
+export type ManualImageEditTool =
+  | "none"
+  | "paint"
+  | "paint_eraser"
+  | "healing_brush"
+  | "magic_wand"
+  | "clone_stamp"
+  | "poisson_heal"
+  | "redaction";
 
 export type AreaSelectionCreateMode = "auto" | "square" | "rounded";
 

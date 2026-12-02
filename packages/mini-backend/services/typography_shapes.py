@@ -161,6 +161,129 @@ def _polygon(contour: Contour, *, offset_x: int, offset_y: int) -> list[list[int
     return [[int(point[0][0]) + offset_x, int(point[0][1]) + offset_y] for point in approx]
 
 
+def split_bubble_mask_at_neck(
+    mask: GrayMask, min_lobe_area: int = _MIN_SHAPE_AREA
+) -> list[GrayMask]:
+    binary = (mask > 0).astype(np.uint8)
+    if int(binary.sum()) < min_lobe_area * 2:
+        return [mask]
+
+    h, w = binary.shape[:2]
+    vertical_major = h >= w
+    profile = binary.sum(axis=1 if vertical_major else 0).astype(np.float64)
+    axis_len = len(profile)
+    if axis_len < 12:
+        return [mask]
+
+    dist = cv2.distanceTransform(binary, cv2.DIST_L2, 5)
+    dt_profile = dist.max(axis=1 if vertical_major else 0)
+    margin = max(2, axis_len // 10)
+    if axis_len <= margin * 2 + 3:
+        return [mask]
+
+    best_idx = -1
+    best_ratio = 1.0
+    for idx in range(margin, axis_len - margin):
+        left_peak = float(np.max(profile[:idx]))
+        right_peak = float(np.max(profile[idx + 1 :]))
+        min_peak = min(left_peak, right_peak)
+        if min_peak <= 0.0:
+            continue
+        width_val = float(profile[idx])
+        dt_left = float(np.max(dt_profile[:idx]))
+        dt_right = float(np.max(dt_profile[idx + 1 :]))
+        dt_min_peak = min(dt_left, dt_right)
+        ratio = width_val / min_peak
+        dt_ratio = float(dt_profile[idx]) / max(1e-6, dt_min_peak)
+        combined = min(ratio, dt_ratio)
+        if ratio <= 0.45 and combined < best_ratio:
+            best_ratio = combined
+            best_idx = idx
+
+    if best_idx < 0:
+        return [mask]
+
+    cut_mask = (binary * 255).astype(np.uint8)
+    lo = max(0, best_idx - 1)
+    hi = min(axis_len, best_idx + 2)
+    if vertical_major:
+        cut_mask[lo:hi, :] = 0
+    else:
+        cut_mask[:, lo:hi] = 0
+
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(cut_mask, connectivity=8)
+    lobes: list[GrayMask] = []
+    for label_id in range(1, num_labels):
+        area = int(stats[label_id, cv2.CC_STAT_AREA])
+        if area >= min_lobe_area:
+            lobe = np.where(labels == label_id, np.uint8(255), np.uint8(0)).astype(np.uint8)
+            lobes.append(cast(GrayMask, lobe))
+
+    return lobes if len(lobes) >= 2 else [mask]
+
+
+def contour_to_bezier_nodes(
+    contour: Contour,
+    *,
+    offset_x: int = 0,
+    offset_y: int = 0,
+    target_nodes: int = 5,
+) -> list[dict[str, list[float]]]:
+    pts = contour.reshape(-1, 2).astype(np.float64)
+    if len(pts) < 3:
+        return []
+
+    target = max(4, target_nodes)
+    perimeter = float(cv2.arcLength(contour, True))
+    if perimeter <= 0.0:
+        return []
+
+    best_approx: npt.NDArray[np.float64] | None = None
+    for factor in (0.04, 0.03, 0.02, 0.015, 0.05, 0.07):
+        approx = cv2.approxPolyDP(contour, factor * perimeter, True).reshape(-1, 2).astype(np.float64)
+        if 4 <= len(approx) <= max(target, 6):
+            best_approx = approx
+            break
+
+    if best_approx is None:
+        closed = np.vstack([pts, pts[0:1]])
+        seg_lens = np.linalg.norm(np.diff(closed, axis=0), axis=1)
+        cum_len = np.concatenate([[0.0], np.cumsum(seg_lens)])
+        total_len = float(cum_len[-1])
+        if total_len <= 0.0:
+            return []
+        sample_dists = np.linspace(0.0, total_len, target, endpoint=False)
+        resampled: list[npt.NDArray[np.float64]] = []
+        for d in sample_dists:
+            seg_idx = int(np.searchsorted(cum_len, d, side="right")) - 1
+            seg_idx = max(0, min(seg_idx, len(seg_lens) - 1))
+            seg_l = max(1e-6, float(seg_lens[seg_idx]))
+            t = (float(d) - float(cum_len[seg_idx])) / seg_l
+            resampled.append(closed[seg_idx] * (1.0 - t) + closed[seg_idx + 1] * t)
+        anchors = np.asarray(resampled, dtype=np.float64)
+    else:
+        anchors = best_approx
+
+    n = len(anchors)
+    nodes: list[dict[str, list[float]]] = []
+    for i in range(n):
+        p_prev = anchors[(i - 1) % n]
+        p_curr = anchors[i]
+        p_next = anchors[(i + 1) % n]
+        tangent = (p_next - p_prev) / 6.0
+        anchor = [round(float(p_curr[0]) + offset_x, 2), round(float(p_curr[1]) + offset_y, 2)]
+        in_handle = [
+            round(float(p_curr[0] - tangent[0]) + offset_x, 2),
+            round(float(p_curr[1] - tangent[1]) + offset_y, 2),
+        ]
+        out_handle = [
+            round(float(p_curr[0] + tangent[0]) + offset_x, 2),
+            round(float(p_curr[1] + tangent[1]) + offset_y, 2),
+        ]
+        nodes.append({"anchor": anchor, "in_handle": in_handle, "out_handle": out_handle})
+    return nodes
+
+
 def _detection_from_contour(
     *,
     detection_id: str,
@@ -191,6 +314,7 @@ def _detection_from_contour(
         confidence=round(confidence, 4),
         foreground_rgb=_foreground_rgb(rgb[y : y + h, x : x + w], mask),
         mask_polygon=_polygon(contour, offset_x=offset_x, offset_y=offset_y),
+        bezier_nodes=contour_to_bezier_nodes(contour, offset_x=offset_x, offset_y=offset_y),
     )
 
 
@@ -260,6 +384,27 @@ def detect_shapes(rgb: RGBImage) -> list[TypographyShapeDetection]:
     index = 1
     for contour in contours:
         if _is_full_page_gutter(contour, width, height):
+            continue
+        x, y, bw, bh = cv2.boundingRect(contour)
+        if bw < _MIN_SIDE_PX or bh < _MIN_SIDE_PX:
+            continue
+        local_mask: GrayMask = np.zeros((bh, bw), dtype=np.uint8)
+        cv2.drawContours(local_mask, [contour], -1, 255, thickness=cv2.FILLED, offset=(-x, -y))
+        lobes = split_bubble_mask_at_neck(local_mask)
+        if len(lobes) > 1:
+            for lobe_mask in lobes:
+                for lobe_contour in _external_contours(lobe_mask):
+                    detection = _detection_from_contour(
+                        detection_id=f"shape-{index}",
+                        contour=lobe_contour,
+                        rgb=rgb[y : y + bh, x : x + bw],
+                        offset_x=x,
+                        offset_y=y,
+                        preferred=None,
+                    )
+                    if detection is not None:
+                        shapes.append(detection)
+                        index += 1
             continue
         detection = _detection_from_contour(
             detection_id=f"shape-{index}",

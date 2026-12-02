@@ -7,6 +7,7 @@ export const SUPPORTED_ARCHIVE_IMAGE_EXTENSIONS = new Set([
   '.jpg',
   '.jpeg',
   '.webp',
+  '.avif',
 ]);
 
 export const MAX_ARCHIVE_ENTRIES = 2000;

@@ -38,9 +38,10 @@ except Exception:  # noqa: BLE001
 
 router = APIRouter(tags=["ingest"])
 
-SUPPORTED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+SUPPORTED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".avif"}
 ZIP_ARCHIVE_EXTENSIONS = {".zip", ".cbz"}
 SEVEN_Z_ARCHIVE_EXTENSIONS = {".cb7", ".7z"}
+RAR_ARCHIVE_EXTENSIONS = {".cbr", ".rar"}
 
 
 def _file_extension(file_name: str) -> str:
@@ -259,48 +260,24 @@ def _extract_from_pdf_payload(
     *,
     budget_bytes: int = _MAX_REQUEST_OUTPUT_BYTES,
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    if pdfium is None:
-        raise RuntimeError("PDF support is unavailable (missing pypdfium2 dependency)")
+    from utils.pdf_lossless import extract_pdf_images_lossless
 
     extracted_items: list[dict[str, Any]] = []
     warnings: list[str] = []
     consumed_bytes = 0
-    try:
-        document = pdfium.PdfDocument(payload)
-    except Exception as exc:  # noqa: BLE001
-        raise ValueError(f"invalid PDF file: {exc}") from exc
-
-    try:
-        for page_index in range(len(document)):
-            page = document.get_page(page_index)
-            bitmap = None
-            try:
-                bitmap = page.render(scale=2.0)
-                pil_image = bitmap.to_pil()
-                buffer = BytesIO()
-                pil_image.convert("RGB").save(buffer, format="PNG")
-                page_payload = buffer.getvalue()
-            finally:
-                if bitmap is not None and hasattr(bitmap, "close"):
-                    bitmap.close()
-                if hasattr(page, "close"):
-                    page.close()
-            consumed_bytes += len(page_payload)
-            if consumed_bytes > budget_bytes:
-                warnings.append(_OUTPUT_BUDGET_EXCEEDED.format(source_file=source_file))
-                break
-            extracted_items.append(
-                {
-                    "source_file": source_file,
-                    "original_name": f"page-{page_index + 1}.png",
-                    "mime_type": "image/png",
-                    "payload": page_payload,
-                }
-            )
-    finally:
-        if hasattr(document, "close"):
-            document.close()
-
+    for item in extract_pdf_images_lossless(payload):
+        consumed_bytes += len(item.png_bytes)
+        if consumed_bytes > budget_bytes:
+            warnings.append(_OUTPUT_BUDGET_EXCEEDED.format(source_file=source_file))
+            break
+        extracted_items.append(
+            {
+                "source_file": source_file,
+                "original_name": item.name,
+                "mime_type": "image/png",
+                "payload": item.png_bytes,
+            }
+        )
     return extracted_items, warnings
 
 
@@ -351,6 +328,32 @@ async def _read_upload_items(
         return await asyncio.to_thread(
             _extract_from_7z_payload, payload, source_file, budget_bytes=budget_bytes
         )
+    if file_ext in RAR_ARCHIVE_EXTENSIONS:
+        from utils.pdf_lossless import extract_rar_images
+
+        rar_items = await asyncio.to_thread(extract_rar_images, payload)
+        return [
+            {
+                "source_file": source_file,
+                "original_name": name,
+                "mime_type": "image/png",
+                "payload": png_bytes,
+            }
+            for name, png_bytes in rar_items
+        ], []
+    if file_ext == ".epub":
+        from utils.pdf_lossless import extract_epub_images
+
+        epub_items = await asyncio.to_thread(extract_epub_images, payload)
+        return [
+            {
+                "source_file": source_file,
+                "original_name": name,
+                "mime_type": "image/png",
+                "payload": png_bytes,
+            }
+            for name, png_bytes in epub_items
+        ], []
     if file_ext == ".pdf":
         return await asyncio.to_thread(
             _extract_from_pdf_payload, payload, source_file, budget_bytes=budget_bytes
@@ -466,4 +469,25 @@ def _write_ingest_zip(
                 indent=2,
             ).encode("utf-8"),
         )
+
+
+@router.post("/ingest/textless-override")
+async def ingest_textless_override(files: list[UploadFile] = File(...)) -> dict[str, Any]:
+    paired: list[dict[str, Any]] = []
+    for index, upload in enumerate(files):
+        source_file = upload.filename or f"clean-{index + 1}.png"
+        payload = await read_upload_bytes(upload, limit_bytes=_MAX_UPLOAD_BYTES, label=source_file)
+        if not payload:
+            continue
+        png_bytes = _to_png_bytes(payload)
+        paired.append(
+            {
+                "index": index,
+                "stem": os.path.splitext(os.path.basename(source_file))[0].lower(),
+                "source_file": source_file,
+                "bytes": len(png_bytes),
+                "skip_inpainting": True,
+            }
+        )
+    return {"count": len(paired), "overrides": paired}
 

@@ -5,7 +5,9 @@ export type RegionIssueKind =
   | "untranslated"
   | "empty"
   | "cjk_leftover"
-  | "overflow";
+  | "overflow"
+  | "missing_glyph"
+  | "low_contrast";
 
 export interface RegionIssue {
   kind: RegionIssueKind;

@@ -14,12 +14,18 @@ const VIEW_LABEL_KEYS: Record<CompareReviewView, TranslationKey> = {
   original: 'dashboard.compareReview.viewOriginal',
   mask: 'dashboard.compareReview.viewMask',
   rendered: 'dashboard.compareReview.viewRendered',
+  onion: 'dashboard.compareReview.viewOnion',
+  difference: 'dashboard.compareReview.viewDifference',
+  overlay: 'dashboard.compareReview.viewOverlay',
 };
 
 const VIEW_TOGGLE_ORDER: readonly CompareReviewView[] = [
   'original',
   'mask',
   'rendered',
+  'onion',
+  'difference',
+  'overlay',
 ];
 
 const polygonPoints = (polygon: CompareMaskPolygon): string =>
@@ -88,7 +94,31 @@ function ComparePaneNoir({
               height={image.height}
             />
           )}
-          {view === 'mask' && (
+          {view === 'onion' && model.previewSrc && (
+            <img
+              src={model.previewSrc}
+              alt={image.file.name}
+              className="absolute left-0 top-0 block select-none"
+              style={{ opacity: model.onionOpacity }}
+              width={image.width}
+              height={image.height}
+              draggable={false}
+              decoding="async"
+            />
+          )}
+          {view === 'difference' && model.previewSrc && (
+            <img
+              src={model.previewSrc}
+              alt={image.file.name}
+              className="absolute left-0 top-0 block select-none"
+              style={{ mixBlendMode: 'difference' }}
+              width={image.width}
+              height={image.height}
+              draggable={false}
+              decoding="async"
+            />
+          )}
+          {(view === 'mask' || view === 'overlay') && (
             <svg
               className="absolute left-0 top-0"
               width={image.width}
@@ -96,12 +126,24 @@ function ComparePaneNoir({
               viewBox={`0 0 ${image.width} ${image.height}`}
               aria-hidden="true"
             >
-              {model.maskPolygons.map((polygon) => (
+              {model.maskPolygons.map((polygon, idx) => (
                 <polygon
                   key={`mask-polygon-${polygon.regionId}`}
                   points={polygonPoints(polygon)}
-                  fill="color-mix(in srgb, var(--noir-crimson) 28%, transparent)"
-                  stroke="var(--noir-crimson)"
+                  fill={
+                    view === 'overlay'
+                      ? idx % 2 === 0
+                        ? 'rgba(56, 189, 248, 0.28)'
+                        : 'rgba(244, 63, 94, 0.28)'
+                      : 'color-mix(in srgb, var(--noir-crimson) 28%, transparent)'
+                  }
+                  stroke={
+                    view === 'overlay'
+                      ? idx % 2 === 0
+                        ? '#38bdf8'
+                        : '#f43f5e'
+                      : 'var(--noir-crimson)'
+                  }
                   strokeWidth={2}
                 />
               ))}
@@ -169,6 +211,22 @@ export default function CompareReviewOverlayNoir({
             </button>
           ))}
         </div>
+
+        {model.leftView === 'onion' && (
+          <label className="flex items-center gap-2 font-mono text-[10px] text-paper/70">
+            <span>{t('dashboard.compareReview.onionOpacity')}</span>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={model.onionOpacity}
+              onChange={(e) => model.setOnionOpacity(Number(e.target.value))}
+              aria-label={t('dashboard.compareReview.onionOpacity')}
+              className="w-20 accent-crimson"
+            />
+          </label>
+        )}
 
         <span className="font-mono text-[10px] font-bold text-paper/55">
           {Math.round(model.zoom * 100)}%

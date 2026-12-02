@@ -68,6 +68,8 @@ export interface CompareReviewModel {
   rightView: CompareReviewView;
   zoom: number;
   panOffset: ComparePanOffset;
+  onionOpacity: number;
+  setOnionOpacity: (opacity: number) => void;
   /** One transform string applied identically to both panes — exact sync. */
   paneTransform: string;
   /** Vector cleaning-mask polygons (image-pixel coordinates). */
@@ -95,9 +97,11 @@ export const useCompareReviewModel = ({
   const zoom = useUiShellStore((s) => s.zoom);
   const panOffset = useUiShellStore((s) => s.comparePanOffset);
   const viewMode = useUiShellStore((s) => s.compareReviewView);
+  const onionOpacity = useUiShellStore((s) => s.compareOnionOpacity);
   const setZoom = useUiShellStore((s) => s.setZoom);
   const setPanOffset = useUiShellStore((s) => s.setComparePanOffset);
   const setCompareReviewView = useUiShellStore((s) => s.setCompareReviewView);
+  const setOnionOpacity = useUiShellStore((s) => s.setCompareOnionOpacity);
 
   const imageId = image?.id ?? null;
   const regions = useRegionEditorStore((s) =>
@@ -281,6 +285,8 @@ export const useCompareReviewModel = ({
     rightView,
     zoom,
     panOffset,
+    onionOpacity,
+    setOnionOpacity,
     paneTransform,
     maskPolygons,
     renderCanvasRef,

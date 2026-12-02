@@ -280,7 +280,7 @@ export const normalizeTextOrientation = (
 export const normalizeTextPathMode = (
   value: RenderTextStyle["textPathMode"],
 ): RenderTextPathMode =>
-  value === "circular" ? "circular" : "normal";
+  value === "circular" ? "circular" : value === "bezier" ? "bezier" : "normal";
 
 const createLinearGradient = (
   ctx: CanvasRenderingContext2D,

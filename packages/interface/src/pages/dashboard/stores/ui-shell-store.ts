@@ -10,6 +10,7 @@ import {
 import type {
   ComparePanOffset,
   CompareReviewView,
+  ErgonomicWorkflowMode,
   SubMode,
   ToolMode,
   ViewMode,
@@ -42,6 +43,9 @@ interface UiShellStore {
   compareReviewOpen: boolean;
   compareReviewView: CompareReviewView;
   comparePanOffset: ComparePanOffset;
+  compareOnionOpacity: number;
+  ergonomicMode: ErgonomicWorkflowMode;
+  hideRegionBoxesActive: boolean;
 
   /* ── Misc shell state ── */
   emptyPreviewTipIndex: number;
@@ -68,6 +72,9 @@ interface UiShellStore {
   setComparePanOffset: (
     pan: ComparePanOffset | ((prev: ComparePanOffset) => ComparePanOffset),
   ) => void;
+  setCompareOnionOpacity: (opacity: number) => void;
+  setErgonomicMode: (mode: ErgonomicWorkflowMode) => void;
+  setHideRegionBoxesActive: (active: boolean) => void;
   setEmptyPreviewTipIndex: (
     index: number | ((prev: number) => number),
   ) => void;
@@ -91,6 +98,9 @@ export const useUiShellStore = create<UiShellStore>()(
       compareReviewOpen: false,
       compareReviewView: 'original',
       comparePanOffset: { x: 0, y: 0 },
+      compareOnionOpacity: 0.5,
+      ergonomicMode: 'translate',
+      hideRegionBoxesActive: false,
       emptyPreviewTipIndex: 0,
       inlineEditorShortcutRequestKey: null,
       holdOriginalActive: false,
@@ -133,6 +143,13 @@ export const useUiShellStore = create<UiShellStore>()(
           comparePanOffset:
             typeof pan === 'function' ? pan(state.comparePanOffset) : pan,
         })),
+      setCompareOnionOpacity: (compareOnionOpacity) =>
+        set({
+          compareOnionOpacity: Math.max(0, Math.min(1, compareOnionOpacity)),
+        }),
+      setErgonomicMode: (ergonomicMode) => set({ ergonomicMode }),
+      setHideRegionBoxesActive: (hideRegionBoxesActive) =>
+        set({ hideRegionBoxesActive }),
       setEmptyPreviewTipIndex: (emptyPreviewTipIndex) =>
         set((state) => ({
           emptyPreviewTipIndex:

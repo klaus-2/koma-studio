@@ -15,6 +15,7 @@ class TypographyShapeDetection(BaseModel):
     confidence: float = Field(..., ge=0.0, le=1.0)
     foreground_rgb: list[int] | None = Field(default=None, min_length=3, max_length=3)
     mask_polygon: list[list[int]] | None = None
+    bezier_nodes: list[dict[str, list[float]]] | None = None
 
 
 class TypographyShapeDetectionResponse(BaseModel):

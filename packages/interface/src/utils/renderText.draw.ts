@@ -22,6 +22,120 @@ import {
   resolveCanvasFillStyle,
   resolveTextFillStyle,
 } from "./renderText.core";
+import {
+  buildCubicBezierArcLengthLut,
+  computeWarpOffset,
+  sampleBezierAtDistance,
+  type Point2D,
+} from "./renderText.warp";
+
+const parseRgbChannels = (cssColor: string): [number, number, number] | null => {
+  const hex = cssColor.trim();
+  const shortMatch = /^#([0-9a-f]{3})$/i.exec(hex);
+  if (shortMatch?.[1]) {
+    const [r, g, b] = Array.from(shortMatch[1]).map((ch) => Number.parseInt(ch + ch, 16));
+    return [r ?? 0, g ?? 0, b ?? 0];
+  }
+  const longMatch = /^#([0-9a-f]{6})(?:[0-9a-f]{2})?$/i.exec(hex);
+  if (longMatch?.[1]) {
+    const raw = longMatch[1];
+    return [
+      Number.parseInt(raw.slice(0, 2), 16),
+      Number.parseInt(raw.slice(2, 4), 16),
+      Number.parseInt(raw.slice(4, 6), 16),
+    ];
+  }
+  const rgbMatch = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i.exec(hex);
+  if (rgbMatch) {
+    return [
+      Number(rgbMatch[1]),
+      Number(rgbMatch[2]),
+      Number(rgbMatch[3]),
+    ];
+  }
+  return null;
+};
+
+export const isLightRgbColor = (cssColor: string, threshold = 220): boolean => {
+  const channels = parseRgbChannels(cssColor);
+  if (!channels) return false;
+  return channels[0] >= threshold && channels[1] >= threshold && channels[2] >= threshold;
+};
+
+export const resolveEffectiveOutline = (
+  style: RenderTextStyle,
+  fontSize: number,
+): { width: number; color: string } => {
+  const baseWidth = Math.max(0, style.outlineWidth || 0);
+  if (
+    baseWidth <= 0 &&
+    style.autoLightTextStroke === true &&
+    isLightRgbColor(style.color || "")
+  ) {
+    return {
+      width: Math.max(1, Number((fontSize * 0.2).toFixed(2))),
+      color: "#111111",
+    };
+  }
+  return {
+    width: baseWidth,
+    color: style.outlineColor || "#ffffff",
+  };
+};
+
+export const computeConcentricStrokeWidths = (
+  maxStrokeWidth: number,
+  fontSize: number,
+): number[] => {
+  if (!Number.isFinite(maxStrokeWidth) || maxStrokeWidth <= 0) return [];
+  const step = Math.max(0.5, fontSize * 0.05);
+  const widths: number[] = [];
+  for (let w = maxStrokeWidth; w > 0.01; w -= step) {
+    widths.push(Number(w.toFixed(3)));
+  }
+  if (widths.length === 0 || (widths[widths.length - 1] ?? 0) > 0.5) {
+    widths.push(0.5);
+  }
+  return widths;
+};
+
+export const strokeTextConcentric = (
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxOutlineWidth: number,
+  fontSize: number,
+  concentricEnabled: boolean,
+): void => {
+  if (maxOutlineWidth <= 0) return;
+  if (!concentricEnabled && maxOutlineWidth < 2) {
+    ctx.lineWidth = maxOutlineWidth * 2;
+    ctx.strokeText(text, x, y);
+    return;
+  }
+  const widths = computeConcentricStrokeWidths(maxOutlineWidth, fontSize);
+  for (const w of widths) {
+    ctx.lineWidth = w * 2;
+    ctx.strokeText(text, x, y);
+  }
+};
+
+export const computeOpticalPunctuationShift = (
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  align: CanvasTextAlign,
+): number => {
+  if (!text) return 0;
+  const metrics = ctx.measureText(text);
+  const left = metrics.actualBoundingBoxLeft;
+  const right = metrics.actualBoundingBoxRight;
+  if (!Number.isFinite(left) || !Number.isFinite(right)) return 0;
+  if (align === "center") {
+    return (left - right) * 0.25;
+  }
+  return 0;
+};
 
 export const resolveInnerBoxOffset = (
   bbox: TypographyBounds,
@@ -52,7 +166,8 @@ export const drawStyledSegment = (
   drawUnderline: boolean,
 ): void => {
   const style = segment.style;
-  const outlineWidth = Math.max(0, style.outlineWidth || 0);
+  const resolvedOutline = resolveEffectiveOutline(style, style.fontSize);
+  const outlineWidth = resolvedOutline.width;
   const textOpacity = normalizeOpacity(style.opacity);
   const outlineOpacity = normalizeOpacity(style.outlineOpacity ?? 1);
   const shadowOpacity = normalizeOpacity(style.shadowOpacity ?? 1);
@@ -79,7 +194,7 @@ export const drawStyledSegment = (
     return;
   }
 
-  const outlineColor = applyOpacityToColor(style.outlineColor || "#ffffff", outlineOpacity);
+  const outlineColor = applyOpacityToColor(resolvedOutline.color, outlineOpacity);
   const shadowFillStyleSource: FillStyleSource = {
     color: style.shadowColor || "#000000",
     fillCssValue: style.shadowFillCssValue || style.shadowColor || "#000000",
@@ -90,6 +205,9 @@ export const drawStyledSegment = (
   };
 
   ctx.save();
+  if (style.blendMode) {
+    ctx.globalCompositeOperation = style.blendMode;
+  }
   ctx.font = buildCanvasFont(style, style.fontSize);
   ctx.textAlign = align;
   ctx.textBaseline = baseline;
@@ -98,6 +216,25 @@ export const drawStyledSegment = (
   ctx.strokeStyle = outlineColor;
   ctx.lineWidth = Math.max(0, outlineWidth * 2);
   ctx.fillStyle = resolveTextFillStyle(ctx, style, localX1, localY1, boxWidth, boxHeight);
+
+  const drawX =
+    x +
+    (style.opticalPunctuationAlign
+      ? computeOpticalPunctuationShift(ctx, segment.text, align)
+      : 0);
+
+  if (style.glowMode === "outer" && (style.glowBlur ?? 0) > 0) {
+    ctx.save();
+    ctx.shadowColor = applyOpacityToColor(
+      style.glowColor || "#ffffff",
+      normalizeOpacity(style.glowOpacity ?? 0.8),
+    );
+    ctx.shadowBlur = Math.max(0, style.glowBlur ?? 0);
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.fillText(segment.text, drawX, y);
+    ctx.restore();
+  }
 
   if (style.shadowEnabled) {
     const layers = style.shadowLayers?.length
@@ -128,18 +265,48 @@ export const drawStyledSegment = (
         boxWidth,
         boxHeight,
       );
-      ctx.fillText(segment.text, x + layer.offsetX * 1.35, y + layer.offsetY * 1.35);
+      ctx.fillText(segment.text, drawX + layer.offsetX * 1.35, y + layer.offsetY * 1.35);
       ctx.restore();
     });
     ctx.filter = "none";
   }
 
-  if (outlineWidth > 0) {
+  if (outlineWidth > 0 && style.strokeAlignment !== "inside") {
     ctx.globalAlpha = 1;
-    ctx.strokeText(segment.text, x, y);
+    strokeTextConcentric(
+      ctx,
+      segment.text,
+      drawX,
+      y,
+      outlineWidth,
+      style.fontSize,
+      Boolean(style.concentricFillHoles),
+    );
   }
   ctx.globalAlpha = textOpacity;
-  ctx.fillText(segment.text, x, y);
+  ctx.fillText(segment.text, drawX, y);
+  if (outlineWidth > 0 && style.strokeAlignment === "inside") {
+    ctx.save();
+    ctx.globalAlpha = outlineOpacity;
+    ctx.lineWidth = Math.max(0.5, outlineWidth);
+    ctx.strokeText(segment.text, drawX, y);
+    ctx.restore();
+  }
+
+  if (style.innerShadowEnabled) {
+    ctx.save();
+    ctx.globalAlpha = 0.45;
+    ctx.fillStyle = style.innerShadowColor || "#000000";
+    ctx.filter = (style.innerShadowBlur ?? 0) > 0
+      ? `blur(${(style.innerShadowBlur ?? 0).toFixed(1)}px)`
+      : "none";
+    ctx.fillText(
+      segment.text,
+      drawX + (style.innerShadowOffsetX ?? 1),
+      y + (style.innerShadowOffsetY ?? 1),
+    );
+    ctx.restore();
+  }
 
   if (drawUnderline && style.underline && segment.text.trim().length > 0) {
     let underlineStartX = x;
@@ -227,6 +394,47 @@ export const drawRenderedTextInRegion = (
   const hasStyledSegments = layout.placements.some(
     (placement) => (placement.segments?.length ?? 0) > 0,
   );
+
+  if (normalizeTextPathMode(style.textPathMode) === "bezier") {
+    const pts = style.bezierPathPoints;
+    const p0: Point2D = pts?.[0] ?? [localX1, localY1 + boxHeight * 0.65];
+    const p1: Point2D = pts?.[1] ?? [localX1 + boxWidth * 0.33, localY1 + boxHeight * 0.25];
+    const p2: Point2D = pts?.[2] ?? [localX1 + boxWidth * 0.66, localY1 + boxHeight * 0.25];
+    const p3: Point2D = pts?.[3] ?? [localX1 + boxWidth, localY1 + boxHeight * 0.65];
+    const lut = buildCubicBezierArcLengthLut(p0, p1, p2, p3, 100);
+    const totalLen = lut[lut.length - 1]?.distance ?? 1;
+    const glyphs = Array.from(layout.wrappedText || " ").map((glyph) => ({
+      text: glyph,
+      style,
+      measuredWidth: ctx.measureText(glyph).width,
+    }));
+    const textTotal = glyphs.reduce((acc, g) => acc + g.measuredWidth, 0);
+    let cursor = Math.max(0, (totalLen - textTotal) / 2);
+    for (const seg of glyphs) {
+      const sample = sampleBezierAtDistance(lut, cursor + seg.measuredWidth / 2);
+      ctx.save();
+      ctx.translate(sample.x, sample.y);
+      ctx.rotate(sample.angle);
+      drawStyledSegment(
+        ctx,
+        seg,
+        0,
+        0,
+        localX1,
+        localY1,
+        boxWidth,
+        boxHeight,
+        "center",
+        "middle",
+        lineThickness,
+        false,
+      );
+      ctx.restore();
+      cursor += seg.measuredWidth;
+    }
+    ctx.restore();
+    return;
+  }
 
   if (normalizeTextPathMode(style.textPathMode) === "circular") {
     const normalizedShape = normalizeShape(shape, boxWidth, boxHeight);
@@ -481,9 +689,45 @@ export const drawRenderedTextInRegion = (
     } else if (style.alignment === "right") {
       drawX = localX1 + placement.x + placement.availableWidth;
     }
+    if (style.warpMode && style.warpMode !== "none" && (style.warpAmount ?? 0) !== 0) {
+      const glyphs = Array.from(placement.text);
+      const totalW = Math.max(1, placement.measuredWidth);
+      let cursor =
+        style.alignment === "center"
+          ? drawX - totalW / 2
+          : style.alignment === "right"
+            ? drawX - totalW
+            : drawX;
+      for (const ch of glyphs) {
+        const w = ctx.measureText(ch).width;
+        const normX = (cursor + w / 2 - (drawX - (style.alignment === "center" ? totalW / 2 : 0))) / totalW;
+        const warp = computeWarpOffset(normX, style.warpMode, style.warpAmount ?? 0, style.warpFrequency ?? 1);
+        ctx.save();
+        ctx.translate(cursor + w / 2, lineY + warp.dy);
+        ctx.rotate(warp.angle);
+        ctx.textAlign = "center";
+        if (outlineWidth > 0) {
+          ctx.globalAlpha = 1;
+          strokeTextConcentric(ctx, ch, 0, 0, outlineWidth, layout.fontSize, Boolean(style.concentricFillHoles));
+        }
+        ctx.globalAlpha = textOpacity;
+        ctx.fillText(ch, 0, 0);
+        ctx.restore();
+        cursor += w;
+      }
+      continue;
+    }
     if (outlineWidth > 0) {
       ctx.globalAlpha = 1;
-      ctx.strokeText(placement.text, drawX, lineY);
+      strokeTextConcentric(
+        ctx,
+        placement.text,
+        drawX,
+        lineY,
+        outlineWidth,
+        layout.fontSize,
+        Boolean(style.concentricFillHoles),
+      );
     }
     ctx.globalAlpha = textOpacity;
     ctx.fillText(placement.text, drawX, lineY);

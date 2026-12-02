@@ -17,12 +17,18 @@ const VIEW_LABEL_KEYS: Record<CompareReviewView, TranslationKey> = {
   original: 'dashboard.compareReview.viewOriginal',
   mask: 'dashboard.compareReview.viewMask',
   rendered: 'dashboard.compareReview.viewRendered',
+  onion: 'dashboard.compareReview.viewOnion',
+  difference: 'dashboard.compareReview.viewDifference',
+  overlay: 'dashboard.compareReview.viewOverlay',
 };
 
 const VIEW_TOGGLE_ORDER: readonly CompareReviewView[] = [
   'original',
   'mask',
   'rendered',
+  'onion',
+  'difference',
+  'overlay',
 ];
 
 const polygonPoints = (polygon: CompareMaskPolygon): string =>
@@ -92,16 +98,48 @@ function ComparePaneClassic({
               height={image.height}
             />
           )}
-          {view === 'mask' && (
+          {view === 'onion' && model.previewSrc && (
+            <img
+              src={model.previewSrc}
+              alt={image.file.name}
+              className="koma-compare-pane__canvas"
+              style={{ opacity: model.onionOpacity }}
+              width={image.width}
+              height={image.height}
+              draggable={false}
+              decoding="async"
+            />
+          )}
+          {view === 'difference' && model.previewSrc && (
+            <img
+              src={model.previewSrc}
+              alt={image.file.name}
+              className="koma-compare-pane__canvas"
+              style={{ mixBlendMode: 'difference' }}
+              width={image.width}
+              height={image.height}
+              draggable={false}
+              decoding="async"
+            />
+          )}
+          {(view === 'mask' || view === 'overlay') && (
             <svg
               className="koma-compare-pane__mask"
               viewBox={`0 0 ${image.width} ${image.height}`}
               aria-hidden="true"
             >
-              {model.maskPolygons.map((polygon) => (
+              {model.maskPolygons.map((polygon, idx) => (
                 <polygon
                   key={`mask-polygon-${polygon.regionId}`}
                   className="koma-compare-pane__maskPolygon"
+                  style={
+                    view === 'overlay'
+                      ? {
+                          fill: idx % 2 === 0 ? 'rgba(56, 189, 248, 0.32)' : 'rgba(244, 63, 94, 0.32)',
+                          stroke: idx % 2 === 0 ? '#38bdf8' : '#f43f5e',
+                        }
+                      : undefined
+                  }
                   points={polygonPoints(polygon)}
                 />
               ))}
@@ -154,6 +192,20 @@ export function CompareReviewOverlayClassic({
             </button>
           ))}
         </div>
+        {model.leftView === 'onion' && (
+          <label className="koma-compare-modal__zoom flex items-center gap-1.5 text-xs">
+            <span>{t('dashboard.compareReview.onionOpacity')}</span>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={model.onionOpacity}
+              onChange={(e) => model.setOnionOpacity(Number(e.target.value))}
+              aria-label={t('dashboard.compareReview.onionOpacity')}
+            />
+          </label>
+        )}
         <span className="koma-compare-modal__zoom">
           {Math.round(model.zoom * 100)}%
         </span>

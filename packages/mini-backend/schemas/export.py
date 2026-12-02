@@ -28,6 +28,7 @@ class TextLayerEngine(str, Enum):
 
     PHOTOSHOP = "photoshop"
     RASTER = "raster"
+    NATIVE = "native"
 
 
 class DetectionResult(SchemaModel):
