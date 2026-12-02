@@ -564,6 +564,157 @@ class LowVramStageEvictionTests(unittest.TestCase):
     def test_high_vram_gpu_skips_cache_eviction_before_clean(self) -> None:
         self.assertEqual(self._run_clean_only(24.0), ["clean"])
 
+    def test_fork_join_overlaps_translation_and_segment_and_skips_empty_in_clean(self) -> None:
+        both_entered = asyncio.Event()
+        entered: set[str] = set()
+        seen_clean_ids: list[str] = []
+
+        async def fake_ocr(**kwargs: object):
+            _ = kwargs
+            return StageOutput("ocr", [_ocr("r1", "こんにちは"), _ocr("r2", "!?")])
+
+        async def fake_translate(**kwargs: object):
+            _ = kwargs
+            entered.add("translate")
+            if entered == {"translate", "segment"}:
+                both_entered.set()
+            await asyncio.wait_for(both_entered.wait(), timeout=2.0)
+            return StageOutput(
+                "mt",
+                [
+                    TranslationRecord(
+                        id="r1",
+                        source_text="こんにちは",
+                        translated_text="Hello",
+                        translation_notes=[],
+                        source="model",
+                        detector_model_key="",
+                        ocr_model_key="ocr",
+                        translator_model_key="mt",
+                    ),
+                    TranslationRecord(
+                        id="r2",
+                        source_text="!?",
+                        translated_text="!?",
+                        translation_notes=[],
+                        source="model",
+                        detector_model_key="",
+                        ocr_model_key="ocr",
+                        translator_model_key="mt",
+                    ),
+                ],
+            )
+
+        async def fake_segment(**kwargs: object):
+            seeds = cast(list, kwargs["seeds"])
+            entered.add("segment")
+            if entered == {"translate", "segment"}:
+                both_entered.set()
+            await asyncio.wait_for(both_entered.wait(), timeout=2.0)
+            return StageOutput(
+                "seg",
+                [
+                    {
+                        "id": s["id"],
+                        "bbox": s["bbox"],
+                        "segment_boxes": [s["bbox"]],
+                        "merged_boxes": [s["bbox"]],
+                        "source": "model",
+                        "detector_model_key": "det",
+                        "ocr_model_key": "ocr",
+                        "translator_model_key": "mt",
+                        "segment_model_key": "seg",
+                        "mask_base64": None,
+                    }
+                    for s in seeds
+                ],
+            )
+
+        async def fake_clean(**kwargs: object):
+            regions = cast(list, kwargs["regions_for_mask"])
+            seen_clean_ids.extend(str(r["id"]) for r in regions)
+            return CleanStageResult("no-op", b"\x89PNG", "resize")
+
+        cfg = dataclasses.replace(
+            _config(neighbor=False),
+            stages=BatchStageConfig(
+                detect=False, ocr=True, translation=True, segment=True, clean=True
+            ),
+        )
+        orig_ocr = stages.run_ocr_stage
+        orig_tr = stages.run_translation_stage
+        orig_seg = stages.run_segment_stage
+        orig_clean = stages.run_clean_stage
+        stages.run_ocr_stage = fake_ocr
+        stages.run_translation_stage = fake_translate
+        stages.run_segment_stage = fake_segment
+        stages.run_clean_stage = fake_clean
+        try:
+            outcome = _run(
+                BatchOrchestrator(cfg, asyncio.Event()).run(
+                    [BatchImageTask(0, "p.png", str(_spool(_png_bytes())))]
+                )
+            )
+        finally:
+            stages.run_ocr_stage = orig_ocr
+            stages.run_translation_stage = orig_tr
+            stages.run_segment_stage = orig_seg
+            stages.run_clean_stage = orig_clean
+
+        self.assertEqual(outcome.report.succeeded, 1)
+        self.assertEqual(seen_clean_ids, ["r1"])
+
+    def test_fork_join_cancellation_skips_clean(self) -> None:
+        cancel = asyncio.Event()
+        clean_called = False
+
+        async def fake_ocr(**kwargs: object):
+            _ = kwargs
+            return StageOutput("ocr", [_ocr("r1", "hi")])
+
+        async def fake_translate(**kwargs: object):
+            _ = kwargs
+            cancel.set()
+            return StageOutput("mt", [])
+
+        async def fake_segment(**kwargs: object):
+            _ = kwargs
+            return StageOutput("seg", [])
+
+        async def fake_clean(**kwargs: object):
+            nonlocal clean_called
+            _ = kwargs
+            clean_called = True
+            return CleanStageResult("no-op", b"\x89PNG", "resize")
+
+        cfg = dataclasses.replace(
+            _config(neighbor=False),
+            stages=BatchStageConfig(
+                detect=False, ocr=True, translation=True, segment=True, clean=True
+            ),
+        )
+        orig_ocr = stages.run_ocr_stage
+        orig_tr = stages.run_translation_stage
+        orig_seg = stages.run_segment_stage
+        orig_clean = stages.run_clean_stage
+        stages.run_ocr_stage = fake_ocr
+        stages.run_translation_stage = fake_translate
+        stages.run_segment_stage = fake_segment
+        stages.run_clean_stage = fake_clean
+        try:
+            _run(
+                BatchOrchestrator(cfg, cancel).run(
+                    [BatchImageTask(0, "p.png", str(_spool(_png_bytes())))]
+                )
+            )
+        finally:
+            stages.run_ocr_stage = orig_ocr
+            stages.run_translation_stage = orig_tr
+            stages.run_segment_stage = orig_seg
+            stages.run_clean_stage = orig_clean
+
+        self.assertFalse(clean_called)
+
 
 if __name__ == "__main__":
     unittest.main()

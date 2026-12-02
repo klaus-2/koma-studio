@@ -125,6 +125,19 @@ const BACKEND_MANAGED_MODEL_IDS: &[&str] = &[
     "clear_reality_v1_4x",
     "anime_sharp_v4_2x",
     "scunet_denoise_1x",
+    "koharu_layout_highres",
+    "split_detector_cpu",
+    "ysgyolo_obb",
+    "style_classifier_8head",
+    "koharu_text_sam_ts_l",
+    "sam2_text",
+    "lama_large_onnx",
+    "lama_manga_int8",
+    "migan_onnx",
+    "rorem_sdcpp",
+    "flux3_klein_sdcpp",
+    "qwen_image_2_1_sdcpp",
+    "qwen_controlnet_inpaint",
 ];
 
 pub type TransferObserver = Arc<dyn Fn(crate::models::model_manager::ModelTransferProgress) + Send + Sync + 'static>;

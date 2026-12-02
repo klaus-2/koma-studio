@@ -28,8 +28,11 @@ from models.detection.font import (
     FontRTDetrV2Detector,
     repair_font_detector_manifest_if_payload_present,
 )
+from models.detection.koharu_rfdetr import KoharuLayoutHighresDetector
 from models.detection.pp_doclayout_v3 import PPDocLayoutV3Detector
+from models.detection.split_detector import SplitDetectorCpu
 from models.detection.storage import detection_runtime_ready
+from models.detection.ysgyolo_obb import YsgYoloObbDetector
 from models.engine_cache import LruEngineCache
 from models.errors import (
     MODEL_NOT_IMPLEMENTED_WIRE_CODE,
@@ -109,6 +112,27 @@ def _yolo_bubble_weights_ready() -> bool:
     )
 
 
+def _koharu_layout_weights_ready() -> bool:
+    return (
+        model_is_installed("koharu_layout_highres")
+        and detection_runtime_ready("koharu_layout_highres")
+    )
+
+
+def _split_detector_weights_ready() -> bool:
+    return (
+        model_is_installed("split_detector_cpu")
+        and detection_runtime_ready("split_detector_cpu")
+    )
+
+
+def _ysgyolo_obb_weights_ready() -> bool:
+    return (
+        model_is_installed("ysgyolo_obb")
+        and detection_runtime_ready("ysgyolo_obb")
+    )
+
+
 def _not_installable() -> bool:
     return False
 
@@ -167,6 +191,43 @@ def _build_yolo_bubble_detector(
     )
 
 
+def _build_koharu_layout_detector(
+    device_info: DeviceInfo,
+    confidence: float | None,
+    nms_threshold: float | None,
+) -> BaseDetector:
+    return KoharuLayoutHighresDetector(
+        confidence_threshold=confidence,
+        nms_threshold=nms_threshold,
+        providers=_plain_providers(device_info),
+    )
+
+
+def _build_split_detector(
+    device_info: DeviceInfo,
+    confidence: float | None,
+    nms_threshold: float | None,
+) -> BaseDetector:
+    del device_info
+    return SplitDetectorCpu(
+        confidence_threshold=confidence,
+        nms_threshold=nms_threshold,
+        providers=("CPUExecutionProvider",),
+    )
+
+
+def _build_ysgyolo_obb_detector(
+    device_info: DeviceInfo,
+    confidence: float | None,
+    nms_threshold: float | None,
+) -> BaseDetector:
+    return YsgYoloObbDetector(
+        confidence_threshold=confidence,
+        nms_threshold=nms_threshold,
+        providers=_plain_providers(device_info),
+    )
+
+
 DETECTION_MODELS: Final[Mapping[str, DetectionModelSpec]] = MappingProxyType(
     {
         spec.key: spec
@@ -216,14 +277,41 @@ DETECTION_MODELS: Final[Mapping[str, DetectionModelSpec]] = MappingProxyType(
                 builder=_build_pp_doclayout_detector,
                 weights_ready=_pp_doclayout_weights_ready,
             ),
+            DetectionModelSpec(
+                key="koharu_layout_highres",
+                name="Koharu Layout HighRes (RF-DETR Seg)",
+                device="cpu_gpu",
+                source="ShiniShiho/koharu-layout-rfdetr-seg-2xl-1152-onnx",
+                use_case="Unified 4-class detector (text, onomatopoeia/SFX, bubble masks, panels) with panel-first reading order",
+                builder=_build_koharu_layout_detector,
+                weights_ready=_koharu_layout_weights_ready,
+            ),
+            DetectionModelSpec(
+                key="split_detector_cpu",
+                name="Split Detector CPU (Half-Width Trim)",
+                device="cpu",
+                source="ogkalu/comic-text-and-bubble-detector+Kellenok/PP-OCRv6_manga",
+                use_case="Ultra-fast CPU block + DBNet line detector with half-width box trimming (~245ms/page)",
+                builder=_build_split_detector,
+                weights_ready=_split_detector_weights_ready,
+            ),
+            DetectionModelSpec(
+                key="ysgyolo_obb",
+                name="YSGYolo OBB (Rotated + Color CG)",
+                device="cpu_gpu",
+                source="YSGforMTL/YSGYoloDetector",
+                use_case="Oriented bounding box detector for tilted manga text and colored CG artwork",
+                builder=_build_ysgyolo_obb_detector,
+                weights_ready=_ysgyolo_obb_weights_ready,
+            ),
         )
     }
 )
 
-_CACHE: Final[LruEngineCache[CacheKey, BaseDetector]] = LruEngineCache(4)
+_CACHE: Final[LruEngineCache[CacheKey, BaseDetector]] = LruEngineCache(4, exempt_mru=False)
 _BUBBLE_SEG_CACHE: Final[
     LruEngineCache[tuple[FrozenOnnxProviderSpec, ...], YoloBubbleSegmenter]
-] = LruEngineCache(2)
+] = LruEngineCache(2, exempt_mru=False)
 
 
 def get_optional_bubble_segmenter(
@@ -344,6 +432,7 @@ def clear_detector_cache() -> None:
 
 
 register_idle_cache("detector", _CACHE)
+register_idle_cache("bubble_seg", _BUBBLE_SEG_CACHE)
 
 
 def get_detector_cache_size() -> int:

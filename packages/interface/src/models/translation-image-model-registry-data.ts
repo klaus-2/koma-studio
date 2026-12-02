@@ -1,5 +1,10 @@
 import type { TranslationModel } from "./types";
 import { SOTA_ENHANCE_MODELS_REGISTRY } from "./enhance-sota-registry-data";
+import {
+  PHASE2_CLEAN_MODELS_REGISTRY,
+  PHASE2_IMAGE_EDIT_MODELS_REGISTRY,
+  PHASE2_SEGMENT_MODELS_REGISTRY,
+} from "./vision-phase2-registry-data";
 
 const REGISTRY_VERSION = "1.1.0";
 
@@ -76,6 +81,7 @@ export const SEGMENT_TEXT_MODELS_REGISTRY: TranslationModel[] = [
     docsUrl: "https://huggingface.co/DeWoke/comic-text-mask-onnx",
     tooltipKey: "model.tooltip.comic_text_mask",
   },
+  ...PHASE2_SEGMENT_MODELS_REGISTRY,
 ];
 
 export const CLEAN_IMAGE_MODELS_REGISTRY: TranslationModel[] = [
@@ -172,6 +178,7 @@ export const CLEAN_IMAGE_MODELS_REGISTRY: TranslationModel[] = [
     backendInstallEndpoint: "/models/install",
     tooltipKey: "model.tooltip.lama_fp32",
   },
+  ...PHASE2_CLEAN_MODELS_REGISTRY,
 ];
 
 export const ENHANCE_IMAGE_MODELS_REGISTRY: TranslationModel[] = [
@@ -791,4 +798,5 @@ export const IMAGE_EDIT_MODELS_REGISTRY: TranslationModel[] = [
     docsUrl: "https://huggingface.co/FireRedTeam/FireRed-Image-Edit-1.1",
     tooltipKey: "model.tooltip.firered_image_edit_1_1",
   },
+  ...PHASE2_IMAGE_EDIT_MODELS_REGISTRY,
 ];

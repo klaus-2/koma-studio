@@ -51,6 +51,40 @@ _DETECTION_MODEL_SOURCES: dict[str, dict[str, Any]] = {
             "https://huggingface.co/mednasserallah/manga109-segmentation-bubble-onnx/resolve/main/manga109_segmentation_bubble_1024.onnx",
         ],
     },
+    "koharu_layout_highres": {
+        "repo": "ShiniShiho/koharu-layout-rfdetr-seg-2xl-1152-onnx",
+        "files": ["rfdetr-seg-2xlarge.onnx", "onnx_config.json"],
+        "kind": "hf_bundle",
+    },
+    "split_detector_cpu": {
+        "kind": "multi_hf",
+        "items": [
+            {
+                "repo": "ogkalu/comic-text-and-bubble-detector",
+                "path": "detector-v4-s_int8.onnx",
+                "target": "detector-v4-s_int8.onnx",
+            },
+            {
+                "repo": "Kellenok/PP-OCRv6_manga",
+                "path": "det/manga_det.onnx",
+                "target": "det/manga_det.onnx",
+            },
+        ],
+    },
+    "ysgyolo_obb": {
+        "target": "yolo26obb.onnx",
+        "sha256": "a141fcf0597b0b2d73798d71d8a2f578182f78164bf37dc14c8459fcdf615201",
+        "urls": [
+            "https://huggingface.co/YSGforMTL/YSGYoloDetector/resolve/main/YOLOv26%E6%8B%86/OBB/YOLO26obb.onnx",
+        ],
+    },
+    "style_classifier_8head": {
+        "target": "text_styling_model.onnx",
+        "sha256": "09977c8ffe4973bd562e53659ebd4167adb83464d1e368a9dfb1938e253d4d50",
+        "urls": [
+            "https://huggingface.co/Liiesl/text-styling-classificationv1/resolve/main/text_styling_model.onnx",
+        ],
+    },
 }
 
 
@@ -73,9 +107,30 @@ def resolve_detection_model_path(model_id: str) -> Path | None:
     source = _DETECTION_MODEL_SOURCES.get((model_id or "").strip().lower())
     if source is None:
         return None
+    if source.get("kind") == "multi_hf":
+        for item in source.get("items", []):
+            rel = str(item["target"])
+            file_path = model_dir / rel
+            try:
+                if not file_path.exists():
+                    return False
+                asset = assets_by_path.get(rel)
+                if asset is not None and file_path.stat().st_size != int(asset["size"]):
+                    return False
+            except OSError:
+                return False
+            except (KeyError, TypeError, ValueError):
+                logger.warning(
+                    "Detection readiness hit malformed manifest data for %s", normalized
+                )
+                return False
+        return True
     if source.get("kind") == "hf_bundle":
         files = source.get("files", [])
         return model_dir / str(files[0]) if files else None
+    if source.get("kind") == "multi_hf":
+        items = source.get("items", [])
+        return model_dir / str(items[0]["target"]) if items else None
     return model_dir / str(source["target"])
 
 
@@ -89,6 +144,24 @@ def detection_runtime_ready(model_id: str) -> bool:
         return False
     normalized = (model_id or "").strip().lower()
     assets_by_path = manifest_assets_by_path(normalized)
+    if source.get("kind") == "multi_hf":
+        for item in source.get("items", []):
+            rel = str(item["target"])
+            file_path = model_dir / rel
+            try:
+                if not file_path.exists():
+                    return False
+                asset = assets_by_path.get(rel)
+                if asset is not None and file_path.stat().st_size != int(asset["size"]):
+                    return False
+            except OSError:
+                return False
+            except (KeyError, TypeError, ValueError):
+                logger.warning(
+                    "Detection readiness hit malformed manifest data for %s", normalized
+                )
+                return False
+        return True
     if source.get("kind") == "hf_bundle":
         for name in source.get("files", []):
             file_path = model_dir / str(name)
@@ -181,6 +254,68 @@ def _install_hf_bundle(
     }
 
 
+def _install_multi_hf_bundle(
+    model_id: str,
+    source: dict[str, Any],
+    model_dir: Path,
+) -> dict[str, Any]:
+    assets_by_path = manifest_assets_by_path(model_id)
+    items = list(source.get("items", []))
+    managed_targets = [str(item["target"]).strip() for item in items]
+    missing = [path for path in managed_targets if path not in assets_by_path]
+    if missing:
+        raise RuntimeError(
+            f"Managed detection model '{model_id}' has assets missing from the "
+            f"model asset manifest: {', '.join(missing)}"
+        )
+    malformed = [
+        path for path in managed_targets if not manifest_asset_is_valid(assets_by_path[path])
+    ]
+    if malformed:
+        raise RuntimeError(
+            f"Managed detection model '{model_id}' has malformed manifest asset "
+            f"digests or sizes: {', '.join(malformed)}"
+        )
+    total_bytes = manifest_declared_total(model_id)
+    if total_bytes is not None:
+        bridge = progress_bridge_var.get()
+        if bridge is not None:
+            bridge.declare_total(total_bytes)
+
+    model_dir.mkdir(parents=True, exist_ok=True)
+    files_payload: list[dict[str, Any]] = []
+    total_files = len(items)
+    for index, item in enumerate(items):
+        relative_target = str(item["target"]).strip()
+        repo_path = str(item["path"]).strip()
+        repo = str(item["repo"]).strip()
+        report_bridge_file(relative_target, index, total_files)
+        target_path = model_dir / relative_target
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = ensure_file_from_hf(
+            repo=repo,
+            candidate_paths=[repo_path],
+            target_path=target_path,
+            revision="main",
+            expected_sha256=str(assets_by_path[relative_target]["sha256"]),
+            expected_size=int(assets_by_path[relative_target]["size"]),
+        )
+        files_payload.append({
+            "target": relative_target,
+            "source": payload["path"],
+            "sha256": payload["sha256"],
+            "downloaded": payload["downloaded"],
+        })
+    if total_files > 0:
+        report_bridge_file(managed_targets[-1], total_files, total_files)
+    return {
+        "modelId": model_id,
+        "directory": str(model_dir),
+        "fileCount": len(files_payload),
+        "files": files_payload,
+    }
+
+
 def ensure_detection_model_installed(model_id: str) -> dict[str, Any]:
     normalized = (model_id or "").strip().lower()
     source = _get_detection_source(normalized)
@@ -190,6 +325,8 @@ def ensure_detection_model_installed(model_id: str) -> dict[str, Any]:
             "KOMA_MODELS_ROOT is not configured for managed detection installs.",
         )
 
+    if source.get("kind") == "multi_hf":
+        return _install_multi_hf_bundle(normalized, source, model_dir)
     if source.get("kind") == "hf_bundle":
         return _install_hf_bundle(normalized, source, model_dir)
 

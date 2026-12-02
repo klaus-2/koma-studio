@@ -194,7 +194,15 @@ def _install_managed_model(
         return ensure_manga_ocr_models_installed()
     if normalized_model_id in {"paddleocr", "paddleocr_en_v5", "paddleocr_latin_v5", "paddleocr_ch_v5"}:
         return ensure_paddleocr_models_installed(normalized_model_id)
-    if normalized_model_id in {"aot", "lama_manga", "opencv_lama", "lama_fp32"}:
+    if normalized_model_id in {
+        "aot",
+        "lama_manga",
+        "opencv_lama",
+        "lama_fp32",
+        "lama_large_onnx",
+        "lama_manga_int8",
+        "migan_onnx",
+    }:
         return ensure_inpainting_model_installed(normalized_model_id)
     if normalized_model_id in {
         "waifu2x_swin_unet_art_scan_2x",
@@ -206,9 +214,23 @@ def _install_managed_model(
         "scunet_denoise_1x",
     }:
         return ensure_enhance_model_installed(normalized_model_id)
-    if normalized_model_id in {"baka_content_cc", "ctd_text_seg", "comic_text_mask"}:
+    if normalized_model_id in {
+        "baka_content_cc",
+        "ctd_text_seg",
+        "comic_text_mask",
+        "koharu_text_sam_ts_l",
+        "sam2_text",
+    }:
         return ensure_segmentation_model_installed(normalized_model_id)
-    if normalized_model_id in {"comic_text_detector", "font_rtdetr_v2", "yolo_bubble"}:
+    if normalized_model_id in {
+        "comic_text_detector",
+        "font_rtdetr_v2",
+        "yolo_bubble",
+        "koharu_layout_highres",
+        "split_detector_cpu",
+        "ysgyolo_obb",
+        "style_classifier_8head",
+    }:
         return ensure_detection_model_installed(normalized_model_id)
     if normalized_model_id == "meiki_ocr":
         return ensure_meiki_models_installed()

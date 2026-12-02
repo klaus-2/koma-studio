@@ -28,6 +28,10 @@ export const UNTESTED_MODEL_KEYS: ReadonlySet<string> = new Set<string>([
   "qwen_image_edit_2511",
   "firered_image_edit_1_1_gguf_q3",
   "firered_image_edit_1_1",
+  "koharu_text_sam_ts_l",
+  "flux3_klein_sdcpp",
+  "qwen_image_2_1_sdcpp",
+  "qwen_controlnet_inpaint",
 ]);
 
 export const TESTED_MODEL_KEYS: ReadonlySet<string> = new Set<string>([]);

@@ -79,7 +79,15 @@ class InpaintingFactoryTests(unittest.TestCase):
 
         self.assertEqual(
             AUTO_PREFERENCE,
-            ("lama_manga", "lama_fp32", "aot", "opencv_lama"),
+            (
+                "lama_manga",
+                "lama_large_onnx",
+                "lama_fp32",
+                "lama_manga_int8",
+                "migan_onnx",
+                "aot",
+                "opencv_lama",
+            ),
         )
         self.assertEqual(
             INPAINT_MODEL_SPECS["lama_fp32"].output_range.value,

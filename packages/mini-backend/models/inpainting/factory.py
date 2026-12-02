@@ -61,7 +61,12 @@ class NoInpaintModelAvailableError(FileNotFoundError):
     """No installed inpainting model has an available runtime payload."""
 
 
-_ENGINE_CLASS_NAMES: Final[tuple[str, ...]] = ("AOTInpainter", "LaMaInpainter")
+_ENGINE_CLASS_NAMES: Final[tuple[str, ...]] = (
+    "AOTInpainter",
+    "LaMaInpainter",
+    "LaMaLargeOnnxInpainter",
+    "MiGanInpainter",
+)
 
 
 def __getattr__(name: str) -> object:
@@ -97,6 +102,14 @@ def _inpainter_class(name: str) -> type[BaseInpainter]:
         import models.inpainting.lama.inpainter as _mod
 
         engine_class = _mod.LaMaInpainter
+    elif name == "LaMaLargeOnnxInpainter":
+        import models.inpainting.lama_large_onnx as _mod
+
+        engine_class = _mod.LaMaLargeOnnxInpainter
+    elif name == "MiGanInpainter":
+        import models.inpainting.migan as _mod
+
+        engine_class = _mod.MiGanInpainter
     else:
         raise AttributeError(f"unknown inpainting engine class: {name}")
     return engine_class
@@ -170,6 +183,18 @@ def _build(
     if spec.key == "aot":
         return _inpainter_class("AOTInpainter")(
             model_path=model_path, providers=providers
+        )
+    if spec.key == "migan_onnx":
+        return _inpainter_class("MiGanInpainter")(
+            model_path=model_path, providers=providers
+        )
+    if spec.key == "lama_large_onnx":
+        return _inpainter_class("LaMaLargeOnnxInpainter")(
+            model_path=model_path,
+            providers=providers,
+            key=spec.key,
+            name=spec.name,
+            output_range=spec.output_range,
         )
 
     return _inpainter_class("LaMaInpainter")(

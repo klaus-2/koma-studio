@@ -75,6 +75,10 @@ def test_registry_specs_and_key_normalization() -> None:
         "qwen_image_edit_2511",
         "firered_image_edit_1_1_gguf_q3",
         "firered_image_edit_1_1",
+        "rorem_sdcpp",
+        "flux3_klein_sdcpp",
+        "qwen_image_2_1_sdcpp",
+        "qwen_controlnet_inpaint",
     }
     assert set(LOCAL_IMAGE_EDIT_MODEL_IDS) == expected_ids
     assert (
@@ -92,7 +96,7 @@ def test_storage_readiness_and_list_models(monkeypatch: pytest.MonkeyPatch, tmp_
 
     initial = list_local_image_edit_models(has_gpu=True)
     assert len(initial) == len(LOCAL_IMAGE_EDIT_SPECS)
-    assert len(initial) == 14
+    assert len(initial) == 18
     assert all(item["available"] is False for item in initial)
     assert not local_image_edit_runtime_ready("instruct_pix2pix")
 
@@ -520,7 +524,7 @@ async def test_services_and_routes_integrate_local_image_edit(
         assert options_resp.status_code == 200
         stages = options_resp.json()["stages"]
         assert "imageEdit" in stages
-        assert len(stages["imageEdit"]) == 14
+        assert len(stages["imageEdit"]) == 18
 
         err_resp = await client.post(
             "/aio/ai",

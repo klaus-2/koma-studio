@@ -14,8 +14,11 @@ from models.errors import UnimplementedModelSelectionError
 from models.execution import InferenceBusyError
 from models.segmentation.base_segmenter import SegmentInputRegion
 from models.segmentation.factory import get_segmenter, list_segmentation_models
+from models.segmentation.sam2_interactive import InteractivePoint, Sam2TextSegmenter
 from routers._boundary import inference_busy_to_http, unimplemented_selection_to_http
 from schemas.segmentation import (
+    InteractivePointRequest,
+    InteractiveSegmentResponse,
     SegmentRegionRequest,
     SegmentRegionResult,
     SegmentResponse,
@@ -170,4 +173,119 @@ async def segment_text(
         image_width=image.width,
         image_height=image.height,
         regions=response_regions,
+    )
+
+
+@router.post("/segment/interactive", response_model=InteractiveSegmentResponse)
+async def segment_interactive(
+    request: Request,
+    file: UploadFile = File(...),
+    points: str | None = Form(None),
+    bbox: str | None = Form(None),
+    model_key: str | None = Form("sam2_text"),
+    use_gpu: str | None = Form(None),
+):
+    device = get_device_info()
+    effective_has_gpu = (
+        device.has_gpu
+        if use_gpu is None
+        else use_gpu.lower() not in ("false", "0", "no")
+    )
+
+    try:
+        payload = await file.read()
+        image = await asyncio.to_thread(_decode_rgb_image, payload)
+    except UnidentifiedImageError as exc:
+        raise HTTPException(status_code=400, detail="Invalid image file") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Failed to read the uploaded file") from exc
+
+    parsed_points: list[InteractivePoint] = []
+    if points:
+        try:
+            raw_pts = json.loads(points)
+            if not isinstance(raw_pts, list):
+                raise ValueError("points must be a list")
+            for item in raw_pts:
+                pt = InteractivePointRequest.model_validate(item)
+                parsed_points.append(InteractivePoint(x=pt.x, y=pt.y, label=pt.label))
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid points field: {exc}") from exc
+
+    parsed_bbox: tuple[int, int, int, int] | None = None
+    if bbox:
+        try:
+            raw_bbox = json.loads(bbox)
+            if not isinstance(raw_bbox, list) or len(raw_bbox) != 4:
+                raise ValueError("bbox must be a 4-element list")
+            parsed_bbox = (
+                int(raw_bbox[0]),
+                int(raw_bbox[1]),
+                int(raw_bbox[2]),
+                int(raw_bbox[3]),
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid bbox field: {exc}") from exc
+
+    if not parsed_points and parsed_bbox is None:
+        raise HTTPException(
+            status_code=400,
+            detail="At least one interactive point or bbox must be provided",
+        )
+
+    import numpy as np
+
+    rgb_array = np.asarray(image, dtype=np.uint8)
+
+    async def _run() -> tuple[str, object]:
+        seg = await asyncio.to_thread(
+            get_segmenter,
+            has_gpu=effective_has_gpu,
+            model_key=model_key or "sam2_text",
+        )
+        if not isinstance(seg, Sam2TextSegmenter):
+            raise RuntimeError(f"Model '{seg.key}' does not support interactive point prompts")
+        res = await asyncio.to_thread(
+            seg.segment_interactive,
+            rgb_array,
+            points=parsed_points,
+            bbox=parsed_bbox,
+        )
+        return seg.key, res
+
+    try:
+        used_key, inter_result = await run_cancellable_request(
+            request,
+            stage="segment",
+            model_key=model_key or "sam2_text",
+            operation=_run,
+        )
+    except InferenceBusyError as exc:
+        raise inference_busy_to_http(exc, stage="segment", model_key=model_key) from exc
+    except UnimplementedModelSelectionError as exc:
+        if not should_skip_gpu_release():
+            release_gpu_memory()
+        raise unimplemented_selection_to_http(exc) from exc
+    except RuntimeError as exc:
+        if not should_skip_gpu_release():
+            release_gpu_memory()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        if not should_skip_gpu_release():
+            release_gpu_memory()
+        raise HTTPException(
+            status_code=500, detail=f"Interactive segmentation failed: {exc}"
+        ) from exc
+    else:
+        if not should_skip_gpu_release():
+            release_gpu_memory()
+
+    return InteractiveSegmentResponse(
+        device=device.name,
+        model_used=used_key,
+        image_width=image.width,
+        image_height=image.height,
+        bbox=[int(v) for v in inter_result.bbox],
+        score=float(inter_result.score),
+        mask_base64=inter_result.mask_base64,
     )

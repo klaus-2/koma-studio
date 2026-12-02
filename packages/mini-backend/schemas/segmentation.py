@@ -33,3 +33,19 @@ class SegmentResponse(SchemaModel):
     image_width: int
     image_height: int
     regions: list[SegmentRegionResult]
+
+
+class InteractivePointRequest(SchemaModel):
+    x: int
+    y: int
+    label: Literal[0, 1] = 1
+
+
+class InteractiveSegmentResponse(SchemaModel):
+    device: str
+    model_used: str
+    image_width: int
+    image_height: int
+    bbox: list[int]
+    score: float
+    mask_base64: str

@@ -4,11 +4,14 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from io import BytesIO
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import cv2
 import numpy as np
 from PIL import Image
+
+if TYPE_CHECKING:
+    from models.segmentation.hi_sam_glyph import PageGlyphMap
 
 from core.cancellation import ExecutionCancelledError, raise_if_cancelled
 from core.models_store import model_is_installed
@@ -200,6 +203,8 @@ async def escalate_complex_clusters(
     model_key: str | None,
     complexity_threshold: float = 0.65,
     engine_loader: EngineLoader | None = None,
+    glyph_map: PageGlyphMap | None = None,
+    glyph_only_composite: bool = False,
 ) -> EscalationResult:
     """Selectively re-render complex illustration holes with a generative crop pass.
 
@@ -316,10 +321,32 @@ async def escalate_complex_clusters(
             cluster_mask_crop,
             page_is_monochrome=page_mono,
         )
+        composite_mask = cluster_mask_crop
+        if glyph_only_composite and glyph_map is not None:
+            from models.segmentation.hi_sam_glyph import (
+                PageGlyphMap as _PageGlyphMap,
+                shrink_mask_to_glyphs,
+            )
+
+            sub_glyph = _PageGlyphMap(
+                prob_map=glyph_map.prob_map[cy1:cy2, cx1:cx2],
+                width=crop_w,
+                height=crop_h,
+                model_key=glyph_map.model_key,
+            )
+            shrunk = shrink_mask_to_glyphs(
+                cluster_mask_crop,
+                sub_glyph,
+                high_threshold=0.5,
+                low_threshold=0.15,
+                dilate_px=3,
+            )
+            if np.any(shrunk):
+                composite_mask = shrunk
         blended_crop = _blend_crop_inward(
             result[cy1:cy2, cx1:cx2],
             adjusted_crop,
-            cluster_mask_crop,
+            composite_mask,
             feather_px=4,
         )
         result[cy1:cy2, cx1:cx2] = blended_crop

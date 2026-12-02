@@ -284,15 +284,24 @@ class ManagedFamilyManifestPinTests(unittest.TestCase):
         detection_sources = detection_storage._DETECTION_MODEL_SOURCES
         for model_id, source in detection_sources.items():
             assets = manifests.manifest_assets_by_path(model_id)
-            expected = (
-                sorted(str(f) for f in source.get("files", []))
-                if source.get("kind") == "hf_bundle"
-                else [str(source["target"])]
-            )
+            if source.get("kind") == "hf_bundle":
+                expected = sorted(str(f) for f in source.get("files", []))
+            elif source.get("kind") == "multi_hf":
+                expected = sorted(str(item["target"]) for item in source.get("items", []))
+            else:
+                expected = [str(source["target"])]
             self.assertEqual(sorted(assets), expected, f"{model_id} asset join drifted")
             for asset in assets.values():
                 self.assertTrue(manifests.manifest_asset_is_valid(asset), model_id)
-        for model_id in ("aot", "lama_manga", "opencv_lama", "lama_fp32"):
+        for model_id in (
+            "aot",
+            "lama_manga",
+            "opencv_lama",
+            "lama_fp32",
+            "lama_large_onnx",
+            "lama_manga_int8",
+            "migan_onnx",
+        ):
             assets = manifests.manifest_assets_by_path(model_id)
             self.assertEqual(
                 sorted(assets), [inpainting_registry.get_spec(model_id).target_file], model_id

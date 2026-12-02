@@ -281,6 +281,9 @@ pub fn is_installed_payload_present(model_id: &str, directory: &Path) -> AppResu
         INPAINT_LAMA_MODEL_ID => has_one("lama-manga-dynamic.onnx"),
         INPAINT_OPENCV_LAMA_MODEL_ID => has_one("inpainting_lama_2025jan.onnx"),
         INPAINT_LAMA_FP32_MODEL_ID => has_one("lama_fp32.onnx"),
+        "lama_large_onnx" => has_one("lama_large.onnx"),
+        "lama_manga_int8" => has_one("lama-manga_int8.onnx"),
+        "migan_onnx" => has_one("migan_pipeline_v2.onnx"),
         "waifu2x_swin_unet_art_scan_2x"
         | "waifu2x_swin_unet_art_scan_4x"
         | "waifu2x_swin_unet_art_2x"
@@ -309,9 +312,25 @@ pub fn is_installed_payload_present(model_id: &str, directory: &Path) -> AppResu
                 })
         }
         SEGMENT_COMIC_TEXT_MASK_MODEL_ID => has_one(ENHANCE_MODEL_FILE_NAME),
+        "koharu_text_sam_ts_l" => has_files(&["config.json", "model.safetensors"]),
+        "sam2_text" => has_files(&[
+            "config.json",
+            "onnx/vision_encoder_fp16.onnx",
+            "onnx/vision_encoder_fp16.onnx_data",
+            "onnx/prompt_encoder_mask_decoder_fp16.onnx",
+            "onnx/prompt_encoder_mask_decoder_fp16.onnx_data",
+        ]),
         COMIC_TEXT_DETECTOR_MODEL_ID => has_one("comictextdetector.pt.onnx"),
         YOLO_BUBBLE_MODEL_ID => has_one("manga109_segmentation_bubble_1024.onnx"),
         FONT_RTDETR_MODEL_ID => has_one(FONT_RTDETR_FILE_NAME),
+        "koharu_layout_highres" => has_files(&["rfdetr-seg-2xlarge.onnx", "onnx_config.json"]),
+        "split_detector_cpu" => has_files(&["detector-v4-s_int8.onnx", "det/manga_det.onnx"]),
+        "ysgyolo_obb" => has_one("yolo26obb.onnx"),
+        "style_classifier_8head" => has_one("text_styling_model.onnx"),
+        "rorem_sdcpp" => has_files(&["gguf/rorem-mixed-unet-q4_K.gguf", "sdxl-version-marker.safetensors"]),
+        "flux3_klein_sdcpp" => has_one("gguf/flux-3-image-klein-Q4_K_M.gguf"),
+        "qwen_image_2_1_sdcpp" => has_one("gguf/qwen-image-2.1-turbo-Q4_K_M.gguf"),
+        "qwen_controlnet_inpaint" => has_files(&["config.json", "diffusion_pytorch_model.safetensors"]),
         PP_DOCLAYOUT_MODEL_ID => has_files(&[
             "config.json",
             "preprocessor_config.json",

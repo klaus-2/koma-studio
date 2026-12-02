@@ -18,8 +18,16 @@ from models.manifests import (
 SEGMENTATION_MODEL_ID = "baka_content_cc"
 CTD_SEGMENTATION_MODEL_ID = "ctd_text_seg"
 COMIC_TEXT_MASK_MODEL_ID = "comic_text_mask"
+KOHARU_HISAM_MODEL_ID = "koharu_text_sam_ts_l"
+SAM2_TEXT_MODEL_ID = "sam2_text"
 SUPPORTED_SEGMENTATION_MODEL_IDS: Final[frozenset[str]] = frozenset(
-    {SEGMENTATION_MODEL_ID, CTD_SEGMENTATION_MODEL_ID, COMIC_TEXT_MASK_MODEL_ID}
+    {
+        SEGMENTATION_MODEL_ID,
+        CTD_SEGMENTATION_MODEL_ID,
+        COMIC_TEXT_MASK_MODEL_ID,
+        KOHARU_HISAM_MODEL_ID,
+        SAM2_TEXT_MODEL_ID,
+    }
 )
 
 _MARKER_FILENAME = "segmenter.meta"
@@ -36,11 +44,30 @@ _COMIC_TEXT_MASK_SHA256: Final[str] = (
 )
 _COMIC_TEXT_MASK_SIZE: Final[int] = 57_312_337
 
+_BUNDLE_REPOS: Final[dict[str, tuple[str, tuple[str, ...]]]] = {
+    KOHARU_HISAM_MODEL_ID: (
+        "mayocream/koharu-text-sam-ts-l",
+        ("config.json", "model.safetensors"),
+    ),
+    SAM2_TEXT_MODEL_ID: (
+        "onnx-community/sam2.1-hiera-tiny-ONNX",
+        (
+            "config.json",
+            "onnx/vision_encoder_fp16.onnx",
+            "onnx/vision_encoder_fp16.onnx_data",
+            "onnx/prompt_encoder_mask_decoder_fp16.onnx",
+            "onnx/prompt_encoder_mask_decoder_fp16.onnx_data",
+        ),
+    ),
+}
+
+
 class InstalledFileReport(TypedDict):
     target: str
     source: str
     sha256: str
     downloaded: bool
+
 
 class SegmentationInstallReport(TypedDict):
     modelId: str
@@ -48,15 +75,19 @@ class SegmentationInstallReport(TypedDict):
     fileCount: int
     file: InstalledFileReport
 
+
 def _normalize(model_id: str) -> str:
     return model_id.strip().lower()
+
 
 def resolve_segmentation_model_dir(model_id: str) -> Path | None:
     return resolve_model_dir(_normalize(model_id))
 
+
 def resolve_segmentation_marker_path(model_id: str) -> Path | None:
     model_dir = resolve_segmentation_model_dir(model_id)
     return None if model_dir is None else model_dir / _MARKER_FILENAME
+
 
 def segmentation_runtime_ready(model_id: str) -> bool:
     normalized = _normalize(model_id)
@@ -78,7 +109,25 @@ def segmentation_runtime_ready(model_id: str) -> bool:
             return weights.stat().st_size == expected
         except (OSError, KeyError, TypeError, ValueError):
             return False
+    if normalized in _BUNDLE_REPOS:
+        model_dir = resolve_segmentation_model_dir(normalized)
+        if model_dir is None:
+            return False
+        assets_by_path = manifest_assets_by_path(normalized)
+        _, files = _BUNDLE_REPOS[normalized]
+        for rel in files:
+            target = model_dir / rel
+            if not target.is_file():
+                return False
+            asset = assets_by_path.get(rel)
+            try:
+                if asset is not None and target.stat().st_size != int(asset["size"]):
+                    return False
+            except (OSError, KeyError, TypeError, ValueError):
+                return False
+        return True
     return False
+
 
 def _ensure_marker_install(model_id: str) -> SegmentationInstallReport:
     model_dir = resolve_segmentation_model_dir(model_id)
@@ -104,6 +153,62 @@ def _ensure_marker_install(model_id: str) -> SegmentationInstallReport:
             downloaded=created,
         ),
     )
+
+
+def _install_bundle_repo(model_id: str) -> SegmentationInstallReport:
+    model_dir = resolve_segmentation_model_dir(model_id)
+    if model_dir is None:
+        raise ModelConfigurationError(
+            "KOMA_MODELS_ROOT is not configured for managed segmentation installs."
+        )
+    repo, files = _BUNDLE_REPOS[model_id]
+    assets_by_path = manifest_assets_by_path(model_id)
+    missing = [f for f in files if f not in assets_by_path]
+    if missing:
+        raise RuntimeError(
+            f"Managed segmentation model '{model_id}' has missing manifest assets: {', '.join(missing)}"
+        )
+    malformed = [f for f in files if not manifest_asset_is_valid(assets_by_path[f])]
+    if malformed:
+        raise RuntimeError(
+            f"Managed segmentation model '{model_id}' has malformed manifest assets: {', '.join(malformed)}"
+        )
+    total_bytes = manifest_declared_total(model_id)
+    bridge = progress_bridge_var.get()
+    if bridge is not None and total_bytes is not None:
+        bridge.declare_total(total_bytes)
+    model_dir.mkdir(parents=True, exist_ok=True)
+    last_report: InstalledFileReport | None = None
+    total_files = len(files)
+    for idx, rel in enumerate(files):
+        report_bridge_file(rel, idx, total_files)
+        target_path = model_dir / rel
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        asset = assets_by_path[rel]
+        payload = ensure_file_from_hf(
+            repo=repo,
+            candidate_paths=[rel],
+            target_path=target_path,
+            revision="main",
+            expected_sha256=str(asset["sha256"]),
+            expected_size=int(asset["size"]),
+        )
+        last_report = InstalledFileReport(
+            target=rel,
+            source=str(payload["path"]),
+            sha256=str(payload["sha256"]),
+            downloaded=bool(payload["downloaded"]),
+        )
+    if total_files > 0:
+        report_bridge_file(files[-1], total_files, total_files)
+    assert last_report is not None
+    return SegmentationInstallReport(
+        modelId=model_id,
+        directory=str(model_dir),
+        fileCount=total_files,
+        file=last_report,
+    )
+
 
 def ensure_segmentation_model_installed(model_id: str) -> SegmentationInstallReport:
     normalized = _normalize(model_id)
@@ -148,6 +253,9 @@ def ensure_segmentation_model_installed(model_id: str) -> SegmentationInstallRep
                 downloaded=bool(file_info["downloaded"]),
             ),
         )
+
+    if normalized in _BUNDLE_REPOS:
+        return _install_bundle_repo(normalized)
 
     model_dir = resolve_segmentation_model_dir(normalized)
     if model_dir is None:

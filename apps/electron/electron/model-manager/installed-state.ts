@@ -489,6 +489,45 @@ const isInstalledPayloadPresent = (modelId: string, modelDir: string): boolean =
   if (normalizedModelId === "scunet_denoise_1x") {
     return hasRequiredFiles(["scunet_color_real_gan.onnx", "scunet_color_real_gan.onnx.data"]);
   }
+  if (normalizedModelId === "koharu_layout_highres") {
+    return hasRequiredFiles(["rfdetr-seg-2xlarge.onnx", "onnx_config.json"]);
+  }
+  if (normalizedModelId === "split_detector_cpu") {
+    return hasRequiredFiles(["detector-v4-s_int8.onnx", "det/manga_det.onnx"]);
+  }
+  if (normalizedModelId === "ysgyolo_obb") {
+    return hasRequiredFiles(["yolo26obb.onnx"]);
+  }
+  if (normalizedModelId === "style_classifier_8head") {
+    return hasRequiredFiles(["text_styling_model.onnx"]);
+  }
+  if (normalizedModelId === "koharu_text_sam_ts_l") {
+    return hasRequiredFiles(["config.json", "model.safetensors"]);
+  }
+  if (normalizedModelId === "sam2_text") {
+    return hasRequiredFiles([
+      "config.json",
+      "onnx/vision_encoder_fp16.onnx",
+      "onnx/vision_encoder_fp16.onnx_data",
+      "onnx/prompt_encoder_mask_decoder_fp16.onnx",
+      "onnx/prompt_encoder_mask_decoder_fp16.onnx_data",
+    ]);
+  }
+  if (normalizedModelId === "lama_large_onnx") return hasRequiredFiles(["lama_large.onnx"]);
+  if (normalizedModelId === "lama_manga_int8") return hasRequiredFiles(["lama-manga_int8.onnx"]);
+  if (normalizedModelId === "migan_onnx") return hasRequiredFiles(["migan_pipeline_v2.onnx"]);
+  if (normalizedModelId === "rorem_sdcpp") {
+    return hasRequiredFiles(["gguf/rorem-mixed-unet-q4_K.gguf", "sdxl-version-marker.safetensors"]);
+  }
+  if (normalizedModelId === "flux3_klein_sdcpp") {
+    return hasRequiredFiles(["gguf/flux-3-image-klein-Q4_K_M.gguf"]);
+  }
+  if (normalizedModelId === "qwen_image_2_1_sdcpp") {
+    return hasRequiredFiles(["gguf/qwen-image-2.1-turbo-Q4_K_M.gguf"]);
+  }
+  if (normalizedModelId === "qwen_controlnet_inpaint") {
+    return hasRequiredFiles(["config.json", "diffusion_pytorch_model.safetensors"]);
+  }
 
   return hasAnyPayloadFile(modelDir);
 };

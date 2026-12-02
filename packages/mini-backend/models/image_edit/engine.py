@@ -738,6 +738,38 @@ class LocalImageEditEngine:
             max_edge_px=self.spec.max_edge_px,
         )
         raise_if_cancelled()
+        if self.spec.pipeline_kind == "sdcpp_gguf":
+            from models.image_edit.sdcpp_server import get_sdcpp_manager
+
+            model_dir = resolve_local_image_edit_model_dir(self.spec.key)
+            gguf_rel = self.spec.gguf_local_rel_path
+            if model_dir is None or not gguf_rel:
+                raise ModelFilesMissingError(f"Missing GGUF path for {self.spec.key}")
+            model_path = model_dir / gguf_rel
+            if not model_path.is_file():
+                raise ModelFilesMissingError(f"Missing GGUF model file: {model_path}")
+            steps = model_config.steps if model_config and model_config.steps is not None else self.spec.default_steps
+            cfg_scale = (
+                model_config.guidance_scale
+                if model_config and model_config.guidance_scale is not None
+                else self.spec.default_guidance_scale
+            )
+            raw_bytes = get_sdcpp_manager().edit_image(
+                model_path=model_path,
+                image=work_image,
+                prompt=prompt,
+                steps=int(steps),
+                cfg_scale=float(cfg_scale),
+            )
+            with Image.open(BytesIO(raw_bytes)) as sd_img:
+                restored = _restore_edited_image(
+                    sd_img.convert("RGB"),
+                    scaled_size=scaled_size,
+                    orig_size=orig_size,
+                )
+                out_buf = BytesIO()
+                restored.save(out_buf, format="PNG")
+                return out_buf.getvalue()
         embeds_path: Path | None = None
         if (
             self.spec.pipeline_kind in {"flux2_klein", "flux2_klein_gguf"}

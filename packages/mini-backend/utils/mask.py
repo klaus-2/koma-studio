@@ -30,6 +30,8 @@ _RASTER_LONG_EDGE: Final = 2048
 _MAX_BASE64_CHARACTERS: Final = 4 * ((MAX_IMAGE_BYTES + 2) // 3)
 _MAX_REGIONS: Final = 10_000
 _MAX_BOXES: Final = 100_000
+JUNCTION_ADJACENCY_MARGIN: Final[int] = 10
+JUNCTION_MIN_SHRINK: Final[float] = 1.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +163,48 @@ def _resolve_region_wall_bound(
     return combined_bound
 
 
+def apply_anti_mismerge_junction_guard(
+    dilated_region: MaskImage,
+    region_raw: MaskImage,
+    bubble_masks: Sequence[MaskImage] | None,
+    *,
+    adjacency_margin: int = JUNCTION_ADJACENCY_MARGIN,
+    min_shrink: float = JUNCTION_MIN_SHRINK,
+) -> MaskImage:
+    if not bubble_masks or len(bubble_masks) < 2:
+        return dilated_region
+    raw_bool = region_raw > 0
+    if not np.any(raw_bool):
+        return dilated_region
+
+    margin_ksize = max(3, adjacency_margin * 2 + 1)
+    margin_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (margin_ksize, margin_ksize))
+    adjacent_masks: list[MaskImage] = []
+    for bmask in bubble_masks:
+        if bmask.shape[:2] != region_raw.shape[:2]:
+            continue
+        binary_b = (bmask > 0).astype(np.uint8) * 255
+        if np.any(raw_bool & (cv2.dilate(binary_b, margin_kernel) > 0)):
+            adjacent_masks.append(binary_b)
+
+    if len(adjacent_masks) < 2:
+        return dilated_region
+
+    shrink_radius = max(1, math.ceil(min_shrink))
+    erode_ksize = shrink_radius * 2 + 1
+    erode_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (erode_ksize, erode_ksize))
+    union_eroded = np.zeros_like(dilated_region)
+    for bmask in adjacent_masks:
+        eroded = cv2.erode(bmask, erode_kernel, iterations=1)
+        np.maximum(union_eroded, eroded, out=union_eroded)
+
+    if not np.any(union_eroded):
+        return dilated_region
+    guarded = cv2.bitwise_and(dilated_region, union_eroded)
+    np.maximum(guarded, region_raw, out=guarded)
+    return guarded
+
+
 def generate_baka_style_mask(
     image_width: int,
     image_height: int,
@@ -206,6 +250,9 @@ def generate_baka_style_mask(
             bounded = cv2.bitwise_and(dilated_region, bound)
             np.maximum(bounded, region_raw, out=bounded)
             dilated_region = bounded
+        dilated_region = apply_anti_mismerge_junction_guard(
+            dilated_region, region_raw, bubble_masks
+        )
         np.maximum(mask, dilated_region, out=mask)
 
     return mask

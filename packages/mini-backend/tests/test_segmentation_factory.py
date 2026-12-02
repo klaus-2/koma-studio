@@ -86,21 +86,39 @@ class SegmentationFactoryTests(unittest.TestCase):
             )
 
     def test_explicit_unservable_selection_refuses(self) -> None:
-        cases = [
-            ("nope", UNKNOWN_MODEL_WIRE_CODE),
-            ("sam2_text", MODEL_NOT_IMPLEMENTED_WIRE_CODE),
-        ]
-        for requested, code in cases:
-            with self.subTest(requested=requested):
-                with self.assertRaises(UnimplementedModelSelectionError) as ctx:
-                    factory.resolve_segmentation_model_key(requested, has_gpu=True)
-                self.assertEqual(ctx.exception.code, code)
-                self.assertEqual(ctx.exception.model_key, requested)
-                self.assertEqual(ctx.exception.stage, "segment")
-                self.assertEqual(
-                    ctx.exception.alternatives,
-                    ("baka_content_cc", "ctd_text_seg", "comic_text_mask"),
-                )
+        with self.assertRaises(UnimplementedModelSelectionError) as ctx:
+            factory.resolve_segmentation_model_key("nope", has_gpu=True)
+        self.assertEqual(ctx.exception.code, UNKNOWN_MODEL_WIRE_CODE)
+        self.assertEqual(ctx.exception.model_key, "nope")
+        self.assertEqual(ctx.exception.stage, "segment")
+        self.assertEqual(
+            ctx.exception.alternatives,
+            (
+                "baka_content_cc",
+                "ctd_text_seg",
+                "comic_text_mask",
+                "koharu_text_sam_ts_l",
+                "sam2_text",
+            ),
+        )
+
+        unimplemented = factory.SegmentationModelMeta(
+            key="future_seg",
+            name="Future Seg",
+            device="gpu",
+            use_case="test",
+            implemented=False,
+        )
+        patched_registry = MappingProxyType(
+            {
+                **factory.SEGMENTATION_MODELS,
+                "future_seg": unimplemented,
+            }
+        )
+        with patch.object(factory, "SEGMENTATION_MODELS", patched_registry):
+            with self.assertRaises(UnimplementedModelSelectionError) as ctx2:
+                factory.resolve_segmentation_model_key("future_seg", has_gpu=True)
+            self.assertEqual(ctx2.exception.code, MODEL_NOT_IMPLEMENTED_WIRE_CODE)
 
     def test_fallback_with_warning_is_preserved_for_gpu_only_reason(self) -> None:
         gpu_only = factory.SegmentationModelMeta(
@@ -150,9 +168,24 @@ class SegmentationFactoryTests(unittest.TestCase):
             ready.stop()
 
     def test_gpu_only_model_is_unavailable_without_gpu(self) -> None:
-        by_key = {opt["key"]: opt for opt in factory.list_segmentation_models(has_gpu=False)}
+        gpu_only = factory.SegmentationModelMeta(
+            key="gpu_only_test",
+            name="GPU Only",
+            device="gpu",
+            use_case="test",
+            implemented=True,
+        )
+        patched_registry = MappingProxyType(
+            {
+                **factory.SEGMENTATION_MODELS,
+                "gpu_only_test": gpu_only,
+            }
+        )
+        with patch.object(factory, "SEGMENTATION_MODELS", patched_registry):
+            by_key = {opt["key"]: opt for opt in factory.list_segmentation_models(has_gpu=False)}
         self.assertTrue(by_key["baka_content_cc"]["available"])
-        self.assertFalse(by_key["sam2_text"]["available"])
+        self.assertTrue(by_key["sam2_text"]["available"])
+        self.assertFalse(by_key["gpu_only_test"]["available"])
 
 
 if __name__ == "__main__":

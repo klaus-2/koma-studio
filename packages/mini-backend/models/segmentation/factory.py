@@ -29,6 +29,8 @@ from models.segmentation.base_segmenter import BaseSegmenter
 from models.segmentation.storage import (
     COMIC_TEXT_MASK_MODEL_ID,
     CTD_SEGMENTATION_MODEL_ID,
+    KOHARU_HISAM_MODEL_ID,
+    SAM2_TEXT_MODEL_ID,
     segmentation_runtime_ready,
 )
 
@@ -79,12 +81,19 @@ SEGMENTATION_MODELS: Mapping[str, SegmentationModelMeta] = MappingProxyType(
             use_case="Standalone lightweight ResNet18 U-Net crop text mask for colored/multilingual pages",
             implemented=True,
         ),
-        "sam2_text": SegmentationModelMeta(
-            key="sam2_text",
-            name="SAM2 Text",
-            device="gpu",
-            use_case="Advanced semantic segmentation (roadmap)",
-            implemented=False,
+        KOHARU_HISAM_MODEL_ID: SegmentationModelMeta(
+            key=KOHARU_HISAM_MODEL_ID,
+            name="Koharu Hi-SAM (PageGlyphMap)",
+            device="cpu_gpu",
+            use_case="High-resolution page-level glyph stroke probability map (Hi-SAM / SAM-TS)",
+            implemented=True,
+        ),
+        SAM2_TEXT_MODEL_ID: SegmentationModelMeta(
+            key=SAM2_TEXT_MODEL_ID,
+            name="SAM 2.1 Tiny (Interactive)",
+            device="cpu_gpu",
+            use_case="Interactive point + bbox segmentation for complex bubbles and SFX",
+            implemented=True,
         ),
     }
 )
@@ -119,6 +128,24 @@ def _build_comic_text_mask_segmenter(
     return segmenter_class(providers=providers)
 
 
+def _build_koharu_hisam_segmenter(
+    providers: Sequence[OnnxProviderSpec] | None = None,
+) -> BaseSegmenter:
+    import models.segmentation.hi_sam_glyph as _mod
+
+    segmenter_class: type[BaseSegmenter] = _mod.KoharuHiSamSegmenter
+    return segmenter_class(providers=() if providers is None else providers)
+
+
+def _build_sam2_text_segmenter(
+    providers: Sequence[OnnxProviderSpec] | None = None,
+) -> BaseSegmenter:
+    import models.segmentation.sam2_interactive as _mod
+
+    segmenter_class: type[BaseSegmenter] = _mod.Sam2TextSegmenter
+    return segmenter_class(providers=() if providers is None else providers)
+
+
 type SegmenterBuilder = Callable[[Sequence[OnnxProviderSpec] | None], BaseSegmenter]
 
 _BUILDERS: Mapping[str, SegmenterBuilder] = MappingProxyType(
@@ -126,6 +153,8 @@ _BUILDERS: Mapping[str, SegmenterBuilder] = MappingProxyType(
         DEFAULT_SEGMENTATION_MODEL_KEY: _build_baka_content_segmenter,
         CTD_SEGMENTATION_MODEL_ID: _build_ctd_text_segmenter,
         COMIC_TEXT_MASK_MODEL_ID: _build_comic_text_mask_segmenter,
+        KOHARU_HISAM_MODEL_ID: _build_koharu_hisam_segmenter,
+        SAM2_TEXT_MODEL_ID: _build_sam2_text_segmenter,
     }
 )
 

@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Final, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 from core.device import DeviceInfo
 from core.runtime_errors import is_insufficient_memory_error
 from models.execution import InferenceBusyError
+from models.geometry import BBox
 from models.inpainting.base_inpainter import InpaintConfig
 from models.inpainting.factory import get_inpainter
 from services.device_fallback import (
@@ -23,8 +25,14 @@ from services.device_fallback import (
     run_with_cpu_fallback,
 )
 from services.generative_crop_escalation import escalate_complex_clusters
-from utils.image_codec import MaskImage, RGBImage
-from utils.inpaint_heuristics import apply_need_inpaint_heuristic
+from utils.image_codec import MaskImage, RGBImage, encode_png
+from utils.inpaint_heuristics import (
+    apply_need_inpaint_heuristic,
+    apply_three_tier_preparation,
+)
+
+if TYPE_CHECKING:
+    from models.segmentation.hi_sam_glyph import PageGlyphMap
 
 logger = logging.getLogger(__name__)
 
@@ -104,15 +112,65 @@ def build_inpaint_config(options) -> InpaintConfig:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class CleanBufferPatch:
+    region_id: str
+    bbox: BBox
+    buffer_bbox: BBox
+    png_base64: str
+
+
+def build_non_destructive_clean_buffers(
+    cleaned_rgb: RGBImage,
+    regions: Sequence[tuple[str, BBox]],
+    *,
+    buffer_px: int = 256,
+) -> list[CleanBufferPatch]:
+    import base64
+
+    img_h, img_w = cleaned_rgb.shape[:2]
+    patches: list[CleanBufferPatch] = []
+    for region_id, (x1, y1, x2, y2) in regions:
+        bx1 = max(0, x1 - buffer_px)
+        by1 = max(0, y1 - buffer_px)
+        bx2 = min(img_w, x2 + buffer_px)
+        by2 = min(img_h, y2 + buffer_px)
+        if bx2 <= bx1 or by2 <= by1:
+            continue
+        crop = cleaned_rgb[by1:by2, bx1:bx2]
+        png_bytes = encode_png(crop)
+        patches.append(
+            CleanBufferPatch(
+                region_id=region_id,
+                bbox=(x1, y1, x2, y2),
+                buffer_bbox=(bx1, by1, bx2, by2),
+                png_base64=base64.b64encode(png_bytes).decode("ascii"),
+            )
+        )
+    return patches
+
+
 async def inpaint_masked_image(
     *,
     rgb_image: RGBImage,
     mask: MaskImage,
     options,
     device: DeviceInfo,
+    glyph_map: PageGlyphMap | None = None,
 ) -> InpaintOutcome:
     """Solid-fill what the heuristic can; send the remainder to the model."""
-    heuristic = await asyncio.to_thread(apply_need_inpaint_heuristic, rgb_image, mask)
+    tier2_mode = str(getattr(options, "tier2_mode", "none") or "none")
+    bg_type = getattr(options, "bg_type", None)
+    if tier2_mode in {"auto", "harmonic", "shiftmap", "frosted"}:
+        heuristic = await asyncio.to_thread(
+            apply_three_tier_preparation,
+            rgb_image,
+            mask,
+            tier2_mode=tier2_mode,  # type: ignore[arg-type]
+            bg_type=bg_type,
+        )
+    else:
+        heuristic = await asyncio.to_thread(apply_need_inpaint_heuristic, rgb_image, mask)
     if not heuristic.needs_model_inpaint:
         return InpaintOutcome(
             image_rgb=heuristic.image_rgb,
@@ -144,6 +202,8 @@ async def inpaint_masked_image(
             mask=heuristic.remaining_mask,
             model_key=str(escalation_model_key),
             complexity_threshold=float(getattr(options, "escalation_complexity_threshold", 0.65)),
+            glyph_map=glyph_map,
+            glyph_only_composite=bool(getattr(options, "glyph_only_composite", glyph_map is not None)),
         )
         if escalated.escalated_clusters > 0:
             output_rgb = escalated.image_rgb

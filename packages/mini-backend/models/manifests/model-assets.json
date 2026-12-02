@@ -343,6 +343,58 @@
     "scunet_denoise_1x": {
       "endpoint": "/models/install",
       "strategy": "backend_managed"
+    },
+    "koharu_layout_highres": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "split_detector_cpu": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "ysgyolo_obb": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "style_classifier_8head": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "koharu_text_sam_ts_l": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "sam2_text": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "lama_large_onnx": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "lama_manga_int8": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "migan_onnx": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "rorem_sdcpp": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "flux3_klein_sdcpp": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "qwen_image_2_1_sdcpp": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "qwen_controlnet_inpaint": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
     }
   },
   "models": {
@@ -3678,6 +3730,194 @@
         }
       ],
       "totalBytes": 76936425
+    },
+    "koharu_layout_highres": {
+      "repo": "ShiniShiho/koharu-layout-rfdetr-seg-2xl-1152-onnx",
+      "totalBytes": 148443479,
+      "assets": [
+        {
+          "path": "rfdetr-seg-2xlarge.onnx",
+          "sha256": "7cc10d4316371946b8441da3512261a8e148b129abcdb0ea6235ed1d1d06d351",
+          "size": 148442003
+        },
+        {
+          "path": "onnx_config.json",
+          "sha256": "7c3d76688b35f4ec141a5c949f06b5e7b2e1f61cde9dacb00dbeff6639f9be08",
+          "size": 1476
+        }
+      ]
+    },
+    "split_detector_cpu": {
+      "repo": "ogkalu/comic-text-and-bubble-detector",
+      "totalBytes": 12937723,
+      "assets": [
+        {
+          "path": "detector-v4-s_int8.onnx",
+          "sha256": "5fe9e4f576e49d4e7e8b0e029d6d3cdc252abd4694113e1cae120e62c931ea79",
+          "size": 11120765
+        },
+        {
+          "path": "det/manga_det.onnx",
+          "sha256": "97c434ae8deaad83513fb132b605d5085a3af8ffac2cb15e2aa096815c206172",
+          "size": 1816958
+        }
+      ]
+    },
+    "ysgyolo_obb": {
+      "repo": "YSGforMTL/YSGYoloDetector",
+      "totalBytes": 10518405,
+      "assets": [
+        {
+          "path": "yolo26obb.onnx",
+          "sha256": "a141fcf0597b0b2d73798d71d8a2f578182f78164bf37dc14c8459fcdf615201",
+          "size": 10518405
+        }
+      ]
+    },
+    "style_classifier_8head": {
+      "repo": "Liiesl/text-styling-classificationv1",
+      "totalBytes": 24681122,
+      "assets": [
+        {
+          "path": "text_styling_model.onnx",
+          "sha256": "09977c8ffe4973bd562e53659ebd4167adb83464d1e368a9dfb1938e253d4d50",
+          "size": 24681122
+        }
+      ]
+    },
+    "koharu_text_sam_ts_l": {
+      "repo": "mayocream/koharu-text-sam-ts-l",
+      "totalBytes": 1355826181,
+      "assets": [
+        {
+          "path": "config.json",
+          "sha256": "fcc8213df069f728e0f688c9e26d63330afbeeecd7d5dccca129bce09df68f52",
+          "size": 1193
+        },
+        {
+          "path": "model.safetensors",
+          "sha256": "bcd9525291677f467f0603509a0ca3df35711b4e3417cefce8da6bfc97164f45",
+          "size": 1355824988
+        }
+      ]
+    },
+    "sam2_text": {
+      "repo": "onnx-community/sam2.1-hiera-tiny-ONNX",
+      "totalBytes": 78010058,
+      "assets": [
+        {
+          "path": "config.json",
+          "sha256": "9813c595dfbbe73c6b40ed269a2d6252915f538b8cdef5955f48c79716414cce",
+          "size": 5814
+        },
+        {
+          "path": "onnx/vision_encoder_fp16.onnx",
+          "sha256": "7773e79d589dada8e1e630cc7eb18b17b2c5b4faeb1eaab5ebf9df618ecbd50a",
+          "size": 314925
+        },
+        {
+          "path": "onnx/vision_encoder_fp16.onnx_data",
+          "sha256": "a4dd3759e9b6a476d991fb3493787992e78777e51462695e1bede71ae258103e",
+          "size": 67005504
+        },
+        {
+          "path": "onnx/prompt_encoder_mask_decoder_fp16.onnx",
+          "sha256": "00ac7200451f246e8307aa1a1648113f47dc45625738406403a0e6b86c69fc55",
+          "size": 229799
+        },
+        {
+          "path": "onnx/prompt_encoder_mask_decoder_fp16.onnx_data",
+          "sha256": "027b457a53f5bd76bb401c59555448451d04b4eab6d2f6a6758406b40133ee2c",
+          "size": 10454016
+        }
+      ]
+    },
+    "lama_large_onnx": {
+      "repo": "neavo/LaMa-Large-ONNX-FP32",
+      "totalBytes": 204452450,
+      "assets": [
+        {
+          "path": "lama_large.onnx",
+          "sha256": "77f755491ce57992a873bc5d007ef9f58b0ff84b38206784f72d3db219bed4ea",
+          "size": 204452450
+        }
+      ]
+    },
+    "lama_manga_int8": {
+      "repo": "Liiesl/lama-manga-onnx-quant",
+      "totalBytes": 59809275,
+      "assets": [
+        {
+          "path": "lama-manga_int8.onnx",
+          "sha256": "502ce98fbd8d030501040d4505daea0616003266f4eb82b1d27fd4fca5b55f4a",
+          "size": 59809275
+        }
+      ]
+    },
+    "migan_onnx": {
+      "repo": "andraniksargsyan/migan",
+      "totalBytes": 28079181,
+      "assets": [
+        {
+          "path": "migan_pipeline_v2.onnx",
+          "sha256": "6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b",
+          "size": 28079181
+        }
+      ]
+    },
+    "rorem_sdcpp": {
+      "repo": "mayocream/RORem-mixed-GGUF",
+      "totalBytes": 2024141900,
+      "assets": [
+        {
+          "path": "gguf/rorem-mixed-unet-q4_K.gguf",
+          "sha256": "f62820f13a14485c50fe03daf5ce29ad5bf14b82d0d508764eee9b50fb5a5f2c",
+          "size": 2024141794
+        },
+        {
+          "path": "sdxl-version-marker.safetensors",
+          "sha256": "a15a362374a741646d33589fb3269cbbe7639d2f71d3c866f4ee78b7f36af196",
+          "size": 106
+        }
+      ]
+    },
+    "flux3_klein_sdcpp": {
+      "repo": "unsloth/flux-3-image-klein-GGUF",
+      "totalBytes": 3666908064,
+      "assets": [
+        {
+          "path": "gguf/flux-3-image-klein-Q4_K_M.gguf",
+          "sha256": "a0fe17e27da7660832a3ae3fe35b9c5cd0d81566a4ea5ec7bb4a26421d4f8542",
+          "size": 3666908064
+        }
+      ]
+    },
+    "qwen_image_2_1_sdcpp": {
+      "repo": "unsloth/Qwen-Image-2.1-Turbo-GGUF",
+      "totalBytes": 4199565120,
+      "assets": [
+        {
+          "path": "gguf/qwen-image-2.1-turbo-Q4_K_M.gguf",
+          "sha256": "8940e8b522af886e0c0f5afddf720e82dd223cb9a43580b5f61c4d740452ac20",
+          "size": 4199565120
+        }
+      ]
+    },
+    "qwen_controlnet_inpaint": {
+      "repo": "InstantX/Qwen-Image-ControlNet-Inpainting",
+      "totalBytes": 4234599914,
+      "assets": [
+        {
+          "path": "config.json",
+          "sha256": "4d804c94bc9dd9eb6e0ed08b973e6156634f0ebf1452d2ff3e75281a74c0be10",
+          "size": 482
+        },
+        {
+          "path": "diffusion_pytorch_model.safetensors",
+          "sha256": "49c01aafe6545c1f6e7627a724c8fb13357fe74efee235622158f0a8f30e5458",
+          "size": 4234599432
+        }
+      ]
     }
   },
   "sources": {

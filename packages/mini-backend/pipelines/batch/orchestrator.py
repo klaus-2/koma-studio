@@ -262,14 +262,51 @@ def _segment_seeds(state: _ImageState) -> list[SegmentSeed]:
 
 def _mask_source_records(state: _ImageState) -> Sequence[Mapping[str, object]]:
     if state.segmented:
-        return state.segmented
-    if state.ocr:
-        return state.ocr
-    return state.detected
+        raw = state.segmented
+    elif state.ocr:
+        raw = state.ocr
+    else:
+        raw = state.detected
+    return filter_preserved_translation_regions(raw, state.ocr, state.translated)
+
+
+def filter_preserved_translation_regions(
+    records: Sequence[Mapping[str, object]],
+    ocr_records: Sequence[OCRRecord],
+    translated_records: Sequence[TranslationRecord],
+) -> list[Mapping[str, object]]:
+    if not records or not translated_records:
+        return list(records)
+    source_by_id = {r["id"]: r["text"].strip() for r in ocr_records}
+    keep_ids: set[str] = set()
+    explicit_ids: set[str] = set()
+    for tr in translated_records:
+        rid = tr["id"]
+        explicit_ids.add(rid)
+        translated_text = tr["translated_text"].strip()
+        source_text = (tr.get("source_text") or source_by_id.get(rid, "")).strip()
+        if not translated_text:
+            continue
+        if source_text and translated_text == source_text:
+            continue
+        keep_ids.add(rid)
+    return [
+        record
+        for record in records
+        if str(record.get("id") or "") not in explicit_ids
+        or str(record.get("id") or "") in keep_ids
+    ]
 
 
 class BatchOrchestrator:
-    __slots__ = ("_cancellation", "_config", "_ocr_by_index", "_device", "_progress")
+    __slots__ = (
+        "_cancellation",
+        "_config",
+        "_ocr_by_index",
+        "_device",
+        "_progress",
+        "_gpu_lease",
+    )
 
     def __init__(
         self,
@@ -283,6 +320,7 @@ class BatchOrchestrator:
         self._ocr_by_index: dict[int, list[OCRRecord]] = {}
         self._device = get_device_info()
         self._progress = progress if progress is not None else NULL_BATCH_PROGRESS
+        self._gpu_lease = asyncio.Lock()
 
     async def run(self, tasks: Sequence[BatchImageTask]) -> BatchOutcome:
         states = [_ImageState(task=task) for task in tasks]
@@ -428,16 +466,23 @@ class BatchOrchestrator:
         ``fell_back_to_cpu`` plus ``fallback_reason`` on the stage payload and
         emitting the batch-scoped ``batch.gpu_oom_fallback`` event."""
         self._progress.item_stage(state.task.index, state.task.filename, stage)
-        execution = await self._timed_stage(
-            state,
-            stage,
-            lambda: run_with_cpu_fallback(
-                lambda _device, stage_use_gpu: run(stage_use_gpu),
-                device=self._device,
-                use_gpu=use_gpu,
-                stage=stage,
-            ),
-        )
+        async def _execute() -> ExecutionOutcome[T]:
+            return await self._timed_stage(
+                state,
+                stage,
+                lambda: run_with_cpu_fallback(
+                    lambda _device, stage_use_gpu: run(stage_use_gpu),
+                    device=self._device,
+                    use_gpu=use_gpu,
+                    stage=stage,
+                ),
+            )
+
+        if use_gpu and is_low_vram_gpu(self._device):
+            async with self._gpu_lease:
+                execution = await _execute()
+        else:
+            execution = await _execute()
         if execution.fell_back_to_cpu:
             state.fell_back_stages[stage] = "gpu_oom_to_cpu"
             logger.warning(
@@ -531,10 +576,22 @@ class BatchOrchestrator:
 
     async def _phase_two(self, state: _ImageState) -> None:
         cfg = self._config
-        if cfg.stages.translation:
-            await self._translate(state)
-        if cfg.stages.segment:
-            await self._segment(state)
+        if self._cancellation.is_set():
+            return
+        if cfg.stages.translation and cfg.stages.segment:
+            await asyncio.gather(
+                self._translate(state),
+                self._segment(state),
+            )
+        else:
+            if cfg.stages.translation:
+                await self._translate(state)
+            if self._cancellation.is_set():
+                return
+            if cfg.stages.segment:
+                await self._segment(state)
+        if self._cancellation.is_set():
+            return
         if cfg.stages.clean:
             await self._clean(state)
 

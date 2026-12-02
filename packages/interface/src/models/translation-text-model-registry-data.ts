@@ -1,6 +1,7 @@
 import type { TranslationModel } from "./types";
 import { SOTA_OCR_MODELS_REGISTRY } from "./ocr-sota-registry-data";
 import { SOTA_GGUF_TRANSLATION_MODELS_REGISTRY } from "./translation-gguf-sota-registry-data";
+import { PHASE2_DETECT_MODELS_REGISTRY } from "./vision-phase2-registry-data";
 
 const REGISTRY_VERSION = "1.1.0";
 
@@ -340,6 +341,7 @@ export const BASE_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
 ];
 
 export const DETECT_TEXT_MODELS_REGISTRY: TranslationModel[] = [
+  ...PHASE2_DETECT_MODELS_REGISTRY,
   {
     id: "font_rtdetr_v2",
     name: "RT-DETR v2 (Detector)",
