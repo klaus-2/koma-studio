@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-02
+
+This native release delivers Phases 1–5 of the KŌMA Studio roadmap alongside real-weight model runtime fixes, hardware-calibrated VRAM/REC badges, UI refinements, and updated multilingual documentation.
+
+### Added
+
+- **SOTA Local OCR, Vision, Inpainting & GGUF Translation Engines.** Added `Hayai OCR v2.7 Supernova`, `Baberu OCR v1.2`, `PP-OCRv6 Manga/Medium`, `PaddleOCR-VL 1.6`, `HunyuanOCR 1.5 (GGUF)`, `Qwen3-VL 4B`, `Manga OCR Mobile (ONNX)`, `CharSpot (ONNX)`, `OSD Script Router (ONNX)`, `Koharu Layout HighRes (RF-DETR Seg)`, `Split Detector CPU`, `YSGYolo OBB`, `Text Style Classifier 8-Head`, `Koharu Hi-SAM (PageGlyphMap)`, `SAM 2.1 Tiny`, `LaMa Large Dynamic (ONNX)`, `LaMa Manga INT8`, `MI-GAN`, `Real-CUGAN SE`, `ClearRealityV1`, `AnimeSharpV4`, `SCUNet`, local `sd.cpp` editors, and `Hy-MT3` / `Gemma 4` / `Qwen3 8B` / `EuroLLM 9B` / `TranslateGemma 4B` / `GalTransl v4` / `Sakura 14B` GGUF translators.
+- **Pipeline, Studio, Automation & Interop.** Added ORB+RANSAC alignment, Smart Splitter, 3-tier mathematical + neural cleaning, Fork-Join batching, VLM mosaic context, compact chapter memory, ILP speaker attribution, auto-glossary, 30-key pool, Typography v2 (curved/arch, gradients, 3D shadow, presets), 5-mode Compare Review, Search/Replace & Batch Editor, Book-Spread Reader, Colorizer, Webtoon `VirtualPage`, deduplicated `.koma` SQLite project format with Rust sparse tiles, bidirectional PSD + scanlation interop, Streamable HTTP MCP server, Headless CLI, and MV3 Browser Companion.
+
+### Fixed
+
+- **Real-weight OCR & Inpainting Runtimes.** Fixed `HayaiOcrEngine` (`model.ocr()` + `valid_indices` + Pascal/low-VRAM fp32 safety), `MangaOcrMobileEngine` (static KV-cache + `position_ids` + `L -> RGB`), `CharspotOcrEngine` (`ORT_DISABLE_ALL` + 4-tensor decoder + `vocab["characters"]`), `OsdScriptRouter` (`CPUExecutionProvider` default, `-1..1` normalization, `low_vram` fallback away from PyTorch models, and `aioStageCatalog` / Model Vault selection), and `LaMaLargeOnnxInpainter` (automatic `DOUBLE -> FLOAT32` ONNX graph patching + `mod 8` reflect padding).
+- **Hardware Calibration & UI Polish.** Calibrated VRAM floors and `REC` badges across all model registries and backend factories, suppressed `REC` when a model exceeds device VRAM, moved Koma Mascot below modals (`z-[40]`), prevented the Text Render Preview Type Dock from disappearing when expanding `Adjustments`, and eliminated browser CORS errors on `koma-release-manifest.json`.
+
 ## [1.4.9] - 2026-12-01
 
 This OTA release stops background AI inference and releases GPU VRAM on completion, errors, timeouts, and cancellations across every workflow, and upgrades the Discord support bot with agentic repository inspection.

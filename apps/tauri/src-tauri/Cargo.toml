@@ -1,6 +1,6 @@
 [package]
 name = "koma-studio-v2"
-version = "1.4.9"
+version = "1.5.0"
 description = "KŌMA Studio v2 — Tauri shell"
 authors = ["KŌMA Studio"]
 edition = "2024"
