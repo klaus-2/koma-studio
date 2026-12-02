@@ -735,3 +735,127 @@ class ImageMaskOnnxModel:
             previous = self._loaded
             self._loaded = None
         del previous
+
+
+_MAX_ONNX_SCAN_DEPTH = 32
+_TENSOR_DATA_LOCATION_EXTERNAL = 1
+
+
+def _read_varint(buf: memoryview, pos: int, end: int) -> tuple[int, int]:
+    result = 0
+    shift = 0
+    while pos < end:
+        byte = buf[pos]
+        pos += 1
+        result |= (byte & 0x7F) << shift
+        if not (byte & 0x80):
+            return result, pos
+        shift += 7
+        if shift >= 64:
+            raise RuntimeError("Malformed ONNX protobuf: varint overflow.")
+    raise RuntimeError("Malformed ONNX protobuf: truncated varint.")
+
+
+def _skip_field(buf: memoryview, pos: int, end: int, wire_type: int) -> int:
+    if wire_type == 0:
+        _, pos = _read_varint(buf, pos, end)
+        return pos
+    if wire_type == 1:
+        if pos + 8 > end:
+            raise RuntimeError("Malformed ONNX protobuf: truncated 64-bit field.")
+        return pos + 8
+    if wire_type == 2:
+        length, pos = _read_varint(buf, pos, end)
+        if pos + length > end:
+            raise RuntimeError("Malformed ONNX protobuf: truncated length-delimited field.")
+        return pos + length
+    if wire_type == 5:
+        if pos + 4 > end:
+            raise RuntimeError("Malformed ONNX protobuf: truncated 32-bit field.")
+        return pos + 4
+    raise RuntimeError(f"Malformed ONNX protobuf: unsupported wire type {wire_type}.")
+
+
+def _iter_proto_fields(buf: memoryview, start: int, end: int):
+    pos = start
+    while pos < end:
+        tag, pos = _read_varint(buf, pos, end)
+        field_num = tag >> 3
+        wire_type = tag & 0x07
+        if field_num == 0:
+            raise RuntimeError("Malformed ONNX protobuf: zero field number.")
+        if wire_type == 2:
+            length, val_start = _read_varint(buf, pos, end)
+            val_end = val_start + length
+            if val_end > end:
+                raise RuntimeError("Malformed ONNX protobuf: truncated submessage.")
+            yield field_num, wire_type, val_start, val_end
+            pos = val_end
+        elif wire_type == 0:
+            val, next_pos = _read_varint(buf, pos, end)
+            yield field_num, wire_type, val, 0
+            pos = next_pos
+        else:
+            pos = _skip_field(buf, pos, end, wire_type)
+
+
+def _check_tensor_proto(buf: memoryview, start: int, end: int) -> None:
+    for field_num, wire_type, val_a, _val_b in _iter_proto_fields(buf, start, end):
+        if field_num == 14 and wire_type == 0 and val_a == _TENSOR_DATA_LOCATION_EXTERNAL:
+            raise RuntimeError(
+                "ONNX model declares external data references, which "
+                "are not supported for models loaded by this service."
+            )
+        if field_num == 13 and wire_type == 2:
+            raise RuntimeError(
+                "ONNX model declares external_data entries, which "
+                "are not supported for models loaded by this service."
+            )
+
+
+def _check_sparse_tensor_proto(buf: memoryview, start: int, end: int) -> None:
+    for field_num, wire_type, val_a, val_b in _iter_proto_fields(buf, start, end):
+        if field_num in (1, 2) and wire_type == 2:
+            _check_tensor_proto(buf, val_a, val_b)
+
+
+def _check_attribute_proto(buf: memoryview, start: int, end: int, depth: int) -> None:
+    for field_num, wire_type, val_a, val_b in _iter_proto_fields(buf, start, end):
+        if wire_type != 2:
+            continue
+        if field_num in (5, 10):
+            _check_tensor_proto(buf, val_a, val_b)
+        elif field_num in (22, 23):
+            _check_sparse_tensor_proto(buf, val_a, val_b)
+        elif field_num in (6, 11):
+            _check_graph_proto(buf, val_a, val_b, depth + 1)
+
+
+def _check_node_proto(buf: memoryview, start: int, end: int, depth: int) -> None:
+    for field_num, wire_type, val_a, val_b in _iter_proto_fields(buf, start, end):
+        if field_num == 5 and wire_type == 2:
+            _check_attribute_proto(buf, val_a, val_b, depth)
+
+
+def _check_graph_proto(buf: memoryview, start: int, end: int, depth: int) -> None:
+    if depth > _MAX_ONNX_SCAN_DEPTH:
+        raise RuntimeError("ONNX model exceeds maximum nested subgraph depth.")
+    for field_num, wire_type, val_a, val_b in _iter_proto_fields(buf, start, end):
+        if wire_type != 2:
+            continue
+        if field_num == 5:
+            _check_tensor_proto(buf, val_a, val_b)
+        elif field_num == 15:
+            _check_sparse_tensor_proto(buf, val_a, val_b)
+        elif field_num == 1:
+            _check_node_proto(buf, val_a, val_b, depth)
+
+
+def reject_external_data_references(model_bytes: bytes) -> None:
+    """Refuse ONNX models that declare external data references without needing `onnx`."""
+    if not model_bytes:
+        raise RuntimeError("Empty ONNX model payload.")
+    buf = memoryview(model_bytes)
+    for field_num, wire_type, val_a, val_b in _iter_proto_fields(buf, 0, len(buf)):
+        if field_num == 7 and wire_type == 2:
+            _check_graph_proto(buf, val_a, val_b, 0)

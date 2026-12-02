@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from core.cancellation import run_cancellable_request
 from core.device import DeviceInfo, build_device_payload, get_device_info
 from models.enhance.factory import get_enhancer, list_enhancement_models
+from models.onnx_utils import reject_external_data_references
 from routers._boundary import execution_error_to_http, read_rgb_upload, read_upload_bytes
 from services.device_fallback import (
     ExecutionError,
@@ -135,6 +136,11 @@ async def validate_enhance_model(file: Annotated[UploadFile, File()]) -> OnnxMod
     payload = await read_upload_bytes(file, limit_bytes=_ONNX_UPLOAD_LIMIT_BYTES, label="ONNX file")
     if not payload:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Empty ONNX file")
+
+    try:
+        reject_external_data_references(payload)
+    except RuntimeError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     try:
         session = await asyncio.to_thread(

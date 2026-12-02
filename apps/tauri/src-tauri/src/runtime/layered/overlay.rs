@@ -223,6 +223,7 @@ pub fn promote_bundled_overlay_if_newer(
         return Ok(false);
     }
     state.active_overlay_hash = bundled.overlay_hash.clone();
+    state.overlay_app_version = bundled.app_version.clone();
     state.updated_at = now_millis();
     write_layered_state(runtimes_root, state)?;
     Ok(true)
@@ -260,6 +261,7 @@ mod tests {
             engine_version: "1.0.0".to_string(),
             python_entry: "python.exe".to_string(),
             active_overlay_hash: active_hash.to_string(),
+            overlay_app_version: String::new(),
             updated_at: 100,
         }
     }

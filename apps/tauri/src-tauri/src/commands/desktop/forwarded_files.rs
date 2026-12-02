@@ -93,7 +93,7 @@ pub(crate) fn stage_session_forwarded_paths(paths: &[String]) {
     }
 }
 
-fn is_session_forwarded_path(path: &str) -> bool {
+pub(crate) fn is_session_forwarded_path(path: &str) -> bool {
     match SESSION_FORWARDED_PATHS.lock() {
         Ok(staged) => staged
             .as_ref()

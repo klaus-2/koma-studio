@@ -5,7 +5,12 @@ import type { DesktopDiskSpaceInfo } from "./types.ts";
 
 const sanitizeModelId = (modelId: string): string => {
   const normalized = modelId.trim().toLowerCase();
-  if (!/^[a-z0-9._-]+$/.test(normalized)) {
+  if (
+    !/^[a-z0-9._-]+$/.test(normalized) ||
+    normalized.startsWith(".") ||
+    normalized.includes("..") ||
+    normalized.endsWith(".")
+  ) {
     throw new Error("Invalid model ID.");
   }
   return normalized;
@@ -57,10 +62,6 @@ const warnIfInsufficientDiskSpace = (
     return;
   }
 
-  // Not a gate: the shell only knows the registry's declared size, which is
-  // an estimate for multi-asset models, and blocking here refused installs
-  // that fitted easily. The backend owns the admission check and the real
-  // enforcement is ENOSPC while the bytes are written.
   if (diskSpace.freeBytes < requiredBytes) {
     const requiredGb = (requiredBytes / 1024 ** 3).toFixed(1);
     const freeGb = (diskSpace.freeBytes / 1024 ** 3).toFixed(1);

@@ -9,7 +9,11 @@ import numpy as np
 import onnxruntime as ort
 
 from core.cancellation import raise_if_cancelled
-from models.onnx_utils import build_default_session_options, create_session_with_trt_fallback
+from models.onnx_utils import (
+    build_default_session_options,
+    create_session_with_trt_fallback,
+    reject_external_data_references,
+)
 
 from .base_engine import BaseEnhancer
 
@@ -52,6 +56,7 @@ def _create_session(model_path: str, providers_key: tuple) -> ort.InferenceSessi
     if cpu_only:
         session_options.enable_mem_pattern = False
     session_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    reject_external_data_references(Path(model_path).read_bytes())
     return create_session_with_trt_fallback(
         model_path, ort_providers, sess_options=session_options
     )

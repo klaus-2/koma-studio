@@ -407,6 +407,9 @@ fn resolve_request_path(
 
 fn parse_range(header: Option<&HeaderValue>, total: u64) -> Result<Option<(u64, u64)>, AppError> {
     let Some(header) = header else {
+        if total > MAX_RANGE_BYTES {
+            return Ok(Some((0, MAX_RANGE_BYTES - 1)));
+        }
         return Ok(None);
     };
     let unsatisfiable = || AppError::RangeNotSatisfiable { size: total };
@@ -815,5 +818,14 @@ mod tests {
             .unwrap()
             .to_string();
         assert_eq!(decoded, r"C:\Users\me\página 1.png");
+    }
+
+    #[test]
+    fn parse_range_caps_unranged_large_files() {
+        assert_eq!(parse_range(None, 1024).unwrap(), None);
+        assert_eq!(
+            parse_range(None, MAX_RANGE_BYTES + 500).unwrap(),
+            Some((0, MAX_RANGE_BYTES - 1))
+        );
     }
 }

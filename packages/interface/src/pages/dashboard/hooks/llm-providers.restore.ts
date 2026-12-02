@@ -7,12 +7,6 @@ import {
   type LlmProfilesPersistenceMode,
 } from '../../../utils/customLlm';
 
-/**
- * LLM profile/draft restore merges. Profiles merge byId with updatedAt-newer-
- * wins (NaN-tolerant) and a fixed pt-BR label order so the resulting capture
- * signature is deterministic; the persistence mode refuses a
- * desktop_secure/desktop_local downgrade; drafts fall back per stage.
- */
 export const mergeRestoredCustomLlmProfiles = (
   restored: DashboardWorkspaceRestoreState,
 ): ((prev: CustomLlmProfile[]) => CustomLlmProfile[]) =>
@@ -32,7 +26,7 @@ export const mergeRestoredCustomLlmProfiles = (
     const currentTime = Date.parse(current.updatedAt || current.createdAt || '');
     const nextTime = Date.parse(profile.updatedAt || profile.createdAt || '');
     if (Number.isNaN(currentTime) || (!Number.isNaN(nextTime) && nextTime >= currentTime)) {
-      byId.set(profile.id, profile);
+      byId.set(profile.id, profile.apiKey ? profile : { ...profile, apiKey: current.apiKey });
     }
   }
   // oxlint-disable-next-line unicorn/no-array-sort -- Array.from returns a fresh array

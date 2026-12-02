@@ -1,5 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from "express";
 
+import { safeTokenEquals, sha256Hex } from "../utils/crypto.js";
+import { readHeaderValue } from "../utils/http.js";
 import { auth } from "../auth/config.js";
 import { buildAuthForwardHeaders } from "../auth/forward-headers.js";
 import { authenticateBearerToken, issueAccessToken } from "../auth/middleware.js";
@@ -57,6 +59,7 @@ import {
   BRUTE_FORCE_LOCK_THRESHOLD,
   buildAuthenticatedUserResponse,
   buildNormalizedAuthErrorBody,
+  DESKTOP_BOOTSTRAP_SECRET_HEADER,
   detectRequestLocale,
   getRequestDesktopDeviceId,
   getRequestDesktopMacFingerprint,
@@ -252,7 +255,22 @@ export function registerAuthRoutes(app: express.Express): void {
               );
             }
           } else {
-            await bootstrapOwnerRoleIfNeeded(createdUserId);
+            const configuredBootstrapSecret = env.desktopBootstrapSecret?.trim();
+            const providedSecret = readHeaderValue(
+              req.headers[DESKTOP_BOOTSTRAP_SECRET_HEADER],
+            );
+            const bootstrapAuthorized =
+              typeof configuredBootstrapSecret === "string" &&
+              configuredBootstrapSecret.length > 0 &&
+              typeof providedSecret === "string" &&
+              providedSecret.length > 0 &&
+              safeTokenEquals(
+                sha256Hex(providedSecret),
+                sha256Hex(configuredBootstrapSecret),
+              );
+            if (bootstrapAuthorized) {
+              await bootstrapOwnerRoleIfNeeded(createdUserId);
+            }
           }
 
           appendHeaders(response.headers, res);
@@ -304,9 +322,6 @@ export function registerAuthRoutes(app: express.Express): void {
             return sendActiveBanResponse(res, "/api/auth/login", requestBan);
           }
           if (existingUser && isUserLocked(existingUser.accountLockedUntil)) {
-            // Only the client whose own failure bucket tripped the threshold
-            // is denied. A third party that locked the account on purpose
-            // must not be able to keep the owner out of it.
             const clientFailedAttempts = await getFailedLoginAttempts(email, ipAddress);
             if (clientFailedAttempts >= BRUTE_FORCE_LOCK_THRESHOLD) {
               return sendAuthError(
@@ -780,15 +795,34 @@ export function registerAuthFallbackRoutes(app: express.Express): void {
       res.status(404).json({ error: tServer(resolveLocaleFromHeaders(_req.headers), "auth.error.registerRouteHint") });
     });
 
-    // Express matches these stubs against the raw path; Better Auth re-parses
-    // the URL and resolves dot segments, which used to reopen the native
-    // credential endpoints through the wildcard below. Reject dot-segment
-    // paths before the handler sees them.
-    app.all("/api/auth/*", preventPathTraversal, (req: Request, res: Response) => {
-      betterAuthHandler(req, res);
-    });
+    app.all(
+      "/api/auth/*",
+      preventPathTraversal,
+      jsonParser,
+      urlEncodedParser,
+      (req: Request, res: Response) => {
+        betterAuthHandler(req, res);
+      },
+    );
 
     app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+      const errorObj =
+        typeof error === "object" && error !== null
+          ? (error as { status?: unknown; statusCode?: unknown; type?: unknown })
+          : null;
+      const status =
+        typeof errorObj?.status === "number"
+          ? errorObj.status
+          : typeof errorObj?.statusCode === "number"
+            ? errorObj.statusCode
+            : undefined;
+      if (status === 413 || errorObj?.type === "entity.too.large") {
+        res.status(413).json({
+          error: "Request body too large.",
+        });
+        return;
+      }
+
       const message =
         tServer(resolveLocaleFromHeaders(_req.headers), "auth.error.serverInternal");
 

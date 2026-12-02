@@ -271,6 +271,9 @@ pub fn validate_model_id(model_id: &str) -> AppResult<String> {
     let normalized = model_id.trim().to_ascii_lowercase();
     let valid = !normalized.is_empty()
         && normalized.len() <= 128
+        && !normalized.starts_with('.')
+        && !normalized.ends_with('.')
+        && !normalized.contains("..")
         && normalized.chars().all(|character| {
             character.is_ascii_lowercase()
                 || character.is_ascii_digit()

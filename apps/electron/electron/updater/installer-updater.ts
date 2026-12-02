@@ -19,8 +19,7 @@ import {
 
 const UPDATER_EVENT_CHANNEL = "updater:event";
 
-const isInstallerUpdateSupported = (): boolean =>
-  app.isPackaged && process.platform === "win32";
+const isInstallerUpdateSupported = (): boolean => false;
 
 const parseChannelRequest = (value: unknown): UpdaterChannel => {
   const payload = (value ?? {}) as Record<string, unknown>;

@@ -261,6 +261,26 @@ async fn download_once_with_resume<R: Runtime>(
 
     if let Some(parent) = output_path.parent() {
         fs::create_dir_all(parent)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let meta = fs::symlink_metadata(parent)?;
+            if !meta.is_dir() {
+                return Err(RuntimeError::Integrity(format!(
+                    "runtime download staging path is not a directory: {}",
+                    parent.display()
+                )));
+            }
+            fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    if let Ok(meta) = fs::symlink_metadata(output_path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(RuntimeError::Integrity(format!(
+            "refusing symlinked runtime download staging file: {}",
+            output_path.display()
+        )));
     }
     let client = crate::security::cert_pinning::pinned_http_client(
         app,
@@ -501,6 +521,34 @@ pub(crate) async fn install_layered_runtime_from_manifest<R: Runtime>(
     verify_overlay_download_url(manifest_url, &manifest.overlay)?;
 
     let runtimes_root = runtimes_root_dir(app)?;
+    if let Some(state) = super::manifest::read_layered_state(&runtimes_root)?
+        && state.active_profile.eq_ignore_ascii_case(profile)
+        && (super::manifest::is_semver_downgrade(&state.engine_version, &record.engine_version)
+            || super::manifest::is_semver_downgrade(
+                &state.overlay_app_version,
+                &manifest.overlay.app_version,
+            ))
+    {
+        let message = format!(
+            "Refusing runtime downgrade: engine {} -> {}, overlay app {} -> {}.",
+            state.engine_version,
+            record.engine_version,
+            state.overlay_app_version,
+            manifest.overlay.app_version
+        );
+        patch_runtime_state(
+            app,
+            store,
+            MiniBackendRuntimePatch {
+                status: Some("fallback".to_string()),
+                status_message: Some(Some(message.clone())),
+                runtime_manifest_url: Some(Some(manifest_url.to_string())),
+                last_error: Some(Some(message)),
+                ..Default::default()
+            },
+        )?;
+        return Ok(None);
+    }
     let engine_dir = engine_install_dir(
         &runtimes_root,
         &record.engine_abi,
@@ -602,13 +650,15 @@ pub(crate) async fn install_layered_runtime_from_manifest<R: Runtime>(
 
             let tmp_clone = temp_extract_dir.clone();
             let parts_clone = part_paths.clone();
+            let parts_meta_clone = record.parts.clone();
             let py_rel_clone = python_rel.clone();
             let engine_dir_clone = engine_dir.clone();
             tokio::task::spawn_blocking(move || {
                 if tmp_clone.exists() {
                     fs::remove_dir_all(&tmp_clone)?;
                 }
-                for part_path in &parts_clone {
+                for (part_path, part_meta) in parts_clone.iter().zip(parts_meta_clone.iter()) {
+                    verify_part_checksum(part_path, part_meta)?;
                     extract_tar_zst_file(part_path, &tmp_clone)?;
                 }
                 let staged_python = tmp_clone.join(&py_rel_clone);
@@ -687,6 +737,7 @@ pub(crate) async fn install_layered_runtime_from_manifest<R: Runtime>(
                 engine_version: record.engine_version.clone(),
                 python_entry: record.python_entry.clone(),
                 active_overlay_hash: active_overlay_hash.clone(),
+                overlay_app_version: manifest.overlay.app_version.clone(),
                 updated_at: now_millis(),
             };
             write_layered_state(&runtimes_root, &ledger)?;

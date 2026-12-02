@@ -1,16 +1,8 @@
-/**
- * LLM profiles management module.
- * Extracted from electron/main.ts during God File decomposition.
- */
 import { app, safeStorage } from "electron";
 import path from "node:path";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
 import { registerSecureIpcHandler } from "./shared.ts";
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
 
 interface DesktopLlmProfileRecord {
   id: string;
@@ -28,21 +20,19 @@ interface DesktopLlmProfilesEnvelope {
   payload: string;
 }
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
 const DESKTOP_LLM_PROFILE_STAGES = new Set(["translation", "ocr", "clean"]);
 const GUEST_DESKTOP_LLM_PROFILE_SCOPE = "__guest__";
 const SHARED_DESKTOP_LLM_PROFILE_SCOPE = "__shared__";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 const ensureDesktopSecretsDir = (): string => {
   const secretsDir = path.join(app.getPath("userData"), "secure-store");
-  fs.mkdirSync(secretsDir, { recursive: true });
+  fs.mkdirSync(secretsDir, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") {
+    try {
+      fs.chmodSync(secretsDir, 0o700);
+    } catch {
+    }
+  }
   return secretsDir;
 };
 
@@ -253,13 +243,25 @@ const writeDesktopLlmProfiles = (
   const normalizedUserId = resolveDesktopLlmProfileUserId(userId);
   const mergedProfiles = mergeDesktopLlmProfiles(profiles);
   const envelope = serializeDesktopLlmProfiles(mergedProfiles);
-  fs.writeFileSync(getDesktopLlmProfilesPath(normalizedUserId), JSON.stringify(envelope, null, 2), "utf8");
+  const envelopeJson = JSON.stringify(envelope, null, 2);
+  const writeOptions: fs.WriteFileOptions = { encoding: "utf8", mode: 0o600 };
+  const primaryPath = getDesktopLlmProfilesPath(normalizedUserId);
+  fs.writeFileSync(primaryPath, envelopeJson, writeOptions);
+  if (process.platform !== "win32") {
+    try {
+      fs.chmodSync(primaryPath, 0o600);
+    } catch {
+    }
+  }
   if (normalizedUserId !== SHARED_DESKTOP_LLM_PROFILE_SCOPE) {
-    fs.writeFileSync(
-      getDesktopLlmProfilesPath(SHARED_DESKTOP_LLM_PROFILE_SCOPE),
-      JSON.stringify(envelope, null, 2),
-      "utf8",
-    );
+    const sharedPath = getDesktopLlmProfilesPath(SHARED_DESKTOP_LLM_PROFILE_SCOPE);
+    fs.writeFileSync(sharedPath, envelopeJson, writeOptions);
+    if (process.platform !== "win32") {
+      try {
+        fs.chmodSync(sharedPath, 0o600);
+      } catch {
+      }
+    }
   }
   return envelope.encrypted;
 };
@@ -292,6 +294,14 @@ const upsertDesktopLlmProfile = (
     ...current.filter((item) => item.id !== nextProfile.id),
     nextProfile,
   ].sort((left, right) => left.label.localeCompare(right.label, "pt-BR"));
+  if (
+    !safeStorage.isEncryptionAvailable() &&
+    nextProfiles.some((item) => item.apiKey.length > 0)
+  ) {
+    throw new Error(
+      "OS secure storage (keyring/DPAPI/Keychain) is unavailable — refusing to store LLM API keys in cleartext.",
+    );
+  }
   const secureStorage = writeDesktopLlmProfiles(nextProfiles, userId);
 
   return {
@@ -320,10 +330,6 @@ const removeDesktopLlmProfile = (
   };
 };
 
-// ---------------------------------------------------------------------------
-// IPC handler setup
-// ---------------------------------------------------------------------------
-
 const setupDesktopLlmProfilesIpcHandlers = (): void => {
   registerSecureIpcHandler<{
     profiles: DesktopLlmProfileRecord[];
@@ -349,10 +355,6 @@ const setupDesktopLlmProfilesIpcHandlers = (): void => {
     return removeDesktopLlmProfile(value);
   });
 };
-
-// ---------------------------------------------------------------------------
-// Exports
-// ---------------------------------------------------------------------------
 
 export {
   type DesktopLlmProfileRecord,

@@ -11,8 +11,14 @@ const getModelsRootDir = (userDataDir: string): string => {
   return rootDir;
 };
 
-const getModelDir = (userDataDir: string, modelId: string): string =>
-  path.join(getModelsRootDir(userDataDir), sanitizeModelId(modelId));
+const getModelDir = (userDataDir: string, modelId: string): string => {
+  const modelsRoot = path.resolve(getModelsRootDir(userDataDir));
+  const modelDir = path.resolve(modelsRoot, sanitizeModelId(modelId));
+  if (modelDir === modelsRoot || !modelDir.startsWith(`${modelsRoot}${path.sep}`)) {
+    throw new Error("Model directory escapes the models root.");
+  }
+  return modelDir;
+};
 
 const getModelManifestPath = (userDataDir: string, modelId: string): string =>
   path.join(getModelDir(userDataDir, modelId), MANIFEST_FILE_NAME);
@@ -71,9 +77,6 @@ const writeIncompleteManifest = (
   origin = "download",
 ): void => {
   const manifestPath = getModelManifestPath(userDataDir, model.id);
-  // Never brand a working install as incomplete: a failed UPDATE of an
-  // installed model used to downgrade it forever. Tauri already keeps the
-  // previous manifest; the shells must agree.
   const existing = readInstalledManifest(userDataDir, model.id);
   if (existing?.status === "installed") {
     return;
@@ -103,9 +106,6 @@ const writeInstalledManifest = (
     modelId: model.id,
     version: model.version,
     installedAt: new Date().toISOString(),
-    // The registry's declared digest, copied verbatim. A locally computed
-    // tree hash can never equal the remote single-file digest, so the
-    // update check flagged every installed model as outdated forever.
     checksumSHA256: model.checksumSHA256 ?? "",
     status: "installed",
     origin,

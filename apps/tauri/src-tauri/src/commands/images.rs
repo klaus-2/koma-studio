@@ -138,8 +138,9 @@ pub async fn desktop_api_list_folder(
     .await
     .map_err(blocking_task_error)??;
 
-    // Grant the exact canonical root used by the scan.
-    scopes.images.allow_dir(&folder)?;
+    if !scopes.images.contains_dir(&folder) {
+        return Err(AppError::PathNotAllowed(folder));
+    }
 
     Ok(page)
 }
@@ -155,10 +156,17 @@ pub async fn desktop_api_allow_paths(
         ));
     }
 
+    use crate::commands::desktop::forwarded_files::is_session_forwarded_path;
+
     let prepared = tauri::async_runtime::spawn_blocking(move || {
         paths
             .into_iter()
-            .map(|raw| prepare_image_path(&raw))
+            .map(|raw| {
+                if !is_session_forwarded_path(&raw) {
+                    return Err(ImagePathFailureCode::AuthorizationFailed);
+                }
+                prepare_image_path(&raw)
+            })
             .collect::<Vec<_>>()
     })
     .await
@@ -429,7 +437,6 @@ fn scan_image_folder_page(
 
         let file_type = entry.file_type()?;
 
-        // A directory listing does not authorize targets outside its root.
         if file_type.is_symlink() || !file_type.is_file() {
             continue;
         }
@@ -522,7 +529,6 @@ fn validate_non_empty_path(raw_path: &str) -> Result<PathBuf, AppError> {
         return Err(AppError::InvalidInput("Invalid image path.".to_owned()));
     }
 
-    // Leading and trailing spaces can be part of a valid filesystem name.
     Ok(PathBuf::from(raw_path))
 }
 

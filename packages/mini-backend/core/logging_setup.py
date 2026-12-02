@@ -48,7 +48,11 @@ class JsonFormatter(logging.Formatter):
             payload["request_id"] = request_id
         if record.exc_info:
             payload["exc"] = self.formatException(record.exc_info)
-        return json.dumps(payload, default=str, ensure_ascii=False)
+        return (
+            json.dumps(payload, default=str, ensure_ascii=False)
+            .replace("<", "\\u003c")
+            .replace(">", "\\u003e")
+        )
 
 
 def get_log_file_path() -> str | None:
@@ -101,7 +105,6 @@ def _build_file_handler() -> RotatingFileHandler | None:
     log_dir = resolve_log_dir()
     os.makedirs(log_dir, exist_ok=True)
     log_path = os.path.join(log_dir, RUNTIME_LOG_FILENAME)
-    # encoding="utf-8" is mandatory: JsonFormatter writes ensure_ascii=False.
     file_handler = RotatingFileHandler(
         log_path,
         maxBytes=MAX_LOG_BYTES,

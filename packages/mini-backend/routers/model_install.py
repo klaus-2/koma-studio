@@ -124,6 +124,9 @@ def _download_generic_model(model_id: str, extras: dict[str, Any]) -> dict[str, 
         expected_sha = None
     enhance_spec = ENHANCE_MODEL_SPECS.get(model_id)
     if enhance_spec is not None:
+        pinned_sha = str(enhance_spec.get("sha256") or "").strip().lower()
+        if pinned_sha:
+            expected_sha = pinned_sha
         target_name = str(enhance_spec.get("target") or "model.onnx")
     elif parts.path.lower().endswith(".onnx"):
         target_name = "model.onnx"

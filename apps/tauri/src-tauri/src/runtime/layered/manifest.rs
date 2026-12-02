@@ -81,7 +81,24 @@ pub struct LayeredStateLedger {
     pub engine_version: String,
     pub python_entry: String,
     pub active_overlay_hash: String,
+    #[serde(default)]
+    pub overlay_app_version: String,
     pub updated_at: u64,
+}
+
+pub(crate) fn is_semver_downgrade(current: &str, remote: &str) -> bool {
+    let parse = |raw: &str| {
+        let trimmed = raw.trim();
+        let normalized = trimmed
+            .strip_prefix('v')
+            .or_else(|| trimmed.strip_prefix('V'))
+            .unwrap_or(trimmed);
+        semver::Version::parse(normalized)
+    };
+    match (parse(current), parse(remote)) {
+        (Ok(current_version), Ok(remote_version)) => remote_version < current_version,
+        _ => false,
+    }
 }
 
 pub fn runtimes_root_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, RuntimeError> {
@@ -279,5 +296,29 @@ mod tests {
         assert!(validate_safe_subpath("../python.exe").is_err());
         assert!(validate_safe_subpath("/usr/bin/python3").is_err());
         assert!(validate_safe_subpath("C:\\evil.exe").is_err());
+    }
+
+    #[test]
+    fn semver_downgrade_blocks_older_versions_and_allows_upgrades() {
+        assert!(is_semver_downgrade("1.5.0", "1.4.9"));
+        assert!(is_semver_downgrade("v1.5.0", "v1.4.9"));
+        assert!(!is_semver_downgrade("1.5.0", "1.5.0"));
+        assert!(!is_semver_downgrade("1.5.0", "1.5.1"));
+        assert!(!is_semver_downgrade("", "1.4.0"));
+    }
+
+    #[test]
+    fn legacy_ledger_without_overlay_app_version_deserializes() {
+        let json = r#"{
+            "schemaVersion": 3,
+            "activeProfile": "cpu",
+            "engineAbi": "v1",
+            "engineVersion": "1.0.0",
+            "pythonEntry": "python.exe",
+            "activeOverlayHash": "abc123",
+            "updatedAt": 1
+        }"#;
+        let parsed: LayeredStateLedger = serde_json::from_str(json).expect("legacy ledger parses");
+        assert_eq!(parsed.overlay_app_version, "");
     }
 }

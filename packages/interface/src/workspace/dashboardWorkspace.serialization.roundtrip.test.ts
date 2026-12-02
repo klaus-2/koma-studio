@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   captureWorkspaceDocument,
+  redactWorkspaceLlmSecrets,
   restoreWorkspaceDocument,
 } from './dashboardWorkspace.serialization';
+import { mergeRestoredCustomLlmProfiles } from '../pages/dashboard/hooks/llm-providers.restore';
+import type { CustomLlmProfile } from '../utils/customLlm';
 import type { DashboardWorkspaceCaptureState } from './dashboardWorkspace';
 import type {
   AioManualImageEditState,
@@ -14,9 +17,6 @@ import type { WorkspaceManualImageEditDocument } from '../../../../packages/type
 import type { TypographySession } from '../typography/types';
 import { createDirectPageFile, type PageFile } from '../utils/page-source';
 
-// jsdom may lack URL.createObjectURL depending on the runtime wiring; the
-// restore path allocates object URLs for images/downloads/watermark results.
-// Provide a minimal stub only when the platform does not supply one.
 if (typeof URL.createObjectURL !== 'function') {
   let mockObjectUrlCounter = 0;
   URL.createObjectURL = (): string => {
@@ -25,9 +25,6 @@ if (typeof URL.createObjectURL !== 'function') {
   };
 }
 
-// jsdom does not load subresources, so an <img> used by the thumbnail decoder
-// never fires load/error and stalls for its full 30s abort timeout. Make image
-// loads fail fast (the restore path treats thumbnail failure as a fallback).
 Object.defineProperty(HTMLImageElement.prototype, 'src', {
   configurable: true,
   get: function (this: HTMLImageElement): string {
@@ -40,8 +37,6 @@ Object.defineProperty(HTMLImageElement.prototype, 'src', {
   },
 });
 
-// noUncheckedIndexedAccess makes every indexed read `T | undefined`; the
-// harness asserts on the resolved payloads, so require presence explicitly.
 const requireValue = <T>(value: T | undefined, label: string): T => {
   if (value === undefined) {
     throw new Error(`Expected ${label} to be present.`);
@@ -65,7 +60,6 @@ const makeWorkspaceFile = (name: string): File =>
     lastModified: 1700000000000,
   });
 
-/** The page fixture: `LoadedImage.file` is a `PageFile` since the lazy-page migration. */
 const makeWorkspacePageFile = (name: string): PageFile =>
   createDirectPageFile(makeWorkspaceFile(name));
 
@@ -108,10 +102,6 @@ const makeTypesetterSession = (): TypographySession => ({
   updatedAt: 1700000000000,
 });
 
-// The runtime stores keep `AioManualImageEditState` values (data URLs) inside
-// the aio slice even though the capture-state type only promises the document
-// shape; the production capture builder bridges the two shapes. This fixture
-// mirrors the real runtime content so the round trip exercises the real path.
 const buildAioManualEdits = (): Record<
   string,
   AioManualImageEditState & WorkspaceManualImageEditDocument
@@ -354,8 +344,6 @@ const readBlobBytes = async (blob: Blob): Promise<number[]> =>
 const readPageFileBytes = async (page: PageFile): Promise<number[]> =>
   Array.from(new Uint8Array(await (await page.toBlob()).arrayBuffer()));
 
-// The restore-state types declare document asset refs for values that are
-// Blobs at runtime; verify that at runtime instead of trusting the shape.
 const requireBlob = (value: Blob | { assetId: string }, label: string): Blob => {
   if (value instanceof Blob) {
     return value;
@@ -383,7 +371,6 @@ describe('workspace document round trip', () => {
     expect(paths.some((p) => p.startsWith('assets/downloads/'))).toBe(true);
     expect(paths.some((p) => p.startsWith('assets/aio-downloads/'))).toBe(true);
     expect(paths.filter((p) => p.startsWith('assets/manual-edits/'))).toHaveLength(3);
-    // Both cleaner and translator processed bases share the cleaner-base namespace.
     expect(paths.filter((p) => p.startsWith('assets/cleaner-base/'))).toHaveLength(2);
     expect(paths.some((p) => p.startsWith('assets/watermark-source/'))).toBe(true);
     expect(paths.some((p) => p.startsWith('assets/watermark-results/'))).toBe(true);
@@ -505,13 +492,10 @@ describe('workspace document round trip', () => {
   it('round-trips manual image edits as data urls and drops v1-unserialized segment brush', async () => {
     const { restored } = await roundTrip();
 
-    // The restore-state type declares the document shape for this map, but the
-    // runtime values are data-url edit states; pin the full runtime payload.
     expect(restored.aio.manualImageEditsByImage['img-1']).toEqual({
       paintLayerDataUrl: DATA_URL_PNG_HEADER,
       baseImageDataUrl: DATA_URL_TEXT,
       wandMaskDataUrl: null,
-      // Workspace v1 does not serialize segmentBrushDataUrl; restore pins it to null.
       segmentBrushDataUrl: null,
     });
   });
@@ -573,7 +557,6 @@ describe('workspace document round trip', () => {
     expect(restored.typesetter.sessionsByImage).toEqual({
       'img-1': makeTypesetterSession(),
     });
-    // The restore state surfaces enhance/llm only through the document shell.
     expect(restored.document.enhance).toEqual({
       scale: 2,
       profile: 'fast',
@@ -661,8 +644,6 @@ describe('workspace document round trip', () => {
     expect(result.width).toBe(640);
     expect(result.height).toBe(480);
     expect(await readBlobBytes(result.blob)).toEqual(OPTIMIZER_BYTES);
-    // Current behavior: the optimizer previewUrl is never captured; restore
-    // canonicalizes it as blank-keep ("" — matches the history variant).
     expect(result.previewUrl).toBe('');
   });
 
@@ -677,5 +658,42 @@ describe('workspace document round trip', () => {
       customLlmDrafts: {},
       freeProviderDrafts: {},
     });
+  });
+
+  it('redacts apiKey fields from llm slice and preserves local keys on keyless restore', async () => {
+    const redacted = redactWorkspaceLlmSecrets({
+      llmSettings: { provider: 'openai' },
+      customLlmProfilesMode: 'desktop_secure',
+      customLlmProfiles: [
+        {
+          id: 'prof-1',
+          label: 'OpenAI Prod',
+          stage: 'translation',
+          apiKey: 'sk-super-secret-value',
+        },
+      ],
+      pendingCustomSelections: {},
+      customLlmDrafts: { translation: { apiKey: 'sk-draft-secret' } },
+      freeProviderDrafts: { groq: { apiKey: 'sk-free-secret' } },
+    });
+    const serialized = JSON.stringify(redacted);
+    expect(serialized).not.toContain('sk-super-secret-value');
+    expect(serialized).not.toContain('sk-draft-secret');
+    expect(serialized).not.toContain('sk-free-secret');
+
+    const { restored } = await roundTrip();
+    const localProfile: CustomLlmProfile = {
+      id: 'prof-1',
+      label: 'Local',
+      stage: 'translation',
+      apiBase: 'https://api.openai.com/v1',
+      model: 'gpt-4o',
+      apiKey: 'sk-local-secret',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    };
+    const merged = mergeRestoredCustomLlmProfiles(restored)([localProfile]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]?.apiKey).toBe('sk-local-secret');
   });
 });

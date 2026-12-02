@@ -74,6 +74,10 @@ pub fn should_apply_remote_overlay(
 ) -> bool {
     if manifest.engine_abi != state.engine_abi
         || manifest.overlay.overlay_hash == state.active_overlay_hash
+        || super::manifest::is_semver_downgrade(
+            &state.overlay_app_version,
+            &manifest.overlay.app_version,
+        )
     {
         return false;
     }
@@ -157,6 +161,7 @@ pub(crate) async fn reconcile_startup_overlay<R: Runtime>(
     .await
     {
         state.active_overlay_hash = new_hash.clone();
+        state.overlay_app_version = manifest.overlay.app_version.clone();
         state.updated_at = now_millis();
         let _ = write_layered_state(&runtimes_root, &state);
         let bundled = read_bundled_overlay_metadata(app)
@@ -197,6 +202,7 @@ mod tests {
             engine_version: version.to_string(),
             python_entry: "python.exe".to_string(),
             active_overlay_hash: overlay_hash.to_string(),
+            overlay_app_version: String::new(),
             updated_at: 100,
         }
     }

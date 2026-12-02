@@ -230,9 +230,6 @@ const toLoadedImageDocument = async (
         },
       });
     } catch (error) {
-      // A page without a resident URL (archive-backed, never materialized in
-      // this session) has no fallback source: the save fails with context
-      // instead of silently fetching an empty URL.
       if (!image.url) {
         throw error;
       }
@@ -378,6 +375,25 @@ export const buildWorkspaceExportDefaultFileName = (
   return `${baseName}-${stamp}.${WORKSPACE_FILE_EXTENSION}`;
 };
 
+const redactWorkspaceLlmJson = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return value.map(redactWorkspaceLlmJson);
+  }
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value).map(([key, entryValue]) => [
+      key,
+      key === "apiKey" && typeof entryValue === "string" ? "" : redactWorkspaceLlmJson(entryValue),
+    ]);
+    return Object.fromEntries(entries);
+  }
+  return value;
+};
+
+export const redactWorkspaceLlmSecrets = (
+  llm: DashboardWorkspaceCaptureState["llm"],
+): DashboardWorkspaceCaptureState["llm"] =>
+  redactWorkspaceLlmJson(llm) as DashboardWorkspaceCaptureState["llm"];
+
 export const captureWorkspaceDocument = async (
   state: DashboardWorkspaceCaptureState,
 ): Promise<WorkspacePackagePayload> => {
@@ -410,8 +426,6 @@ export const captureWorkspaceDocument = async (
     toProcessedBaseAssetMap(collector, state.cleaner.processedBaseByImage),
     toProcessedBaseAssetMap(collector, state.translator.translatorProcessedBaseByImage),
   ]);
-  // Special-tool document groups are built by their colocated codecs (same
-  // collector call order as the pre-codec implementation).
   const stitchDocument = stitchWorkspaceCodec.toDocument(state.utility.stitch);
   const splitterDocument = splitterWorkspaceCodec.toDocument(state.utility.splitter);
   const watermarkDocument = await watermarkWorkspaceCodec.toDocument(state.utility.watermark, collector);
@@ -469,7 +483,7 @@ export const captureWorkspaceDocument = async (
       watermark: watermarkDocument,
       optimizer: optimizerDocument,
     },
-    llm: toJsonClone(state.llm),
+    llm: redactWorkspaceLlmSecrets(toJsonClone(state.llm)),
   };
 
   const collectedAssets = collector.getAssets();
@@ -513,11 +527,6 @@ const toFileFromAsset = (
   assetId: string,
 ): File => {
   const asset = requireAsset(assetMap, assetId);
-  // `asset.buffer` may arrive as an ArrayBuffer (in-memory / browser zip), an
-  // ArrayBufferView, or a plain number[] (Tauri serializes Vec<u8> as a JSON
-  // number array over IPC). `new File([numberArray])` stringifies the array
-  // instead of treating it as bytes, yielding a corrupt (broken) image on
-  // restore — so normalize to a real binary buffer first.
   const buffer = cloneArrayBufferLike(asset.buffer);
   if (!buffer) {
     throw new Error(`Buffer binário inválido no asset de workspace: ${assetId}`);
@@ -551,10 +560,7 @@ const restoreLoadedImage = async (
 ): Promise<LoadedImage> => {
   const file = toFileFromAsset(assetMap, item.source.assetId);
   const pageFile = createDirectPageFile(file);
-  // Owned by the restored image collection; revoked on image removal
-  // (revokeLoadedImageUrls).
   const url = URL.createObjectURL(file);
-  // Regenerate thumbnail so the sidebar does not decode full-res images.
   const thumbnailUrl = await getOrCreateThumbnailForPage(pageFile, url)
     .then((thumbnail) => thumbnail ?? url)
     .catch(() => url);
@@ -580,8 +586,6 @@ const restoreDownloadItem = (
   item: WorkspaceDownloadItemDocument,
 ): DownloadItem => {
   const blob = toBlobFromAsset(assetMap, item.blob.assetId);
-  // Owned by the restored download registry; revoked when the entry is
-  // replaced or removed (registerDownloads / removeImage).
   const previewUrl = URL.createObjectURL(blob);
   const downloadItem = {
     name: item.name,
@@ -615,7 +619,6 @@ const restoreManualImageEdit = async (
     paintLayerDataUrl,
     baseImageDataUrl,
     wandMaskDataUrl,
-    // Workspace v1 does not serialize segmentBrush; restore preserves the rest.
     segmentBrushDataUrl: null,
   };
 };
@@ -640,8 +643,6 @@ const restoreProcessedBaseMap = async (
   return Object.fromEntries(entries);
 };
 
-// Documents written before the asset-map split can carry the processed-base
-// dataUrls inline; the frozen document type only declares the asset field.
 type LegacyTranslatorProcessedBaseDocument = {
   translatorProcessedBaseByImage?: Record<string, string>;
 };
@@ -725,8 +726,6 @@ export const restoreWorkspaceDocument = async (
     },
   };
 
-  // Forced on every restore until the caller persists the migrated document
-  // (then markWorkspaceRenderSizesMigrated stops it).
   if (shouldMigrateWorkspaceRenderSizes()) {
     forceRenderSizesInPlace(restored);
   }

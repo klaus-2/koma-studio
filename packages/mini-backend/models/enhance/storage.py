@@ -5,8 +5,13 @@ from typing import Any
 
 import logging
 
-from core.hf_download import ensure_file_from_hf, progress_bridge_var, report_bridge_file
-from core.models_store import model_is_installed, resolve_model_dir
+from core.hf_download import (
+    ensure_file_from_hf,
+    progress_bridge_var,
+    report_bridge_file,
+    sha256_file,
+)
+from core.models_store import model_is_installed, read_model_manifest, resolve_model_dir
 from models.manifests import manifest_asset_is_valid, manifest_assets_by_path, manifest_declared_total
 
 
@@ -109,6 +114,7 @@ ENHANCE_MODEL_SPECS: dict[str, dict[str, Any]] = {
         "profile": "high_quality_4x",
         "runtime_family": "onnx",
         "install_strategy": "direct_download",
+        "sha256": "f31fde6bd0e3475759aa5677d37b43b4e660d75e3629cd096bbc590feb746808",
         "target": "model.onnx",
         "recommended": False,
     },
@@ -118,6 +124,7 @@ ENHANCE_MODEL_SPECS: dict[str, dict[str, Any]] = {
         "profile": "general",
         "runtime_family": "onnx",
         "install_strategy": "direct_download",
+        "sha256": "7478c40953a5902efd785ef1fe8e07a8bb7e7ee9b1977273550813ceefae6348",
         "target": "model.onnx",
         "recommended": False,
     },
@@ -209,7 +216,22 @@ def enhance_runtime_ready(model_id: str) -> bool:
     normalized = (model_id or "").strip().lower()
     spec = get_enhance_model_spec(normalized)
     if str(spec.get("install_strategy") or "") != "backend_managed":
-        return True
+        pinned_sha = str(spec.get("sha256") or "").strip().lower()
+        if pinned_sha:
+            try:
+                return sha256_file(model_path).lower() == pinned_sha
+            except OSError:
+                return False
+        manifest = read_model_manifest(normalized) or {}
+        manifest_sha = str(
+            manifest.get("checksumSHA256") or manifest.get("checksumSha256") or ""
+        ).strip().lower()
+        if manifest_sha and set(manifest_sha) != {"0"}:
+            try:
+                return sha256_file(model_path).lower() == manifest_sha
+            except OSError:
+                return False
+        return False
     model_dir = model_path.parent
     assets_by_path = manifest_assets_by_path(normalized)
     required_entries = [

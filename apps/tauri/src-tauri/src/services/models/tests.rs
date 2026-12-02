@@ -557,3 +557,13 @@ fn storage_config_and_change_result_serialize_with_camel_case_fields() {
     assert_eq!(json["config"]["defaultPath"], "C:\\AppData\\models");
     assert_eq!(json["config"]["isCustom"], true);
 }
+
+#[test]
+fn model_id_rejects_dot_segments_and_accepts_shipped_ids() {
+    for rejected in [".", "..", ".hidden", "foo..bar", "trailing."] {
+        assert!(validate_model_id(rejected).is_err(), "{rejected} must be rejected");
+    }
+    for accepted in ["4xnomos2_hq_mosr", "nllb-200-1.3b", "easyocr"] {
+        assert_eq!(validate_model_id(accepted).unwrap(), accepted);
+    }
+}

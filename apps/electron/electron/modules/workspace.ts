@@ -1,7 +1,3 @@
-/**
- * Workspace management module.
- * Extracted from electron/main.ts during God File decomposition.
- */
 import {
   ipcMain,
   app,
@@ -36,10 +32,6 @@ import {
 import { resetLocalSettingsFilesAt } from "./local-settings-reset.ts";
 import { registerSecureIpcHandler } from "./shared.ts";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 const ensureWorkspaceStorageDir = (): string => {
   const workspaceDir = path.join(app.getPath("userData"), "workspace");
   fs.mkdirSync(workspaceDir, { recursive: true });
@@ -65,7 +57,7 @@ const writeWorkspacePackageToFile = (
   const zipBytes = buildWorkspacePackageZip(payload);
   const tempPath = `${filePath}.${randomUUID()}.tmp`;
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(tempPath, Buffer.from(zipBytes));
+  fs.writeFileSync(tempPath, Buffer.from(zipBytes), { mode: 0o600 });
   if (fs.existsSync(filePath)) {
     fs.rmSync(filePath, { force: true });
   }
@@ -100,10 +92,6 @@ const resetDesktopLocalSettings = async (): Promise<{
     clearedPaths,
   };
 };
-
-// ---------------------------------------------------------------------------
-// IPC handler setup
-// ---------------------------------------------------------------------------
 
 interface WorkspaceDeps {
   getMainWindow: () => import("electron").BrowserWindow | null;
@@ -227,8 +215,6 @@ const setupDesktopWorkspaceIpcHandlers = (deps: WorkspaceDeps): void => {
     },
   );
 
-  // Fire-and-forget autosave channel for save-on-unmount / save-on-close.
-  // Uses ipcMain.on (no reply) so the renderer is not blocked by the response.
   ipcMain.removeAllListeners("desktop-workspace:send-autosave");
   ipcMain.on("desktop-workspace:send-autosave", (event: IpcMainEvent, value: unknown) => {
     try {
@@ -250,7 +236,6 @@ const setupDesktopWorkspaceIpcHandlers = (deps: WorkspaceDeps): void => {
     }
   });
 
-  // Native save dialog for generated download blobs.
   registerSecureIpcHandler<{ cancelled: boolean; filePath: string | null }>(
     "desktop:files:save-blob",
     async (value) => {
@@ -293,10 +278,6 @@ const setupDesktopWorkspaceIpcHandlers = (deps: WorkspaceDeps): void => {
     },
   );
 };
-
-// ---------------------------------------------------------------------------
-// Exports
-// ---------------------------------------------------------------------------
 
 export {
   type WorkspaceDeps,
