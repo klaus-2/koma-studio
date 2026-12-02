@@ -1,9 +1,13 @@
-import { AlertTriangle, CheckCircle2 } from "lucide-react";
+import { useState } from "react";
+import { AlertTriangle, CheckCircle2, Download } from "lucide-react";
 
+import { desktopBridge } from "@/lib/desktop-bridge";
+import { useI18n } from "../../i18n";
 import type {
   DesktopMiniBackendRuntimeArtifactOption,
   DesktopMiniBackendRuntimeState,
 } from "../../types";
+import { resolveRuntimeEngineUpdate } from "./runtime-banner-state";
 import { resolveRecommendedSelectableProfile } from "./runtime-profile-selection";
 
 interface RuntimeProfileSectionProps {
@@ -61,9 +65,15 @@ export const RuntimeProfileSectionClassic = ({
   onCancelInstall,
   formatRuntimeProfileLabel,
 }: RuntimeProfileSectionProps) => {
+  const { t } = useI18n();
+  const [engineUpdateStarting, setEngineUpdateStarting] = useState(false);
   const showManualSelector = runtimeArtifactsAvailable && manualArtifacts.length > 0;
   const selectedManualArtifact = manualArtifacts.find((entry) => entry.profile === selectedManualProfile) ?? null;
   const isManualInstallActive = runtimeInstallBusy || (runtimeInstallInProgress && runtimeInstallMode === "manual");
+  const engineUpdate =
+    !runtimeInstallBusy && !runtimeInstallInProgress
+      ? resolveRuntimeEngineUpdate(runtimeState)
+      : null;
   const recommendedSelectableProfile = resolveRecommendedSelectableProfile(
     manualArtifacts.map((artifact) => ({
       profile: artifact.profile,
@@ -148,6 +158,61 @@ export const RuntimeProfileSectionClassic = ({
           Use recommended profile
         </button>
       </div>
+
+      {engineUpdate && (
+        <div
+          className="koma-stg-alert"
+          role="status"
+          style={{
+            marginTop: 14,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap",
+          }}
+        >
+          <div style={{ minWidth: 0, flex: "1 1 240px" }}>
+            <strong style={{ display: "block", marginBottom: 4 }}>
+              {t("runtime.engineUpdate.title")}
+            </strong>
+            <span>
+              {t(
+                engineUpdate.abiBreaking
+                  ? "runtime.engineUpdate.abiBreakingDescription"
+                  : "runtime.engineUpdate.description",
+                {
+                  profile: formatRuntimeProfileLabel(engineUpdate.profile),
+                  available: `${engineUpdate.availableEngineAbi}-${engineUpdate.availableEngineVersion}`,
+                  current: `${engineUpdate.installedEngineAbi}-${engineUpdate.installedEngineVersion}`,
+                  size: formatArtifactSize(engineUpdate.downloadSizeBytes),
+                },
+              )}
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={engineUpdateStarting}
+            onClick={() => {
+              if (engineUpdateStarting) {
+                return;
+              }
+              setEngineUpdateStarting(true);
+              void desktopBridge.desktop
+                ?.installMiniBackendRuntimeProfile?.(engineUpdate.profile)
+                .finally(() => {
+                  setEngineUpdateStarting(false);
+                });
+            }}
+            className="koma-btn koma-btn--primary koma-btn--sm"
+          >
+            <Download size={12} />
+            {engineUpdateStarting
+              ? t("runtime.engineUpdate.updating")
+              : t("runtime.engineUpdate.updateNow")}
+          </button>
+        </div>
+      )}
 
       {showManualSelector && (
         <>

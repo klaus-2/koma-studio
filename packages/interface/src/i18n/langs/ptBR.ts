@@ -437,6 +437,15 @@ export const ptBrMessages: TranslationCatalog = {
   'update.toast.availableDescription':
     'A versão {version} foi publicada no canal {channel}. Abra os detalhes para revisar as mudanças e atualizar.',
   'update.toast.closeAria': 'Fechar banner de atualização',
+  'runtime.engineUpdate.title': 'Atualização do motor de runtime disponível',
+  'runtime.engineUpdate.description':
+    'Uma versão mais recente do motor {profile} ({available}, atual {current}) está disponível (~{size}). Atualize para receber as dependências mais recentes do backend.',
+  'runtime.engineUpdate.abiBreakingDescription':
+    'Uma nova versão principal do motor {profile} ({available}, atual {current}) é necessária para futuras atualizações do backend (~{size}).',
+  'runtime.engineUpdate.updateNow': 'Atualizar runtime',
+  'runtime.engineUpdate.updating': 'Iniciando atualização...',
+  'runtime.engineUpdate.later': 'Depois',
+  'runtime.engineUpdate.dismissAria': 'Dispensar aviso de atualização do motor de runtime',
   'update.channel.beta': 'Beta',
   'update.channel.stable': 'Stable',
   'update.button.updateNow': 'Atualizar agora',

@@ -1,18 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { DesktopMiniBackendRuntimeState } from "../../types";
-import { buildRuntimeBannerToast } from "./runtime-banner-state";
+import {
+  IN_PROGRESS_RUNTIME_STATUSES,
+  buildRuntimeBannerToast,
+  getRuntimeEngineUpdateDismissKey,
+  resolveRuntimeEngineUpdate,
+} from "./runtime-banner-state";
+import { useI18n } from "../../i18n";
 
 import { desktopBridge } from "@/lib/desktop-bridge";
 const RUNTIME_TOAST_DISMISS_STORAGE_KEY = "koma-runtime-toast-dismiss-v1";
+const ENGINE_UPDATE_DISMISS_STORAGE_KEY = "koma-runtime-engine-update-dismiss-v1";
 
-const IN_PROGRESS_STATUSES = new Set<DesktopMiniBackendRuntimeState["status"]>([
-  "resolving",
-  "checking",
-  "downloading",
-  "verifying",
-  "extracting",
-]);
+const IN_PROGRESS_STATUSES = IN_PROGRESS_RUNTIME_STATUSES;
 
 const formatBytes = (value: number): string => {
   if (!Number.isFinite(value) || value <= 0) {
@@ -46,6 +47,8 @@ const formatProfileLabel = (profile: string): string => {
       return "Apple MPS";
     case "amd-rocm":
       return "AMD ROCm";
+    case "windows-directml":
+      return "DirectML";
     case "cpu":
     default:
       return "CPU";
@@ -70,9 +73,12 @@ const buildProgressTitle = (state: DesktopMiniBackendRuntimeState): string => {
 };
 
 export const RuntimeStartupToastClassic = () => {
+  const { t } = useI18n();
   const [runtimeState, setRuntimeState] = useState<DesktopMiniBackendRuntimeState | null>(null);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const [dismissedNoticeKey, setDismissedNoticeKey] = useState<string | null>(null);
+  const [dismissedEngineUpdateKey, setDismissedEngineUpdateKey] = useState<string | null>(null);
+  const [engineUpdateStarting, setEngineUpdateStarting] = useState(false);
   const [showReadyNotice, setShowReadyNotice] = useState(false);
   const previousStateRef = useRef<DesktopMiniBackendRuntimeState | null>(null);
 
@@ -86,8 +92,12 @@ export const RuntimeStartupToastClassic = () => {
       if (storedValue) {
         setDismissedNoticeKey(storedValue);
       }
+      const storedEngineDismiss = window.localStorage.getItem(ENGINE_UPDATE_DISMISS_STORAGE_KEY);
+      if (storedEngineDismiss) {
+        setDismissedEngineUpdateKey(storedEngineDismiss);
+      }
     } catch {
-      // Local storage can fail in restricted environments. Ignore safely.
+      return;
     }
   }, []);
 
@@ -131,6 +141,13 @@ export const RuntimeStartupToastClassic = () => {
       setShowReadyNotice(false);
     }
 
+    if (
+      (runtimeState && IN_PROGRESS_STATUSES.has(runtimeState.status)) ||
+      !runtimeState?.engineUpdate
+    ) {
+      setEngineUpdateStarting(false);
+    }
+
     previousStateRef.current = runtimeState;
   }, [runtimeState]);
 
@@ -162,8 +179,6 @@ export const RuntimeStartupToastClassic = () => {
     const percent = total > 0
       ? Math.max(0, Math.min(100, (transferred / total) * 100))
       : Math.max(0, Math.min(100, runtimeState.progress?.percent ?? 0));
-    // resolving/checking are warmup phases without byte counts: a fake 0%
-    // bar misleads the user — show a textual spinner instead of progress.
     const indeterminate =
       (runtimeState.status === "resolving" || runtimeState.status === "checking") &&
       total === 0;
@@ -218,11 +233,17 @@ export const RuntimeStartupToastClassic = () => {
     ].join("::");
   }, [runtimeState]);
 
-  if (!desktopBridge.desktop || !runtimeState || shouldHideForDismiss) {
-    return null;
-  }
+  const engineUpdate = useMemo(() => resolveRuntimeEngineUpdate(runtimeState), [runtimeState]);
+  const engineUpdateDismissKey = useMemo(
+    () => (engineUpdate ? getRuntimeEngineUpdateDismissKey(engineUpdate) : null),
+    [engineUpdate],
+  );
+  const showEngineUpdateBanner =
+    engineUpdate !== null &&
+    engineUpdateDismissKey !== null &&
+    dismissedEngineUpdateKey !== engineUpdateDismissKey;
 
-  if (persistentDismissKey && dismissedNoticeKey === persistentDismissKey) {
+  if (!desktopBridge.desktop || !runtimeState) {
     return null;
   }
 
@@ -266,8 +287,101 @@ export const RuntimeStartupToastClassic = () => {
     );
   }
 
-  if (!bannerToast) {
-    return null;
+  const dismissEngineUpdate = () => {
+    if (!engineUpdateDismissKey) {
+      return;
+    }
+    setDismissedEngineUpdateKey(engineUpdateDismissKey);
+    try {
+      window.localStorage.setItem(ENGINE_UPDATE_DISMISS_STORAGE_KEY, engineUpdateDismissKey);
+    } catch {
+      return;
+    }
+  };
+
+  const startEngineUpdate = () => {
+    if (!engineUpdate || engineUpdateStarting) {
+      return;
+    }
+    setEngineUpdateStarting(true);
+    void desktopBridge.desktop
+      ?.installMiniBackendRuntimeProfile?.(engineUpdate.profile)
+      .catch(() => {
+        setEngineUpdateStarting(false);
+      });
+  };
+
+  const showBannerToast =
+    bannerToast !== null &&
+    !shouldHideForDismiss &&
+    !(persistentDismissKey && dismissedNoticeKey === persistentDismissKey);
+
+  if (!showBannerToast) {
+    if (!showEngineUpdateBanner || !engineUpdate) {
+      return null;
+    }
+
+    const descriptionKey = engineUpdate.abiBreaking
+      ? "runtime.engineUpdate.abiBreakingDescription"
+      : "runtime.engineUpdate.description";
+    const description = t(descriptionKey, {
+      profile: formatProfileLabel(engineUpdate.profile),
+      available: `${engineUpdate.availableEngineAbi}-${engineUpdate.availableEngineVersion}`,
+      current: `${engineUpdate.installedEngineAbi}-${engineUpdate.installedEngineVersion}`,
+      size: formatBytes(engineUpdate.downloadSizeBytes),
+    });
+
+    return (
+      <div className="koma-toast" role="status" aria-live="polite">
+        <div className="koma-toast__glow" aria-hidden="true" />
+        <button
+          type="button"
+          onClick={dismissEngineUpdate}
+          className="koma-toast__close"
+          aria-label={t("runtime.engineUpdate.dismissAria")}
+        >
+          <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor">
+            <path d="M4.293 4.293a1 1 0 011.414 0L8 6.586l2.293-2.293a1 1 0 111.414 1.414L9.414 8l2.293 2.293a1 1 0 01-1.414 1.414L8 9.414l-2.293 2.293a1 1 0 01-1.414-1.414L6.586 8 4.293 5.707a1 1 0 010-1.414z" />
+          </svg>
+        </button>
+
+        <div className="koma-toast__icon">
+          <svg viewBox="0 0 20 20" width="18" height="18" fill="currentColor">
+            <path
+              fillRule="evenodd"
+              d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-11a1 1 0 10-2 0v3.586L7.707 9.293a1 1 0 00-1.414 1.414l3 3a1 1 0 001.414 0l3-3a1 1 0 00-1.414-1.414L11 10.586V7z"
+              clipRule="evenodd"
+            />
+          </svg>
+        </div>
+
+        <div className="koma-toast__body">
+          <h3 className="koma-toast__title">{t("runtime.engineUpdate.title")}</h3>
+          <p className="koma-toast__desc">{description}</p>
+        </div>
+
+        <div className="koma-toast__actions">
+          <button
+            type="button"
+            disabled={engineUpdateStarting}
+            onClick={startEngineUpdate}
+            className="koma-toast__btn koma-toast__btn--primary"
+          >
+            {engineUpdateStarting
+              ? t("runtime.engineUpdate.updating")
+              : t("runtime.engineUpdate.updateNow")}
+          </button>
+          <button
+            type="button"
+            disabled={engineUpdateStarting}
+            onClick={dismissEngineUpdate}
+            className="koma-toast__btn koma-toast__btn--ghost"
+          >
+            {t("runtime.engineUpdate.later")}
+          </button>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -281,7 +395,7 @@ export const RuntimeStartupToastClassic = () => {
             try {
               window.localStorage.setItem(RUNTIME_TOAST_DISMISS_STORAGE_KEY, persistentDismissKey);
             } catch {
-              // Ignore local storage write failures.
+              return;
             }
             return;
           }

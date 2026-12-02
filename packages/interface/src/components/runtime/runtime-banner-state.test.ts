@@ -1,7 +1,11 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
 
-import { buildRuntimeBannerToast } from "./runtime-banner-state.ts";
+import {
+  buildRuntimeBannerToast,
+  getRuntimeEngineUpdateDismissKey,
+  resolveRuntimeEngineUpdate,
+} from "./runtime-banner-state.ts";
 import type { DesktopMiniBackendRuntimeState } from "../../types";
 
 const createRuntimeState = (
@@ -90,8 +94,6 @@ test("only a settled runtime may announce that it is ready", () => {
 });
 
 test("a deliberate stop raises no banner", () => {
-  // The shell stopped the backend on purpose (app closing, profile switch):
-  // that is not a crash, so the panel stays quiet.
   const toast = buildRuntimeBannerToast(
     createRuntimeState({
       status: "stopped",
@@ -143,5 +145,47 @@ test("buildRuntimeBannerToast stays silent while a restart is in flight", () => 
   assert.equal(
     buildRuntimeBannerToast(createRuntimeState({ status: "starting", source: "downloaded-runtime" }), true),
     null,
+  );
+});
+
+test("resolveRuntimeEngineUpdate returns info on ready/idle/fallback and suppresses during install/error/crashed", () => {
+  const engineUpdate = {
+    profile: "nvidia-cuda",
+    installedEngineAbi: "v1",
+    installedEngineVersion: "1.0.0",
+    availableEngineAbi: "v1",
+    availableEngineVersion: "1.1.0",
+    downloadSizeBytes: 1_500_000_000,
+    abiBreaking: false,
+  };
+
+  assert.equal(resolveRuntimeEngineUpdate(null), null);
+  assert.equal(resolveRuntimeEngineUpdate(createRuntimeState({ status: "ready", engineUpdate: null })), null);
+
+  for (const status of ["ready", "idle", "fallback", "starting", "stopped"] as const) {
+    assert.deepEqual(
+      resolveRuntimeEngineUpdate(createRuntimeState({ status, engineUpdate })),
+      engineUpdate,
+    );
+  }
+
+  for (const status of [
+    "resolving",
+    "checking",
+    "downloading",
+    "verifying",
+    "extracting",
+    "error",
+    "crashed",
+  ] as const) {
+    assert.equal(
+      resolveRuntimeEngineUpdate(createRuntimeState({ status, engineUpdate })),
+      null,
+    );
+  }
+
+  assert.equal(
+    getRuntimeEngineUpdateDismissKey(engineUpdate),
+    "engine-update::nvidia-cuda::v1-1.1.0",
   );
 });

@@ -30,7 +30,6 @@ export interface UpdaterProgressPayload {
 
 export interface UpdaterStatusPayload {
   status: UpdaterStatus;
-  // null = no installed shell version, so the updater has no baseline and must not run.
   currentVersion: string | null;
   newVersion: string | null;
   mandatory: boolean;
@@ -47,8 +46,6 @@ export interface UpdaterStatusPayload {
   error: string | null;
 }
 
-// Named aliases used by the interface (previously defined in
-// apps/tauri/interface/types/index.ts — consolidated here).
 export type UpdaterProvider = UpdaterStatusPayload["provider"];
 export type UpdaterChannel = UpdaterStatusPayload["channel"];
 export type UpdaterProgress = UpdaterProgressPayload;
@@ -163,9 +160,6 @@ export const parseUpdaterStatusPayload = (value: unknown): UpdaterStatusPayload 
   };
 };
 
-// Model download error taxonomy (authority: mini-backend
-// core/download_jobs.py classify_error). The UI resolves a friendly message
-// via i18n (modelManager.downloadError.<code>).
 export const modelDownloadErrorCodes = [
   "network",
   "disk_full",
@@ -188,7 +182,6 @@ export type ModelManagerEvent =
   | {
       type: "queued";
       modelId: string;
-      /** How many jobs are ahead in the backend queue; unknown for shells that cannot tell. */
       queueLength?: number;
     }
   | {
@@ -200,10 +193,8 @@ export type ModelManagerEvent =
       type: "progress";
       modelId: string;
       bytesDownloaded: number;
-      /** Total bundle size; null when the backend cannot know it yet. */
       totalBytes: number | null;
       speedBytesPerSecond: number;
-      /** null while the total is unknown — the UI renders an indeterminate state. */
       percent: number | null;
       attempt: number;
       currentFile?: string | null;
@@ -258,6 +249,16 @@ export interface MiniBackendRuntimeProgressPayload {
   speedBytesPerSecond: number;
 }
 
+export interface MiniBackendEngineUpdatePayload {
+  profile: string;
+  installedEngineAbi: string;
+  installedEngineVersion: string;
+  availableEngineAbi: string;
+  availableEngineVersion: string;
+  downloadSizeBytes: number;
+  abiBreaking: boolean;
+}
+
 export interface MiniBackendRuntimeStatePayload {
   status: MiniBackendRuntimeStatus;
   statusMessage: string | null;
@@ -280,6 +281,7 @@ export interface MiniBackendRuntimeStatePayload {
   updatedAt: number | null;
   gpuName: string | null;
   vramGb: number | null;
+  engineUpdate?: MiniBackendEngineUpdatePayload | null;
 }
 
 export type MiniBackendRuntimeListener = (

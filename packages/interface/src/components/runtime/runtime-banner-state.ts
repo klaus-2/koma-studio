@@ -1,9 +1,41 @@
-import type { DesktopMiniBackendRuntimeState } from "../../types";
+import type {
+  DesktopMiniBackendEngineUpdateInfo,
+  DesktopMiniBackendRuntimeState,
+} from "../../types";
+
+export const IN_PROGRESS_RUNTIME_STATUSES = new Set<DesktopMiniBackendRuntimeState["status"]>([
+  "resolving",
+  "checking",
+  "downloading",
+  "verifying",
+  "extracting",
+]);
 
 export interface RuntimeBannerToast {
   title: string;
   description: string;
 }
+
+export const resolveRuntimeEngineUpdate = (
+  runtimeState: DesktopMiniBackendRuntimeState | null,
+): DesktopMiniBackendEngineUpdateInfo | null => {
+  if (!runtimeState?.engineUpdate) {
+    return null;
+  }
+  if (
+    IN_PROGRESS_RUNTIME_STATUSES.has(runtimeState.status) ||
+    runtimeState.status === "error" ||
+    runtimeState.status === "crashed"
+  ) {
+    return null;
+  }
+  return runtimeState.engineUpdate;
+};
+
+export const getRuntimeEngineUpdateDismissKey = (
+  update: DesktopMiniBackendEngineUpdateInfo,
+): string =>
+  `engine-update::${update.profile}::${update.availableEngineAbi}-${update.availableEngineVersion}`;
 
 export const buildRuntimeBannerToast = (
   runtimeState: DesktopMiniBackendRuntimeState | null,

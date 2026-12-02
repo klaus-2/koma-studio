@@ -7,9 +7,12 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::runtime::manifest_trust::{ensure_runtime_archive_url, validate_manifest_relative_path};
-use crate::runtime::profiles::RuntimeError;
+use crate::runtime::profiles::{RuntimeError, now_millis};
 
-use super::manifest::{LayeredOverlayDescriptor, overlay_install_dir, validate_safe_subpath};
+use super::manifest::{
+    LayeredOverlayDescriptor, LayeredStateLedger, overlay_install_dir, validate_safe_subpath,
+    write_layered_state,
+};
 use super::tar_zst::{extract_tar_zst_file, sha256_hex_file};
 
 pub const BUNDLED_OVERLAY_ARCHIVE_NAME: &str = "koma-backend-overlay.tar.zst";
@@ -158,4 +161,196 @@ pub fn verify_overlay_download_url(
     validate_manifest_relative_path(&overlay.file)?;
     validate_safe_subpath(&overlay.entry)?;
     ensure_runtime_archive_url(manifest_url, &overlay.url)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledOverlayManifest {
+    #[serde(default)]
+    pub app_version: String,
+}
+
+pub fn read_installed_overlay_manifest(overlay_dir: &Path) -> Option<InstalledOverlayManifest> {
+    let raw = fs::read_to_string(overlay_dir.join("overlay-manifest.json")).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+pub(crate) fn parse_semver_loose(raw: &str) -> Option<semver::Version> {
+    let trimmed = raw.trim();
+    let normalized = trimmed
+        .strip_prefix('v')
+        .or_else(|| trimmed.strip_prefix('V'))
+        .unwrap_or(trimmed);
+    semver::Version::parse(normalized).ok()
+}
+
+pub fn should_promote_bundled_overlay(
+    state: &LayeredStateLedger,
+    bundled: &BundledOverlayMetadata,
+    active_overlay_dir: &Path,
+) -> bool {
+    if bundled.overlay_hash.trim().is_empty() || bundled.overlay_hash == state.active_overlay_hash {
+        return false;
+    }
+    if !bundled.engine_abi.trim().is_empty() && bundled.engine_abi != state.engine_abi {
+        return false;
+    }
+    if !is_overlay_dir_valid(active_overlay_dir, &bundled.entry, &bundled.required_files) {
+        return true;
+    }
+    let Some(bundled_ver) = parse_semver_loose(&bundled.app_version) else {
+        return false;
+    };
+    let Some(active_ver) = read_installed_overlay_manifest(active_overlay_dir)
+        .and_then(|manifest| parse_semver_loose(&manifest.app_version))
+    else {
+        return false;
+    };
+    bundled_ver > active_ver
+}
+
+pub fn promote_bundled_overlay_if_newer(
+    runtimes_root: &Path,
+    state: &mut LayeredStateLedger,
+    bundled: &BundledOverlayMetadata,
+) -> Result<bool, RuntimeError> {
+    let active_dir = overlay_install_dir(runtimes_root, &state.active_overlay_hash)?;
+    if !should_promote_bundled_overlay(state, bundled, &active_dir) {
+        return Ok(false);
+    }
+    let bundled_dir = overlay_install_dir(runtimes_root, &bundled.overlay_hash)?;
+    if !is_overlay_dir_valid(&bundled_dir, &bundled.entry, &bundled.required_files) {
+        return Ok(false);
+    }
+    state.active_overlay_hash = bundled.overlay_hash.clone();
+    state.updated_at = now_millis();
+    write_layered_state(runtimes_root, state)?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::manifest::read_layered_state;
+    use super::*;
+
+    fn create_valid_overlay_dir(root: &Path, hash: &str, app_version: &str, engine_abi: &str) {
+        let dir = overlay_install_dir(root, hash).unwrap();
+        fs::create_dir_all(dir.join("models/manifests")).unwrap();
+        fs::write(dir.join("app.py"), "# app").unwrap();
+        fs::write(dir.join("models/manifests/model-assets.json"), "{}").unwrap();
+        let manifest = serde_json::json!({
+            "schemaVersion": 3,
+            "overlayHash": hash,
+            "appVersion": app_version,
+            "engineAbi": engine_abi,
+            "entry": "app.py",
+        });
+        fs::write(
+            dir.join("overlay-manifest.json"),
+            serde_json::to_string_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn sample_state(active_hash: &str) -> LayeredStateLedger {
+        LayeredStateLedger {
+            schema_version: 3,
+            active_profile: "nvidia-cuda".to_string(),
+            engine_abi: "v1".to_string(),
+            engine_version: "1.0.0".to_string(),
+            python_entry: "python.exe".to_string(),
+            active_overlay_hash: active_hash.to_string(),
+            updated_at: 100,
+        }
+    }
+
+    fn sample_bundled(hash: &str, app_version: &str, engine_abi: &str) -> BundledOverlayMetadata {
+        BundledOverlayMetadata {
+            schema_version: 3,
+            overlay_hash: hash.to_string(),
+            content_sha256: String::new(),
+            app_version: app_version.to_string(),
+            engine_abi: engine_abi.to_string(),
+            file: format!("koma-backend-overlay-{hash}.tar.zst"),
+            sha256: String::new(),
+            size: 1024,
+            entry: "app.py".to_string(),
+            required_files: vec!["models/manifests/model-assets.json".to_string()],
+        }
+    }
+
+    #[test]
+    fn promotes_bundled_overlay_when_newer_and_persists_state() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_valid_overlay_dir(root, "hash150", "1.5.0", "v1");
+        create_valid_overlay_dir(root, "hash160", "1.6.0", "v1");
+
+        let mut state = sample_state("hash150");
+        let bundled = sample_bundled("hash160", "1.6.0", "v1");
+
+        let promoted = promote_bundled_overlay_if_newer(root, &mut state, &bundled).unwrap();
+        assert!(promoted);
+        assert_eq!(state.active_overlay_hash, "hash160");
+        let persisted = read_layered_state(root).unwrap().unwrap();
+        assert_eq!(persisted.active_overlay_hash, "hash160");
+    }
+
+    #[test]
+    fn does_not_downgrade_newer_ota_overlay() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_valid_overlay_dir(root, "hash151", "1.5.1", "v1");
+        create_valid_overlay_dir(root, "hash150", "1.5.0", "v1");
+
+        let mut state = sample_state("hash151");
+        let bundled = sample_bundled("hash150", "1.5.0", "v1");
+
+        let promoted = promote_bundled_overlay_if_newer(root, &mut state, &bundled).unwrap();
+        assert!(!promoted);
+        assert_eq!(state.active_overlay_hash, "hash151");
+    }
+
+    #[test]
+    fn does_not_promote_when_engine_abi_differs() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_valid_overlay_dir(root, "hash150", "1.5.0", "v1");
+        create_valid_overlay_dir(root, "hash200", "2.0.0", "v2");
+
+        let mut state = sample_state("hash150");
+        let bundled = sample_bundled("hash200", "2.0.0", "v2");
+
+        let promoted = promote_bundled_overlay_if_newer(root, &mut state, &bundled).unwrap();
+        assert!(!promoted);
+        assert_eq!(state.active_overlay_hash, "hash150");
+    }
+
+    #[test]
+    fn promotes_when_active_overlay_dir_is_missing_or_invalid() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_valid_overlay_dir(root, "hash160", "1.6.0", "v1");
+
+        let mut state = sample_state("missing150");
+        let bundled = sample_bundled("hash160", "1.6.0", "v1");
+
+        let promoted = promote_bundled_overlay_if_newer(root, &mut state, &bundled).unwrap();
+        assert!(promoted);
+        assert_eq!(state.active_overlay_hash, "hash160");
+    }
+
+    #[test]
+    fn noop_when_hashes_match() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_valid_overlay_dir(root, "hash150", "1.5.0", "v1");
+
+        let mut state = sample_state("hash150");
+        let bundled = sample_bundled("hash150", "1.5.0", "v1");
+
+        let promoted = promote_bundled_overlay_if_newer(root, &mut state, &bundled).unwrap();
+        assert!(!promoted);
+        assert_eq!(state.active_overlay_hash, "hash150");
+    }
 }

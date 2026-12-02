@@ -42,6 +42,16 @@ export interface DesktopMiniBackendRuntimeArtifactOption {
   recommended: boolean;
 }
 
+export interface DesktopMiniBackendEngineUpdateInfo {
+  profile: string;
+  installedEngineAbi: string;
+  installedEngineVersion: string;
+  availableEngineAbi: string;
+  availableEngineVersion: string;
+  downloadSizeBytes: number;
+  abiBreaking: boolean;
+}
+
 export interface DesktopMiniBackendRuntimeState {
   status:
     | "idle"
@@ -81,13 +91,13 @@ export interface DesktopMiniBackendRuntimeState {
   updatedAt: number | null;
   gpuName: string | null;
   vramGb: number | null;
+  engineUpdate?: DesktopMiniBackendEngineUpdateInfo | null;
 }
 
 export type DesktopMiniBackendRuntimeStateListener = (
   state: DesktopMiniBackendRuntimeState,
 ) => void;
 
-// Updater bridge types: single source in @koma/types.
 export type {
   UpdaterProvider,
   UpdaterChannel,

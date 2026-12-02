@@ -2,6 +2,7 @@ pub mod gc;
 pub mod install;
 pub mod manifest;
 pub mod overlay;
+pub mod reconcile;
 pub mod tar_zst;
 
 use std::path::PathBuf;

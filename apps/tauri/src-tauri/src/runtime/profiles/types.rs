@@ -168,6 +168,18 @@ pub struct MiniBackendRuntimeProgress {
     pub speed_bytes_per_second: f64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MiniBackendEngineUpdateInfo {
+    pub profile: String,
+    pub installed_engine_abi: String,
+    pub installed_engine_version: String,
+    pub available_engine_abi: String,
+    pub available_engine_version: String,
+    pub download_size_bytes: u64,
+    pub abi_breaking: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MiniBackendRuntimeState {
@@ -192,6 +204,8 @@ pub struct MiniBackendRuntimeState {
     pub updated_at: Option<u64>,
     pub gpu_name: Option<String>,
     pub vram_gb: Option<f64>,
+    #[serde(default)]
+    pub engine_update: Option<MiniBackendEngineUpdateInfo>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -216,6 +230,7 @@ pub struct MiniBackendRuntimePatch {
     pub progress: Option<Option<MiniBackendRuntimeProgress>>,
     pub gpu_name: Option<Option<String>>,
     pub vram_gb: Option<Option<f64>>,
+    pub engine_update: Option<Option<MiniBackendEngineUpdateInfo>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -310,6 +325,7 @@ fn initial_runtime_state() -> MiniBackendRuntimeState {
         updated_at: Some(now_millis()),
         gpu_name: None,
         vram_gb: None,
+        engine_update: None,
     }
 }
 
@@ -373,6 +389,9 @@ pub(crate) fn apply_patch(state: &mut MiniBackendRuntimeState, patch: MiniBacken
     }
     if let Some(value) = patch.vram_gb {
         state.vram_gb = value;
+    }
+    if let Some(value) = patch.engine_update {
+        state.engine_update = value;
     }
 }
 

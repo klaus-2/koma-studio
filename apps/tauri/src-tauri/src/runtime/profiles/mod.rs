@@ -45,7 +45,8 @@ pub(crate) use types::{
     RUNTIME_DOWNLOAD_RETRY_COUNT, apply_patch, install_result, now_millis,
 };
 pub use types::{
-    MiniBackendRuntimePatch, MiniBackendRuntimeState, MiniBackendRuntimeStore, RuntimeError,
+    MiniBackendEngineUpdateInfo, MiniBackendRuntimePatch, MiniBackendRuntimeState,
+    MiniBackendRuntimeStore, RuntimeError,
 };
 
 #[tauri::command(rename = "desktop:list-mini-backend-runtime-artifacts")]

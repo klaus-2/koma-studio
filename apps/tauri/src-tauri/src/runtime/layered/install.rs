@@ -26,9 +26,8 @@ use super::{
     gc::sweep_layered_runtimes,
     manifest::{
         LayeredArtifactPart, LayeredOverlayDescriptor, LayeredRuntimeManifest, LayeredStateLedger,
-        engine_install_dir, ensure_manifest_schema_v3, read_layered_state,
-        resolve_layered_manifest_url, runtimes_root_dir, validate_safe_subpath,
-        write_layered_state,
+        engine_install_dir, ensure_manifest_schema_v3, resolve_layered_manifest_url,
+        runtimes_root_dir, validate_safe_subpath, write_layered_state,
     },
     overlay::{
         ensure_bundled_overlay_seeded, extract_verified_overlay_atomic, is_overlay_dir_valid,
@@ -36,6 +35,8 @@ use super::{
     },
     tar_zst::{extract_tar_zst_file, sha256_hex_file},
 };
+
+pub(crate) use super::reconcile::reconcile_startup_overlay;
 
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(100);
 const CHUNK_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -740,6 +741,7 @@ pub(crate) async fn install_layered_runtime_from_manifest<R: Runtime>(
                     progress: Some(None),
                     attempt: Some(0),
                     max_attempts: Some(0),
+                    engine_update: Some(None),
                     ..Default::default()
                 },
             )?;
@@ -771,58 +773,6 @@ pub(crate) async fn install_layered_runtime_from_manifest<R: Runtime>(
             Ok(None)
         }
     }
-}
-
-pub(crate) async fn reconcile_startup_overlay<R: Runtime>(
-    app: &AppHandle<R>,
-    store: &MiniBackendRuntimeStore,
-) -> Result<(), RuntimeError> {
-    let runtimes_root = runtimes_root_dir(app)?;
-    let _ = ensure_bundled_overlay_seeded(app, &runtimes_root);
-    let Some(mut state) = read_layered_state(&runtimes_root)? else {
-        return Ok(());
-    };
-    let LayeredManifestFetch::Found(manifest_url, manifest) =
-        fetch_layered_manifest(app, store, true).await?
-    else {
-        return Ok(());
-    };
-    if manifest.engine_abi != state.engine_abi
-        || manifest.overlay.overlay_hash == state.active_overlay_hash
-    {
-        return Ok(());
-    }
-    if let Ok(new_hash) = ensure_remote_overlay_installed(
-        app,
-        store,
-        &runtimes_root,
-        &manifest_url,
-        &manifest.overlay,
-        &state.active_profile,
-        OverlayProgressWindow {
-            completed_bytes: 0,
-            total_bytes: manifest.overlay.size,
-        },
-    )
-    .await
-    {
-        state.active_overlay_hash = new_hash.clone();
-        state.updated_at = now_millis();
-        let _ = write_layered_state(&runtimes_root, &state);
-        let bundled = read_bundled_overlay_metadata(app)
-            .ok()
-            .flatten()
-            .map(|(m, _)| m.overlay_hash);
-        let mut keep = vec![new_hash];
-        if let Some(b) = bundled {
-            keep.push(b);
-        }
-        let abi = state.engine_abi.clone();
-        let ver = state.engine_version.clone();
-        let prof = sanitize_profile(&state.active_profile);
-        let _ = sweep_layered_runtimes(&runtimes_root, Some((&abi, &ver, &prof)), &keep);
-    }
-    Ok(())
 }
 
 pub(crate) fn list_layered_artifact_options(

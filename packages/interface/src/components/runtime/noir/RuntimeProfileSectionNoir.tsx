@@ -1,8 +1,12 @@
+import { useState } from "react";
 import { Cpu, Download, Sparkles } from "lucide-react";
+import { desktopBridge } from "@/lib/desktop-bridge";
+import { useI18n } from "../../../i18n";
 import type {
   DesktopMiniBackendRuntimeArtifactOption,
   DesktopMiniBackendRuntimeState,
 } from "../../../types";
+import { resolveRuntimeEngineUpdate } from "../runtime-banner-state";
 import { resolveRecommendedSelectableProfile } from "../runtime-profile-selection";
 import { Sec, SpecGrid, SpecRow, Alert, selectCls, btnPrimary, btnGhost, chip } from "../../../pages/settings/noir/primitives";
 import { StripeBar } from "../../system/v2/kit";
@@ -41,6 +45,8 @@ export const RuntimeProfileSectionNoir = ({
   runtimeInstallFeedback, runtimeInstallError, manualArtifacts, selectedManualProfile,
   onSelectedManualProfileChange, onUseRecommendedProfile, onInstallSelected, onCancelInstall, formatRuntimeProfileLabel,
 }: RuntimeProfileSectionProps) => {
+  const { t } = useI18n();
+  const [engineUpdateStarting, setEngineUpdateStarting] = useState(false);
   const showManualSelector = runtimeArtifactsAvailable && manualArtifacts.length > 0;
   const selectedManualArtifact = manualArtifacts.find((e) => e.profile === selectedManualProfile) ?? null;
   const isManualInstallActive = runtimeInstallBusy || (runtimeInstallInProgress && runtimeInstallMode === "manual");
@@ -49,6 +55,7 @@ export const RuntimeProfileSectionNoir = ({
     recommendedProfile,
   );
   const busy = runtimeInstallBusy || runtimeInstallInProgress;
+  const engineUpdate = !busy ? resolveRuntimeEngineUpdate(runtimeState) : null;
 
   return (
     <Sec icon={<Cpu size={14} />} title="Runtime" accent="Engine Bay"
@@ -104,6 +111,51 @@ export const RuntimeProfileSectionNoir = ({
           <Sparkles size={11} className="text-gold" /> Use recommended profile
         </button>
       </div>
+
+      {engineUpdate && (
+        <div className="mt-4 panel-cut-sm border border-azure/30 bg-azure/[0.06] p-4" role="status">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="kicker mb-1 !text-azure">// ENGINE UPDATE</p>
+              <p className="font-display text-xs font-black uppercase tracking-tight text-paper">
+                {t("runtime.engineUpdate.title")}
+              </p>
+              <p className="mt-1 font-mono text-[10px] text-paper/60">
+                {t(
+                  engineUpdate.abiBreaking
+                    ? "runtime.engineUpdate.abiBreakingDescription"
+                    : "runtime.engineUpdate.description",
+                  {
+                    profile: formatRuntimeProfileLabel(engineUpdate.profile),
+                    available: `${engineUpdate.availableEngineAbi}-${engineUpdate.availableEngineVersion}`,
+                    current: `${engineUpdate.installedEngineAbi}-${engineUpdate.installedEngineVersion}`,
+                    size: formatArtifactSize(engineUpdate.downloadSizeBytes),
+                  },
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              className={btnPrimary}
+              disabled={engineUpdateStarting}
+              onClick={() => {
+                if (engineUpdateStarting) return;
+                setEngineUpdateStarting(true);
+                void desktopBridge.desktop
+                  ?.installMiniBackendRuntimeProfile?.(engineUpdate.profile)
+                  .finally(() => {
+                    setEngineUpdateStarting(false);
+                  });
+              }}
+            >
+              <Download size={11} />
+              {engineUpdateStarting
+                ? t("runtime.engineUpdate.updating")
+                : t("runtime.engineUpdate.updateNow")}
+            </button>
+          </div>
+        </div>
+      )}
 
       {showManualSelector && (
         <div className="mt-4 panel-cut-sm border border-azure/20 bg-azure/[0.03] p-4">

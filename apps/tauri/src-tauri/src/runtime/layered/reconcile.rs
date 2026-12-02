@@ -1,0 +1,336 @@
+use std::path::Path;
+
+use tauri::{AppHandle, Runtime};
+
+use crate::runtime::profiles::{
+    MiniBackendEngineUpdateInfo, MiniBackendRuntimePatch, MiniBackendRuntimeStore, RuntimeError,
+    now_millis, patch_runtime_state, sanitize_profile,
+};
+
+use super::{
+    gc::sweep_layered_runtimes,
+    install::{
+        LayeredManifestFetch, OverlayProgressWindow, ensure_remote_overlay_installed,
+        fetch_layered_manifest,
+    },
+    manifest::{
+        LayeredRuntimeManifest, LayeredStateLedger, overlay_install_dir, read_layered_state,
+        runtimes_root_dir, write_layered_state,
+    },
+    overlay::{
+        ensure_bundled_overlay_seeded, parse_semver_loose, promote_bundled_overlay_if_newer,
+        read_bundled_overlay_metadata, read_installed_overlay_manifest,
+    },
+};
+
+fn parse_engine_abi_number(raw: &str) -> Option<u64> {
+    let trimmed = raw.trim();
+    let digits = trimmed
+        .strip_prefix('v')
+        .or_else(|| trimmed.strip_prefix('V'))
+        .unwrap_or(trimmed);
+    digits.parse::<u64>().ok()
+}
+
+pub fn detect_available_engine_update(
+    state: &LayeredStateLedger,
+    manifest: &LayeredRuntimeManifest,
+) -> Option<MiniBackendEngineUpdateInfo> {
+    let record = manifest.profiles.get(&state.active_profile)?;
+    let abi_breaking = record.engine_abi != state.engine_abi;
+    let is_newer = if abi_breaking {
+        match (
+            parse_engine_abi_number(&record.engine_abi),
+            parse_engine_abi_number(&state.engine_abi),
+        ) {
+            (Some(avail), Some(inst)) => avail > inst,
+            _ => true,
+        }
+    } else {
+        let avail_ver = parse_semver_loose(&record.engine_version)?;
+        let inst_ver = parse_semver_loose(&state.engine_version)?;
+        avail_ver > inst_ver
+    };
+    if !is_newer {
+        return None;
+    }
+    Some(MiniBackendEngineUpdateInfo {
+        profile: state.active_profile.clone(),
+        installed_engine_abi: state.engine_abi.clone(),
+        installed_engine_version: state.engine_version.clone(),
+        available_engine_abi: record.engine_abi.clone(),
+        available_engine_version: record.engine_version.clone(),
+        download_size_bytes: record
+            .total_part_bytes()
+            .saturating_add(manifest.overlay.size),
+        abi_breaking,
+    })
+}
+
+pub fn should_apply_remote_overlay(
+    state: &LayeredStateLedger,
+    manifest: &LayeredRuntimeManifest,
+    active_overlay_dir: &Path,
+) -> bool {
+    if manifest.engine_abi != state.engine_abi
+        || manifest.overlay.overlay_hash == state.active_overlay_hash
+    {
+        return false;
+    }
+    if let (Some(remote_ver), Some(active_ver)) = (
+        parse_semver_loose(&manifest.overlay.app_version),
+        read_installed_overlay_manifest(active_overlay_dir)
+            .and_then(|installed| parse_semver_loose(&installed.app_version)),
+    ) && remote_ver < active_ver
+    {
+        return false;
+    }
+    true
+}
+
+pub(crate) async fn reconcile_startup_overlay<R: Runtime>(
+    app: &AppHandle<R>,
+    store: &MiniBackendRuntimeStore,
+) -> Result<(), RuntimeError> {
+    let runtimes_root = runtimes_root_dir(app)?;
+    let _ = ensure_bundled_overlay_seeded(app, &runtimes_root);
+    let Some(mut state) = read_layered_state(&runtimes_root)? else {
+        return Ok(());
+    };
+    if let Ok(Some((bundled_meta, _))) = read_bundled_overlay_metadata(app)
+        && promote_bundled_overlay_if_newer(&runtimes_root, &mut state, &bundled_meta)
+            .unwrap_or(false)
+    {
+        log::info!(
+            "mini-backend-runtime: promoted bundled overlay {} (appVersion={})",
+            state.active_overlay_hash,
+            bundled_meta.app_version
+        );
+        let abi = state.engine_abi.clone();
+        let ver = state.engine_version.clone();
+        let prof = sanitize_profile(&state.active_profile);
+        let keep = vec![state.active_overlay_hash.clone()];
+        let _ = sweep_layered_runtimes(&runtimes_root, Some((&abi, &ver, &prof)), &keep);
+    }
+
+    let LayeredManifestFetch::Found(manifest_url, manifest) =
+        fetch_layered_manifest(app, store, true).await?
+    else {
+        return Ok(());
+    };
+    let engine_update = detect_available_engine_update(&state, &manifest);
+    if let Some(ref info) = engine_update {
+        log::info!(
+            "mini-backend-runtime: newer engine available for {}: {}-{} -> {}-{}",
+            info.profile,
+            info.installed_engine_abi,
+            info.installed_engine_version,
+            info.available_engine_abi,
+            info.available_engine_version
+        );
+    }
+    let _ = patch_runtime_state(
+        app,
+        store,
+        MiniBackendRuntimePatch {
+            engine_update: Some(engine_update),
+            ..Default::default()
+        },
+    );
+
+    let active_overlay_dir = overlay_install_dir(&runtimes_root, &state.active_overlay_hash)?;
+    if !should_apply_remote_overlay(&state, &manifest, &active_overlay_dir) {
+        return Ok(());
+    }
+    if let Ok(new_hash) = ensure_remote_overlay_installed(
+        app,
+        store,
+        &runtimes_root,
+        &manifest_url,
+        &manifest.overlay,
+        &state.active_profile,
+        OverlayProgressWindow {
+            completed_bytes: 0,
+            total_bytes: manifest.overlay.size,
+        },
+    )
+    .await
+    {
+        state.active_overlay_hash = new_hash.clone();
+        state.updated_at = now_millis();
+        let _ = write_layered_state(&runtimes_root, &state);
+        let bundled = read_bundled_overlay_metadata(app)
+            .ok()
+            .flatten()
+            .map(|(m, _)| m.overlay_hash);
+        let mut keep = vec![new_hash];
+        if let Some(b) = bundled {
+            keep.push(b);
+        }
+        let abi = state.engine_abi.clone();
+        let ver = state.engine_version.clone();
+        let prof = sanitize_profile(&state.active_profile);
+        let _ = sweep_layered_runtimes(&runtimes_root, Some((&abi, &ver, &prof)), &keep);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::HashMap, fs};
+
+    use super::super::manifest::{
+        LayeredArtifactPart, LayeredEngineProfileRecord, LayeredOverlayDescriptor,
+    };
+    use super::*;
+
+    fn sample_state(
+        profile: &str,
+        abi: &str,
+        version: &str,
+        overlay_hash: &str,
+    ) -> LayeredStateLedger {
+        LayeredStateLedger {
+            schema_version: 3,
+            active_profile: profile.to_string(),
+            engine_abi: abi.to_string(),
+            engine_version: version.to_string(),
+            python_entry: "python.exe".to_string(),
+            active_overlay_hash: overlay_hash.to_string(),
+            updated_at: 100,
+        }
+    }
+
+    fn sample_manifest(
+        profile: &str,
+        abi: &str,
+        version: &str,
+        overlay_hash: &str,
+        overlay_app_version: &str,
+    ) -> LayeredRuntimeManifest {
+        let mut profiles = HashMap::new();
+        profiles.insert(
+            profile.to_string(),
+            LayeredEngineProfileRecord {
+                profile: profile.to_string(),
+                engine_abi: abi.to_string(),
+                engine_version: version.to_string(),
+                platform: "win32".to_string(),
+                arch: "x64".to_string(),
+                python_entry: "python.exe".to_string(),
+                parts: vec![LayeredArtifactPart {
+                    file: "part1.tar.zst".to_string(),
+                    url: "https://example.com/part1.tar.zst".to_string(),
+                    sha256: String::new(),
+                    sha512: String::new(),
+                    size: 1_000_000,
+                }],
+            },
+        );
+        LayeredRuntimeManifest {
+            schema_version: 3,
+            engine_abi: abi.to_string(),
+            engine_version: version.to_string(),
+            generated_at: "2026-12-02T00:00:00Z".to_string(),
+            platform: "win32".to_string(),
+            arch: "x64".to_string(),
+            default_profile: profile.to_string(),
+            overlay: LayeredOverlayDescriptor {
+                overlay_hash: overlay_hash.to_string(),
+                app_version: overlay_app_version.to_string(),
+                file: format!("koma-backend-overlay-{overlay_hash}.tar.zst"),
+                url: format!("https://example.com/koma-backend-overlay-{overlay_hash}.tar.zst"),
+                sha256: String::new(),
+                sha512: String::new(),
+                size: 500_000,
+                entry: "app.py".to_string(),
+                required_files: Vec::new(),
+            },
+            profiles,
+        }
+    }
+
+    #[test]
+    fn detects_same_abi_engine_version_bump() {
+        let state = sample_state("nvidia-cuda", "v1", "1.0.0", "ov150");
+        let manifest = sample_manifest("nvidia-cuda", "v1", "1.1.0", "ov150", "1.5.0");
+        let update = detect_available_engine_update(&state, &manifest).unwrap();
+        assert_eq!(update.profile, "nvidia-cuda");
+        assert_eq!(update.installed_engine_abi, "v1");
+        assert_eq!(update.installed_engine_version, "1.0.0");
+        assert_eq!(update.available_engine_abi, "v1");
+        assert_eq!(update.available_engine_version, "1.1.0");
+        assert_eq!(update.download_size_bytes, 1_500_000);
+        assert!(!update.abi_breaking);
+    }
+
+    #[test]
+    fn detects_abi_breaking_engine_bump() {
+        let state = sample_state("nvidia-cuda", "v1", "1.0.0", "ov150");
+        let manifest = sample_manifest("nvidia-cuda", "v2", "1.0.0", "ov200", "2.0.0");
+        let update = detect_available_engine_update(&state, &manifest).unwrap();
+        assert!(update.abi_breaking);
+        assert_eq!(update.available_engine_abi, "v2");
+    }
+
+    #[test]
+    fn ignores_same_or_older_or_missing_engine() {
+        let state = sample_state("nvidia-cuda", "v1", "1.1.0", "ov150");
+        assert!(
+            detect_available_engine_update(
+                &state,
+                &sample_manifest("nvidia-cuda", "v1", "1.1.0", "ov150", "1.5.0"),
+            )
+            .is_none()
+        );
+        assert!(
+            detect_available_engine_update(
+                &state,
+                &sample_manifest("nvidia-cuda", "v1", "1.0.0", "ov150", "1.5.0"),
+            )
+            .is_none()
+        );
+        let v2_state = sample_state("nvidia-cuda", "v2", "1.0.0", "ov200");
+        assert!(
+            detect_available_engine_update(
+                &v2_state,
+                &sample_manifest("nvidia-cuda", "v1", "9.0.0", "ov150", "1.5.0"),
+            )
+            .is_none()
+        );
+        assert!(
+            detect_available_engine_update(
+                &state,
+                &sample_manifest("cpu", "v1", "2.0.0", "ov150", "1.5.0"),
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn remote_overlay_guard_prevents_downgrade_and_allows_upgrade() {
+        let temp = tempfile::tempdir().unwrap();
+        let active_dir = overlay_install_dir(temp.path(), "ov160").unwrap();
+        fs::create_dir_all(&active_dir).unwrap();
+        fs::write(
+            active_dir.join("overlay-manifest.json"),
+            r#"{"appVersion":"1.6.0","engineAbi":"v1"}"#,
+        )
+        .unwrap();
+
+        let state = sample_state("nvidia-cuda", "v1", "1.0.0", "ov160");
+        let older_remote = sample_manifest("nvidia-cuda", "v1", "1.0.0", "ov150", "1.5.0");
+        assert!(!should_apply_remote_overlay(
+            &state,
+            &older_remote,
+            &active_dir
+        ));
+
+        let newer_remote = sample_manifest("nvidia-cuda", "v1", "1.0.0", "ov161", "1.6.1");
+        assert!(should_apply_remote_overlay(
+            &state,
+            &newer_remote,
+            &active_dir
+        ));
+    }
+}

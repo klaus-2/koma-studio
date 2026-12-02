@@ -460,6 +460,15 @@ export const enMessages = {
   'update.toast.availableDescription':
     'Version {version} was published on the {channel} channel. Open the details to review the changes and update.',
   'update.toast.closeAria': 'Close update banner',
+  'runtime.engineUpdate.title': 'Runtime engine update available',
+  'runtime.engineUpdate.description':
+    'A newer {profile} engine ({available}, currently {current}) is available (~{size}). Update to get the latest backend dependencies.',
+  'runtime.engineUpdate.abiBreakingDescription':
+    'A new major {profile} engine ({available}, currently {current}) is required for future backend updates (~{size}).',
+  'runtime.engineUpdate.updateNow': 'Update runtime',
+  'runtime.engineUpdate.updating': 'Starting update...',
+  'runtime.engineUpdate.later': 'Later',
+  'runtime.engineUpdate.dismissAria': 'Dismiss runtime engine update notice',
   'update.channel.beta': 'Beta',
   'update.channel.stable': 'Stable',
   'update.button.updateNow': 'Update now',
