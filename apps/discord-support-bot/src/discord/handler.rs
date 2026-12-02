@@ -7,7 +7,7 @@ use serenity::all::{
     EventHandler, GuildId, Interaction, Message, OnlineStatus, Ready, UserId,
 };
 use serenity::async_trait;
-use serenity::builder::{CreateEmbed, CreateMessage, CreateThread};
+use serenity::builder::{CreateAttachment, CreateEmbed, CreateMessage, CreateThread};
 use serenity::model::Colour;
 use tracing::{error, info, warn};
 
@@ -17,10 +17,10 @@ use crate::discord::commands::{
     handle_slash_command, register_commands_payload, render_proposal_buttons,
     render_proposal_embed,
 };
-use crate::discord::formatting::{compose_discord_reply, detect_portuguese};
+use crate::discord::formatting::{compose_discord_reply, prepare_text_for_tts};
 use crate::discord::prompts::{
-    build_thread_title, looks_like_bug_or_feature_candidate, should_open_support_thread,
-    should_respond_to_message, truncate_chars, ThreadPolicy,
+    build_thread_title, should_open_support_thread, should_respond_to_message, truncate_chars,
+    ThreadPolicy,
 };
 use crate::discord::BotState;
 use crate::moderation::ModAction;
@@ -204,7 +204,7 @@ impl EventHandler for Handler {
             let _ = msg
                 .reply(
                     &ctx.http,
-                    "Olá! Como posso ajudar com o **KŌMA Studio**? Envie sua dúvida me mencionando (`@KŌMA`) ou use `/ask` e `/suggest`.\n-# Dica: descreva sua versão do KŌMA e o que aconteceu para uma resposta mais precisa.",
+                    "Hi! How can I help with **KŌMA Studio**? Mention me (`@KŌMA`) with your question or use `/ask` and `/suggest`.\n-# Tip: include your KŌMA version and what happened for a faster, more accurate answer.",
                 )
                 .await;
             return;
@@ -215,12 +215,12 @@ impl EventHandler for Handler {
             .check_and_record_cooldown(msg.author.id.get(), is_staff)
             .await
         {
-            let cooldown_text = if detect_portuguese(&cleaned) {
-                format!("-# Aguarde {wait_secs}s antes de enviar outra pergunta.")
-            } else {
-                format!("-# Please wait {wait_secs}s before sending another question.")
-            };
-            let _ = msg.reply(&ctx.http, cooldown_text).await;
+            let _ = msg
+                .reply(
+                    &ctx.http,
+                    format!("-# Please wait {wait_secs}s before sending another question."),
+                )
+                .await;
             return;
         }
 
@@ -236,15 +236,39 @@ impl EventHandler for Handler {
         .await;
         drop(typing);
 
-        let reply_chunks = compose_discord_reply(&result.answer, &result.citations);
+        let reply_chunks =
+            compose_discord_reply(&result.answer, &result.citations, &result.web_sources);
+
+        let mut audio_attachment: Option<CreateAttachment> = None;
+        if result.wants_audio
+            && self.state.config.ai_tts_enabled
+            && self.state.ai.tts_likely_available()
+        {
+            let tts_text = prepare_text_for_tts(&result.answer, 1200);
+            if !tts_text.is_empty() {
+                match self
+                    .state
+                    .ai
+                    .text_to_speech(&tts_text, None, Some("mp3"))
+                    .await
+                {
+                    Ok(audio) => {
+                        audio_attachment = Some(CreateAttachment::bytes(
+                            audio.bytes,
+                            format!("koma-reply.{}", audio.file_ext),
+                        ));
+                    }
+                    Err(err) => warn!("TTS generation skipped on message: {err:#}"),
+                }
+            }
+        }
 
         let is_bot_thread = self
             .state
             .rag
             .is_bot_thread(msg.channel_id.get())
             .unwrap_or(false);
-        let is_issue_candidate = result.github_opportunity.is_some()
-            || (result.tool_calls_used == 0 && looks_like_bug_or_feature_candidate(&cleaned));
+        let is_issue_candidate = result.github_opportunity.is_some();
 
         let (is_guild_text_channel, already_in_thread) =
             resolve_channel_thread_state(&ctx, &msg, is_bot_thread).await;
@@ -285,12 +309,14 @@ impl EventHandler for Handler {
                     self.state
                         .push_history(thread.id.get(), ChatMessage::assistant(result.answer.clone()))
                         .await;
-                    for chunk in &reply_chunks {
-                        if let Err(err) = thread
-                            .id
-                            .send_message(&ctx.http, CreateMessage::new().content(chunk))
-                            .await
-                        {
+                    for (idx, chunk) in reply_chunks.iter().enumerate() {
+                        let mut m = CreateMessage::new().content(chunk);
+                        if idx + 1 == reply_chunks.len() {
+                            if let Some(att) = audio_attachment.take() {
+                                m = m.add_file(att);
+                            }
+                        }
+                        if let Err(err) = thread.id.send_message(&ctx.http, m).await {
                             error!("failed sending support reply in new thread: {err:#}");
                             return;
                         }
@@ -299,14 +325,14 @@ impl EventHandler for Handler {
                 }
                 Err(err) => {
                     warn!("could not create support thread (falling back to reply): {err}");
-                    if !send_reply_chunks(&ctx, &msg, &reply_chunks).await {
+                    if !send_reply_chunks(&ctx, &msg, &reply_chunks, audio_attachment).await {
                         return;
                     }
                     msg.channel_id
                 }
             }
         } else {
-            if !send_reply_chunks(&ctx, &msg, &reply_chunks).await {
+            if !send_reply_chunks(&ctx, &msg, &reply_chunks, audio_attachment).await {
                 return;
             }
             msg.channel_id
@@ -330,33 +356,22 @@ impl EventHandler for Handler {
             )
             .await
             {
-                let is_pt = detect_portuguese(&cleaned);
                 let embed = render_proposal_embed(
                     &proposal,
                     &similar,
                     self.state.github.is_configured(),
                     &self.state.github.repo_slug(),
-                    is_pt,
                 );
                 let buttons = render_proposal_buttons(
                     &proposal,
                     self.state.github.is_configured(),
                     &self.state.github,
-                    is_pt,
                 );
-                let prompt_line = if is_pt {
-                    format!(
-                        "<@{}> Isso parece algo ótimo para registrar em **{}** — deseja confirmar a criação abaixo? *(Ou use `/suggest` quando quiser.)*",
-                        msg.author.id.get(),
-                        self.state.github.repo_slug()
-                    )
-                } else {
-                    format!(
-                        "<@{}> This looks worth tracking on **{}** — would you like to confirm creating it below? *(Or use `/suggest` anytime.)*",
-                        msg.author.id.get(),
-                        self.state.github.repo_slug()
-                    )
-                };
+                let prompt_line = format!(
+                    "<@{}> This looks worth tracking on **{}** — would you like to confirm creating it below? *(Or use `/suggest` anytime.)*",
+                    msg.author.id.get(),
+                    self.state.github.repo_slug()
+                );
                 let _ = target_channel
                     .send_message(
                         &ctx.http,
@@ -386,15 +401,23 @@ impl EventHandler for Handler {
     }
 }
 
-async fn send_reply_chunks(ctx: &Context, msg: &Message, chunks: &[String]) -> bool {
+async fn send_reply_chunks(
+    ctx: &Context,
+    msg: &Message,
+    chunks: &[String],
+    mut audio_attachment: Option<CreateAttachment>,
+) -> bool {
     for (idx, chunk) in chunks.iter().enumerate() {
-        let res = if idx == 0 {
-            msg.reply(&ctx.http, chunk).await
-        } else {
-            msg.channel_id
-                .send_message(&ctx.http, CreateMessage::new().content(chunk))
-                .await
-        };
+        let mut m = CreateMessage::new().content(chunk);
+        if idx == 0 {
+            m = m.reference_message(msg);
+        }
+        if idx + 1 == chunks.len() {
+            if let Some(att) = audio_attachment.take() {
+                m = m.add_file(att);
+            }
+        }
+        let res = msg.channel_id.send_message(&ctx.http, m).await;
         if let Err(err) = res {
             error!("failed sending support reply chunk {idx}: {err:#}");
             return false;

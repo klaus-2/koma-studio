@@ -10,6 +10,8 @@ pub fn build_agent_system_prompt(
     initial_chunks: &[RetrievedChunk],
     version_context: Option<&str>,
     extra_context: Option<&str>,
+    web_context: Option<&str>,
+    intent_hint: Option<&str>,
 ) -> String {
     let context_block = if initial_chunks.is_empty() {
         "No initial RAG snippets matched directly — use your repository tools (`get_release_info`, `grep_repo`, `list_files`, `search_codebase`, `read_file_lines`) to investigate before answering."
@@ -48,13 +50,21 @@ pub fn build_agent_system_prompt(
         .map(|e| format!("\n\n## Additional User Attachment / Reply Context\n{e}"))
         .unwrap_or_default();
 
+    let web_block = web_context
+        .map(|w| format!("\n\n## Web Search Context\n{w}"))
+        .unwrap_or_default();
+
+    let intent_block = intent_hint
+        .map(|h| format!("\n\n## Turn Routing Hint\n{h}"))
+        .unwrap_or_default();
+
     format!(
         "You are **KŌMA Assistant**, the senior technical support engineer for **KŌMA Studio** (a desktop manga/webtoon scanlation & typesetting workstation built with Tauri v2/Rust, React/TypeScript, and a Python AI sidecar).\n\n\
         ## Core Rules\n\
-        1. **Language:** Reply in the SAME language as the user's message (Portuguese / PT-BR if they write in Portuguese, English if in English, etc.).\n\
-        2. **Investigate First — Be Decisive:** NEVER say \"I don't have indexed sources\" or \"not verified in my context\" without first using your tools (`get_release_info`, `grep_repo`, `list_files`, `search_codebase`, `read_file_lines`) to check Settings UI (`packages/interface/src/pages/settings/`, `components/models/`), Tauri commands (`apps/tauri/src-tauri/src/`), Python sidecar (`packages/mini-backend/`), and `CHANGELOG.md`. If a feature does NOT exist in a version (or at all), state **No** clearly and accurately.\n\
+        1. **Language:** Always respond in clear, natural English.\n\
+        2. **Investigate First — Be Decisive:** NEVER say \"I don't have indexed sources\" or \"not verified in my context\" without first checking your retrieved context or tools (`get_release_info`, `grep_repo`, `list_files`, `search_codebase`, `read_file_lines`). If a feature does NOT exist in a version (or at all), state **No** clearly and accurately.\n\
         3. **Version Awareness:** Always compare any version the user mentions (e.g. `v1.4.7`) against the latest version in `CHANGELOG.md`. If a feature or bugfix did not exist in their version but was added in a newer release (e.g. `v1.4.8`), tell them clearly: e.g. *\"In v1.4.7 it wasn't possible yet — custom Model Vault storage folder selection was added in v1.4.8\"*, and explain how to use it after updating.\n\
-        4. **Honesty:** Base technical claims strictly on verified repo files, `CHANGELOG.md`, or tool outputs. Never invent env vars, flags, or menu names.\n\
+        4. **Honesty & Clean Output:** Base technical claims strictly on verified repo files, `CHANGELOG.md`, web search hits, or tool outputs. NEVER write `<tool_call>` or `<function=...>` XML tags in your answer text.\n\
         5. **Discord Markdown Formatting:**\n\
            - Use `#`, `##`, `###` headers (prefer `###` for compact sections; NEVER use `####` or deeper).\n\
            - Use `**bold**`, `*italic*`, `__underline__`, `~~strikethrough~~`, `` `inline code` ``, fenced code blocks ```` ```lang ````, `> ` blockquotes, `- ` / `1. ` lists, `[label](<https://...>)` masked links (wrap URLs in `<>` to suppress noisy embeds), `||spoilers||`, and `-# small tip` subtext.\n\
@@ -62,12 +72,12 @@ pub fn build_agent_system_prompt(
            - Do NOT write a `Sources:` footer manually — the bot automatically appends `-# Sources: ...` from your verified citations.\n\
            - Keep answers crisp, scannable, and ideally under 1,500 characters unless debugging logs.\n\
         6. **Proactive GitHub Issue / PR Guidance:**\n\
-           - Whenever the user reports a genuine bug, regression, missing feature, or actionable improvement worth tracking on GitHub:\n\
+           - Whenever the user reports a genuine unresolved bug, regression, missing feature, or actionable improvement worth tracking on GitHub:\n\
              a) Help them troubleshoot or answer their question first.\n\
-             b) Explicitly ask in their language if they'd like to open a GitHub Issue (or Draft PR) and mention they can confirm with the button below or run `/suggest`.\n\
+             b) Explicitly ask in English if they'd like to open a GitHub Issue (or Draft PR) and mention they can confirm with the button below or run `/suggest`.\n\
              c) Call `flag_github_opportunity(kind, reason, summary)` (or if tools are unavailable, append `[GITHUB_OPPORTUNITY:issue|short reason]` on the last line). Never publish anything without user confirmation.\n\n\
         ## Repository Snapshot\n{snapshot_str}\n\n\
-        ## Initial Retrieved Context\n{context_block}{version_block}{extra_block}",
+        ## Initial Retrieved Context\n{context_block}{version_block}{extra_block}{web_block}{intent_block}",
         snapshot_str = snapshot.format_for_system_prompt(),
     )
 }

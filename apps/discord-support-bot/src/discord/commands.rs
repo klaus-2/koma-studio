@@ -5,16 +5,16 @@ use serenity::all::{
     ButtonStyle, CommandInteraction, CommandOptionType, Context, ResolvedOption, ResolvedValue,
 };
 use serenity::builder::{
-    CreateActionRow, CreateButton, CreateCommand, CreateCommandOption, CreateEmbed,
-    CreateEmbedFooter, CreateInteractionResponse, CreateInteractionResponseFollowup,
+    CreateActionRow, CreateAttachment, CreateButton, CreateCommand, CreateCommandOption,
+    CreateEmbed, CreateEmbedFooter, CreateInteractionResponse, CreateInteractionResponseFollowup,
     CreateInteractionResponseMessage, EditInteractionResponse,
 };
 use serenity::model::Colour;
-use tracing::error;
+use tracing::{error, warn};
 
 use crate::ai::run_support_agent;
-use crate::discord::formatting::{compose_discord_reply, detect_portuguese};
-use crate::discord::prompts::{looks_like_bug_or_feature_candidate, truncate_chars};
+use crate::discord::formatting::{compose_discord_reply, prepare_text_for_tts};
+use crate::discord::prompts::truncate_chars;
 use crate::discord::BotState;
 use crate::github::{evaluate_viability, GitHubClient};
 use crate::rag::repo_tools::build_repo_snapshot;
@@ -39,6 +39,40 @@ pub fn register_commands_payload() -> Vec<CreateCommand> {
                     CommandOptionType::Boolean,
                     "private",
                     "Send the reply ephemerally so only you can see it",
+                )
+                .required(false),
+            )
+            .add_option(
+                CreateCommandOption::new(
+                    CommandOptionType::Boolean,
+                    "audio",
+                    "Also attach a spoken audio reply via /v1/audio/speech",
+                )
+                .required(false),
+            ),
+        CreateCommand::new("speak")
+            .description("Convert text into spoken audio via /v1/audio/speech")
+            .add_option(
+                CreateCommandOption::new(
+                    CommandOptionType::String,
+                    "text",
+                    "Text to speak aloud",
+                )
+                .required(true),
+            )
+            .add_option(
+                CreateCommandOption::new(
+                    CommandOptionType::String,
+                    "voice",
+                    "Voice name (e.g. alloy, echo, fable, onyx, nova, shimmer)",
+                )
+                .required(false),
+            )
+            .add_option(
+                CreateCommandOption::new(
+                    CommandOptionType::Boolean,
+                    "private",
+                    "Send the audio ephemerally so only you can see it",
                 )
                 .required(false),
             ),
@@ -102,6 +136,7 @@ pub fn register_commands_payload() -> Vec<CreateCommand> {
 pub async fn handle_slash_command(ctx: &Context, cmd: &CommandInteraction, state: Arc<BotState>) {
     let result = match cmd.data.name.as_str() {
         "ask" => handle_ask(ctx, cmd, &state).await,
+        "speak" => handle_speak(ctx, cmd, &state).await,
         "search" => handle_search(ctx, cmd, &state).await,
         "suggest" => handle_suggest(ctx, cmd, &state).await,
         "status" => handle_status(ctx, cmd, &state).await,
@@ -221,40 +256,22 @@ pub fn render_proposal_embed(
     similar: &[crate::github::ExistingIssue],
     github_configured: bool,
     repo_slug: &str,
-    is_pt: bool,
 ) -> CreateEmbed {
-    let kind_label = match (proposal.kind.clone(), is_pt) {
-        (ProposalKind::Issue, true) => "Proposta de Issue no GitHub",
-        (ProposalKind::Issue, false) => "GitHub Issue Proposal",
-        (ProposalKind::DraftPr, true) => "Proposta de Draft PR no GitHub",
-        (ProposalKind::DraftPr, false) => "GitHub Draft PR Proposal",
+    let kind_label = match proposal.kind {
+        ProposalKind::Issue => "GitHub Issue Proposal",
+        ProposalKind::DraftPr => "GitHub Draft PR Proposal",
     };
 
-    let mut desc = if is_pt {
-        format!(
-            "**Título:** {}\n**Destino:** `{}`\n\n**Motivo:** {}\n\n**Prévia:**\n{}",
-            proposal.title,
-            repo_slug,
-            proposal.viability_reason,
-            truncate_chars(&proposal.body, 900)
-        )
-    } else {
-        format!(
-            "**Title:** {}\n**Target:** `{}`\n\n**Why it looks viable:** {}\n\n**Preview:**\n{}",
-            proposal.title,
-            repo_slug,
-            proposal.viability_reason,
-            truncate_chars(&proposal.body, 900)
-        )
-    };
+    let mut desc = format!(
+        "**Title:** {}\n**Target:** `{}`\n\n**Why it looks viable:** {}\n\n**Preview:**\n{}",
+        proposal.title,
+        repo_slug,
+        proposal.viability_reason,
+        truncate_chars(&proposal.body, 900)
+    );
 
     if !similar.is_empty() {
-        let heading = if is_pt {
-            "\n\n**Issues/PRs parecidos encontrados (confira antes de confirmar):**\n"
-        } else {
-            "\n\n**Similar existing issues/PRs found (check before confirming):**\n"
-        };
-        desc.push_str(heading);
+        desc.push_str("\n\n**Similar existing issues/PRs found (check before confirming):**\n");
         for item in similar.iter().take(3) {
             let tag = if item.is_pr { "PR" } else { "Issue" };
             desc.push_str(&format!(
@@ -268,24 +285,13 @@ pub fn render_proposal_embed(
     }
 
     if !github_configured {
-        if is_pt {
-            desc.push_str("\n\n-# `GITHUB_TOKEN` não configurado no bot — clique em **Abrir no GitHub** para enviar já preenchido com sua conta.");
-        } else {
-            desc.push_str("\n\n-# `GITHUB_TOKEN` is unset on the bot — click **Open on GitHub** to submit it pre-filled with your own account.");
-        }
+        desc.push_str("\n\n-# `GITHUB_TOKEN` is unset on the bot — click **Open on GitHub** to submit it pre-filled with your own account.");
     }
 
-    let footer_text = if is_pt {
-        format!(
-            "Proposta {} • Requer confirmação explícita do autor",
-            &proposal.id[..8.min(proposal.id.len())]
-        )
-    } else {
-        format!(
-            "Proposal {} • Requires explicit requester confirmation",
-            &proposal.id[..8.min(proposal.id.len())]
-        )
-    };
+    let footer_text = format!(
+        "Proposal {} • Requires explicit requester confirmation",
+        &proposal.id[..8.min(proposal.id.len())]
+    );
 
     CreateEmbed::new()
         .title(kind_label)
@@ -298,26 +304,17 @@ pub fn render_proposal_buttons(
     proposal: &PendingProposal,
     github_configured: bool,
     github: &GitHubClient,
-    is_pt: bool,
 ) -> Vec<CreateActionRow> {
     let mut buttons = Vec::new();
     if github_configured {
         buttons.push(
             CreateButton::new(format!("gh_confirm_issue:{}", proposal.id))
-                .label(if is_pt {
-                    "Confirmar Issue"
-                } else {
-                    "Confirm Issue"
-                })
+                .label("Confirm Issue")
                 .style(ButtonStyle::Success),
         );
         buttons.push(
             CreateButton::new(format!("gh_confirm_pr:{}", proposal.id))
-                .label(if is_pt {
-                    "Confirmar Draft PR"
-                } else {
-                    "Confirm Draft PR"
-                })
+                .label("Confirm Draft PR")
                 .style(ButtonStyle::Primary),
         );
     } else {
@@ -326,23 +323,17 @@ pub fn render_proposal_buttons(
             &proposal.body,
             &proposal.labels,
         );
-        buttons.push(
-            CreateButton::new_link(url).label(if is_pt {
-                "Abrir no GitHub"
-            } else {
-                "Open on GitHub"
-            }),
-        );
+        buttons.push(CreateButton::new_link(url).label("Open on GitHub"));
     }
 
     buttons.push(
         CreateButton::new(format!("gh_edit:{}", proposal.id))
-            .label(if is_pt { "Editar" } else { "Edit Details" })
+            .label("Edit Details")
             .style(ButtonStyle::Secondary),
     );
     buttons.push(
         CreateButton::new(format!("gh_cancel:{}", proposal.id))
-            .label(if is_pt { "Cancelar" } else { "Cancel" })
+            .label("Cancel")
             .style(ButtonStyle::Danger),
     );
 
@@ -353,6 +344,7 @@ async fn handle_ask(ctx: &Context, cmd: &CommandInteraction, state: &BotState) -
     let options = cmd.data.options();
     let question = get_str_opt(&options, "question").unwrap_or_default();
     let ephemeral = get_bool_opt(&options, "private").unwrap_or(false);
+    let want_audio = get_bool_opt(&options, "audio").unwrap_or(false);
 
     cmd.create_response(
         &ctx.http,
@@ -363,7 +355,7 @@ async fn handle_ask(ctx: &Context, cmd: &CommandInteraction, state: &BotState) -
     .await?;
 
     let result = run_support_agent(state, cmd.channel_id.get(), &question, None).await;
-    let chunks = compose_discord_reply(&result.answer, &result.citations);
+    let chunks = compose_discord_reply(&result.answer, &result.citations, &result.web_sources);
 
     let first = chunks
         .first()
@@ -371,17 +363,9 @@ async fn handle_ask(ctx: &Context, cmd: &CommandInteraction, state: &BotState) -
         .unwrap_or_else(|| "No response generated.".to_string());
 
     let mut edit = EditInteractionResponse::new().content(first);
-    let is_issue_candidate = result.github_opportunity.is_some()
-        || (result.tool_calls_used == 0 && looks_like_bug_or_feature_candidate(&question));
-
     let mut attached_proposal: Option<(PendingProposal, Vec<crate::github::ExistingIssue>)> = None;
-    if is_issue_candidate {
-        let preferred_kind = result.github_opportunity.as_ref().map(|o| o.kind.clone());
-        let opp_summary = result
-            .github_opportunity
-            .as_ref()
-            .map(|o| format!("{}\n\nSummary: {}\nReason: {}", question, o.summary, o.reason))
-            .unwrap_or_else(|| question.clone());
+    if let Some(ref opp) = result.github_opportunity {
+        let opp_summary = format!("{}\n\nSummary: {}\nReason: {}", question, opp.summary, opp.reason);
 
         if let Ok((true, proposal, similar)) = build_proposal_from_text(
             state,
@@ -389,7 +373,7 @@ async fn handle_ask(ctx: &Context, cmd: &CommandInteraction, state: &BotState) -
             &cmd.channel_id.get().to_string(),
             &opp_summary,
             &result.answer,
-            preferred_kind,
+            Some(opp.kind.clone()),
         )
         .await
         {
@@ -397,7 +381,25 @@ async fn handle_ask(ctx: &Context, cmd: &CommandInteraction, state: &BotState) -
         }
     }
 
-    let is_pt = detect_portuguese(&question);
+    let mut audio_attachment: Option<CreateAttachment> = None;
+    if (want_audio || result.wants_audio)
+        && state.config.ai_tts_enabled
+        && state.ai.tts_likely_available()
+    {
+        let tts_text = prepare_text_for_tts(&result.answer, 1200);
+        if !tts_text.is_empty() {
+            match state.ai.text_to_speech(&tts_text, None, Some("mp3")).await {
+                Ok(audio) => {
+                    audio_attachment = Some(CreateAttachment::bytes(
+                        audio.bytes,
+                        format!("koma-reply.{}", audio.file_ext),
+                    ));
+                }
+                Err(err) => warn!("TTS generation skipped on /ask: {err:#}"),
+            }
+        }
+    }
+
     if chunks.len() == 1 {
         if let Some((ref proposal, ref similar)) = attached_proposal {
             edit = edit
@@ -406,14 +408,15 @@ async fn handle_ask(ctx: &Context, cmd: &CommandInteraction, state: &BotState) -
                     similar,
                     state.github.is_configured(),
                     &state.github.repo_slug(),
-                    is_pt,
                 ))
                 .components(render_proposal_buttons(
                     proposal,
                     state.github.is_configured(),
                     &state.github,
-                    is_pt,
                 ));
+        }
+        if let Some(att) = audio_attachment.take() {
+            edit = edit.new_attachment(att);
         }
     }
 
@@ -431,17 +434,90 @@ async fn handle_ask(ctx: &Context, cmd: &CommandInteraction, state: &BotState) -
                         similar,
                         state.github.is_configured(),
                         &state.github.repo_slug(),
-                        is_pt,
                     ))
                     .components(render_proposal_buttons(
                         proposal,
                         state.github.is_configured(),
                         &state.github,
-                        is_pt,
                     ));
+            }
+            if let Some(att) = audio_attachment.take() {
+                followup = followup.add_file(att);
             }
         }
         cmd.create_followup(&ctx.http, followup).await?;
+    }
+
+    Ok(())
+}
+
+async fn handle_speak(ctx: &Context, cmd: &CommandInteraction, state: &BotState) -> Result<()> {
+    let options = cmd.data.options();
+    let text = get_str_opt(&options, "text").unwrap_or_default();
+    let voice = get_str_opt(&options, "voice");
+    let ephemeral = get_bool_opt(&options, "private").unwrap_or(false);
+
+    if !state.config.ai_tts_enabled {
+        cmd.create_response(
+            &ctx.http,
+            CreateInteractionResponse::Message(
+                CreateInteractionResponseMessage::new()
+                    .ephemeral(true)
+                    .content("Text-to-Speech (`/v1/audio/speech`) is disabled (`AI_TTS_ENABLED=false`)."),
+            ),
+        )
+        .await?;
+        return Ok(());
+    }
+
+    cmd.create_response(
+        &ctx.http,
+        CreateInteractionResponse::Defer(
+            CreateInteractionResponseMessage::new().ephemeral(ephemeral),
+        ),
+    )
+    .await?;
+
+    let clean = prepare_text_for_tts(&text, 1800);
+    if clean.is_empty() {
+        cmd.edit_response(
+            &ctx.http,
+            EditInteractionResponse::new().content("Provide non-empty text to synthesize."),
+        )
+        .await?;
+        return Ok(());
+    }
+
+    match state
+        .ai
+        .text_to_speech(&clean, voice.as_deref(), Some("mp3"))
+        .await
+    {
+        Ok(audio) => {
+            let att = CreateAttachment::bytes(
+                audio.bytes,
+                format!("koma-speech.{}", audio.file_ext),
+            );
+            cmd.edit_response(
+                &ctx.http,
+                EditInteractionResponse::new()
+                    .content(format!(
+                        "-# Generated via `/v1/audio/speech` (voice: `{}`)",
+                        voice.as_deref().unwrap_or(state.ai.tts_voice())
+                    ))
+                    .new_attachment(att),
+            )
+            .await?;
+        }
+        Err(err) => {
+            cmd.edit_response(
+                &ctx.http,
+                EditInteractionResponse::new().content(format!(
+                    "Could not generate audio via `/v1/audio/speech`: `{err}`"
+                )),
+            )
+            .await?;
+        }
     }
 
     Ok(())
@@ -517,7 +593,6 @@ async fn handle_suggest(ctx: &Context, cmd: &CommandInteraction, state: &BotStat
     let options = cmd.data.options();
     let description = get_str_opt(&options, "description").unwrap_or_default();
     let preferred = get_str_opt(&options, "type").map(|s| ProposalKind::from_str_lossy(&s));
-    let is_pt = detect_portuguese(&description);
 
     cmd.create_response(
         &ctx.http,
@@ -537,22 +612,11 @@ async fn handle_suggest(ctx: &Context, cmd: &CommandInteraction, state: &BotStat
 
     if !viable {
         let embed = CreateEmbed::new()
-            .title(if is_pt {
-                "Proposta ainda não pronta para o GitHub"
-            } else {
-                "GitHub Proposal Not Submitted"
-            })
-            .description(if is_pt {
-                format!(
-                    "Após analisar no contexto do repositório **KŌMA Studio**, ainda faltam detalhes acionáveis para abrir no GitHub.\n\n**Motivo:** {}\n\n-# Dica: informe a versão do app, passos para reproduzir ou componente afetado e tente `/suggest` novamente.",
-                    proposal.viability_reason
-                )
-            } else {
-                format!(
-                    "After reviewing this against KŌMA Studio's repository context, it doesn't look ready or actionable enough for GitHub yet.\n\n**Reason:** {}\n\n-# Tip: share your app version, reproduction steps, or affected component and try `/suggest` again.",
-                    proposal.viability_reason
-                )
-            })
+            .title("GitHub Proposal Not Submitted")
+            .description(format!(
+                "After reviewing this against KŌMA Studio's repository context, it doesn't look ready or actionable enough for GitHub yet.\n\n**Reason:** {}\n\n-# Tip: share your app version, reproduction steps, or affected component and try `/suggest` again.",
+                proposal.viability_reason
+            ))
             .colour(Colour::from_rgb(255, 200, 87));
         cmd.edit_response(&ctx.http, EditInteractionResponse::new().embed(embed))
             .await?;
@@ -564,13 +628,11 @@ async fn handle_suggest(ctx: &Context, cmd: &CommandInteraction, state: &BotStat
         &similar,
         state.github.is_configured(),
         &state.github.repo_slug(),
-        is_pt,
     );
     let buttons = render_proposal_buttons(
         &proposal,
         state.github.is_configured(),
         &state.github,
-        is_pt,
     );
     cmd.edit_response(
         &ctx.http,
@@ -591,28 +653,59 @@ async fn handle_status(ctx: &Context, cmd: &CommandInteraction, state: &BotState
 
     let health = state.ai.health_check().await;
     let stats = state.rag.stats()?;
+    let embed_sig = state
+        .rag
+        .get_meta("embed_family_sig")
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "none".to_string());
+    let decision_models = if state.config.ai_decisions_enabled {
+        state
+            .ai
+            .list_decision_models()
+            .await
+            .map(|m| format!("{} models", m.iter().filter(|x| x.available).count()))
+            .unwrap_or_else(|_| "unavailable".to_string())
+    } else {
+        "disabled".to_string()
+    };
+    let search_engines = if state.config.ai_search_enabled {
+        state
+            .ai
+            .list_search_engines()
+            .await
+            .map(|e| {
+                if e.is_empty() {
+                    "none".to_string()
+                } else {
+                    e.join(", ")
+                }
+            })
+            .unwrap_or_else(|_| "unavailable".to_string())
+    } else {
+        "disabled".to_string()
+    };
     let mod_stats = state.moderator.stats();
     let uptime_secs = state.started_at.elapsed().as_secs();
     let snapshot = build_repo_snapshot(&state.config.repo_root);
 
     let ai_summary = if health.reachable {
         format!(
-            "Online (`{}` • {} models)\nChat: `{}`\nTools: `{}` (max `{}` rounds) • Embed: `{}`",
+            "Online (`{}` • {} models)\nChat: `{}` • Tools: `{}` (max `{}`)\nDecisions (`/v1/decisions`): `{}`",
             state.ai.base_url(),
             health.models_count,
             state.ai.chat_model(),
             state.config.ai_tools_enabled,
             state.config.ai_max_tool_rounds,
-            state.ai.embed_model()
+            decision_models
         )
     } else {
         format!(
-            "Offline (`{}` • {})\nChat: `{}`\nTools: `{}` • Embed: `{}`",
+            "Offline (`{}` • {})\nChat: `{}` • Decisions: `{}`",
             state.ai.base_url(),
             health.error.as_deref().unwrap_or("unreachable"),
             state.ai.chat_model(),
-            state.config.ai_tools_enabled,
-            state.ai.embed_model()
+            decision_models
         )
     };
 
@@ -635,12 +728,26 @@ async fn handle_status(ctx: &Context, cmd: &CommandInteraction, state: &BotState
         } else {
             Colour::from_rgb(255, 200, 87)
         })
-        .field("AI Engine", ai_summary, false)
+        .field("Chat & Decisions", ai_summary, false)
         .field(
-            "SQLite Hybrid RAG",
+            "SQLite Hybrid RAG & Embeddings",
             format!(
-                "Files: `{}` • Chunks: `{}` • Vector Embeddings: `{}`",
-                stats.files_count, stats.chunks_count, stats.embedded_chunks_count
+                "Files: `{}` • Chunks: `{}` • Vectors: `{}`\nEmbed Model: `{}` • Family: `{}`",
+                stats.files_count,
+                stats.chunks_count,
+                stats.embedded_chunks_count,
+                state.ai.embed_model(),
+                embed_sig
+            ),
+            false,
+        )
+        .field(
+            "Search & Speech APIs",
+            format!(
+                "Search (`/v1/search`): `{}`\nTTS (`/v1/audio/speech`): `{}` (voice: `{}`)",
+                search_engines,
+                state.config.ai_tts_enabled,
+                state.ai.tts_voice()
             ),
             false,
         )

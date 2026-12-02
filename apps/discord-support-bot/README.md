@@ -7,7 +7,12 @@ AI-powered agentic technical support, identifier-aware repository RAG search, in
 - **Agentic Tool-Calling & Full KŌMA Repository Knowledge (Hybrid RAG v2)**:
   - Incrementally indexes code and docs across `apps/tauri`, `apps/landing`, `apps/auth-server`, `packages/interface`, `packages/mini-backend`, `packages/ui`, `packages/auth`, `packages/types`, and root docs (including full `en.ts` / `ptBR.ts` i18n catalogs and `CHANGELOG.md`).
   - Stored in embedded SQLite (`rusqlite` bundled) combining **identifier-split FTS5 BM25** (`camelCase` / `snake_case` / `kebab-case` + bilingual PT-BR/EN domain synonyms) and **cosine vector similarity** merged via **Reciprocal Rank Fusion (RRF)** with per-file diversity caps.
-  - Uses OpenAI-compatible tool-calling (`get_release_info`, `search_codebase`, `grep_repo`, `list_files`, `read_file_lines`, `search_github_issues`, `flag_github_opportunity`) to inspect code and version history live before answering — and falls back cleanly if an endpoint doesn't support tool calls.
+  - Uses OpenAI-compatible tool-calling (`get_release_info`, `search_codebase`, `grep_repo`, `list_files`, `read_file_lines`, `search_github_issues`, `web_search`, `flag_github_opportunity`) with an inline `<tool_call>` XML/JSON rescue parser and zero-leak synthesis guard — and falls back cleanly if an endpoint doesn't support tool calls.
+- **Specialized FreeLLMAPI `/v1` Endpoints**:
+  - **Decisions (`/v1/decisions`)**: 3-gate decision pipeline for intent/complexity routing (`auto:fast` vs `auto:smart` + `X-FreeLLM-Task-Type`), context-sufficiency shortcutting, and calibrated post-answer GitHub triage.
+  - **Web Search (`/v1/search`)**: Automatic web search for external driver/OS/HuggingFace questions plus a `web_search` agent tool.
+  - **Text-to-Speech (`/v1/audio/speech`)**: `/speak` command, `/ask audio:true`, and automatic voice attachments when users ask for an audio reply.
+  - **Embeddings (`/v1/embeddings`)**: Family-consistent vector indexing (`embed_family_sig` tracking) with automatic backfill when `/v1/embeddings` becomes available.
 - **Strict Mention / Command Triggering**:
   - Responds ONLY when explicitly `@mentioned` (including in configured `SUPPORT_CHANNEL_IDS` or threads), in DMs, or via `/ask` — never interrupting organic user conversations.
   - Reads replied-to message context and small attached `.log`/`.txt`/`.json`/`.md` files automatically.

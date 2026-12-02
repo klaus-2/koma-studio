@@ -98,7 +98,7 @@ pub async fn evaluate_viability(
         "Also reject feature requests that ALREADY exist in the latest version shown in the repo context (instead, explain which version added it).\n",
         "Accept reproducible bugs, genuine UX/theme flaws, concrete feature requests, or clear documentation/code improvements (viable=true).\n",
         "Respond ONLY with a single JSON object with keys:\n",
-        "viable (bool), kind (\"issue\"|\"draft_pr\"|\"none\"), confidence (0.0-1.0), reason (string, concise, same language as user), ",
+        "viable (bool), kind (\"issue\"|\"draft_pr\"|\"none\"), confidence (0.0-1.0), reason (string, concise, in English), ",
         "suggested_title (string in English with Conventional prefix like feat:/fix:/docs:), summary (1-2 sentences), ",
         "markdown_body (well-structured Markdown with Steps/Context/Relevant Files), labels (string array like [\"bug\",\"ui\"]), ",
         "target_file (optional string relative repo path ONLY if proposing exact full-file patch, else null), proposed_file_patch (null unless full clean file content is 100% certain)."

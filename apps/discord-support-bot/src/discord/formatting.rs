@@ -1,39 +1,13 @@
 use std::collections::HashSet;
 
 use crate::ai::agent::{extract_github_opportunity_marker, SourceCitation};
-use crate::ai::client::strip_think_tags;
+use crate::ai::client::{strip_think_tags, strip_tool_call_tags};
 
-pub fn detect_portuguese(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    let has_pt_diacritics = text.chars().any(|c| {
-        matches!(
-            c,
-            'ã' | 'õ' | 'ç' | 'á' | 'é' | 'í' | 'ó' | 'ú' | 'â' | 'ê' | 'ô' | 'à' | 'Ã' | 'Õ' | 'Ç'
-        )
-    });
-    if has_pt_diacritics {
-        return true;
-    }
-
-    let pt_words = [
-        "como", "posso", "consigo", "nao", "para", "com", "uma", "onde", "qual", "quais",
-        "porque", "versao", "pasta", "erro", "ajuda", "obrigado", "obrigada", "funciona",
-        "configurar", "alterar", "mudar", "baixar", "instalar", "atualizar", "bot", "aqui",
-    ];
-    let mut hits = 0usize;
-    for tok in lower.split(|c: char| !c.is_alphanumeric()) {
-        if pt_words.contains(&tok) {
-            hits += 1;
-            if hits >= 2 {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-pub fn format_sources_subtext(citations: &[SourceCitation]) -> Option<String> {
-    if citations.is_empty() {
+pub fn format_sources_subtext(
+    citations: &[SourceCitation],
+    web_sources: &[(String, String)],
+) -> Option<String> {
+    if citations.is_empty() && web_sources.is_empty() {
         return None;
     }
     let mut seen = HashSet::new();
@@ -56,6 +30,16 @@ pub fn format_sources_subtext(citations: &[SourceCitation]) -> Option<String> {
             break;
         }
     }
+    for (title, url) in web_sources {
+        if items.len() >= 4 {
+            break;
+        }
+        if !seen.insert(url.clone()) {
+            continue;
+        }
+        let clean_title: String = title.replace(['[', ']'], "").chars().take(40).collect();
+        items.push(format!("[{clean_title}](<{url}>)"));
+    }
     if items.is_empty() {
         None
     } else {
@@ -65,7 +49,8 @@ pub fn format_sources_subtext(citations: &[SourceCitation]) -> Option<String> {
 
 pub fn normalize_discord_markdown(raw: &str) -> String {
     let no_think = strip_think_tags(raw);
-    let (no_marker, _) = extract_github_opportunity_marker(&no_think);
+    let no_tools = strip_tool_call_tags(&no_think);
+    let (no_marker, _) = extract_github_opportunity_marker(&no_tools);
 
     let lines: Vec<&str> = no_marker.lines().collect();
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
@@ -219,15 +204,74 @@ fn convert_markdown_images(line: &str) -> String {
     result
 }
 
-pub fn compose_discord_reply(answer: &str, citations: &[SourceCitation]) -> Vec<String> {
+pub fn compose_discord_reply(
+    answer: &str,
+    citations: &[SourceCitation],
+    web_sources: &[(String, String)],
+) -> Vec<String> {
     let mut full = normalize_discord_markdown(answer);
-    if let Some(subtext) = format_sources_subtext(citations) {
+    if let Some(subtext) = format_sources_subtext(citations, web_sources) {
         if !full.is_empty() {
             full.push_str("\n\n");
         }
         full.push_str(&subtext);
     }
     split_discord_message(&full, 1950)
+}
+
+/// Prepares Markdown text for `/v1/audio/speech` by stripping code blocks,
+/// `-# Sources:` lines, and Markdown punctuation while preserving readable prose.
+pub fn prepare_text_for_tts(markdown: &str, max_chars: usize) -> String {
+    let mut lines_out = Vec::new();
+    let mut in_fence = false;
+    for line in markdown.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence || trimmed.starts_with("-# ") {
+            continue;
+        }
+        let cleaned = trimmed
+            .trim_start_matches('#')
+            .trim_start_matches('>')
+            .trim_start_matches("- ")
+            .replace("**", "")
+            .replace("__", "")
+            .replace("~~", "")
+            .replace("||", "")
+            .replace('`', "");
+        let without_links = strip_markdown_links(&cleaned);
+        if !without_links.trim().is_empty() {
+            lines_out.push(without_links.trim().to_string());
+        }
+    }
+    lines_out
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(max_chars.max(100))
+        .collect()
+}
+
+fn strip_markdown_links(line: &str) -> String {
+    let mut out = line.to_string();
+    while let Some(open_b) = out.find('[') {
+        let Some(rel_mid) = out[open_b..].find("](") else {
+            break;
+        };
+        let mid = open_b + rel_mid;
+        let Some(rel_close) = out[mid + 2..].find(')') else {
+            break;
+        };
+        let close = mid + 2 + rel_close;
+        let label = out[open_b + 1..mid].to_string();
+        out.replace_range(open_b..=close, &label);
+    }
+    out
 }
 
 pub fn split_discord_message(text: &str, max_chars: usize) -> Vec<String> {
@@ -343,11 +387,21 @@ mod tests {
                 end_line: 25,
             },
         ];
-        let subtext = format_sources_subtext(&citations).unwrap();
+        let subtext = format_sources_subtext(&citations, &[]).unwrap();
         assert_eq!(
             subtext,
             "-# Sources: `CHANGELOG.md:10-22` · `packages/mini-backend/core/models_store.py:9-25`"
         );
+    }
+
+    #[test]
+    fn strips_leaked_tool_calls_and_prepares_tts() {
+        let leaked = "Answer text.\n<tool_call>\n<function=grep_repo>\n</function>\n</tool_call>";
+        assert_eq!(normalize_discord_markdown(leaked), "Answer text.");
+
+        let md = "### Title\nUse **Model Vault** in [Settings](<https://example.com>).\n```rust\nlet x = 1;\n```\n-# Sources: `a.rs`";
+        let tts = prepare_text_for_tts(md, 500);
+        assert_eq!(tts, "Title Use Model Vault in Settings.");
     }
 
     #[test]
@@ -365,11 +419,5 @@ mod tests {
             let fence_count = part.matches("```").count();
             assert_eq!(fence_count % 2, 0, "unbalanced code fence in chunk:\n{part}");
         }
-    }
-
-    #[test]
-    fn detects_portuguese_accurately() {
-        assert!(detect_portuguese("Como posso alterar a pasta de download na versão 1.4.7?"));
-        assert!(!detect_portuguese("Can I change the model download location in v1.4.7?"));
     }
 }

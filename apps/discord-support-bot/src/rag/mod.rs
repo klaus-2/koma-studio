@@ -1,5 +1,6 @@
 pub mod chunker;
 pub mod indexer;
+pub mod query;
 pub mod repo_tools;
 pub mod store;
 

@@ -11,7 +11,6 @@ use serenity::model::Colour;
 use tracing::{error, info};
 
 use super::commands::{render_proposal_buttons, render_proposal_embed};
-use crate::discord::formatting::detect_portuguese;
 use crate::discord::prompts::truncate_chars;
 use crate::discord::BotState;
 
@@ -282,19 +281,16 @@ pub async fn handle_modal_interaction(
         error!("failed saving edited proposal: {err:#}");
     }
 
-    let is_pt = detect_portuguese(&proposal.body);
     let embed = render_proposal_embed(
         &proposal,
         &[],
         state.github.is_configured(),
         &state.github.repo_slug(),
-        is_pt,
     );
     let buttons = render_proposal_buttons(
         &proposal,
         state.github.is_configured(),
         &state.github,
-        is_pt,
     );
     let _ = modal
         .create_response(

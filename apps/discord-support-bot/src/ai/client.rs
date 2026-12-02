@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -5,134 +6,44 @@ use anyhow::{Context, Result};
 use reqwest::{Client, StatusCode};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
-const EMBED_COOLDOWN_SECS: u64 = 300;
+use crate::config::AppConfig;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ToolFunctionCall {
-    pub name: String,
-    #[serde(default)]
-    pub arguments: String,
-}
+pub use crate::ai::inline_tools::{
+    parse_json_fenced, rescue_inline_tool_calls, strip_think_tags, strip_tool_call_tags,
+};
+pub use crate::ai::types::*;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ToolCall {
-    pub id: String,
-    #[serde(rename = "type", default = "default_tool_type")]
-    pub kind: String,
-    pub function: ToolFunctionCall,
-}
-
-fn default_tool_type() -> String {
-    "function".to_string()
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct ToolFunctionDef {
-    pub name: String,
-    pub description: String,
-    pub parameters: serde_json::Value,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct ToolDefinition {
-    #[serde(rename = "type")]
-    pub kind: &'static str,
-    pub function: ToolFunctionDef,
-}
-
-impl ToolDefinition {
-    pub fn function(
-        name: impl Into<String>,
-        description: impl Into<String>,
-        parameters: serde_json::Value,
-    ) -> Self {
-        Self {
-            kind: "function",
-            function: ToolFunctionDef {
-                name: name.into(),
-                description: description.into(),
-                parameters,
-            },
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ChatMessage {
-    pub role: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub content: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_calls: Option<Vec<ToolCall>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_call_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-}
-
-impl ChatMessage {
-    pub fn system(content: impl Into<String>) -> Self {
-        Self {
-            role: "system".to_string(),
-            content: Some(content.into()),
-            tool_calls: None,
-            tool_call_id: None,
-            name: None,
-        }
-    }
-
-    pub fn user(content: impl Into<String>) -> Self {
-        Self {
-            role: "user".to_string(),
-            content: Some(content.into()),
-            tool_calls: None,
-            tool_call_id: None,
-            name: None,
-        }
-    }
-
-    pub fn assistant(content: impl Into<String>) -> Self {
-        Self {
-            role: "assistant".to_string(),
-            content: Some(content.into()),
-            tool_calls: None,
-            tool_call_id: None,
-            name: None,
-        }
-    }
-
-    pub fn assistant_with_tool_calls(
-        content: Option<String>,
-        tool_calls: Vec<ToolCall>,
-    ) -> Self {
-        Self {
-            role: "assistant".to_string(),
-            content,
-            tool_calls: Some(tool_calls),
-            tool_call_id: None,
-            name: None,
-        }
-    }
-
-    pub fn tool_result(
-        tool_call_id: impl Into<String>,
-        name: impl Into<String>,
-        content: impl Into<String>,
-    ) -> Self {
-        Self {
-            role: "tool".to_string(),
-            content: Some(content.into()),
-            tool_calls: None,
-            tool_call_id: Some(tool_call_id.into()),
-            name: Some(name.into()),
-        }
-    }
-}
+const CAPABILITY_COOLDOWN_SECS: u64 = 300;
 
 #[derive(Debug, Clone)]
-pub struct ChatTurnResponse {
-    pub content: Option<String>,
-    pub tool_calls: Vec<ToolCall>,
+struct CooldownGate {
+    enabled: bool,
+    disabled_until: Arc<Mutex<Option<Instant>>>,
+}
+
+impl CooldownGate {
+    fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            disabled_until: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    fn is_available(&self) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        let guard = self.disabled_until.lock().expect("cooldown mutex poisoned");
+        match *guard {
+            Some(until) => Instant::now() >= until,
+            None => true,
+        }
+    }
+
+    fn trip(&self) {
+        let mut guard = self.disabled_until.lock().expect("cooldown mutex poisoned");
+        *guard = Some(Instant::now() + Duration::from_secs(CAPABILITY_COOLDOWN_SECS));
+    }
 }
 
 #[derive(Debug)]
@@ -151,21 +62,20 @@ pub fn is_tools_unsupported_error(err: &anyhow::Error) -> bool {
 }
 
 #[derive(Debug, Clone)]
-pub struct AiHealthStatus {
-    pub reachable: bool,
-    pub models_count: usize,
-    pub error: Option<String>,
-}
-
-#[derive(Debug, Clone)]
 pub struct AiClient {
     http: Client,
     base_url: String,
     api_key: Option<String>,
     chat_model: String,
     embed_model: String,
-    embed_enabled: bool,
-    embed_disabled_until: Arc<Mutex<Option<Instant>>>,
+    decision_model: String,
+    search_engine: Option<String>,
+    tts_model: String,
+    tts_voice: String,
+    embed_gate: CooldownGate,
+    decision_gate: CooldownGate,
+    search_gate: CooldownGate,
+    tts_gate: CooldownGate,
 }
 
 #[derive(Serialize)]
@@ -206,6 +116,8 @@ struct EmbeddingRequest<'a> {
 #[derive(Deserialize)]
 struct EmbeddingResponse {
     data: Vec<EmbeddingItem>,
+    #[serde(default)]
+    model: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -219,32 +131,81 @@ struct ModelsListResponse {
     data: Option<Vec<serde_json::Value>>,
 }
 
+#[derive(Serialize)]
+struct DecisionApiRequest<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<&'a str>,
+    state: &'a str,
+    questions: &'a HashMap<String, DecisionQuestionSpec>,
+}
+
+#[derive(Deserialize)]
+struct DecisionModelsListResponse {
+    #[serde(default)]
+    data: Vec<DecisionModelInfo>,
+}
+
+#[derive(Serialize)]
+struct SearchApiRequest<'a> {
+    query: &'a str,
+    max_results: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    topic: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    engine: Option<&'a str>,
+}
+
+#[derive(Deserialize)]
+struct SearchEngineEntry {
+    #[serde(default)]
+    engine: Option<String>,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    usable: Option<bool>,
+    #[serde(default)]
+    enabled: Option<bool>,
+}
+
+#[derive(Serialize)]
+struct SpeechApiRequest<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<&'a str>,
+    input: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    voice: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response_format: Option<&'a str>,
+}
+
 impl AiClient {
-    pub fn new(
-        base_url: String,
-        api_key: Option<String>,
-        chat_model: String,
-        embed_model: String,
-        timeout_secs: u64,
-    ) -> Result<Self> {
+    pub fn from_config(cfg: &AppConfig) -> Result<Self> {
         let http = Client::builder()
-            .timeout(Duration::from_secs(timeout_secs))
+            .timeout(Duration::from_secs(cfg.ai_timeout_secs))
             .build()
             .context("failed to build reqwest client for local AI")?;
 
-        let trimmed_embed = embed_model.trim().to_string();
+        let trimmed_embed = cfg.ai_embed_model.trim().to_string();
         let embed_enabled = !trimmed_embed.is_empty()
             && !trimmed_embed.eq_ignore_ascii_case("none")
             && !trimmed_embed.eq_ignore_ascii_case("disabled");
 
         Ok(Self {
             http,
-            base_url: base_url.trim_end_matches('/').to_string(),
-            api_key,
-            chat_model,
+            base_url: cfg.ai_api_base_url.trim_end_matches('/').to_string(),
+            api_key: cfg.ai_api_key.clone(),
+            chat_model: cfg.ai_chat_model.clone(),
             embed_model: trimmed_embed,
-            embed_enabled,
-            embed_disabled_until: Arc::new(Mutex::new(None)),
+            decision_model: cfg.ai_decision_model.clone(),
+            search_engine: cfg.ai_search_engine.clone(),
+            tts_model: cfg.ai_tts_model.clone(),
+            tts_voice: cfg.ai_tts_voice.clone(),
+            embed_gate: CooldownGate::new(embed_enabled),
+            decision_gate: CooldownGate::new(cfg.ai_decisions_enabled),
+            search_gate: CooldownGate::new(cfg.ai_search_enabled),
+            tts_gate: CooldownGate::new(cfg.ai_tts_enabled),
         })
     }
 
@@ -257,33 +218,31 @@ impl AiClient {
     }
 
     pub fn embed_model(&self) -> &str {
-        if self.embed_enabled {
+        if self.embed_gate.enabled {
             &self.embed_model
         } else {
             "disabled"
         }
     }
 
-    pub fn embeddings_likely_available(&self) -> bool {
-        if !self.embed_enabled {
-            return false;
-        }
-        let guard = self
-            .embed_disabled_until
-            .lock()
-            .expect("embed cooldown mutex poisoned");
-        match *guard {
-            Some(until) => Instant::now() >= until,
-            None => true,
-        }
+    pub fn tts_voice(&self) -> &str {
+        &self.tts_voice
     }
 
-    fn trip_embed_cooldown(&self) {
-        let mut guard = self
-            .embed_disabled_until
-            .lock()
-            .expect("embed cooldown mutex poisoned");
-        *guard = Some(Instant::now() + Duration::from_secs(EMBED_COOLDOWN_SECS));
+    pub fn embeddings_likely_available(&self) -> bool {
+        self.embed_gate.is_available()
+    }
+
+    pub fn decisions_likely_available(&self) -> bool {
+        self.decision_gate.is_available()
+    }
+
+    pub fn search_likely_available(&self) -> bool {
+        self.search_gate.is_available()
+    }
+
+    pub fn tts_likely_available(&self) -> bool {
+        self.tts_gate.is_available()
     }
 
     fn apply_auth(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
@@ -296,18 +255,19 @@ impl AiClient {
     async fn post_chat_raw(
         &self,
         body: &ChatCompletionRequest<'_>,
+        task_type: Option<&str>,
     ) -> Result<(StatusCode, String)> {
         let endpoint = format!("{}/chat/completions", self.base_url);
         let backoffs_ms = [1000_u64, 2500_u64];
 
         let mut attempt = 0usize;
         loop {
-            let send_res = self
-                .apply_auth(self.http.post(&endpoint).json(body))
-                .send()
-                .await;
+            let mut req = self.apply_auth(self.http.post(&endpoint).json(body));
+            if let Some(tt) = task_type {
+                req = req.header("X-FreeLLM-Task-Type", tt);
+            }
 
-            match send_res {
+            match req.send().await {
                 Ok(resp) => {
                     let status = resp.status();
                     let text = resp
@@ -335,7 +295,8 @@ impl AiClient {
                         attempt += 1;
                         continue;
                     }
-                    return Err(err).with_context(|| format!("failed to contact chat endpoint {endpoint}"));
+                    return Err(err)
+                        .with_context(|| format!("failed to contact chat endpoint {endpoint}"));
                 }
             }
         }
@@ -347,8 +308,21 @@ impl AiClient {
         temperature: f32,
         max_tokens: u32,
     ) -> Result<String> {
+        self.chat_with_options(messages, None, None, temperature, max_tokens)
+            .await
+    }
+
+    pub async fn chat_with_options(
+        &self,
+        messages: &[ChatMessage],
+        model_override: Option<&str>,
+        task_type: Option<&str>,
+        temperature: f32,
+        max_tokens: u32,
+    ) -> Result<String> {
+        let model = model_override.unwrap_or(&self.chat_model);
         let body = ChatCompletionRequest {
-            model: &self.chat_model,
+            model,
             messages,
             temperature,
             max_tokens,
@@ -356,7 +330,7 @@ impl AiClient {
             tool_choice: None,
         };
 
-        let (status, text) = self.post_chat_raw(&body).await?;
+        let (status, text) = self.post_chat_raw(&body, task_type).await?;
         if !status.is_success() {
             anyhow::bail!("chat completion error HTTP {status}: {text}");
         }
@@ -371,7 +345,7 @@ impl AiClient {
             .and_then(|c| c.message.content)
             .unwrap_or_default();
 
-        let content = strip_think_tags(&raw_content);
+        let content = strip_tool_call_tags(&strip_think_tags(&raw_content));
         if content.is_empty() {
             anyhow::bail!("AI chat model returned empty content");
         }
@@ -383,6 +357,8 @@ impl AiClient {
         &self,
         messages: &[ChatMessage],
         tools: &[ToolDefinition],
+        model_override: Option<&str>,
+        task_type: Option<&str>,
         temperature: f32,
         max_tokens: u32,
     ) -> Result<ChatTurnResponse> {
@@ -392,8 +368,9 @@ impl AiClient {
             (Some(tools), Some("auto"))
         };
 
+        let model = model_override.unwrap_or(&self.chat_model);
         let body = ChatCompletionRequest {
-            model: &self.chat_model,
+            model,
             messages,
             temperature,
             max_tokens,
@@ -401,7 +378,7 @@ impl AiClient {
             tool_choice: choice_opt,
         };
 
-        let (status, text) = self.post_chat_raw(&body).await?;
+        let (status, text) = self.post_chat_raw(&body, task_type).await?;
         if !status.is_success() {
             let lower = text.to_ascii_lowercase();
             let looks_unsupported = matches!(
@@ -429,20 +406,48 @@ impl AiClient {
             .next()
             .context("AI chat model returned zero choices")?;
 
-        let content = choice
+        let raw_text = choice
             .message
             .content
             .map(|c| strip_think_tags(&c))
             .filter(|c| !c.is_empty());
-        let tool_calls = choice.message.tool_calls.unwrap_or_default();
 
-        if content.is_none() && tool_calls.is_empty() {
+        let native_tool_calls = choice.message.tool_calls.unwrap_or_default();
+        if !native_tool_calls.is_empty() {
+            let cleaned_content = raw_text
+                .map(|t| strip_tool_call_tags(&t))
+                .filter(|t| !t.is_empty());
+            return Ok(ChatTurnResponse {
+                content: cleaned_content,
+                tool_calls: native_tool_calls,
+                inline_rescued: false,
+            });
+        }
+
+        // Rescue Qwen3 XML / Hermes inline <tool_call> blocks emitted inside content.
+        if let Some(ref text_body) = raw_text {
+            let (remaining, rescued) = rescue_inline_tool_calls(text_body);
+            if !rescued.is_empty() {
+                return Ok(ChatTurnResponse {
+                    content: remaining,
+                    tool_calls: rescued,
+                    inline_rescued: true,
+                });
+            }
+        }
+
+        let cleaned_content = raw_text
+            .map(|t| strip_tool_call_tags(&t))
+            .filter(|t| !t.is_empty());
+
+        if cleaned_content.is_none() {
             anyhow::bail!("AI chat model returned empty content and no tool_calls");
         }
 
         Ok(ChatTurnResponse {
-            content,
-            tool_calls,
+            content: cleaned_content,
+            tool_calls: Vec::new(),
+            inline_rescued: false,
         })
     }
 
@@ -457,10 +462,17 @@ impl AiClient {
     }
 
     pub async fn embed_batch(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>> {
+        Ok(self.embed_batch_with_meta(inputs).await?.vectors)
+    }
+
+    pub async fn embed_batch_with_meta(&self, inputs: &[String]) -> Result<EmbeddingBatchOutput> {
         if inputs.is_empty() {
-            return Ok(Vec::new());
+            return Ok(EmbeddingBatchOutput {
+                vectors: Vec::new(),
+                model: None,
+            });
         }
-        if !self.embeddings_likely_available() {
+        if !self.embed_gate.is_available() {
             anyhow::bail!("embeddings disabled or in cooldown");
         }
 
@@ -470,16 +482,25 @@ impl AiClient {
             input: inputs,
         };
 
-        let resp = match self
-            .apply_auth(self.http.post(&endpoint).json(&body))
-            .send()
-            .await
-        {
-            Ok(r) => r,
-            Err(err) => {
-                self.trip_embed_cooldown();
-                return Err(err)
-                    .with_context(|| format!("failed to contact embedding endpoint {endpoint}"));
+        let mut retried_429 = false;
+        let resp = loop {
+            match self
+                .apply_auth(self.http.post(&endpoint).json(&body))
+                .send()
+                .await
+            {
+                Ok(r) if r.status() == StatusCode::TOO_MANY_REQUESTS && !retried_429 => {
+                    retried_429 = true;
+                    let wait_secs = parse_retry_after_secs(r.headers()).unwrap_or(2).min(8);
+                    tokio::time::sleep(Duration::from_secs(wait_secs)).await;
+                }
+                Ok(r) => break r,
+                Err(err) => {
+                    self.embed_gate.trip();
+                    return Err(err).with_context(|| {
+                        format!("failed to contact embedding endpoint {endpoint}")
+                    });
+                }
             }
         };
 
@@ -493,8 +514,9 @@ impl AiClient {
                     | StatusCode::NOT_FOUND
                     | StatusCode::METHOD_NOT_ALLOWED
                     | StatusCode::NOT_IMPLEMENTED
+                    | StatusCode::SERVICE_UNAVAILABLE
             ) {
-                self.trip_embed_cooldown();
+                self.embed_gate.trip();
             }
             anyhow::bail!("embedding error HTTP {status}: {text}");
         }
@@ -512,7 +534,220 @@ impl AiClient {
             );
         }
 
-        Ok(items.into_iter().map(|i| i.embedding).collect())
+        Ok(EmbeddingBatchOutput {
+            vectors: items.into_iter().map(|i| i.embedding).collect(),
+            model: parsed.model,
+        })
+    }
+
+    pub async fn decide(
+        &self,
+        state_text: &str,
+        questions: &HashMap<String, DecisionQuestionSpec>,
+    ) -> Result<DecisionResult> {
+        if !self.decision_gate.is_available() {
+            anyhow::bail!("decisions endpoint disabled or in cooldown");
+        }
+        let endpoint = format!("{}/decisions", self.base_url);
+        let model_opt = Some(self.decision_model.as_str()).filter(|m| !m.is_empty());
+        let body = DecisionApiRequest {
+            model: model_opt,
+            state: state_text,
+            questions,
+        };
+
+        let resp = match self
+            .apply_auth(self.http.post(&endpoint).json(&body))
+            .timeout(Duration::from_secs(20))
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(err) => {
+                self.decision_gate.trip();
+                return Err(err)
+                    .with_context(|| format!("failed contacting decisions endpoint {endpoint}"));
+            }
+        };
+
+        let status = resp.status();
+        let text = resp.text().await.context("failed reading decision response")?;
+        if !status.is_success() {
+            if matches!(
+                status,
+                StatusCode::NOT_FOUND
+                    | StatusCode::METHOD_NOT_ALLOWED
+                    | StatusCode::NOT_IMPLEMENTED
+                    | StatusCode::SERVICE_UNAVAILABLE
+            ) {
+                self.decision_gate.trip();
+            }
+            anyhow::bail!("decisions error HTTP {status}: {text}");
+        }
+
+        serde_json::from_str::<DecisionResult>(&text)
+            .with_context(|| format!("invalid decision JSON: {text}"))
+    }
+
+    pub async fn list_decision_models(&self) -> Result<Vec<DecisionModelInfo>> {
+        let endpoint = format!("{}/decisions/models", self.base_url);
+        let resp = self
+            .apply_auth(self.http.get(&endpoint))
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            anyhow::bail!("GET /decisions/models HTTP {}", resp.status());
+        }
+        let parsed: DecisionModelsListResponse = resp.json().await?;
+        Ok(parsed.data)
+    }
+
+    pub async fn web_search(
+        &self,
+        query: &str,
+        max_results: usize,
+        topic: Option<&str>,
+    ) -> Result<WebSearchResponse> {
+        if !self.search_gate.is_available() {
+            anyhow::bail!("search endpoint disabled or in cooldown");
+        }
+        let endpoint = format!("{}/search", self.base_url);
+        let body = SearchApiRequest {
+            query,
+            max_results: max_results.clamp(1, 8),
+            topic,
+            engine: self.search_engine.as_deref(),
+        };
+
+        let resp = match self
+            .apply_auth(self.http.post(&endpoint).json(&body))
+            .timeout(Duration::from_secs(20))
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(err) => {
+                self.search_gate.trip();
+                return Err(err)
+                    .with_context(|| format!("failed contacting search endpoint {endpoint}"));
+            }
+        };
+
+        let status = resp.status();
+        let text = resp.text().await.context("failed reading search response")?;
+        if !status.is_success() {
+            if matches!(
+                status,
+                StatusCode::NOT_FOUND
+                    | StatusCode::METHOD_NOT_ALLOWED
+                    | StatusCode::NOT_IMPLEMENTED
+                    | StatusCode::SERVICE_UNAVAILABLE
+            ) {
+                self.search_gate.trip();
+            }
+            anyhow::bail!("search error HTTP {status}: {text}");
+        }
+
+        serde_json::from_str::<WebSearchResponse>(&text)
+            .with_context(|| format!("invalid search JSON: {text}"))
+    }
+
+    pub async fn list_search_engines(&self) -> Result<Vec<String>> {
+        let endpoint = format!("{}/search/engines", self.base_url);
+        let resp = self
+            .apply_auth(self.http.get(&endpoint))
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            anyhow::bail!("GET /search/engines HTTP {}", resp.status());
+        }
+        let entries: Vec<SearchEngineEntry> = resp.json().await?;
+        Ok(entries
+            .into_iter()
+            .filter(|e| e.usable.unwrap_or(true) && e.enabled.unwrap_or(true))
+            .filter_map(|e| e.engine.or(e.id).or(e.name))
+            .collect())
+    }
+
+    pub async fn text_to_speech(
+        &self,
+        input: &str,
+        voice_override: Option<&str>,
+        response_format: Option<&str>,
+    ) -> Result<SpeechAudio> {
+        if !self.tts_gate.is_available() {
+            anyhow::bail!("audio speech endpoint disabled or in cooldown");
+        }
+        let endpoint = format!("{}/audio/speech", self.base_url);
+        let model_opt = Some(self.tts_model.as_str()).filter(|m| !m.is_empty());
+        let voice = voice_override.unwrap_or(&self.tts_voice);
+        let voice_opt = Some(voice).filter(|v| !v.is_empty());
+        let format = response_format.unwrap_or("mp3");
+
+        let body = SpeechApiRequest {
+            model: model_opt,
+            input,
+            voice: voice_opt,
+            response_format: Some(format),
+        };
+
+        let resp = match self
+            .apply_auth(self.http.post(&endpoint).json(&body))
+            .timeout(Duration::from_secs(45))
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(err) => {
+                self.tts_gate.trip();
+                return Err(err)
+                    .with_context(|| format!("failed contacting audio/speech endpoint {endpoint}"));
+            }
+        };
+
+        let status = resp.status();
+        let content_type = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("audio/mpeg")
+            .to_string();
+
+        if !status.is_success() {
+            let err_text = resp.text().await.unwrap_or_default();
+            if matches!(
+                status,
+                StatusCode::NOT_FOUND
+                    | StatusCode::METHOD_NOT_ALLOWED
+                    | StatusCode::NOT_IMPLEMENTED
+                    | StatusCode::SERVICE_UNAVAILABLE
+            ) {
+                self.tts_gate.trip();
+            }
+            anyhow::bail!("audio/speech error HTTP {status}: {err_text}");
+        }
+
+        let bytes = resp.bytes().await?.to_vec();
+        if bytes.is_empty() {
+            anyhow::bail!("audio/speech returned empty audio body");
+        }
+
+        let file_ext = if content_type.contains("wav") {
+            "wav"
+        } else if content_type.contains("ogg") || content_type.contains("opus") {
+            "ogg"
+        } else {
+            "mp3"
+        }
+        .to_string();
+
+        Ok(SpeechAudio {
+            bytes,
+            content_type,
+            file_ext,
+        })
     }
 
     pub async fn health_check(&self) -> AiHealthStatus {
@@ -550,103 +785,9 @@ impl AiClient {
     }
 }
 
-pub fn strip_think_tags(raw: &str) -> String {
-    let mut out = raw.to_string();
-    while let Some(start) = out.find("<think>") {
-        if let Some(rel_end) = out[start..].find("</think>") {
-            let end = start + rel_end + "</think>".len();
-            out.replace_range(start..end, "");
-        } else {
-            out.truncate(start);
-            break;
-        }
-    }
-    out.trim().to_string()
-}
-
-pub fn parse_json_fenced<T: DeserializeOwned>(raw: &str) -> Result<T> {
-    let cleaned = strip_think_tags(raw);
-    let trimmed = cleaned.trim();
-    let stripped = if let Some(after_start) = trimmed.strip_prefix("```") {
-        let body = after_start
-            .strip_prefix("json")
-            .or_else(|| after_start.strip_prefix("JSON"))
-            .unwrap_or(after_start);
-        body.trim().trim_end_matches("```").trim()
-    } else {
-        trimmed
-    };
-
-    if let Ok(parsed) = serde_json::from_str::<T>(stripped) {
-        return Ok(parsed);
-    }
-
-    if let (Some(start), Some(end)) = (stripped.find('{'), stripped.rfind('}')) {
-        if start < end {
-            let slice = &stripped[start..=end];
-            return serde_json::from_str::<T>(slice)
-                .with_context(|| format!("failed parsing extracted JSON object: {slice}"));
-        }
-    }
-
-    anyhow::bail!("could not parse JSON from model output: {trimmed}")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{parse_json_fenced, strip_think_tags, ToolCall};
-    use serde::Deserialize;
-
-    #[derive(Debug, Deserialize, PartialEq)]
-    struct Sample {
-        ok: bool,
-        count: u32,
-    }
-
-    #[test]
-    fn parses_fenced_and_prose_wrapped_json() {
-        let fenced = "Here is the evaluation:\n```json\n{\"ok\": true, \"count\": 3}\n```";
-        assert_eq!(
-            parse_json_fenced::<Sample>(fenced).unwrap(),
-            Sample { ok: true, count: 3 }
-        );
-
-        let plain = "<think>reasoning here</think>\n{\"ok\": false, \"count\": 0}";
-        assert_eq!(
-            parse_json_fenced::<Sample>(plain).unwrap(),
-            Sample {
-                ok: false,
-                count: 0
-            }
-        );
-    }
-
-    #[test]
-    fn strips_think_blocks_cleanly() {
-        assert_eq!(
-            strip_think_tags("<think>\nstep 1\nstep 2\n</think>\n\nFinal answer."),
-            "Final answer."
-        );
-        assert_eq!(
-            strip_think_tags("Before <think>a</think> middle <think>b</think> after"),
-            "Before  middle  after"
-        );
-        assert_eq!(strip_think_tags("Plain response"), "Plain response");
-    }
-
-    #[test]
-    fn deserializes_openai_tool_call_json() {
-        let raw = r#"{
-            "id": "call_123",
-            "type": "function",
-            "function": {
-                "name": "read_file_lines",
-                "arguments": "{\"file_path\":\"CHANGELOG.md\",\"start_line\":1,\"end_line\":40}"
-            }
-        }"#;
-        let call: ToolCall = serde_json::from_str(raw).unwrap();
-        assert_eq!(call.id, "call_123");
-        assert_eq!(call.function.name, "read_file_lines");
-        assert!(call.function.arguments.contains("CHANGELOG.md"));
-    }
+fn parse_retry_after_secs(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
 }

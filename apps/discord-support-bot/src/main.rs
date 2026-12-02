@@ -40,13 +40,7 @@ async fn main() -> Result<()> {
         cfg.github_repo
     );
 
-    let ai = Arc::new(AiClient::new(
-        cfg.ai_api_base_url.clone(),
-        cfg.ai_api_key.clone(),
-        cfg.ai_chat_model.clone(),
-        cfg.ai_embed_model.clone(),
-        cfg.ai_timeout_secs,
-    )?);
+    let ai = Arc::new(AiClient::from_config(&cfg)?);
 
     let rag = Arc::new(RagStore::open(&cfg.rag_db_path)?);
     let github = Arc::new(GitHubClient::new(

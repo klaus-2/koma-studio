@@ -323,8 +323,8 @@ pub fn extract_version_mention(text: &str) -> Option<String> {
     None
 }
 
-pub fn support_tool_definitions() -> Vec<ToolDefinition> {
-    vec![
+pub fn support_tool_definitions(include_web_search: bool) -> Vec<ToolDefinition> {
+    let mut tools = vec![
         ToolDefinition::function(
             "get_release_info",
             "Read CHANGELOG.md release notes for a specific KŌMA Studio version (e.g. '1.4.7' or '1.4.8') or 'latest'. When querying an older version, also shows newer releases so you can tell the user if a feature was added in a later update.",
@@ -466,7 +466,35 @@ pub fn support_tool_definitions() -> Vec<ToolDefinition> {
                 "required": ["kind", "reason", "summary"]
             }),
         ),
-    ]
+    ];
+
+    if include_web_search {
+        tools.push(ToolDefinition::function(
+            "web_search",
+            "Search the web via /v1/search for external documentation, GPU driver issues, HuggingFace models, or OS-specific errors outside the KŌMA codebase.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Web search query"
+                    },
+                    "max_results": {
+                        "type": "integer",
+                        "description": "Number of results (1-6)"
+                    },
+                    "topic": {
+                        "type": "string",
+                        "enum": ["general", "news"],
+                        "description": "Search topic"
+                    }
+                },
+                "required": ["query"]
+            }),
+        ));
+    }
+
+    tools
 }
 
 #[cfg(test)]

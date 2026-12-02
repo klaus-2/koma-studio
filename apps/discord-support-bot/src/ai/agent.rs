@@ -1,10 +1,14 @@
 use std::collections::HashSet;
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use tracing::{debug, warn};
 
-use crate::ai::client::{is_tools_unsupported_error, ChatMessage, ToolCall};
-use crate::discord::formatting::detect_portuguese;
+use crate::ai::client::{
+    is_tools_unsupported_error, strip_tool_call_tags, ChatMessage, ToolCall,
+};
+use crate::ai::decisions::{
+    classify_support_turn, evaluate_answer_and_triage, evaluate_context_sufficiency,
+};
 use crate::discord::prompts::build_agent_system_prompt;
 use crate::discord::BotState;
 use crate::rag::repo_tools::{
@@ -31,8 +35,41 @@ pub struct GitHubOpportunity {
 pub struct SupportAnswer {
     pub answer: String,
     pub citations: Vec<SourceCitation>,
+    pub web_sources: Vec<(String, String)>,
     pub github_opportunity: Option<GitHubOpportunity>,
-    pub tool_calls_used: usize,
+    pub wants_audio: bool,
+}
+
+fn value_to_usize(v: &serde_json::Value) -> Option<usize> {
+    match v {
+        serde_json::Value::Number(n) => n
+            .as_u64()
+            .map(|u| u as usize)
+            .or_else(|| n.as_f64().filter(|f| *f >= 0.0).map(|f| f.round() as usize)),
+        serde_json::Value::String(s) => s
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|f| *f >= 0.0)
+            .map(|f| f.round() as usize),
+        _ => None,
+    }
+}
+
+fn deserialize_usize_lenient<'de, D>(deserializer: D) -> Result<usize, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let val = serde_json::Value::deserialize(deserializer)?;
+    value_to_usize(&val).ok_or_else(|| serde::de::Error::custom("expected positive integer"))
+}
+
+fn deserialize_opt_usize_lenient<'de, D>(deserializer: D) -> Result<Option<usize>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let opt = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(opt.and_then(|v| value_to_usize(&v)))
 }
 
 #[derive(Deserialize)]
@@ -42,7 +79,7 @@ struct SearchArgs {
     area: Option<String>,
     #[serde(default)]
     path_prefix: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_opt_usize_lenient")]
     limit: Option<usize>,
 }
 
@@ -51,7 +88,7 @@ struct GrepArgs {
     pattern: String,
     #[serde(default)]
     path_prefix: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_opt_usize_lenient")]
     max_results: Option<usize>,
 }
 
@@ -61,14 +98,16 @@ struct ListFilesArgs {
     path_prefix: Option<String>,
     #[serde(default)]
     name_contains: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_opt_usize_lenient")]
     limit: Option<usize>,
 }
 
 #[derive(Deserialize)]
 struct ReadFileArgs {
     file_path: String,
+    #[serde(deserialize_with = "deserialize_usize_lenient")]
     start_line: usize,
+    #[serde(deserialize_with = "deserialize_usize_lenient")]
     end_line: usize,
 }
 
@@ -84,6 +123,15 @@ struct SearchIssuesArgs {
 }
 
 #[derive(Deserialize)]
+struct WebSearchArgs {
+    query: String,
+    #[serde(default, deserialize_with = "deserialize_opt_usize_lenient")]
+    max_results: Option<usize>,
+    #[serde(default)]
+    topic: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct FlagGithubArgs {
     kind: String,
     reason: String,
@@ -96,6 +144,11 @@ pub async fn run_support_agent(
     question: &str,
     extra_context: Option<&str>,
 ) -> SupportAnswer {
+    // Phase 1: Decision Gate 1 — Intent, complexity, routing, web search & audio flags.
+    let classification = classify_support_turn(&state.ai, question, extra_context).await;
+    let model_override = classification.recommended_model_override(state.ai.chat_model());
+    let task_type = classification.recommended_task_type();
+
     let snapshot = build_repo_snapshot(&state.config.repo_root);
     let version_mention = extract_version_mention(question);
     let version_context = version_mention.as_deref().map(|v| {
@@ -103,13 +156,17 @@ pub async fn run_support_agent(
         text
     });
 
+    // Phase 2: Fast Hybrid RAG retrieval (/v1/embeddings + FTS5 v2).
     let has_embeddings = state
         .rag
         .stats()
         .map(|s| s.embedded_chunks_count > 0)
         .unwrap_or(false);
 
-    let query_vec = if has_embeddings && state.ai.embeddings_likely_available() {
+    let query_vec = if classification.intent != "chitchat"
+        && has_embeddings
+        && state.ai.embeddings_likely_available()
+    {
         state
             .ai
             .embed_batch(&[question.to_string()])
@@ -120,10 +177,55 @@ pub async fn run_support_agent(
         None
     };
 
-    let initial_chunks = state
-        .rag
-        .hybrid_search(question, query_vec.as_deref(), state.config.rag_top_k)
-        .unwrap_or_default();
+    let initial_chunks = if classification.intent == "chitchat" {
+        Vec::new()
+    } else {
+        state
+            .rag
+            .hybrid_search(question, query_vec.as_deref(), state.config.rag_top_k)
+            .unwrap_or_default()
+    };
+
+    let mut web_sources: Vec<(String, String)> = Vec::new();
+    let mut web_context_buf: Option<String> = None;
+
+    if (classification.needs_web_search || classification.intent == "external_help")
+        && state.config.ai_search_enabled
+        && state.ai.search_likely_available()
+    {
+        if let Ok(sr) = state.ai.web_search(question, 3, None).await {
+            if !sr.results.is_empty() || sr.answer.is_some() {
+                let mut lines = Vec::new();
+                if let Some(ans) = sr.answer {
+                    lines.push(format!("Summary ({}/{}): {}", sr.provider, sr.engine, ans));
+                }
+                for hit in sr.results.into_iter().take(3) {
+                    if !hit.url.is_empty() {
+                        let title = if hit.title.trim().is_empty() {
+                            hit.url.clone()
+                        } else {
+                            hit.title.clone()
+                        };
+                        web_sources.push((title.clone(), hit.url.clone()));
+                        let snippet: String = hit.content.chars().take(350).collect();
+                        lines.push(format!("- [{}]({}) — {}", title, hit.url, snippet));
+                    }
+                }
+                if !lines.is_empty() {
+                    web_context_buf = Some(lines.join("\n"));
+                }
+            }
+        }
+    }
+
+    let intent_hint = if classification.used_decision_api {
+        Some(format!(
+            "Classified intent: `{}` | complexity: `{}`",
+            classification.intent, classification.complexity
+        ))
+    } else {
+        None
+    };
 
     let history = state.recent_history(channel_id).await;
     let system_prompt = build_agent_system_prompt(
@@ -131,9 +233,11 @@ pub async fn run_support_agent(
         &initial_chunks,
         version_context.as_deref(),
         extra_context,
+        web_context_buf.as_deref(),
+        intent_hint.as_deref(),
     );
 
-    let mut messages = Vec::with_capacity(10);
+    let mut messages = Vec::with_capacity(12);
     messages.push(ChatMessage::system(system_prompt));
     for prev in history.iter().skip(history.len().saturating_sub(6)) {
         messages.push(prev.clone());
@@ -155,11 +259,26 @@ pub async fn run_support_agent(
         }
     }
 
+    // Phase 3: Decision Gate 2 — Skip tool loop if chitchat or context is already sufficient.
+    let mut skip_tools = !state.config.ai_tools_enabled || classification.intent == "chitchat";
+    if !skip_tools && !classification.needs_code_investigation && !initial_chunks.is_empty() {
+        let preview = build_snippets_preview(&initial_chunks, version_context.as_deref());
+        let check = evaluate_context_sufficiency(&state.ai, question, &preview).await;
+        if check.sufficient {
+            debug!(
+                "Skipping tool loop per Decision Gate 2 (confidence={:.2})",
+                check.confidence
+            );
+            skip_tools = true;
+        }
+    }
+
     let mut final_raw_answer: Option<String> = None;
-    let mut tools_rejected = !state.config.ai_tools_enabled;
+    let mut tools_rejected = skip_tools;
 
     if !tools_rejected {
-        let tools = support_tool_definitions();
+        let include_web_tool = state.config.ai_search_enabled && state.ai.search_likely_available();
+        let tools = support_tool_definitions(include_web_tool);
         let max_rounds = state.config.ai_max_tool_rounds.clamp(1, 6);
         let mut seen_tool_calls: HashSet<String> = HashSet::new();
 
@@ -170,7 +289,14 @@ pub async fn run_support_agent(
 
             match state
                 .ai
-                .chat_with_tools(&messages, turn_tools, 0.2, 1300)
+                .chat_with_tools(
+                    &messages,
+                    turn_tools,
+                    model_override.as_deref(),
+                    Some(task_type),
+                    0.2,
+                    1300,
+                )
                 .await
             {
                 Ok(turn) => {
@@ -179,31 +305,56 @@ pub async fn run_support_agent(
                         break;
                     }
 
-                    messages.push(ChatMessage::assistant_with_tool_calls(
-                        turn.content.clone(),
-                        turn.tool_calls.clone(),
-                    ));
-
-                    for call in turn.tool_calls {
-                        tool_calls_used += 1;
-                        let dedup_key = format!("{}:{}", call.function.name, call.function.arguments);
-                        let tool_output = if !seen_tool_calls.insert(dedup_key) {
-                            "Already executed this exact tool call earlier in this turn; use the previous output or try different parameters.".to_string()
-                        } else {
-                            execute_repo_tool(
+                    if turn.inline_rescued {
+                        let mut tool_outputs = Vec::with_capacity(turn.tool_calls.len());
+                        for call in turn.tool_calls {
+                            tool_calls_used += 1;
+                            let out = run_dedup_tool(
                                 state,
                                 &call,
+                                &mut seen_tool_calls,
                                 &mut verified_citations,
+                                &mut web_sources,
                                 &mut github_opportunity,
                             )
-                            .await
-                        };
-                        let capped_output: String = tool_output.chars().take(2800).collect();
-                        messages.push(ChatMessage::tool_result(
-                            call.id,
-                            call.function.name,
-                            capped_output,
+                            .await;
+                            let capped: String = out.chars().take(2400).collect();
+                            tool_outputs.push(format!(
+                                "### Tool `{}` result:\n{}",
+                                call.function.name, capped
+                            ));
+                        }
+                        if let Some(prose) = turn.content {
+                            messages.push(ChatMessage::assistant(prose));
+                        }
+                        messages.push(ChatMessage::user(format!(
+                            "[Tool Results]\n{}\n\nUse these verified tool results to write your final answer in clean Discord Markdown. Do NOT emit `<tool_call>` or `<function=...>` tags.",
+                            tool_outputs.join("\n\n")
+                        )));
+                    } else {
+                        messages.push(ChatMessage::assistant_with_tool_calls(
+                            turn.content.clone(),
+                            turn.tool_calls.clone(),
                         ));
+
+                        for call in turn.tool_calls {
+                            tool_calls_used += 1;
+                            let out = run_dedup_tool(
+                                state,
+                                &call,
+                                &mut seen_tool_calls,
+                                &mut verified_citations,
+                                &mut web_sources,
+                                &mut github_opportunity,
+                            )
+                            .await;
+                            let capped: String = out.chars().take(2800).collect();
+                            messages.push(ChatMessage::tool_result(
+                                call.id,
+                                call.function.name,
+                                capped,
+                            ));
+                        }
                     }
                 }
                 Err(err) => {
@@ -219,46 +370,129 @@ pub async fn run_support_agent(
         }
     }
 
-    if final_raw_answer.is_none() && tools_rejected {
-        match state.ai.chat(&messages, 0.25, 1300).await {
+    // Phase 4: Zero-leak synthesis guard if tool loop ended without clean prose or tools were skipped.
+    let needs_clean_synthesis = final_raw_answer
+        .as_deref()
+        .map(|s| strip_tool_call_tags(s).is_empty())
+        .unwrap_or(true);
+
+    if needs_clean_synthesis && (tools_rejected || tool_calls_used > 0) {
+        if tool_calls_used > 0 {
+            messages.push(ChatMessage::user(
+                "Synthesize your final answer now in clean Discord Markdown based on the verified tool results above. Never output `<tool_call>` or `<function=...>` XML tags.",
+            ));
+        }
+        match state
+            .ai
+            .chat_with_options(
+                &messages,
+                model_override.as_deref(),
+                Some(task_type),
+                0.25,
+                1300,
+            )
+            .await
+        {
             Ok(reply) => final_raw_answer = Some(reply),
             Err(err) => {
-                warn!("AI fallback chat failed: {err:#}");
+                warn!("AI synthesis chat failed: {err:#}");
             }
         }
     }
 
     let answer = match final_raw_answer {
         Some(raw) => {
-            let (cleaned, marker_opp) = extract_github_opportunity_marker(&raw);
+            let no_tags = strip_tool_call_tags(&raw);
+            let (cleaned, marker_opp) = extract_github_opportunity_marker(&no_tags);
             if github_opportunity.is_none() {
                 github_opportunity = marker_opp;
             }
-            state
-                .push_history(channel_id, ChatMessage::user(question.to_string()))
-                .await;
-            state
-                .push_history(channel_id, ChatMessage::assistant(cleaned.clone()))
-                .await;
-            cleaned
+            if cleaned.trim().is_empty() {
+                build_offline_fallback_answer(state, &initial_chunks)
+            } else {
+                state
+                    .push_history(channel_id, ChatMessage::user(question.to_string()))
+                    .await;
+                state
+                    .push_history(channel_id, ChatMessage::assistant(cleaned.clone()))
+                    .await;
+                cleaned
+            }
         }
-        None => build_offline_fallback_answer(state, question, &initial_chunks),
+        None => build_offline_fallback_answer(state, &initial_chunks),
     };
+
+    // Phase 5: Decision Gate 3 — Calibrated post-answer GitHub triage.
+    if classification.intent != "chitchat" {
+        if let Some(post_dec) = evaluate_answer_and_triage(
+            &state.ai,
+            question,
+            &answer,
+            &snapshot.current_version,
+        )
+        .await
+        {
+            if !post_dec.should_suggest_github {
+                // Suppress noisy GitHub cards when the feature already exists or question was answered.
+                github_opportunity = None;
+            } else if github_opportunity.is_none() {
+                if let Some(kind) = post_dec.github_kind {
+                    github_opportunity = Some(GitHubOpportunity {
+                        kind,
+                        reason: "Detected unresolved bug or missing feature via Decision triage."
+                            .to_string(),
+                        summary: question.chars().take(240).collect(),
+                    });
+                }
+            }
+        }
+    } else {
+        github_opportunity = None;
+    }
 
     let citations = merge_and_dedup_citations(verified_citations, &initial_chunks, 4);
 
     SupportAnswer {
         answer,
         citations,
+        web_sources,
         github_opportunity,
-        tool_calls_used,
+        wants_audio: classification.wants_audio_reply,
     }
+}
+
+fn build_snippets_preview(chunks: &[RetrievedChunk], version_ctx: Option<&str>) -> String {
+    let mut parts = Vec::new();
+    if let Some(v) = version_ctx {
+        parts.push(v.chars().take(800).collect::<String>());
+    }
+    for c in chunks.iter().take(4) {
+        let body: String = c.content.chars().take(500).collect();
+        parts.push(format!("`{}` (L{}-{}):\n{}", c.file_path, c.start_line, c.end_line, body));
+    }
+    parts.join("\n\n")
+}
+
+async fn run_dedup_tool(
+    state: &BotState,
+    call: &ToolCall,
+    seen_tool_calls: &mut HashSet<String>,
+    citations: &mut Vec<SourceCitation>,
+    web_sources: &mut Vec<(String, String)>,
+    github_opp: &mut Option<GitHubOpportunity>,
+) -> String {
+    let dedup_key = format!("{}:{}", call.function.name, call.function.arguments);
+    if !seen_tool_calls.insert(dedup_key) {
+        return "Already executed this exact tool call earlier in this turn; use the previous output or try different parameters.".to_string();
+    }
+    execute_repo_tool(state, call, citations, web_sources, github_opp).await
 }
 
 async fn execute_repo_tool(
     state: &BotState,
     call: &ToolCall,
     citations: &mut Vec<SourceCitation>,
+    web_sources: &mut Vec<(String, String)>,
     github_opp: &mut Option<GitHubOpportunity>,
 ) -> String {
     let name = call.function.name.as_str();
@@ -400,6 +634,41 @@ async fn execute_repo_tool(
                 Err(err) => format!("GitHub search unavailable: {err}"),
             }
         }
+        "web_search" => {
+            let Ok(parsed) = serde_json::from_str::<WebSearchArgs>(args) else {
+                return "Invalid JSON arguments for web_search.".to_string();
+            };
+            let max_results = parsed.max_results.unwrap_or(4).clamp(1, 6);
+            match state
+                .ai
+                .web_search(&parsed.query, max_results, parsed.topic.as_deref())
+                .await
+            {
+                Ok(resp) if resp.results.is_empty() && resp.answer.is_none() => {
+                    format!("No web search results for `{}`.", parsed.query)
+                }
+                Ok(resp) => {
+                    let mut out = Vec::new();
+                    if let Some(ans) = resp.answer {
+                        out.push(format!("Summary: {ans}"));
+                    }
+                    for hit in resp.results {
+                        if !hit.url.is_empty() {
+                            let title = if hit.title.trim().is_empty() {
+                                hit.url.clone()
+                            } else {
+                                hit.title.clone()
+                            };
+                            web_sources.push((title.clone(), hit.url.clone()));
+                            let snippet: String = hit.content.chars().take(400).collect();
+                            out.push(format!("- [{}]({}) — {}", title, hit.url, snippet));
+                        }
+                    }
+                    out.join("\n")
+                }
+                Err(err) => format!("web_search unavailable: {err}"),
+            }
+        }
         "flag_github_opportunity" => {
             let Ok(parsed) = serde_json::from_str::<FlagGithubArgs>(args) else {
                 return "Invalid JSON arguments for flag_github_opportunity.".to_string();
@@ -416,24 +685,12 @@ async fn execute_repo_tool(
     }
 }
 
-fn build_offline_fallback_answer(
-    state: &BotState,
-    question: &str,
-    chunks: &[RetrievedChunk],
-) -> String {
-    let is_pt = detect_portuguese(question);
+fn build_offline_fallback_answer(state: &BotState, chunks: &[RetrievedChunk]) -> String {
     if chunks.is_empty() {
-        if is_pt {
-            format!(
-                "O serviço de IA local (`{}`) está temporariamente indisponível e não encontrei trechos correspondentes no índice do repositório.",
-                state.ai.base_url()
-            )
-        } else {
-            format!(
-                "The local AI endpoint (`{}`) is currently unreachable, and no matching snippets were found in the RAG index.",
-                state.ai.base_url()
-            )
-        }
+        format!(
+            "The AI endpoint (`{}`) is currently unreachable, and no matching snippets were found in the RAG index.",
+            state.ai.base_url()
+        )
     } else {
         let refs = chunks
             .iter()
@@ -441,15 +698,9 @@ fn build_offline_fallback_answer(
             .map(|c| format!("- `{}` (L{}-{})", c.file_path, c.start_line, c.end_line))
             .collect::<Vec<_>>()
             .join("\n");
-        if is_pt {
-            format!(
-                "O modelo de IA está temporariamente offline, mas encontrei estes arquivos relevantes no repositório:\n{refs}"
-            )
-        } else {
-            format!(
-                "The AI chat model is currently offline, so here are the most relevant repository sections I found:\n{refs}"
-            )
-        }
+        format!(
+            "The AI chat model is currently offline, so here are the most relevant repository sections I found:\n{refs}"
+        )
     }
 }
 
@@ -528,5 +779,13 @@ mod tests {
         let opp = opp.unwrap();
         assert_eq!(opp.kind, ProposalKind::Issue);
         assert!(opp.reason.contains("Linux"));
+    }
+
+    #[test]
+    fn lenient_grep_args_accepts_float_from_qwen_xml() {
+        let json = r#"{"max_results": 10.0, "path_prefix": "packages/interface/src", "pattern": "Model Vault"}"#;
+        let parsed: GrepArgs = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed.max_results, Some(10));
+        assert_eq!(parsed.pattern, "Model Vault");
     }
 }

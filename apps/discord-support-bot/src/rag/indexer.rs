@@ -15,6 +15,7 @@ use super::store::RagStore;
 
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 const EMBED_BATCH_SIZE: usize = 16;
+const BACKFILL_CAP_PER_SYNC: usize = 400;
 
 #[derive(Debug, Clone, Default)]
 pub struct IndexReport {
@@ -23,7 +24,45 @@ pub struct IndexReport {
     pub skipped_unchanged: usize,
     pub removed_files: usize,
     pub indexed_chunks: usize,
+    pub backfilled_embeddings: usize,
     pub embeddings_enabled: bool,
+}
+
+fn ensure_embedding_family_consistency(
+    store: &RagStore,
+    configured_model: &str,
+    resolved_model: Option<&str>,
+    dims: usize,
+) -> Result<()> {
+    let family = resolved_model
+        .filter(|m| !m.trim().is_empty())
+        .unwrap_or(configured_model);
+    let sig = format!("{family}:{dims}");
+    let prev = store.get_meta("embed_family_sig")?;
+    if prev.as_deref() != Some(sig.as_str()) {
+        if prev.is_some() {
+            warn!(
+                "Embedding family changed ({:?} -> {}), clearing incompatible vector cache",
+                prev, sig
+            );
+            store.clear_all_embeddings()?;
+        }
+        store.set_meta("embed_family_sig", &sig)?;
+    }
+    Ok(())
+}
+
+fn format_embed_input(
+    file_path: &str,
+    area: &str,
+    symbol: Option<&str>,
+    content: &str,
+) -> String {
+    let header = match symbol {
+        Some(sym) => format!("{file_path} [{area}] ({sym})"),
+        None => format!("{file_path} [{area}]"),
+    };
+    format!("{header}\n{content}")
 }
 
 pub async fn sync_repository(
@@ -56,6 +95,7 @@ pub async fn sync_repository(
     }
 
     let mut embed_offline_warned = false;
+    let mut family_checked = false;
 
     for (rel_path, full_path) in files {
         let Ok(content) = fs::read_to_string(&full_path) else {
@@ -86,25 +126,32 @@ pub async fn sync_repository(
             let texts: Vec<String> = chunks
                 .iter()
                 .map(|c| {
-                    let header = match &c.symbol {
-                        Some(sym) => format!("{} [{}] ({})", c.file_path, c.area, sym),
-                        None => format!("{} [{}]", c.file_path, c.area),
-                    };
-                    format!("{header}\n{}", c.content)
+                    format_embed_input(&c.file_path, &c.area, c.symbol.as_deref(), &c.content)
                 })
                 .collect();
 
             for batch in texts.chunks(EMBED_BATCH_SIZE) {
-                match ai.embed_batch(batch).await {
-                    Ok(vecs) => {
-                        for vec in vecs {
+                match ai.embed_batch_with_meta(batch).await {
+                    Ok(out) => {
+                        if !family_checked {
+                            if let Some(first) = out.vectors.first() {
+                                ensure_embedding_family_consistency(
+                                    &store,
+                                    ai.embed_model(),
+                                    out.model.as_deref(),
+                                    first.len(),
+                                )?;
+                                family_checked = true;
+                            }
+                        }
+                        for vec in out.vectors {
                             embeddings.push(Some(vec));
                         }
                     }
                     Err(err) => {
                         if !embed_offline_warned {
                             warn!(
-                                "local embedding endpoint unavailable during indexing (falling back to SQLite FTS5 keyword search): {err}"
+                                "embedding endpoint unavailable during indexing (falling back to SQLite FTS5 keyword search): {err}"
                             );
                             embed_offline_warned = true;
                         }
@@ -126,13 +173,50 @@ pub async fn sync_repository(
         debug!("indexed {} ({} chunks)", rel_path, chunks.len());
     }
 
+    // Backfill chunks that were indexed while /v1/embeddings was offline/disabled.
+    if report.embeddings_enabled {
+        let missing = store.list_chunks_missing_embeddings(BACKFILL_CAP_PER_SYNC)?;
+        for batch in missing.chunks(EMBED_BATCH_SIZE) {
+            let inputs: Vec<String> = batch
+                .iter()
+                .map(|c| format_embed_input(&c.file_path, &c.area, c.symbol.as_deref(), &c.content))
+                .collect();
+
+            match ai.embed_batch_with_meta(&inputs).await {
+                Ok(out) => {
+                    if !family_checked {
+                        if let Some(first) = out.vectors.first() {
+                            ensure_embedding_family_consistency(
+                                &store,
+                                ai.embed_model(),
+                                out.model.as_deref(),
+                                first.len(),
+                            )?;
+                            family_checked = true;
+                        }
+                    }
+                    for (chunk, vec) in batch.iter().zip(out.vectors.iter()) {
+                        store.update_chunk_embedding(chunk.id, vec)?;
+                        report.backfilled_embeddings += 1;
+                    }
+                }
+                Err(err) => {
+                    warn!("embedding backfill paused (endpoint error): {err}");
+                    report.embeddings_enabled = false;
+                    break;
+                }
+            }
+        }
+    }
+
     info!(
-        "RAG repo sync complete: scanned={}, updated={}, skipped={}, removed={}, chunks={}, embeddings={}",
+        "RAG repo sync complete: scanned={}, updated={}, skipped={}, removed={}, chunks={}, backfilled={}, embeddings={}",
         report.scanned_files,
         report.updated_files,
         report.skipped_unchanged,
         report.removed_files,
         report.indexed_chunks,
+        report.backfilled_embeddings,
         report.embeddings_enabled
     );
 

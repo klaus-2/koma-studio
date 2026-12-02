@@ -19,6 +19,13 @@ pub struct AppConfig {
     pub ai_timeout_secs: u64,
     pub ai_tools_enabled: bool,
     pub ai_max_tool_rounds: usize,
+    pub ai_decisions_enabled: bool,
+    pub ai_decision_model: String,
+    pub ai_search_enabled: bool,
+    pub ai_search_engine: Option<String>,
+    pub ai_tts_enabled: bool,
+    pub ai_tts_model: String,
+    pub ai_tts_voice: String,
 
     pub repo_root: PathBuf,
     pub rag_db_path: PathBuf,
@@ -81,12 +88,31 @@ impl AppConfig {
             ai_chat_model: env::var("AI_CHAT_MODEL")
                 .unwrap_or_else(|_| "qwen2.5-coder:14b".to_string()),
             ai_embed_model: env::var("AI_EMBED_MODEL")
-                .unwrap_or_else(|_| "nomic-embed-text".to_string())
+                .unwrap_or_else(|_| "auto".to_string())
                 .trim()
                 .to_string(),
             ai_timeout_secs: parse_u64("AI_TIMEOUT_SECS", 120),
             ai_tools_enabled: parse_bool("AI_TOOLS_ENABLED", true),
             ai_max_tool_rounds: parse_usize("AI_MAX_TOOL_ROUNDS", 4).clamp(1, 6),
+            ai_decisions_enabled: parse_bool("AI_DECISIONS_ENABLED", true),
+            ai_decision_model: env::var("AI_DECISION_MODEL")
+                .unwrap_or_else(|_| "auto".to_string())
+                .trim()
+                .to_string(),
+            ai_search_enabled: parse_bool("AI_SEARCH_ENABLED", true),
+            ai_search_engine: env::var("AI_SEARCH_ENGINE")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+            ai_tts_enabled: parse_bool("AI_TTS_ENABLED", true),
+            ai_tts_model: env::var("AI_TTS_MODEL")
+                .unwrap_or_else(|_| "auto".to_string())
+                .trim()
+                .to_string(),
+            ai_tts_voice: env::var("AI_TTS_VOICE")
+                .unwrap_or_else(|_| "alloy".to_string())
+                .trim()
+                .to_string(),
 
             repo_root,
             rag_db_path,
@@ -122,7 +148,7 @@ impl AppConfig {
 
 fn parse_status_list() -> Vec<String> {
     let raw = env::var("BOT_STATUS_TEXT").unwrap_or_else(|_| {
-        "KŌMA Studio Support • /ask ou @menção|Dúvidas sobre o KŌMA? Me mencione!|AIO · Cleaner · Typesetter · Translator".to_string()
+        "KŌMA Studio Support • /ask or @mention|Questions about KŌMA? Mention me!|AIO · Cleaner · Typesetter · Translator".to_string()
     });
     raw.split('|')
         .map(|s| s.trim().to_string())
