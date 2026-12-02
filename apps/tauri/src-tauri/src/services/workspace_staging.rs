@@ -21,6 +21,26 @@ use crate::{
 
 const STAGING_DIR_NAME: &str = "workspace-staging";
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
+#[allow(dead_code)]
+pub const SPARSE_TILE_SIZE: usize = 64;
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct SparseTileEntry {
+    pub tile_x: u32,
+    pub tile_y: u32,
+    pub sha256: String,
+    pub byte_length: u64,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct SparseTileLayerManifest {
+    pub width: u32,
+    pub height: u32,
+    pub tile_size: u32,
+    pub tiles: Vec<SparseTileEntry>,
+}
 
 #[derive(Debug)]
 pub struct StagedExtractedAsset {
@@ -252,6 +272,99 @@ fn stage_reader(
     outcome
 }
 
+#[allow(dead_code)]
+pub fn stage_sparse_rgba_layer(
+    staging_dir: &Path,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+) -> AppResult<SparseTileLayerManifest> {
+    let expected_len = (width as usize)
+        .saturating_mul(height as usize)
+        .saturating_mul(4);
+    if rgba.len() != expected_len {
+        return Err(AppError::invalid_input(
+            "RGBA buffer length does not match declared layer dimensions.",
+        ));
+    }
+
+    let mut tiles = Vec::new();
+    let tile_dim = SPARSE_TILE_SIZE;
+    let w = width as usize;
+    let h = height as usize;
+
+    for y0 in (0..h).step_by(tile_dim) {
+        let th = (h - y0).min(tile_dim);
+        for x0 in (0..w).step_by(tile_dim) {
+            let tw = (w - x0).min(tile_dim);
+            let mut tile_buf = Vec::with_capacity(tw * th * 4);
+            let mut has_nonzero = false;
+            for row in 0..th {
+                let start = ((y0 + row) * w + x0) * 4;
+                let end = start + tw * 4;
+                let slice = &rgba[start..end];
+                if !has_nonzero && slice.iter().any(|&b| b != 0) {
+                    has_nonzero = true;
+                }
+                tile_buf.extend_from_slice(slice);
+            }
+            if !has_nonzero {
+                continue;
+            }
+            let (_path, sha256) = stage_raw_bytes(staging_dir, &tile_buf)?;
+            tiles.push(SparseTileEntry {
+                tile_x: (x0 / tile_dim) as u32,
+                tile_y: (y0 / tile_dim) as u32,
+                sha256,
+                byte_length: tile_buf.len() as u64,
+            });
+        }
+    }
+
+    Ok(SparseTileLayerManifest {
+        width,
+        height,
+        tile_size: SPARSE_TILE_SIZE as u32,
+        tiles,
+    })
+}
+
+#[allow(dead_code)]
+pub fn materialize_sparse_rgba_layer(
+    staging_dir: &Path,
+    manifest: &SparseTileLayerManifest,
+) -> AppResult<Vec<u8>> {
+    let w = manifest.width as usize;
+    let h = manifest.height as usize;
+    let tile_dim = manifest.tile_size.max(1) as usize;
+    let mut canvas = vec![0_u8; w.saturating_mul(h).saturating_mul(4)];
+
+    for entry in &manifest.tiles {
+        let tile_path = staged_file_path(staging_dir, &entry.sha256);
+        let tile_bytes = fs::read(&tile_path)?;
+        let x0 = (entry.tile_x as usize).saturating_mul(tile_dim);
+        let y0 = (entry.tile_y as usize).saturating_mul(tile_dim);
+        if x0 >= w || y0 >= h {
+            continue;
+        }
+        let tw = (w - x0).min(tile_dim);
+        let th = (h - y0).min(tile_dim);
+        if tile_bytes.len() != tw * th * 4 {
+            return Err(AppError::Archive(
+                "Sparse tile size mismatch during materialization.".to_owned(),
+            ));
+        }
+        for row in 0..th {
+            let src_start = row * tw * 4;
+            let dst_start = ((y0 + row) * w + x0) * 4;
+            canvas[dst_start..dst_start + tw * 4]
+                .copy_from_slice(&tile_bytes[src_start..src_start + tw * 4]);
+        }
+    }
+
+    Ok(canvas)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,5 +471,32 @@ mod tests {
             .map(|entry| entry.unwrap())
             .collect();
         assert_eq!(entries.len(), 1);
+    }
+
+    #[test]
+    fn sparse_tiles_deduplicate_and_materialize_exact_pixels() {
+        let temp = tempfile::tempdir().unwrap();
+        let staging = temp.path().join("sparse");
+        let w = 128_u32;
+        let h = 128_u32;
+        let mut rgba = vec![0_u8; (w * h * 4) as usize];
+        for y in 0..64 {
+            for x in 0..64 {
+                let p1 = (y * 128 + x) * 4;
+                rgba[p1] = 200;
+                rgba[p1 + 3] = 255;
+                let p2 = (y * 128 + (x + 64)) * 4;
+                rgba[p2] = 200;
+                rgba[p2 + 3] = 255;
+            }
+        }
+        let manifest = stage_sparse_rgba_layer(&staging, w, h, &rgba).unwrap();
+        assert_eq!(manifest.tiles.len(), 2);
+        assert_eq!(manifest.tiles[0].sha256, manifest.tiles[1].sha256);
+        let entries: Vec<_> = fs::read_dir(&staging).unwrap().collect();
+        assert_eq!(entries.len(), 1);
+
+        let restored = materialize_sparse_rgba_layer(&staging, &manifest).unwrap();
+        assert_eq!(restored, rgba);
     }
 }

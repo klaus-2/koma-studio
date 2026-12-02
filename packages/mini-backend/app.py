@@ -72,6 +72,7 @@ from utils.temp_sweeper import run_startup_sweep, temp_sweeper_loop
 from routers.cache import router as cache_router
 from routers.calibration import router as calibration_router
 from routers.cloud_tools import router as cloud_tools_router
+from routers.colorization import router as colorization_router
 from routers.diagnostics import router as diagnostics_router
 from routers.detection import router as detection_router
 from routers.enhance import router as enhance_router
@@ -79,6 +80,7 @@ from routers.export import router as export_router
 from routers.font_style import router as font_style_router
 from routers.ingest import router as ingest_router
 from routers.inpainting import router as inpainting_router
+from routers.mcp_server import router as mcp_router
 from routers.model_downloads import router as model_downloads_router
 from routers.model_install import router as model_install_router
 from pipelines.cache_manager import CacheManagerStats
@@ -768,6 +770,8 @@ def create_app(settings: LocalApiSettings) -> FastAPI:
         cache_router,
         calibration_router,
         warmup_router,
+        mcp_router,
+        colorization_router,
     )
     for router in routers:
         app.include_router(router)  # type: ignore[arg-type]

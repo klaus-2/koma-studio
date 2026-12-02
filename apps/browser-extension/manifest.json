@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "KŌMA Studio Companion",
+  "version": "1.0.0",
+  "description": "Pair with local KŌMA Studio to import webtoon/manga chapters or overlay translations in-place.",
+  "permissions": ["activeTab", "storage", "scripting"],
+  "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
+  "background": {
+    "service_worker": "dist/background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "KŌMA Studio Companion"
+  }
+}

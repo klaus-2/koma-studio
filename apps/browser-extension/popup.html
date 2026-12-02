@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>KŌMA Companion</title>
+    <style>
+      body { font-family: system-ui, sans-serif; width: 260px; margin: 12px; background: #141418; color: #f4f4f6; }
+      label { display: block; font-size: 11px; margin-bottom: 6px; }
+      input { width: 100%; box-sizing: border-box; padding: 5px; margin-top: 2px; background: #1f1f26; color: #fff; border: 1px solid #383844; }
+      button { width: 100%; margin-top: 8px; padding: 7px; cursor: pointer; background: #e11d48; color: #fff; border: 0; font-weight: 600; }
+      #status { margin-top: 8px; font-size: 11px; opacity: 0.85; }
+    </style>
+  </head>
+  <body>
+    <label>Local Port<input id="port" type="number" value="8001" /></label>
+    <label>Session Token<input id="token" type="password" placeholder="x-koma-local-session" /></label>
+    <button id="pairBtn" type="button">Pair with KŌMA</button>
+    <div id="status">Not paired</div>
+    <script type="module" src="dist/popup.js"></script>
+  </body>
+</html>

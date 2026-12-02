@@ -30,6 +30,7 @@ import { useSettingsTravelToken } from "./settings/hooks/use-settings-travel-tok
 import { useSettingsUpdaterControls } from "./settings/hooks/use-settings-updater-controls";
 import { useSettingsTranslationProviders } from "./settings/hooks/use-settings-translation-providers";
 import { useSettingsWebhook } from "./settings/hooks/use-settings-webhook";
+import { useSettingsMcpServer } from "./settings/hooks/use-settings-mcp-server";
 import type { SettingsPageProps, SettingsTab } from "./settings/settings.types";
 import {
   SETTINGS_REQUESTED_TAB_STORAGE_KEY,
@@ -107,6 +108,7 @@ export const SettingsPage = ({ onBackDashboard }: SettingsPageProps) => {
   const blogger = useSettingsBlogger({ t });
   const imgur = useSettingsImgur({ t });
   const translationProviders = useSettingsTranslationProviders({ t });
+  const mcpServer = useSettingsMcpServer();
   const { presetFontOptions } = useRenderFontCatalog();
   const aio = useAioPresets({ t, userId: user?.id ?? null });
   const textFill = useTextFillSwatches({ t });
@@ -173,6 +175,9 @@ export const SettingsPage = ({ onBackDashboard }: SettingsPageProps) => {
       ...imgur,
       ...translationProviders,
       fmtDate,
+      mcpEnabled: mcpServer.mcpEnabled,
+      mcpEndpoint: mcpServer.mcpEndpoint,
+      onToggleMcpEnabled: mcpServer.toggleMcpEnabled,
     });
 
 

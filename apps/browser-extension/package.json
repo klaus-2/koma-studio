@@ -1,0 +1,13 @@
+{
+  "name": "@koma/browser-extension",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "bun build src/background.ts src/popup.ts src/content-overlay.ts --outdir dist --target browser"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2"
+  }
+}

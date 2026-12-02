@@ -59,6 +59,9 @@ interface SettingsIntegrationsTabArgs {
   providersSaved: boolean;
   saveTranslationProviders: () => Promise<void>;
   providersFeedback: BloggerFeedbackState;
+  mcpEnabled?: boolean;
+  mcpEndpoint?: string;
+  onToggleMcpEnabled?: (enabled: boolean) => void;
 }
 
 export const renderSettingsIntegrationsTab = ({
@@ -101,6 +104,9 @@ export const renderSettingsIntegrationsTab = ({
   providersSaved,
   saveTranslationProviders,
   providersFeedback,
+  mcpEnabled = false,
+  mcpEndpoint = "http://127.0.0.1:8001/mcp",
+  onToggleMcpEnabled,
 }: SettingsIntegrationsTabArgs): JSX.Element => (
 <div className="koma-integ-panel" key="integrations">
 
@@ -537,5 +543,33 @@ export const renderSettingsIntegrationsTab = ({
       </div>
     )}
   </section>
+
+  {onToggleMcpEnabled && (
+    <section className="koma-integ-card">
+      <div className="koma-integ-card__head">
+        <div className="koma-integ-card__title-group">
+          <h3 className="koma-integ-card__title">
+            {t("settings.integrations.mcp.title")}
+            <span className={`koma-integ-status${mcpEnabled ? " koma-integ-status--on" : " koma-integ-status--off"}`} />
+          </h3>
+          <p className="koma-integ-card__desc">{t("settings.integrations.mcp.description")}</p>
+        </div>
+      </div>
+      <div className="koma-integ-body">
+        <label className="flex items-center gap-2 text-xs">
+          <input
+            type="checkbox"
+            checked={mcpEnabled}
+            onChange={(e) => onToggleMcpEnabled(e.target.checked)}
+          />
+          <span>{t("settings.integrations.mcp.enableLabel")}</span>
+        </label>
+        <div className="koma-ig-field">
+          <label className="koma-ig-field__label">{t("settings.integrations.mcp.endpointLabel")}</label>
+          <input type="text" readOnly className="koma-ig-field__input" value={mcpEndpoint} />
+        </div>
+      </div>
+    </section>
+  )}
 </div>
 );
