@@ -550,15 +550,15 @@ mod tests {
     }
 
     #[test]
-    fn real_repo_v147_query_surfaces_v148_model_storage_feature() {
+    fn real_repo_v148_query_surfaces_newer_releases_and_model_storage_feature() {
         let repo_root = Path::new("../..");
         if !repo_root.join("CHANGELOG.md").exists() {
             return;
         }
-        let (info, span) = get_release_info(repo_root, Some("1.4.7"));
+        let (info, span) = get_release_info(repo_root, Some("1.4.8"));
         assert!(span.is_some());
-        assert!(info.contains("1.4.7"));
         assert!(info.contains("1.4.8"));
+        assert!(info.contains("1.5.0"));
         assert!(info.contains("Custom Model Vault storage folder"));
     }
 }
