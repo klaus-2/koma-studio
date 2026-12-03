@@ -62,6 +62,11 @@ const parseAioDeviceInfo = (value: unknown): AioDeviceInfo => {
       (Array.isArray(value.available_providers) &&
         value.available_providers.every((entry) => typeof entry === 'string'))
     ) ||
+    !(
+      value.system_ram_gb === undefined ||
+      value.system_ram_gb === null ||
+      typeof value.system_ram_gb === 'number'
+    ) ||
     !isOptionalBoolean(value.nvidia_cuda_available) ||
     !isOptionalBoolean(value.nvidia_tensorrt_available) ||
     !isOptionalBoolean(value.intel_openvino_available) ||
@@ -85,6 +90,9 @@ const parseAioDeviceInfo = (value: unknown): AioDeviceInfo => {
   }
   if (Array.isArray(value.available_providers)) {
     info.available_providers = value.available_providers;
+  }
+  if (typeof value.system_ram_gb === 'number' || value.system_ram_gb === null) {
+    info.system_ram_gb = value.system_ram_gb;
   }
   if (value.nvidia_cuda_available !== undefined) {
     info.nvidia_cuda_available = value.nvidia_cuda_available;

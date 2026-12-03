@@ -308,6 +308,33 @@ class DeviceInfoTests(unittest.TestCase):
         preload_mock.assert_any_call(directory="")
 
 
+class SystemRamPayloadTests(unittest.TestCase):
+    def _device(self, system_ram_gb: float | None) -> device_module.DeviceInfo:
+        return device_module.DeviceInfo(
+            name="CPU",
+            has_gpu=False,
+            onnx_provider="CPUExecutionProvider",
+            available_onnx_providers=("CPUExecutionProvider",),
+            vram_gb=None,
+            system_ram_gb=system_ram_gb,
+        )
+
+    def test_payload_includes_system_ram_when_known(self) -> None:
+        payload = device_module.build_device_payload(self._device(31.8))
+
+        self.assertEqual(payload["system_ram_gb"], 31.8)
+
+    def test_payload_omits_system_ram_when_unknown(self) -> None:
+        payload = device_module.build_device_payload(self._device(None))
+
+        self.assertNotIn("system_ram_gb", payload)
+
+    def test_detect_system_ram_returns_positive_or_none(self) -> None:
+        value = device_module._detect_system_ram_gb()
+
+        self.assertTrue(value is None or value > 0)
+
+
 class DllVerificationTests(unittest.TestCase):
     """Tests for verify_profile_dlls and repair_profile_dlls."""
 

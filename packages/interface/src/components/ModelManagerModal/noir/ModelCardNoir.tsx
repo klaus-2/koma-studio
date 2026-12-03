@@ -9,7 +9,15 @@ import {
   isDownloadOnlyModel,
   modelStageLabel,
 } from "../../../models/translation-models-registry";
-import { useAioPipelineStore } from "@/pages/dashboard/stores/aio-pipeline-store";
+import { useEffectiveHardware } from "../../../hooks/useEffectiveHardware";
+import {
+  GRADES,
+  evaluateKomaModel,
+  getMemoryUsageStyle,
+  usesUnifiedMemory,
+  type MemoryUsageTone,
+  type ModelEvaluation,
+} from "../../../models/hardware-compatibility";
 import { isUntestedModel } from "../../../models/untested-models";
 import { ModelInfoTooltipNoir } from "./ModelInfoTooltipNoir";
 import { ModelProgressBarNoir } from "./ModelProgressBarNoir";
@@ -21,6 +29,13 @@ const SPEED_LABEL_KEY: Record<string, string> = {
   ok: "modelManager.tooltip.speed.ok",
   good: "modelManager.tooltip.speed.good",
   excellent: "modelManager.tooltip.speed.excellent",
+};
+
+const MEM_USAGE_TONES: Record<MemoryUsageTone, string> = {
+  mint: "border-mint/45 bg-mint/10 text-mint",
+  gold: "border-gold/45 bg-gold/10 text-gold",
+  orange: "border-[#f97316]/50 bg-[#f97316]/12 text-[#fb923c]",
+  crimson: "border-crimson/55 bg-crimson/12 text-crimson",
 };
 
 const Stamp = ({ tone, title, children }: { tone: "mint" | "gold" | "crimson" | "azure" | "neutral"; title?: string; children: React.ReactNode }) => {
@@ -40,6 +55,7 @@ const Stamp = ({ tone, title, children }: { tone: "mint" | "gold" | "crimson" | 
 
 interface ModelCardProps {
   entry: ModelInstallState;
+  evaluation?: ModelEvaluation;
   focused?: boolean;
   selected?: boolean;
   selectable?: boolean;
@@ -52,16 +68,19 @@ interface ModelCardProps {
 }
 
 export const ModelCardNoir = ({
-  entry, focused = false, selected = false, selectable = true,
+  entry, evaluation: passedEvaluation, focused = false, selected = false, selectable = true,
   onInstall, onUpdate, onUninstall, onRetry, onCancel, onSelect,
 }: ModelCardProps) => {
   const { t } = useI18n();
   const { model } = entry;
-  const deviceVramGb = useAioPipelineStore((s) => s.aioDeviceInfo?.vram_gb ?? null);
-  const aboveHardware =
-    model.minVramGb !== undefined &&
-    deviceVramGb !== null &&
-    model.minVramGb > deviceVramGb;
+  const { effectiveHardware } = useEffectiveHardware();
+  const evaluation =
+    passedEvaluation ?? evaluateKomaModel(model, effectiveHardware);
+  const aboveHardware = evaluation.aboveHardware;
+  const isRecommended = evaluation.recommendedForHardware && !aboveHardware;
+  const gradeInfo = GRADES[evaluation.grade];
+  const usesRamPool =
+    usesUnifiedMemory(effectiveHardware) || effectiveHardware.estimatedVRAM === null;
 
   const isActive =
     entry.status === "downloading" || entry.status === "queued" || entry.status === "verifying";
@@ -133,10 +152,18 @@ export const ModelCardNoir = ({
         <div className="min-w-0">
           <h4 className="flex flex-wrap items-center gap-2 font-display text-sm font-extrabold uppercase tracking-tight text-paper">
             {model.name}
-            {model.recommended && !aboveHardware && (
+            {isRecommended && (
               <span className="stamp inline-flex items-center gap-1 !border-gold/60 !bg-gold/10 !text-gold">
                 <Star size={8} fill="currentColor" /> {t("modelCard.recommended")}
               </span>
+            )}
+            {evaluation.grade !== "?" && (
+              <Stamp
+                tone={gradeInfo.tone}
+                title={t("modelCard.compat.scoreTooltip", { score: evaluation.score })}
+              >
+                <strong className="font-black">{gradeInfo.letter}</strong> {t(gradeInfo.labelKey)}
+              </Stamp>
             )}
           </h4>
           {isDownloadOnlyModel(model) && (
@@ -178,6 +205,42 @@ export const ModelCardNoir = ({
               {t((SPEED_LABEL_KEY[model.speed] ?? "modelManager.tooltip.speed.ok") as Parameters<typeof t>[0])}
             </span>
           </p>
+          {evaluation.grade !== "?" && (
+            <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[10px] tracking-wider text-paper/55">
+              <span>{evaluation.vramNeededGB.toFixed(1)} GB</span>
+              {evaluation.memPct !== null && (() => {
+                const usageStyle = getMemoryUsageStyle(evaluation.memPct);
+                return (
+                  <span
+                    className={`inline-flex items-center border px-1.5 py-0.5 font-mono text-[9px] font-semibold tracking-wider ${MEM_USAGE_TONES[usageStyle.tone]}`}
+                  >
+                    {t(
+                      usesRamPool
+                        ? "modelCard.compat.ramUsage"
+                        : "modelCard.compat.vramUsage",
+                      { pct: evaluation.memPct },
+                    )}
+                  </span>
+                );
+              })()}
+              {evaluation.toksPerSec !== null && (
+                <>
+                  <span aria-hidden className="text-crimson/60">/</span>
+                  <span className="text-mint/85">
+                    ~{evaluation.toksPerSec} {t("modelCard.compat.toksUnit")}
+                  </span>
+                </>
+              )}
+              {evaluation.ramLimited && (
+                <>
+                  <span aria-hidden className="text-crimson/60">/</span>
+                  <span className="text-gold">
+                    {t("modelCard.compat.needsRam", { ram: evaluation.ramMinGB })}
+                  </span>
+                </>
+              )}
+            </p>
+          )}
         </div>
       </header>
 

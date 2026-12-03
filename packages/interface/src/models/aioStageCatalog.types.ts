@@ -43,6 +43,8 @@ export interface AioDeviceInfo {
   nvidia_tensorrt_available?: boolean;
   intel_openvino_available?: boolean;
   amd_rocm_available?: boolean;
+  /** Total system RAM reported by the backend (GB); absent on older backends. */
+  system_ram_gb?: number | null;
 }
 
 export type AioStageOptionMap = Record<AioStageKey, AioStageOption[]>;

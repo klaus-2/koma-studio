@@ -8,6 +8,11 @@ import {
 import { buildInstallState, createMockModel } from '../../models/model-install-fixtures';
 import type { AioLocalModelStage, InstallAllSummary, ModelInstallState } from '../../models/types';
 import {
+  applyHardwareOverrides,
+  emptyHardware,
+  getDeviceOverrides,
+} from '../../models/hardware-compatibility';
+import {
   buildScopedInstallSummary,
   getRecommendedModelIdsForStage,
 } from './recommendedInstall';
@@ -298,5 +303,36 @@ describe('buildScopedInstallSummary', () => {
     );
     expect(summary.eligibleModelIds).toEqual(['waifu2x_mock']);
     expect(summary.totalBytes).toBe(500);
+  });
+});
+
+describe('hardware-aware getRecommendedModelIdsForStage', () => {
+  it('steps down heavy picks on a 4GB GPU and keeps them on a 16GB GPU', () => {
+    const gtx1050 = applyHardwareOverrides(emptyHardware(), {
+      ...getDeviceOverrides('gpu:GTX 1050 Ti'),
+      systemRAM: 16,
+    });
+    const rtx4080 = applyHardwareOverrides(emptyHardware(), {
+      ...getDeviceOverrides('gpu:RTX 4080'),
+      systemRAM: 32,
+    });
+
+    // hy_mt3_7b needs 6GB VRAM -> 4GB GPU steps down to a fitting model
+    const lowTrans = getRecommendedModelIdsForStage('translation', 'ja', 'pt-br', gtx1050);
+    expect(lowTrans).not.toEqual(['hy_mt3_7b']);
+    expect(lowTrans?.length).toBe(1);
+
+    // 16GB GPU keeps hy_mt3_7b
+    expect(getRecommendedModelIdsForStage('translation', 'ja', 'pt-br', rtx4080)).toEqual([
+      'hy_mt3_7b',
+    ]);
+
+    // imageEdit: flux2_klein_4b_gguf_q4 needs 8GB -> 4GB GPU steps down to 4GB model
+    const lowImg = getRecommendedModelIdsForStage('imageEdit', 'all', undefined, gtx1050);
+    expect(lowImg).not.toEqual(['flux2_klein_4b_gguf_q4']);
+    expect(lowImg).toEqual(['flux2_klein_4b_gguf_q2']);
+    expect(getRecommendedModelIdsForStage('imageEdit', 'all', undefined, rtx4080)).toEqual([
+      'flux2_klein_4b_gguf_q4',
+    ]);
   });
 });

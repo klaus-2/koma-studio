@@ -1,4 +1,8 @@
 import { m } from "framer-motion";
+import type {
+  CompatibilityFilter,
+  ModelSortOrder,
+} from "../../../models/hardware-compatibility";
 import type { ModelFilterState } from "../../../models/types";
 import { useI18n } from "../../../i18n";
 import { handleTablistArrowKeys } from "@koma/ui/utils/tablist-navigation";
@@ -10,9 +14,13 @@ interface ModelFiltersProps {
   hideSourceToggle?: boolean;
   hideLanguageFilter?: boolean;
   hideStatusFilter?: boolean;
+  compatibilityFilter?: CompatibilityFilter;
+  sortOrder?: ModelSortOrder;
   onSourceChange: (source: ModelFilterState['source']) => void;
   onLanguageChange: (language: string) => void;
   onStatusChange: (status: ModelFilterState['status']) => void;
+  onCompatibilityFilterChange?: (compat: CompatibilityFilter) => void;
+  onSortOrderChange?: (sort: ModelSortOrder) => void;
 }
 
 const selectCls =
@@ -30,7 +38,9 @@ const FilterField = ({ label, children }: { label: string; children: React.React
 export const ModelFiltersNoir = ({
   filters, languages, allowCloud = true,
   hideSourceToggle = false, hideLanguageFilter = false, hideStatusFilter = false,
+  compatibilityFilter, sortOrder,
   onSourceChange, onLanguageChange, onStatusChange,
+  onCompatibilityFilterChange, onSortOrderChange,
 }: ModelFiltersProps) => {
   const { t } = useI18n();
 
@@ -78,6 +88,35 @@ export const ModelFiltersNoir = ({
             {allowCloud && <option value="available">{t("modelManager.filters.availableCloud")}</option>}
             {allowCloud && <option value="needs_setup">{t("modelManager.filters.needsSetup")}</option>}
             {allowCloud && <option value="roadmap">{t("modelManager.filters.roadmap")}</option>}
+          </select>
+        </FilterField>
+      )}
+
+      {compatibilityFilter !== undefined && onCompatibilityFilterChange && (
+        <FilterField label={t("modelManager.hardware.compatFilter.label")}>
+          <select
+            className={selectCls}
+            value={compatibilityFilter}
+            onChange={(e) => onCompatibilityFilterChange(e.target.value as CompatibilityFilter)}
+          >
+            <option value="all">{t("modelManager.hardware.compatFilter.all")}</option>
+            <option value="recommended">{t("modelManager.hardware.compatFilter.recommended")}</option>
+            <option value="compatible">{t("modelManager.hardware.compatFilter.compatible")}</option>
+          </select>
+        </FilterField>
+      )}
+
+      {sortOrder !== undefined && onSortOrderChange && (
+        <FilterField label={t("modelManager.hardware.sort.label")}>
+          <select
+            className={selectCls}
+            value={sortOrder}
+            onChange={(e) => onSortOrderChange(e.target.value as ModelSortOrder)}
+          >
+            <option value="recommended">{t("modelManager.hardware.sort.recommended")}</option>
+            <option value="grade">{t("modelManager.hardware.sort.grade")}</option>
+            <option value="vram_asc">{t("modelManager.hardware.sort.vramAsc")}</option>
+            <option value="name">{t("modelManager.hardware.sort.name")}</option>
           </select>
         </FilterField>
       )}

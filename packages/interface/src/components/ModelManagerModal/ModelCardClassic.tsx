@@ -15,7 +15,14 @@ import {
   isDownloadOnlyModel,
   modelStageLabel,
 } from '../../models/translation-models-registry';
-import { useAioPipelineStore } from '@/pages/dashboard/stores/aio-pipeline-store';
+import { useEffectiveHardware } from '../../hooks/useEffectiveHardware';
+import {
+  GRADES,
+  evaluateKomaModel,
+  getMemoryUsageStyle,
+  usesUnifiedMemory,
+  type ModelEvaluation,
+} from '../../models/hardware-compatibility';
 import { isUntestedModel } from '../../models/untested-models';
 import { ModelInfoTooltipClassic } from './ModelInfoTooltipClassic';
 import { ModelProgressBarClassic } from './ModelProgressBarClassic';
@@ -23,6 +30,7 @@ import styles from './styles.module.css';
 
 export interface ModelCardProps {
   entry: ModelInstallState;
+  evaluation?: ModelEvaluation;
   focused?: boolean;
   selected?: boolean;
   selectable?: boolean;
@@ -44,6 +52,7 @@ const DEFAULT_SPEED_CONFIG = { label: 'ok', class: 'speedBadgeOk' };
 
 export const ModelCardClassic = ({
   entry,
+  evaluation: passedEvaluation,
   focused = false,
   selected = false,
   selectable = true,
@@ -56,11 +65,14 @@ export const ModelCardClassic = ({
 }: ModelCardProps) => {
   const { t } = useI18n();
   const { model } = entry;
-  const deviceVramGb = useAioPipelineStore((s) => s.aioDeviceInfo?.vram_gb ?? null);
-  const aboveHardware =
-    model.minVramGb !== undefined &&
-    deviceVramGb !== null &&
-    model.minVramGb > deviceVramGb;
+  const { effectiveHardware } = useEffectiveHardware();
+  const evaluation =
+    passedEvaluation ?? evaluateKomaModel(model, effectiveHardware);
+  const aboveHardware = evaluation.aboveHardware;
+  const isRecommended = evaluation.recommendedForHardware && !aboveHardware;
+  const gradeInfo = GRADES[evaluation.grade];
+  const usesRamPool =
+    usesUnifiedMemory(effectiveHardware) || effectiveHardware.estimatedVRAM === null;
   const speedCfg = SPEED_CONFIG[model.speed] ?? DEFAULT_SPEED_CONFIG;
 
   const isActive =
@@ -203,9 +215,22 @@ export const ModelCardClassic = ({
               📦
             </span>
             {model.name}
-            {model.recommended && !aboveHardware && (
+            {isRecommended && (
               <span className={styles.recommendedBadge}>
                 <Star size={7} /> {t('modelCard.recommended')}
+              </span>
+            )}
+            {evaluation.grade !== '?' && (
+              <span
+                className={styles.gradeBadge}
+                style={{
+                  borderColor: `${gradeInfo.color}66`,
+                  backgroundColor: `${gradeInfo.color}1a`,
+                  color: gradeInfo.color,
+                }}
+                title={t('modelCard.compat.scoreTooltip', { score: evaluation.score })}
+              >
+                <strong>{gradeInfo.letter}</strong> {t(gradeInfo.labelKey)}
               </span>
             )}
           </h4>
@@ -254,6 +279,47 @@ export const ModelCardClassic = ({
               <Zap size={8} /> {speedLabel}
             </span>
           </p>
+          {evaluation.grade !== '?' && (
+            <p className={styles.compatMeta}>
+              <span>{evaluation.vramNeededGB.toFixed(1)} GB</span>
+              {evaluation.memPct !== null && (() => {
+                const usageStyle = getMemoryUsageStyle(evaluation.memPct);
+                return (
+                  <span
+                    className={styles.memUsageBadge}
+                    style={{
+                      borderColor: `${usageStyle.color}66`,
+                      backgroundColor: `${usageStyle.color}1a`,
+                      color: usageStyle.color,
+                    }}
+                  >
+                    {t(
+                      usesRamPool
+                        ? 'modelCard.compat.ramUsage'
+                        : 'modelCard.compat.vramUsage',
+                      { pct: evaluation.memPct },
+                    )}
+                  </span>
+                );
+              })()}
+              {evaluation.toksPerSec !== null && (
+                <>
+                  <span className={styles.metaDot} aria-hidden="true" />
+                  <span>
+                    ~{evaluation.toksPerSec} {t('modelCard.compat.toksUnit')}
+                  </span>
+                </>
+              )}
+              {evaluation.ramLimited && (
+                <>
+                  <span className={styles.metaDot} aria-hidden="true" />
+                  <span className={styles.compatRamWarn}>
+                    {t('modelCard.compat.needsRam', { ram: evaluation.ramMinGB })}
+                  </span>
+                </>
+              )}
+            </p>
+          )}
         </div>
       </header>
 

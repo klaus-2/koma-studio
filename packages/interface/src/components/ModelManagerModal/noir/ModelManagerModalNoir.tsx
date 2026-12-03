@@ -21,7 +21,15 @@ import type {
   ModelFilterState,
   ModelInstallState,
 } from '../../../models/types';
+import { useEffectiveHardware } from '../../../hooks/useEffectiveHardware';
+import {
+  evaluateAndRankStageModels,
+  type CompatibilityFilter,
+  type ModelEvaluation,
+  type ModelSortOrder,
+} from '../../../models/hardware-compatibility';
 import { DiskSpaceIndicator } from '../DiskSpaceIndicator';
+import { HardwareProfileBar } from '../HardwareProfileBar';
 import { InstallAllConfirmation } from '../InstallAllConfirmation';
 import { ModelCard } from '../ModelCard';
 import { ModelFilters } from '../ModelFilters';
@@ -100,6 +108,46 @@ const languageMatchesFilter = (entry: ModelInstallState, lang: string) => {
   );
 };
 
+const compatibilityMatchesFilter = (
+  ev: ModelEvaluation | undefined,
+  filter: CompatibilityFilter,
+): boolean => {
+  if (filter === 'all' || !ev) return true;
+  if (filter === 'recommended') return ev.recommendedForHardware && !ev.aboveHardware;
+  return (
+    ev.status === 'can-run' ||
+    ev.status === 'tight' ||
+    ev.status === 'can-run-slow' ||
+    ev.status === 'unknown'
+  );
+};
+
+const sortEntriesByOrder = (
+  list: ModelInstallState[],
+  evaluations: Map<string, ModelEvaluation>,
+  order: ModelSortOrder,
+): ModelInstallState[] => {
+  return [...list].sort((a, b) => {
+    const evA = evaluations.get(a.model.id);
+    const evB = evaluations.get(b.model.id);
+    if (order === 'name') return a.model.name.localeCompare(b.model.name);
+    if (order === 'vram_asc') {
+      const diff = (evA?.vramNeededGB ?? 0) - (evB?.vramNeededGB ?? 0);
+      return diff !== 0 ? diff : a.model.name.localeCompare(b.model.name);
+    }
+    if (order === 'grade') {
+      const diff = (evB?.score ?? 0) - (evA?.score ?? 0);
+      return diff !== 0 ? diff : (evB?.rank ?? 0) - (evA?.rank ?? 0);
+    }
+    const recDiff =
+      Number(Boolean(evB?.recommendedForHardware && !evB.aboveHardware)) -
+      Number(Boolean(evA?.recommendedForHardware && !evA.aboveHardware));
+    if (recDiff !== 0) return recDiff;
+    const rankDiff = (evB?.rank ?? 0) - (evA?.rank ?? 0);
+    return rankDiff !== 0 ? rankDiff : a.model.name.localeCompare(b.model.name);
+  });
+};
+
 const CatalogHeader = ({ index, title, desc, children }: {
   index: string; title: ReactNode; desc: string; children?: ReactNode;
 }) => (
@@ -160,12 +208,16 @@ export const ModelManagerModalNoir = ({
   onCheckUpdatesNow,
 }: ModelManagerModalProps) => {
   const { t } = useI18n();
+  const { effectiveHardware } = useEffectiveHardware();
   const [showConfirm, setShowConfirm] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<ModelFilterState['source']>(
     initialSourceFilter ?? (enableCloudCatalog ? 'all' : 'local'),
   );
   const [statusFilter, setStatusFilter] =
     useState<ModelFilterState['status']>('all');
+  const [compatibilityFilter, setCompatibilityFilter] =
+    useState<CompatibilityFilter>('all');
+  const [sortOrder, setSortOrder] = useState<ModelSortOrder>('recommended');
   const [showCustom, setShowCustom] = useState(false);
 
   const languageFilter = defaultLanguageFilter || 'all';
@@ -183,19 +235,36 @@ export const ModelManagerModalNoir = ({
     if (!open || !customProfilesSection) setShowCustom(false);
   }, [customProfilesSection, open]);
 
-  const filteredLocal = useMemo(() => {
+  const stageLocalEntries = useMemo(() => {
     if (effectiveSource === 'cloud') return [];
     return Object.values(entries).filter((e) => {
       if (localStageFilter && e.model.stage !== localStageFilter) return false;
-      if (!statusMatchesFilter(e, statusFilter)) return false;
       if (!languageMatchesFilter(e, languageFilter)) return false;
       return true;
     });
+  }, [effectiveSource, entries, languageFilter, localStageFilter]);
+
+  const stageEvaluations = useMemo(
+    () =>
+      evaluateAndRankStageModels(
+        stageLocalEntries.map((e) => e.model),
+        effectiveHardware,
+      ),
+    [effectiveHardware, stageLocalEntries],
+  );
+
+  const filteredLocal = useMemo(() => {
+    const matched = stageLocalEntries.filter(
+      (e) =>
+        statusMatchesFilter(e, statusFilter) &&
+        compatibilityMatchesFilter(stageEvaluations.get(e.model.id), compatibilityFilter),
+    );
+    return sortEntriesByOrder(matched, stageEvaluations, sortOrder);
   }, [
-    effectiveSource,
-    entries,
-    languageFilter,
-    localStageFilter,
+    compatibilityFilter,
+    sortOrder,
+    stageEvaluations,
+    stageLocalEntries,
     statusFilter,
   ]);
 
@@ -208,8 +277,9 @@ export const ModelManagerModalNoir = ({
       languageFilter,
       defaultTargetLanguage,
       estimateModelRequiredDiskBytes,
+      effectiveHardware,
     );
-  }, [defaultTargetLanguage, entries, languageFilter]);
+  }, [defaultTargetLanguage, effectiveHardware, entries, languageFilter]);
 
   const eligibleStages = useMemo(
     () =>
@@ -343,6 +413,8 @@ export const ModelManagerModalNoir = ({
               </div>
             )}
 
+            {effectiveSource !== 'cloud' && <HardwareProfileBar />}
+
             <ModelFilters
               filters={filters}
               languages={languageOptions}
@@ -350,12 +422,16 @@ export const ModelManagerModalNoir = ({
               hideSourceToggle={hideSourceToggle}
               hideLanguageFilter={hideLanguageFilter}
               hideStatusFilter={hideStatusFilter}
+              compatibilityFilter={effectiveSource !== 'cloud' ? compatibilityFilter : undefined}
+              sortOrder={effectiveSource !== 'cloud' ? sortOrder : undefined}
               onSourceChange={setSourceFilter}
               onLanguageChange={onSetLanguageFilter}
               onStatusChange={setStatusFilter}
+              onCompatibilityFilterChange={setCompatibilityFilter}
+              onSortOrderChange={setSortOrder}
             />
 
-            <div className="relative flex-1 space-y-8 overflow-y-auto px-5 py-5 sm:px-6">
+            <div className="koma-noir-scrollbar relative flex-1 space-y-8 overflow-y-auto px-5 py-5 sm:px-6">
               {effectiveSource !== 'cloud' && (
                 <section>
                   <CatalogHeader index="01"
@@ -370,6 +446,7 @@ export const ModelManagerModalNoir = ({
                     className="grid gap-3 md:grid-cols-2">
                     {filteredLocal.map((entry) => (
                       <ModelCard key={entry.model.id} entry={entry}
+                        evaluation={stageEvaluations.get(entry.model.id)}
                         focused={focusedModelId === entry.model.id || selectedModelId === entry.model.id}
                         selected={selectedModelId === entry.model.id}
                         selectable={

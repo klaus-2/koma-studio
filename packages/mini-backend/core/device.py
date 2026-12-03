@@ -520,6 +520,19 @@ class DeviceInfo:
     acceleration_profile: AccelerationProfile = "cpu"
     fallback_reason: str | None = None
     supported_model_families: tuple[str, ...] = SUPPORTED_MODEL_FAMILIES
+    system_ram_gb: float | None = None
+
+
+def _detect_system_ram_gb() -> float | None:
+    try:
+        import psutil
+
+        total_bytes = float(psutil.virtual_memory().total)
+    except Exception:  # noqa: BLE001 - best-effort probe, RAM stays unknown
+        return None
+    if total_bytes <= 0:
+        return None
+    return round(total_bytes / (1024**3), 1)
 
 
 def _read_total_memory_gb(raw_memory: Any) -> float | None:
@@ -725,6 +738,7 @@ def get_device_info() -> DeviceInfo:
         has_cuda_provider=has_cuda_provider,
         torch_info=torch_info,
     )
+    system_ram_gb = _detect_system_ram_gb()
 
     if requested_profile == "cpu":
         return DeviceInfo(
@@ -735,6 +749,7 @@ def get_device_info() -> DeviceInfo:
             vram_gb=None,
             acceleration_profile="cpu",
             fallback_reason=None,
+            system_ram_gb=system_ram_gb,
         )
 
     selected_provider, fallback_reason = _resolve_provider_for_profile(
@@ -803,6 +818,7 @@ def get_device_info() -> DeviceInfo:
         vram_gb=torch_info.vram_gb,
         acceleration_profile=requested_profile,
         fallback_reason=fallback_reason,
+        system_ram_gb=system_ram_gb,
     )
 
 
@@ -933,7 +949,7 @@ def build_device_payload(
     device_info: DeviceInfo,
 ) -> dict[str, str | bool | float | None | list[str]]:
     available_providers = list(device_info.available_onnx_providers)
-    return {
+    payload: dict[str, str | bool | float | None | list[str]] = {
         "name": device_info.name,
         "has_gpu": device_info.has_gpu,
         "provider": device_info.onnx_provider,
@@ -949,6 +965,10 @@ def build_device_payload(
         "windows_directml_available": "DmlExecutionProvider" in available_providers,
         "webgpu_available": "WebGPUExecutionProvider" in available_providers,
     }
+    system_ram_gb = getattr(device_info, "system_ram_gb", None)
+    if system_ram_gb is not None:
+        payload["system_ram_gb"] = system_ram_gb
+    return payload
 
 
 def build_cpu_device_info(
@@ -969,6 +989,7 @@ def build_cpu_device_info(
         acceleration_profile="cpu",
         fallback_reason=fallback_reason,
         supported_model_families=current.supported_model_families,
+        system_ram_gb=getattr(current, "system_ram_gb", None),
     )
 
 

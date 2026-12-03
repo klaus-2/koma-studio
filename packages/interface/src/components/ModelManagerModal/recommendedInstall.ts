@@ -5,9 +5,18 @@ import type {
   TranslationModel,
 } from '../../models/types';
 import {
+  AIO_LOCAL_MODELS_BY_STAGE,
+  LOCAL_AIO_MODELS_BY_ID,
   TRANSLATION_MODELS_BY_ID,
+  isDownloadOnlyModel,
   listRegistryLanguages,
+  modelSupportsLanguage,
 } from '../../models/translation-models-registry';
+import {
+  evaluateAndRankStageModels,
+  evaluateKomaModel,
+  type HardwareInfo,
+} from '../../models/hardware-compatibility';
 
 export const ELIGIBLE_INSTALL_STATUSES = new Set<ModelInstallState['status']>([
   'not_installed',
@@ -110,22 +119,82 @@ const getTranslationRecommendation = (
   return [UNIVERSAL_TRANSLATION_FALLBACK];
 };
 
+function adaptRecommendedIdsForHardware(
+  stage: AioLocalModelStage,
+  curatedIds: string[],
+  language: string,
+  targetLanguage: string | undefined,
+  hardware: HardwareInfo | null | undefined,
+): string[] {
+  if (!hardware || hardware.source === 'unknown' || curatedIds.length === 0) {
+    return curatedIds;
+  }
+
+  const allFit = curatedIds.every((id) => {
+    const model = LOCAL_AIO_MODELS_BY_ID[id];
+    if (!model) return true;
+    const ev = evaluateKomaModel(model, hardware);
+    return !ev.aboveHardware && ev.status !== 'cannot-run';
+  });
+  if (allFit) return curatedIds;
+
+  const source = normalizeLanguage(language);
+  const target = normalizeLanguage(targetLanguage);
+  const stageModels = AIO_LOCAL_MODELS_BY_STAGE[stage] ?? [];
+  const languageMatched = stageModels.filter((model) => {
+    if (isDownloadOnlyModel(model) || model.nonCommercial) return false;
+    if (stage === 'translation') {
+      if (!source || source === 'all') return true;
+      return modelSupportsLanguage(model, source, target || '*');
+    }
+    if (stage === 'recognizeText') {
+      if (!source || source === 'all') return true;
+      return modelSupportsLanguage(model, source, '*');
+    }
+    return true;
+  });
+
+  const pool = languageMatched.length > 0 ? languageMatched : stageModels;
+  const evaluations = evaluateAndRankStageModels(pool, hardware);
+  const best = [...pool]
+    .filter((model) => {
+      const ev = evaluations.get(model.id);
+      return ev !== undefined && !ev.aboveHardware && ev.status !== 'cannot-run';
+    })
+    .sort((a, b) => (evaluations.get(b.id)?.rank ?? 0) - (evaluations.get(a.id)?.rank ?? 0))[0];
+
+  return best ? [best.id] : curatedIds;
+}
+
 export const getRecommendedModelIdsForStage = (
   stage: AioLocalModelStage,
   language: string,
   targetLanguage?: string,
+  hardware?: HardwareInfo | null,
 ): string[] | null => {
   const stageWideIds = STAGE_RECOMMENDED_MODEL_IDS[stage];
   if (stageWideIds) {
-    return stageWideIds;
+    return adaptRecommendedIdsForHardware(stage, stageWideIds, language, targetLanguage, hardware);
   }
 
   if (stage === 'recognizeText') {
-    return getRecognizeTextRecommendation(language);
+    return adaptRecommendedIdsForHardware(
+      stage,
+      getRecognizeTextRecommendation(language),
+      language,
+      targetLanguage,
+      hardware,
+    );
   }
 
   if (stage === 'translation') {
-    return getTranslationRecommendation(language, targetLanguage);
+    return adaptRecommendedIdsForHardware(
+      stage,
+      getTranslationRecommendation(language, targetLanguage),
+      language,
+      targetLanguage,
+      hardware,
+    );
   }
 
   return null;
@@ -138,6 +207,7 @@ export const buildScopedInstallSummary = (
   targetLanguage: string | undefined,
   fallbackSummary: InstallAllSummary,
   estimateBytes: (model: TranslationModel) => number,
+  hardware?: HardwareInfo | null,
 ): InstallAllSummary => {
   if (!localStageFilter) {
     return fallbackSummary;
@@ -147,6 +217,7 @@ export const buildScopedInstallSummary = (
     localStageFilter,
     languageFilter,
     targetLanguage,
+    hardware,
   );
   const recommendedIdSet =
     recommendedModelIds === null ? null : new Set(recommendedModelIds);
@@ -197,6 +268,7 @@ export const buildMultiStageInstallSummary = (
   languageFilter: string,
   targetLanguage: string | undefined,
   estimateBytes: (model: TranslationModel) => number,
+  hardware?: HardwareInfo | null,
 ): InstallAllSummary => {
   const seen = new Set<string>();
   const eligibleModelIds: string[] = [];
@@ -210,6 +282,7 @@ export const buildMultiStageInstallSummary = (
       targetLanguage,
       EMPTY_SCOPED_SUMMARY,
       estimateBytes,
+      hardware,
     );
     for (const modelId of scoped.eligibleModelIds) {
       if (seen.has(modelId)) continue;

@@ -1,10 +1,20 @@
-import { CheckCircle2, Download, ExternalLink, FolderOpen, Info, Layers, RefreshCcw, RotateCcw, Trash2, X } from "lucide-react";
+import { useMemo } from "react";
+import { AlertTriangle, CheckCircle2, Download, ExternalLink, FolderOpen, Info, Layers, RefreshCcw, RotateCcw, Star, Trash2, X } from "lucide-react";
 
+import { useEffectiveHardware } from "../../hooks/useEffectiveHardware";
+import {
+  GRADES,
+  evaluateAndRankStageModels,
+  getMemoryUsageStyle,
+  usesUnifiedMemory,
+  type ModelEvaluation,
+} from "../../models/hardware-compatibility";
 import { formatBytes, estimateModelRequiredDiskBytes } from "../../models/model-storage";
 import { useModelStorageLocation } from "../../hooks/useModelManager";
 import type { DiskSpaceInfo, ModelInstallState, TranslationModel } from "../../models/types";
 import { useI18n } from "../../i18n";
 import { KomaDialog } from "@koma/ui/components/dialog";
+import { HardwareProfileBar } from "./HardwareProfileBar";
 import styles from "./styles.module.css";
 
 import { desktopBridge } from "@/lib/desktop-bridge";
@@ -23,10 +33,19 @@ interface EnhanceImageModelManagerModalProps {
   onImportModel: (model: TranslationModel) => Promise<void>;
 }
 
-const sortEntries = (entries: ModelInstallState[]): ModelInstallState[] =>
+const sortEntries = (
+  entries: ModelInstallState[],
+  evaluations: Map<string, ModelEvaluation>,
+): ModelInstallState[] =>
   [...entries].sort((a, b) => {
-    if (a.model.recommended && !b.model.recommended) return -1;
-    if (!a.model.recommended && b.model.recommended) return 1;
+    const evA = evaluations.get(a.model.id);
+    const evB = evaluations.get(b.model.id);
+    const recDiff =
+      Number(Boolean(evB?.recommendedForHardware && !evB.aboveHardware)) -
+      Number(Boolean(evA?.recommendedForHardware && !evA.aboveHardware));
+    if (recDiff !== 0) return recDiff;
+    const rankDiff = (evB?.rank ?? 0) - (evA?.rank ?? 0);
+    if (rankDiff !== 0) return rankDiff;
     return a.model.name.localeCompare(b.model.name, "pt-BR");
   });
 
@@ -55,6 +74,21 @@ export const EnhanceImageModelManagerModal = ({
 }: EnhanceImageModelManagerModalProps) => {
   const { t } = useI18n();
   const storage = useModelStorageLocation();
+  const { effectiveHardware } = useEffectiveHardware();
+  const enhanceEntries = useMemo(
+    () => Object.values(entries).filter((entry) => entry.model.stage === "enhanceImage"),
+    [entries],
+  );
+  const enhanceEvaluations = useMemo(
+    () =>
+      evaluateAndRankStageModels(
+        enhanceEntries.map((entry) => entry.model),
+        effectiveHardware,
+      ),
+    [effectiveHardware, enhanceEntries],
+  );
+  const usesRamPool =
+    usesUnifiedMemory(effectiveHardware) || effectiveHardware.estimatedVRAM === null;
   const statusLabel = (entry: ModelInstallState): string => {
     if (entry.status === "installed") return t("modelManager.status.installed");
     if (entry.status === "update_available") return t("modelManager.status.updateAvailable");
@@ -70,9 +104,14 @@ export const EnhanceImageModelManagerModal = ({
     return null;
   }
 
-  const enhanceEntries = Object.values(entries).filter((entry) => entry.model.stage === "enhanceImage");
-  const installableEntries = sortEntries(enhanceEntries.filter((entry) => entry.model.installStrategy !== "manual_import"));
-  const importEntries = sortEntries(enhanceEntries.filter((entry) => entry.model.installStrategy === "manual_import"));
+  const installableEntries = sortEntries(
+    enhanceEntries.filter((entry) => entry.model.installStrategy !== "manual_import"),
+    enhanceEvaluations,
+  );
+  const importEntries = sortEntries(
+    enhanceEntries.filter((entry) => entry.model.installStrategy === "manual_import"),
+    enhanceEvaluations,
+  );
 
   return (
     <KomaDialog
@@ -137,6 +176,8 @@ export const EnhanceImageModelManagerModal = ({
           </button>
         </header>
 
+        <HardwareProfileBar />
+
         <div className={styles.body}>
           <section className={styles.catalogSection}>
             <div className={styles.catalogHeader}>
@@ -147,14 +188,66 @@ export const EnhanceImageModelManagerModal = ({
               {installableEntries.map((entry) => {
                 const selected = selectedModelId === entry.model.id;
                 const canUse = entry.status === "installed" || entry.status === "update_available";
+                const ev = enhanceEvaluations.get(entry.model.id);
+                const gradeInfo = ev ? GRADES[ev.grade] : null;
                 return (
                   <article key={entry.model.id} className={[styles.modelCard, selected ? styles.modelCardFocused : ""].filter(Boolean).join(" ")}>
                     <header className={styles.modelCardHeader}>
                       <div>
-                        <h4 className={styles.modelCardTitle}>{entry.model.name}</h4>
+                        <h4 className={styles.modelCardTitle}>
+                          {entry.model.name}
+                          {ev?.recommendedForHardware && !ev.aboveHardware && (
+                            <span className={styles.recommendedBadge}>
+                              <Star size={7} /> {t("modelCard.recommended")}
+                            </span>
+                          )}
+                          {ev && gradeInfo && ev.grade !== "?" && (
+                            <span
+                              className={styles.gradeBadge}
+                              style={{
+                                borderColor: `${gradeInfo.color}66`,
+                                backgroundColor: `${gradeInfo.color}1a`,
+                                color: gradeInfo.color,
+                              }}
+                              title={t("modelCard.compat.scoreTooltip", { score: ev.score })}
+                            >
+                              <strong>{gradeInfo.letter}</strong> {t(gradeInfo.labelKey)}
+                            </span>
+                          )}
+                        </h4>
+                        {ev?.aboveHardware && (
+                          <span className={styles.vramBadge} title={t("modelCard.badge.aboveHardware")}>
+                            <AlertTriangle size={10} /> {t("modelCard.badge.aboveHardware")}
+                          </span>
+                        )}
                         <p className={styles.modelCardMeta}>
                           {entry.model.fileSize} • {entry.model.requirements.gpu ? "GPU" : "CPU"} • {entry.model.speed}
                         </p>
+                        {ev && ev.grade !== "?" && (
+                          <p className={styles.compatMeta}>
+                            <span>{ev.vramNeededGB.toFixed(1)} GB</span>
+                            {ev.memPct !== null && (() => {
+                              const usageStyle = getMemoryUsageStyle(ev.memPct);
+                              return (
+                                <span
+                                  className={styles.memUsageBadge}
+                                  style={{
+                                    borderColor: `${usageStyle.color}66`,
+                                    backgroundColor: `${usageStyle.color}1a`,
+                                    color: usageStyle.color,
+                                  }}
+                                >
+                                  {t(
+                                    usesRamPool
+                                      ? "modelCard.compat.ramUsage"
+                                      : "modelCard.compat.vramUsage",
+                                    { pct: ev.memPct },
+                                  )}
+                                </span>
+                              );
+                            })()}
+                          </p>
+                        )}
                       </div>
                     </header>
                     <p className={styles.modelCardDescription}>{t(entry.model.description as any)}</p>
@@ -216,11 +309,33 @@ export const EnhanceImageModelManagerModal = ({
               {importEntries.map((entry) => {
                 const selected = selectedModelId === entry.model.id;
                 const canUse = entry.status === "installed" || entry.status === "update_available";
+                const ev = enhanceEvaluations.get(entry.model.id);
+                const gradeInfo = ev ? GRADES[ev.grade] : null;
                 return (
                   <article key={entry.model.id} className={[styles.modelCard, selected ? styles.modelCardFocused : ""].filter(Boolean).join(" ")}>
                     <header className={styles.modelCardHeader}>
                       <div>
-                        <h4 className={styles.modelCardTitle}>{entry.model.name}</h4>
+                        <h4 className={styles.modelCardTitle}>
+                          {entry.model.name}
+                          {ev?.recommendedForHardware && !ev.aboveHardware && (
+                            <span className={styles.recommendedBadge}>
+                              <Star size={7} /> {t("modelCard.recommended")}
+                            </span>
+                          )}
+                          {ev && gradeInfo && ev.grade !== "?" && (
+                            <span
+                              className={styles.gradeBadge}
+                              style={{
+                                borderColor: `${gradeInfo.color}66`,
+                                backgroundColor: `${gradeInfo.color}1a`,
+                                color: gradeInfo.color,
+                              }}
+                              title={t("modelCard.compat.scoreTooltip", { score: ev.score })}
+                            >
+                              <strong>{gradeInfo.letter}</strong> {t(gradeInfo.labelKey)}
+                            </span>
+                          )}
+                        </h4>
                         <p className={styles.modelCardMeta}>
                           {t("modelManager.enhance.importOnnxBadge")} • {entry.model.fileSize} • {entry.model.speed}
                         </p>

@@ -1913,3 +1913,269 @@
   line-height: 1.5;
   color: rgba(226, 232, 240, 0.75);
 }
+
+
+/* ── Hardware Compatibility Bar (canirun.ai) ───────────────────── */
+.hardwareBar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 24px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  background: rgba(12, 16, 30, 0.72);
+  flex-shrink: 0;
+}
+
+.hardwareBarHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hardwareBarTitleGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--auth-text);
+}
+
+.hardwareBarTitle {
+  font-family: var(--auth-font-heading);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.hardwareStatusAuto,
+.hardwareStatusManual {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.hardwareStatusAuto {
+  background: rgba(34, 197, 94, 0.14);
+  color: #86efac;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+}
+
+.hardwareStatusManual {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
+  border: 1px solid rgba(245, 158, 11, 0.38);
+}
+
+.hwResetBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--auth-text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.hwResetBtn:hover {
+  color: var(--auth-text);
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.hardwareFields {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.hwField {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.hwFieldLabel {
+  font-family: var(--auth-font-heading);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--auth-text-muted);
+}
+
+.hwSelect,
+.hwCustomInput,
+.hwPickerTrigger {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(6, 8, 18, 0.78);
+  color: var(--auth-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+.hwSelect:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.hwCustomInput {
+  width: 88px;
+}
+
+.hwPickerWrap {
+  position: relative;
+}
+
+.hwPickerTrigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 190px;
+  max-width: 260px;
+  cursor: pointer;
+}
+
+.hwPickerTriggerText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hwPickerPopover {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 4px);
+  z-index: 130;
+  width: 280px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(10, 12, 24, 0.98);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+}
+
+.hwPickerSearchWrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--auth-text-muted);
+}
+
+.hwPickerSearch {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--auth-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  outline: none;
+}
+
+.hwPickerList {
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.hwPickerGroup {
+  margin-top: 4px;
+}
+
+.hwPickerGroupLabel {
+  padding: 4px 10px 2px;
+  font-family: var(--auth-font-heading);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--auth-purple);
+}
+
+.hwPickerOption {
+  display: block;
+  width: 100%;
+  padding: 5px 10px;
+  border: none;
+  background: transparent;
+  color: var(--auth-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hwPickerOption:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.hwPickerOptionActive {
+  background: rgba(168, 85, 247, 0.16);
+  color: #e9d5ff;
+}
+
+.hwPickerEmpty {
+  margin: 0;
+  padding: 10px;
+  font-size: 11px;
+  color: var(--auth-text-muted);
+}
+
+.gradeBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.compatMeta {
+  margin: 3px 0 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  color: var(--auth-text-muted);
+}
+
+.compatRamWarn {
+  color: #fbbf24;
+}
+
+.memUsageBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}

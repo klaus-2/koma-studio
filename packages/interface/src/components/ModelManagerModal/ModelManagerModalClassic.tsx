@@ -18,7 +18,15 @@ import type {
   ModelFilterState,
   ModelInstallState,
 } from '../../models/types';
+import { useEffectiveHardware } from '../../hooks/useEffectiveHardware';
+import {
+  evaluateAndRankStageModels,
+  type CompatibilityFilter,
+  type ModelEvaluation,
+  type ModelSortOrder,
+} from '../../models/hardware-compatibility';
 import { DiskSpaceIndicator } from './DiskSpaceIndicator';
+import { HardwareProfileBar } from './HardwareProfileBar';
 import { InstallAllConfirmation } from './InstallAllConfirmation';
 import { ModelCard } from './ModelCard';
 import { ModelFilters } from './ModelFilters';
@@ -96,6 +104,46 @@ const languageMatchesFilter = (entry: ModelInstallState, lang: string) => {
   );
 };
 
+const compatibilityMatchesFilter = (
+  ev: ModelEvaluation | undefined,
+  filter: CompatibilityFilter,
+): boolean => {
+  if (filter === 'all' || !ev) return true;
+  if (filter === 'recommended') return ev.recommendedForHardware && !ev.aboveHardware;
+  return (
+    ev.status === 'can-run' ||
+    ev.status === 'tight' ||
+    ev.status === 'can-run-slow' ||
+    ev.status === 'unknown'
+  );
+};
+
+const sortEntriesByOrder = (
+  list: ModelInstallState[],
+  evaluations: Map<string, ModelEvaluation>,
+  order: ModelSortOrder,
+): ModelInstallState[] => {
+  return [...list].sort((a, b) => {
+    const evA = evaluations.get(a.model.id);
+    const evB = evaluations.get(b.model.id);
+    if (order === 'name') return a.model.name.localeCompare(b.model.name);
+    if (order === 'vram_asc') {
+      const diff = (evA?.vramNeededGB ?? 0) - (evB?.vramNeededGB ?? 0);
+      return diff !== 0 ? diff : a.model.name.localeCompare(b.model.name);
+    }
+    if (order === 'grade') {
+      const diff = (evB?.score ?? 0) - (evA?.score ?? 0);
+      return diff !== 0 ? diff : (evB?.rank ?? 0) - (evA?.rank ?? 0);
+    }
+    const recDiff =
+      Number(Boolean(evB?.recommendedForHardware && !evB.aboveHardware)) -
+      Number(Boolean(evA?.recommendedForHardware && !evA.aboveHardware));
+    if (recDiff !== 0) return recDiff;
+    const rankDiff = (evB?.rank ?? 0) - (evA?.rank ?? 0);
+    return rankDiff !== 0 ? rankDiff : a.model.name.localeCompare(b.model.name);
+  });
+};
+
 export const ModelManagerModalClassic = ({
   open,
   entries,
@@ -136,6 +184,7 @@ export const ModelManagerModalClassic = ({
   onCheckUpdatesNow,
 }: ModelManagerModalProps) => {
   const { t } = useI18n();
+  const { effectiveHardware } = useEffectiveHardware();
   const runtimeState = useMiniBackendRuntimeStatus();
   const runtimeOffline =
     runtimeState !== null && !isMiniBackendRuntimeServing(runtimeState.status);
@@ -147,6 +196,9 @@ export const ModelManagerModalClassic = ({
   );
   const [statusFilter, setStatusFilter] =
     useState<ModelFilterState['status']>('all');
+  const [compatibilityFilter, setCompatibilityFilter] =
+    useState<CompatibilityFilter>('all');
+  const [sortOrder, setSortOrder] = useState<ModelSortOrder>('recommended');
   const [showCustom, setShowCustom] = useState(false);
 
   const languageFilter = defaultLanguageFilter || 'all';
@@ -166,19 +218,36 @@ export const ModelManagerModalClassic = ({
     if (!open || !customProfilesSection) setShowCustom(false);
   }
 
-  const filteredLocal = useMemo(() => {
+  const stageLocalEntries = useMemo(() => {
     if (effectiveSource === 'cloud') return [];
     return Object.values(entries).filter((e) => {
       if (localStageFilter && e.model.stage !== localStageFilter) return false;
-      if (!statusMatchesFilter(e, statusFilter)) return false;
       if (!languageMatchesFilter(e, languageFilter)) return false;
       return true;
     });
+  }, [effectiveSource, entries, languageFilter, localStageFilter]);
+
+  const stageEvaluations = useMemo(
+    () =>
+      evaluateAndRankStageModels(
+        stageLocalEntries.map((e) => e.model),
+        effectiveHardware,
+      ),
+    [effectiveHardware, stageLocalEntries],
+  );
+
+  const filteredLocal = useMemo(() => {
+    const matched = stageLocalEntries.filter(
+      (e) =>
+        statusMatchesFilter(e, statusFilter) &&
+        compatibilityMatchesFilter(stageEvaluations.get(e.model.id), compatibilityFilter),
+    );
+    return sortEntriesByOrder(matched, stageEvaluations, sortOrder);
   }, [
-    effectiveSource,
-    entries,
-    languageFilter,
-    localStageFilter,
+    compatibilityFilter,
+    sortOrder,
+    stageEvaluations,
+    stageLocalEntries,
     statusFilter,
   ]);
 
@@ -191,8 +260,9 @@ export const ModelManagerModalClassic = ({
       languageFilter,
       defaultTargetLanguage,
       estimateModelRequiredDiskBytes,
+      effectiveHardware,
     );
-  }, [defaultTargetLanguage, entries, languageFilter]);
+  }, [defaultTargetLanguage, effectiveHardware, entries, languageFilter]);
 
   const eligibleStages = useMemo(
     () =>
@@ -288,6 +358,8 @@ export const ModelManagerModalClassic = ({
           </div>
         )}
 
+        {effectiveSource !== 'cloud' && <HardwareProfileBar />}
+
         <ModelFilters
           filters={filters}
           languages={languageOptions}
@@ -295,9 +367,13 @@ export const ModelManagerModalClassic = ({
           hideSourceToggle={hideSourceToggle}
           hideLanguageFilter={hideLanguageFilter}
           hideStatusFilter={hideStatusFilter}
+          compatibilityFilter={effectiveSource !== 'cloud' ? compatibilityFilter : undefined}
+          sortOrder={effectiveSource !== 'cloud' ? sortOrder : undefined}
           onSourceChange={setSourceFilter}
           onLanguageChange={onSetLanguageFilter}
           onStatusChange={setStatusFilter}
+          onCompatibilityFilterChange={setCompatibilityFilter}
+          onSortOrderChange={setSortOrder}
         />
 
         <div className={styles.body}>
@@ -317,6 +393,7 @@ export const ModelManagerModalClassic = ({
                   <ModelCard
                     key={entry.model.id}
                     entry={entry}
+                    evaluation={stageEvaluations.get(entry.model.id)}
                     focused={
                       focusedModelId === entry.model.id ||
                       selectedModelId === entry.model.id
