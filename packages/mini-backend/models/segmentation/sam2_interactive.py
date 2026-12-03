@@ -169,33 +169,60 @@ class Sam2TextSegmenter(BaseSegmenter):
                 coords_list.append([0.5 * _SAM2_INPUT_SIZE, 0.5 * _SAM2_INPUT_SIZE])
                 labels_list.append(1)
 
-            point_coords = np.asarray(coords_list, dtype=np.float32)[np.newaxis, np.newaxis, :, :]
-            point_labels = np.asarray(labels_list, dtype=np.int64)[np.newaxis, np.newaxis, :]
+            point_coords_4d = np.asarray(coords_list, dtype=np.float32)[np.newaxis, np.newaxis, :, :]
+            point_labels_3d = np.asarray(labels_list, dtype=np.int64)[np.newaxis, np.newaxis, :]
             dec_inputs = {inp.name: inp for inp in decoder.get_inputs()}
             feed: dict[str, Any] = {}
             feat_idx = 0
-            for name in dec_inputs:
+            for name, inp in dec_inputs.items():
                 lower = name.lower()
-                if "point" in lower and "coord" in lower:
-                    feed[name] = point_coords
-                elif "point" in lower and "label" in lower:
-                    feed[name] = point_labels
-                elif "box" in lower and bbox is not None:
-                    feed[name] = np.asarray(
-                        [[[bbox[0] * sx, bbox[1] * sy, bbox[2] * sx, bbox[3] * sy]]],
-                        dtype=np.float32,
-                    )
+                rank = len(getattr(inp, "shape", ()) or ())
+                if "point" in lower and ("coord" in lower or lower == "input_points" or lower.endswith("points")):
+                    feed[name] = point_coords_4d if rank == 4 else point_coords_4d[0]
+                elif "label" in lower:
+                    feed[name] = point_labels_3d if rank == 3 else point_labels_3d[0]
+                elif "box" in lower:
+                    if bbox is not None:
+                        box_3d = np.asarray(
+                            [[[bbox[0] * sx, bbox[1] * sy, bbox[2] * sx, bbox[3] * sy]]],
+                            dtype=np.float32,
+                        )
+                        feed[name] = box_3d if rank == 3 else box_3d[0]
+                    else:
+                        feed[name] = (
+                            np.zeros((1, 0, 4), dtype=np.float32)
+                            if rank == 3
+                            else np.zeros((0, 4), dtype=np.float32)
+                        )
+                elif "embed" in lower:
+                    suffix = name.rsplit(".", 1)[-1]
+                    if suffix.isdigit() and int(suffix) < len(features):
+                        feed[name] = features[int(suffix)]
+                    elif feat_idx < len(features):
+                        feed[name] = features[feat_idx]
+                        feat_idx += 1
                 elif feat_idx < len(features):
                     feed[name] = features[feat_idx]
                     feat_idx += 1
+
             outputs = decoder.run(None, feed)
-            raw_masks = np.asarray(outputs[0], dtype=np.float32)
+            output_names = [out.name.lower() for out in decoder.get_outputs()]
+            mask_idx = next(
+                (i for i, n in enumerate(output_names) if "mask" in n),
+                max(range(len(outputs)), key=lambda i: np.asarray(outputs[i]).ndim),
+            )
+            iou_idx = next(
+                (i for i, n in enumerate(output_names) if "iou" in n),
+                None,
+            )
+
+            raw_masks = np.asarray(outputs[mask_idx], dtype=np.float32)
             while raw_masks.ndim > 3:
                 raw_masks = raw_masks[0]
             best_idx = 0
             score = 0.9
-            if len(outputs) > 1:
-                iou_scores = np.asarray(outputs[1], dtype=np.float32).reshape(-1)
+            if iou_idx is not None and iou_idx < len(outputs):
+                iou_scores = np.asarray(outputs[iou_idx], dtype=np.float32).reshape(-1)
                 if iou_scores.size > 0:
                     best_idx = int(np.argmax(iou_scores))
                     score = float(iou_scores[best_idx])

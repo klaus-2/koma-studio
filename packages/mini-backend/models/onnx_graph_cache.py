@@ -143,6 +143,12 @@ def apply_graph_cache(
         return
     if not model_path.is_file():
         return
+    if (
+        model_path.with_name(f"{model_path.name}_data").is_file()
+        or model_path.with_suffix(".onnx_data").is_file()
+        or model_path.with_suffix(".data").is_file()
+    ):
+        return
     cache_dir = graph_cache_dir()
     try:
         cache_dir.mkdir(parents=True, exist_ok=True)

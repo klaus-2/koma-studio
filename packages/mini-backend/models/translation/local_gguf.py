@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import threading
 from pathlib import Path
 from typing import Protocol, cast
 
@@ -29,6 +30,36 @@ from models.translation.llama_server import (
     LlamaServerChatModel,
     resolve_llama_server_binary,
 )
+from models.translation.llama_server_provision import ensure_llama_server_binary
+
+_LLAMA_CPP_HEALTH_LOCK = threading.Lock()
+_LLAMA_CPP_HEALTH_CACHE: bool | None = None
+
+
+def _is_llama_cpp_healthy() -> bool:
+    """Probe llama_cpp.llama_backend_init() in a child process so 0xc000001d cannot crash us."""
+    global _LLAMA_CPP_HEALTH_CACHE
+    if _LLAMA_CPP_HEALTH_CACHE is not None:
+        return _LLAMA_CPP_HEALTH_CACHE
+    with _LLAMA_CPP_HEALTH_LOCK:
+        if _LLAMA_CPP_HEALTH_CACHE is not None:
+            return _LLAMA_CPP_HEALTH_CACHE
+        import subprocess
+        import sys
+
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-c", "import llama_cpp; llama_cpp.llama_backend_init()"],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+            _LLAMA_CPP_HEALTH_CACHE = proc.returncode == 0
+        except Exception:  # noqa: BLE001
+            _LLAMA_CPP_HEALTH_CACHE = False
+        if not _LLAMA_CPP_HEALTH_CACHE:
+            logger.warning("translation.gguf.llama_cpp_unhealthy_falling_back_to_llama_server")
+        return _LLAMA_CPP_HEALTH_CACHE
 from models.translation.local_base import LocalTranslatorBase
 
 logger = logging.getLogger(__name__)
@@ -228,11 +259,7 @@ class GGUFLocalTranslator(LocalTranslatorBase):
     def _build_llama_server(
         self, gguf_path: Path, n_threads: int | None
     ) -> _ChatModel:
-        binary_path = resolve_llama_server_binary()
-        if binary_path is None:
-            raise LocalModelError(
-                "llama-server binary is not installed and KOMA_LLAMA_SERVER_URL is not set."
-            )
+        binary_path = resolve_llama_server_binary() or ensure_llama_server_binary()
         if not gguf_path.is_file():
             raise LocalModelError(f"GGUF model not found: {gguf_path}")
         mmproj_path: Path | None = None
@@ -240,15 +267,32 @@ class GGUFLocalTranslator(LocalTranslatorBase):
             candidate = self.model_dir / self._config.mmproj_file
             if candidate.is_file():
                 mmproj_path = candidate
-        return LlamaServerChatModel(
-            binary_path=binary_path,
-            model_path=gguf_path,
-            n_ctx=self._config.n_ctx,
-            n_gpu_layers=self._config.n_gpu_layers,
-            n_threads=n_threads,
-            cpu_moe=self._config.cpu_moe,
-            mmproj_path=mmproj_path,
-        )
+        try:
+            return LlamaServerChatModel(
+                binary_path=binary_path,
+                model_path=gguf_path,
+                n_ctx=self._config.n_ctx,
+                n_gpu_layers=self._config.n_gpu_layers,
+                n_threads=n_threads,
+                cpu_moe=self._config.cpu_moe,
+                mmproj_path=mmproj_path,
+            )
+        except LocalModelError:
+            if self._config.n_gpu_layers == 0:
+                raise
+            logger.warning(
+                "translation.gguf.llama_server_gpu_retry_cpu",
+                extra={"translator": self.key},
+            )
+            return LlamaServerChatModel(
+                binary_path=binary_path,
+                model_path=gguf_path,
+                n_ctx=self._config.n_ctx,
+                n_gpu_layers=0,
+                n_threads=n_threads,
+                cpu_moe=self._config.cpu_moe,
+                mmproj_path=mmproj_path,
+            )
 
     def _ensure_runtime(self) -> None:
         if self._llm is not None:
@@ -277,11 +321,9 @@ class GGUFLocalTranslator(LocalTranslatorBase):
             self._llm = self._build_llama_server(gguf_path, n_threads)
             return
 
-        try:
-            import llama_cpp  # noqa: F401  # pyright: ignore[reportMissingImports]
-        except ImportError as exc:
-            if backend == "llama_cpp" or resolve_llama_server_binary() is None:
-                raise LocalModelError("llama-cpp-python is not installed.") from exc
+        if backend != "llama_cpp" and (
+            self._config.cpu_moe or resolve_llama_server_binary() is not None
+        ):
             logger.info(
                 "translation.gguf.loading",
                 extra={"translator": self.key, "path": str(gguf_path), "backend": "llama-server"},
@@ -289,11 +331,33 @@ class GGUFLocalTranslator(LocalTranslatorBase):
             self._llm = self._build_llama_server(gguf_path, n_threads)
             return
 
-        if not gguf_path.is_file():
-            raise LocalModelError(f"GGUF model not found: {gguf_path}")
+        if backend == "llama_cpp" or _is_llama_cpp_healthy():
+            try:
+                import llama_cpp  # noqa: F401  # pyright: ignore[reportMissingImports]
 
-        logger.info("translation.gguf.loading", extra={"translator": self.key, "path": str(gguf_path)})
-        self._llm = self._build_llama_cpp(gguf_path, n_threads)
+                if not gguf_path.is_file():
+                    raise LocalModelError(f"GGUF model not found: {gguf_path}")
+                logger.info(
+                    "translation.gguf.loading",
+                    extra={"translator": self.key, "path": str(gguf_path), "backend": "llama_cpp"},
+                )
+                self._llm = self._build_llama_cpp(gguf_path, n_threads)
+                return
+            except Exception as exc:  # noqa: BLE001
+                if backend == "llama_cpp":
+                    if isinstance(exc, ImportError):
+                        raise LocalModelError("llama-cpp-python is not installed.") from exc
+                    raise
+                logger.warning(
+                    "translation.gguf.llama_cpp_failed_fallback",
+                    extra={"translator": self.key, "error": str(exc)},
+                )
+
+        logger.info(
+            "translation.gguf.loading",
+            extra={"translator": self.key, "path": str(gguf_path), "backend": "llama-server"},
+        )
+        self._llm = self._build_llama_server(gguf_path, n_threads)
 
     def close(self) -> None:
         acquired = self._inference_lock.acquire(timeout=0.5)

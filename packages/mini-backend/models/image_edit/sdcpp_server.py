@@ -31,6 +31,16 @@ def _pick_loopback_port() -> int:
         return int(sock.getsockname()[1])
 
 
+def managed_sd_server_dir() -> Path:
+    app_data = os.getenv("KOMA_APP_DATA_DIR", "").strip()
+    if app_data:
+        return Path(app_data).expanduser() / "tools" / "sd-server"
+    models_root = os.getenv("KOMA_MODELS_ROOT", "").strip()
+    if models_root:
+        return Path(models_root).expanduser() / "_tools" / "sd-server"
+    return Path.home() / ".koma-studio" / "tools" / "sd-server"
+
+
 def find_sd_server_binary() -> Path | None:
     env_bin = os.environ.get("KOMA_SD_SERVER_BIN", "").strip()
     if env_bin:
@@ -41,6 +51,12 @@ def find_sd_server_binary() -> Path | None:
         found = shutil.which(name)
         if found:
             return Path(found)
+    managed_dir = managed_sd_server_dir()
+    if managed_dir.is_dir():
+        for name in ("sd-server.exe", "sd-server", "sd.exe", "sd"):
+            for candidate in managed_dir.rglob(name):
+                if candidate.is_file():
+                    return candidate.resolve()
     return None
 
 

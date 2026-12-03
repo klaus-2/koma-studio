@@ -56,7 +56,10 @@ def resolve_llama_server_binary() -> Path | None:
     local_candidate = backend_root / "bin" / _binary_filename()
     if local_candidate.is_file():
         return local_candidate.resolve()
-    return None
+
+    from models.translation.llama_server_provision import resolve_managed_llama_server_binary
+
+    return resolve_managed_llama_server_binary()
 
 
 def _reserve_loopback_port() -> int:

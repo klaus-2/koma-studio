@@ -15,7 +15,13 @@ from models.ocr.hunyuan_gguf.storage import (
     HUNYUAN_OCR_GGUF_MODEL_ID,
     resolve_hunyuan_ocr_gguf_model_dir,
 )
-from models.translation.llama_server import LlamaServerChatModel, resolve_llama_server_binary
+import os
+from models.translation.llama_server import (
+    LLAMA_SERVER_URL_ENV,
+    LlamaServerChatModel,
+    resolve_llama_server_binary,
+)
+from models.translation.llama_server_provision import ensure_llama_server_binary
 
 
 class HunyuanGgufOcrEngine(BaseOCR):
@@ -35,16 +41,34 @@ class HunyuanGgufOcrEngine(BaseOCR):
         missing = missing_files(self.model_dir, HUNYUAN_OCR_GGUF_FILES)
         if missing:
             raise ModelFilesMissingError(self.model_dir, missing)
+        external_url = os.getenv(LLAMA_SERVER_URL_ENV, "").strip()
+        if external_url:
+            return LlamaServerChatModel(base_url=external_url)
         binary = resolve_llama_server_binary()
         if binary is None:
-            raise RuntimeDependencyMissingError(self.key, "llama-server")
-        return LlamaServerChatModel(
-            binary_path=binary,
-            model_path=self.model_dir / HUNYUAN_OCR_GGUF_FILES[0],
-            mmproj_path=self.model_dir / HUNYUAN_OCR_GGUF_FILES[1],
-            n_ctx=2048,
-            n_gpu_layers=-1 if self.use_gpu else 0,
-        )
+            try:
+                binary = ensure_llama_server_binary()
+            except Exception as exc:  # noqa: BLE001
+                raise RuntimeDependencyMissingError(self.key, f"llama-server ({exc})") from exc
+        n_gpu_layers = -1 if self.use_gpu else 0
+        try:
+            return LlamaServerChatModel(
+                binary_path=binary,
+                model_path=self.model_dir / HUNYUAN_OCR_GGUF_FILES[0],
+                mmproj_path=self.model_dir / HUNYUAN_OCR_GGUF_FILES[1],
+                n_ctx=2048,
+                n_gpu_layers=n_gpu_layers,
+            )
+        except Exception:  # noqa: BLE001
+            if n_gpu_layers == 0:
+                raise
+            return LlamaServerChatModel(
+                binary_path=binary,
+                model_path=self.model_dir / HUNYUAN_OCR_GGUF_FILES[0],
+                mmproj_path=self.model_dir / HUNYUAN_OCR_GGUF_FILES[1],
+                n_ctx=2048,
+                n_gpu_layers=0,
+            )
 
     def _recognize(
         self,

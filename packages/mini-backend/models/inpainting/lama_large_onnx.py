@@ -10,6 +10,7 @@ import numpy as np
 from core.device import OnnxProviderSpec
 from models.inpainting.base_inpainter import Box, ImageU8, InpaintConfig, MaskU8
 from models.inpainting.lama.inpainter import LaMaInpainter
+from models.onnx_f32_patch import ensure_float32_cast_onnx
 from models.onnx_utils import OutputRange
 
 MAX_WINDOW_PIXELS: Final[int] = 1_048_576
@@ -114,8 +115,11 @@ class LaMaLargeOnnxInpainter(LaMaInpainter):
         name: str | None = None,
         output_range: OutputRange = OutputRange.ZERO_ONE,
     ) -> None:
+        resolved_path = Path(model_path)
+        if resolved_path.is_file():
+            resolved_path = ensure_float32_cast_onnx(resolved_path)
         super().__init__(
-            model_path=model_path,
+            model_path=resolved_path,
             providers=providers,
             key=key or self.key,
             name=name or self.name,

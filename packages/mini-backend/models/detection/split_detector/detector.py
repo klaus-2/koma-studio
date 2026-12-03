@@ -146,13 +146,59 @@ class SplitDetectorCpu(BaseDetector):
 
     def _run_block_detector(self, session: Any, image: Image.Image) -> list[tuple[Bbox, float]]:
         img_w, img_h = image.size
-        resized = image.convert("RGB").resize((_BLOCK_INPUT_SIZE, _BLOCK_INPUT_SIZE), Image.Resampling.BILINEAR)
+        inputs = session.get_inputs()
+        input_names = [inp.name for inp in inputs]
+        image_input = inputs[0]
+        block_h, block_w = _BLOCK_INPUT_SIZE, _BLOCK_INPUT_SIZE
+        if len(image_input.shape) >= 4:
+            sh, sw = image_input.shape[2], image_input.shape[3]
+            if isinstance(sh, int) and sh > 0 and isinstance(sw, int) and sw > 0:
+                block_h, block_w = sh, sw
+
+        resized = image.convert("RGB").resize((block_w, block_h), Image.Resampling.BILINEAR)
         arr = np.asarray(resized, dtype=np.float32) * np.float32(1.0 / 255.0)
-        mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
-        std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
-        tensor = np.ascontiguousarray(((arr - mean) / std).transpose(2, 0, 1)[np.newaxis])
-        input_name = session.get_inputs()[0].name
-        outputs = session.run(None, {input_name: tensor})
+        needs_orig_sizes = "orig_target_sizes" in input_names
+
+        if needs_orig_sizes:
+            tensor = np.ascontiguousarray(arr.transpose(2, 0, 1)[np.newaxis])
+            feed: dict[str, Any] = {
+                image_input.name: tensor,
+                "orig_target_sizes": np.array([[img_w, img_h]], dtype=np.int64),
+            }
+        else:
+            mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+            std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+            tensor = np.ascontiguousarray(((arr - mean) / std).transpose(2, 0, 1)[np.newaxis])
+            feed = {image_input.name: tensor}
+
+        outputs = session.run(None, feed)
+        results: list[tuple[Bbox, float]] = []
+
+        if len(outputs) >= 3:
+            boxes = np.asarray(outputs[1], dtype=np.float32)
+            scores = np.asarray(outputs[2], dtype=np.float32)
+            if boxes.ndim == 3:
+                boxes = boxes[0]
+            if scores.ndim == 2:
+                scores = scores[0]
+            normalized = boxes.size > 0 and float(np.max(boxes)) <= 1.5
+            for idx in range(min(boxes.shape[0], scores.shape[0])):
+                score = float(scores[idx])
+                if score < self._conf:
+                    continue
+                bx1, by1, bx2, by2 = (float(v) for v in boxes[idx])
+                if normalized:
+                    bx1 *= img_w
+                    by1 *= img_h
+                    bx2 *= img_w
+                    by2 *= img_h
+                x1 = max(0, min(img_w - 1, round(bx1)))
+                y1 = max(0, min(img_h - 1, round(by1)))
+                x2 = max(x1 + 1, min(img_w, round(bx2)))
+                y2 = max(y1 + 1, min(img_h, round(by2)))
+                results.append(((x1, y1, x2, y2), score))
+            return results
+
         logits = np.asarray(outputs[0], dtype=np.float32)
         pred_boxes = np.asarray(outputs[1], dtype=np.float32)
         if logits.ndim == 3:
@@ -160,7 +206,6 @@ class SplitDetectorCpu(BaseDetector):
         if pred_boxes.ndim == 3:
             pred_boxes = pred_boxes[0]
         probs = 1.0 / (1.0 + np.exp(-np.clip(logits, -60.0, 60.0)))
-        results: list[tuple[Bbox, float]] = []
         for idx in range(pred_boxes.shape[0]):
             score = float(np.max(probs[idx]))
             if score < self._conf:

@@ -46,12 +46,40 @@ def _nms_aabb(
     return keep
 
 
+def _resolve_input_hw(session: Any, default_size: int = 1600) -> tuple[int, int]:
+    try:
+        inputs = session.get_inputs()
+        if inputs and len(inputs[0].shape) >= 4:
+            h, w = inputs[0].shape[2], inputs[0].shape[3]
+            if isinstance(h, int) and h > 0 and isinstance(w, int) and w > 0:
+                return h, w
+    except Exception:  # noqa: BLE001
+        pass
+    return default_size, default_size
+
+
+def _is_end2end_session(session: Any) -> bool | None:
+    try:
+        meta = session.get_modelmeta().custom_metadata_map or {}
+        raw = str(meta.get("end2end", "")).strip().lower()
+        if raw == "true":
+            return True
+        if raw == "false":
+            return False
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
 def decode_obb_predictions(
     raw_output: NDArray[np.float32],
     *,
     img_w: int,
     img_h: int,
     input_size: int = _INPUT_SIZE,
+    input_w: int | None = None,
+    input_h: int | None = None,
+    end2end: bool | None = None,
     conf_threshold: float = 0.25,
     nms_threshold: float = 0.45,
     model_key: str = "ysgyolo_obb",
@@ -61,26 +89,45 @@ def decode_obb_predictions(
         arr = arr[0]
     if arr.ndim != 2 or arr.shape[0] == 0:
         return []
-    if (arr.shape[0] < arr.shape[1] and arr.shape[0] <= 32) or (
-        arr.shape[1] < 6 and arr.shape[0] >= 6
+    if (not end2end) and (
+        (arr.shape[0] < arr.shape[1] and arr.shape[0] <= 32 and arr.shape[1] > 32)
+        or (arr.shape[1] < 6 and arr.shape[0] >= 6)
     ):
         arr = arr.T
     if arr.shape[1] < 6:
         return []
 
+    eff_w = input_w if input_w is not None and input_w > 0 else input_size
+    eff_h = input_h if input_h is not None and input_h > 0 else input_size
+    sx = img_w / float(max(1, eff_w))
+    sy = img_h / float(max(1, eff_h))
+
+    is_e2e = end2end
+    if is_e2e is None and arr.shape[1] == 7:
+        col4 = arr[:, 4]
+        col5 = arr[:, 5]
+        if bool(np.all((col4 >= -1e-3) & (col4 <= 1.0 + 1e-3))) and bool(
+            np.all(np.abs(col5 - np.rint(col5)) < 1e-3) and np.any(col5 >= 1.0)
+        ):
+            is_e2e = True
+
     num_classes = arr.shape[1] - 5
-    sx = img_w / float(max(1, input_size))
-    sy = img_h / float(max(1, input_size))
     candidates: list[Bbox] = []
     scores: list[float] = []
 
     for row in arr:
         cx, cy, w, h = float(row[0]), float(row[1]), float(row[2]), float(row[3])
-        cls_scores = row[4 : 4 + num_classes]
-        score = float(np.max(cls_scores))
+        if w <= 0.0 or h <= 0.0:
+            continue
+        if is_e2e and arr.shape[1] == 7:
+            score = float(row[4])
+            angle = float(row[6])
+        else:
+            cls_scores = row[4 : 4 + num_classes]
+            score = float(np.max(cls_scores))
+            angle = float(row[4 + num_classes])
         if score < conf_threshold:
             continue
-        angle = float(row[4 + num_classes])
         cos_a = abs(math.cos(angle))
         sin_a = abs(math.sin(angle))
         bw = (w * cos_a + h * sin_a) * sx
@@ -138,7 +185,8 @@ class YsgYoloObbDetector(BaseDetector):
         raise_if_cancelled()
         session = self._ensure_session()
         img_w, img_h = image.size
-        resized = image.convert("RGB").resize((_INPUT_SIZE, _INPUT_SIZE), Image.Resampling.BILINEAR)
+        input_h, input_w = _resolve_input_hw(session)
+        resized = image.convert("RGB").resize((input_w, input_h), Image.Resampling.BILINEAR)
         arr = np.asarray(resized, dtype=np.float32) * np.float32(1.0 / 255.0)
         tensor = np.ascontiguousarray(arr.transpose(2, 0, 1)[np.newaxis])
         raise_if_cancelled()
@@ -148,7 +196,9 @@ class YsgYoloObbDetector(BaseDetector):
             np.asarray(outputs[0], dtype=np.float32),
             img_w=img_w,
             img_h=img_h,
-            input_size=_INPUT_SIZE,
+            input_w=input_w,
+            input_h=input_h,
+            end2end=_is_end2end_session(session),
             conf_threshold=self._conf,
             nms_threshold=self._nms,
             model_key=self.key,
