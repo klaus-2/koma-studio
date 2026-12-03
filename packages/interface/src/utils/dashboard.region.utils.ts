@@ -149,6 +149,26 @@ export const buildRegionNotesDump = (
   return lines.join("\n").trim();
 };
 
+export interface CombinedPageTextSection {
+  readonly index: number;
+  readonly fileName: string;
+  readonly content: string;
+}
+
+export const buildCombinedTextDump = (
+  sections: ReadonlyArray<CombinedPageTextSection>,
+): string => {
+  const separatorLine = "=".repeat(60);
+  return sections
+    .map((section) => {
+      const pageNum = String(section.index + 1).padStart(3, "0");
+      const header = `${separatorLine}\nPage ${pageNum} — ${section.fileName}\n${separatorLine}`;
+      return `${header}\n\n${section.content.trim()}`;
+    })
+    .join("\n\n")
+    .trim();
+};
+
 
 
 export const normalizeRegion = (

@@ -3,12 +3,14 @@ import { useCallback } from 'react';
 import { AIO_STAGE_BADGE_LABELS } from '../../../constants/dashboard.constants';
 import { desktopBridge } from '../../../lib/desktop-bridge';
 import {
+  buildCombinedTextDump,
   buildRegionNotesDump,
   buildRegionTextDump,
   getImageExtensionFromMime,
   normalizeBlobForPdf,
   removeFileExtension,
   sanitizeArchivePathToken,
+  type CombinedPageTextSection,
 } from '../../../utils/dashboard.utils';
 import type {
   AioPipelineSnapshotKey,
@@ -248,6 +250,7 @@ export function useDashboardDownloadBundle({
     (s) => s.downloadIncludeInpaintedImage,
   );
   const downloadTextOnly = useExportStore((s) => s.downloadTextOnly);
+  const downloadCombineTextFiles = useExportStore((s) => s.downloadCombineTextFiles);
   const aioTextOnly = downloadTextOnly && downloadBundleFormat !== 'pdf';
   const namingPattern = useExportStore((s) => s.namingPattern);
 
@@ -463,6 +466,10 @@ export function useDashboardDownloadBundle({
     const aioIncludeRawText = downloadIncludeRawText || textOnlyFallback;
     const aioIncludeTranslatedText = downloadIncludeTranslatedText || textOnlyFallback;
 
+    const rawSections: Array<CombinedPageTextSection | null> = orderedEntries.map(() => null);
+    const translatedSections: Array<CombinedPageTextSection | null> = orderedEntries.map(() => null);
+    const notesSections: Array<CombinedPageTextSection | null> = orderedEntries.map(() => null);
+
     const imageWriteJobs = orderedEntries.map(async (entry, index) => {
       const imageRef = getImages().find((item) => item.id === entry.sourceImageId);
       const imageExt = getImageExtensionFromMime(entry.blob.type || outFormat);
@@ -482,18 +489,33 @@ export function useDashboardDownloadBundle({
         ? useTranslatorStore.getState().translatorDetectionsByImage
         : useRegionEditorStore.getState().aioDetectionsByImage;
       const regions = regionsByImage[entry.sourceImageId] ?? [];
+      const pageLabel = imageRef?.file.name ?? `page-${index + 1}`;
       if ((scope === 'aio' && aioIncludeRawText) || translatorScope) {
-        const rawTextPath = `texts/raw/${orderedIndex}-${baseName}.txt`;
-        zipFiles[rawTextPath] = strToU8(buildRegionTextDump(regions, 'recognized'));
+        const rawDump = buildRegionTextDump(regions, 'recognized');
+        if (downloadCombineTextFiles) {
+          rawSections[index] = { index, fileName: pageLabel, content: rawDump };
+        } else {
+          const rawTextPath = `texts/raw/${orderedIndex}-${baseName}.txt`;
+          zipFiles[rawTextPath] = strToU8(rawDump);
+        }
       }
       if ((scope === 'aio' && aioIncludeTranslatedText) || translatorScope) {
-        const translatedTextPath = `texts/translated/${orderedIndex}-${baseName}.txt`;
-        zipFiles[translatedTextPath] = strToU8(buildRegionTextDump(regions, 'translated'));
+        const translatedDump = buildRegionTextDump(regions, 'translated');
+        if (downloadCombineTextFiles) {
+          translatedSections[index] = { index, fileName: pageLabel, content: translatedDump };
+        } else {
+          const translatedTextPath = `texts/translated/${orderedIndex}-${baseName}.txt`;
+          zipFiles[translatedTextPath] = strToU8(translatedDump);
+        }
       }
       const notesDump = scope === 'aio' || translatorScope ? buildRegionNotesDump(regions) : '';
       if (notesDump) {
-        const notesTextPath = `texts/notes/${orderedIndex}-${baseName}.txt`;
-        zipFiles[notesTextPath] = strToU8(notesDump);
+        if (downloadCombineTextFiles) {
+          notesSections[index] = { index, fileName: pageLabel, content: notesDump };
+        } else {
+          const notesTextPath = `texts/notes/${orderedIndex}-${baseName}.txt`;
+          zipFiles[notesTextPath] = strToU8(notesDump);
+        }
       }
       const typographySession =
         getTypographerSessionsByImage()[entry.sourceImageId];
@@ -521,6 +543,51 @@ export function useDashboardDownloadBundle({
     });
 
     await Promise.all(imageWriteJobs);
+
+    if (downloadCombineTextFiles) {
+      const collectedRaw = rawSections.filter(
+        (item): item is CombinedPageTextSection => item !== null,
+      );
+      const collectedTranslated = translatedSections.filter(
+        (item): item is CombinedPageTextSection => item !== null,
+      );
+      const collectedNotes = notesSections.filter(
+        (item): item is CombinedPageTextSection => item !== null,
+      );
+      const singleStreamOnly =
+        scope === 'aio' &&
+        aioTextOnly &&
+        Object.keys(zipFiles).length === 0 &&
+        collectedNotes.length === 0 &&
+        (collectedRaw.length > 0) !== (collectedTranslated.length > 0);
+      if (singleStreamOnly) {
+        const combined = buildCombinedTextDump(
+          collectedTranslated.length > 0 ? collectedTranslated : collectedRaw,
+        );
+        return {
+          blob: new Blob([combined], { type: 'text/plain;charset=utf-8' }),
+          fileName: resolveBundleFileName(
+            namingPattern,
+            orderedEntries[0] ?? entries[0],
+            scope,
+            timestamp,
+            'txt',
+          ),
+          shellFilePath: null,
+        };
+      }
+      if (collectedRaw.length > 0) {
+        zipFiles['texts/raw.txt'] = strToU8(buildCombinedTextDump(collectedRaw));
+      }
+      if (collectedTranslated.length > 0) {
+        zipFiles['texts/translated.txt'] = strToU8(
+          buildCombinedTextDump(collectedTranslated),
+        );
+      }
+      if (collectedNotes.length > 0) {
+        zipFiles['texts/notes.txt'] = strToU8(buildCombinedTextDump(collectedNotes));
+      }
+    }
 
     const zipEntries: WorkerZipEntry[] = Object.entries(zipFiles).map(
       ([path, bytes]) => ({ path, bytes }),
@@ -563,6 +630,7 @@ export function useDashboardDownloadBundle({
     aioTextOnly,
     composeAioEditableCanvas,
     downloadBundleFormat,
+    downloadCombineTextFiles,
     downloadIncludeInpaintedImage,
     downloadIncludeRawText,
     downloadIncludeTranslatedText,

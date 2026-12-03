@@ -130,6 +130,8 @@ export default function KomaTopbarDownloadMenuNoir({
   const { t } = useI18n();
   const downloadTextOnly = useExportStore((s) => s.downloadTextOnly);
   const setDownloadTextOnly = useExportStore((s) => s.setDownloadTextOnly);
+  const downloadCombineTextFiles = useExportStore((s) => s.downloadCombineTextFiles);
+  const setDownloadCombineTextFiles = useExportStore((s) => s.setDownloadCombineTextFiles);
   const revealAction = useRevealExportedFileAction();
   const standardImagePackage = !translatorTextMode && !translatorVisualMode;
 
@@ -206,12 +208,29 @@ export default function KomaTopbarDownloadMenuNoir({
                   <NamingPatternControlsNoir downloadBundleFormat={downloadBundleFormat} />
                 )}
 
+                {translatorVisualMode && (
+                  <div className="flex flex-col gap-1.5 border-t border-paper/10 pt-2">
+                    <CheckRow
+                      checked={downloadCombineTextFiles}
+                      disabled={false}
+                      onChange={setDownloadCombineTextFiles}
+                      label={t('dashboard.topbar.combineTextsSingleFile')}
+                    />
+                  </div>
+                )}
+
                 {canExportAioMetadata && standardImagePackage && (
                   <div className="flex flex-col gap-1.5 border-t border-paper/10 pt-2">
                     <CheckRow checked={downloadIncludeRawText} disabled={downloadBundleFormat === 'pdf'} onChange={onDownloadIncludeRawTextChange} label={t('dashboard.topbar.rawText')} />
                     <CheckRow checked={downloadIncludeTranslatedText} disabled={downloadBundleFormat === 'pdf'} onChange={onDownloadIncludeTranslatedTextChange} label={t('dashboard.topbar.translated')} />
                     <CheckRow checked={downloadIncludeInpaintedImage && !downloadTextOnly} disabled={downloadBundleFormat === 'pdf' || !hasInpaintedOutputs || downloadTextOnly} onChange={onDownloadIncludeInpaintedImageChange} label={t('dashboard.topbar.inpainted')} />
                     <CheckRow checked={downloadTextOnly} disabled={downloadBundleFormat === 'pdf'} onChange={setDownloadTextOnly} label={t('dashboard.topbar.textOnly')} />
+                    <CheckRow
+                      checked={downloadCombineTextFiles}
+                      disabled={downloadBundleFormat === 'pdf' || (!downloadIncludeRawText && !downloadIncludeTranslatedText && !downloadTextOnly)}
+                      onChange={setDownloadCombineTextFiles}
+                      label={t('dashboard.topbar.combineTextsSingleFile')}
+                    />
                   </div>
                 )}
 

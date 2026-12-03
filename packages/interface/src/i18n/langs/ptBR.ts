@@ -5865,4 +5865,5 @@ export const ptBrMessages: TranslationCatalog = {
   'dashboard.colorizer.saturation': 'Saturação',
   'dashboard.colorizer.useHistory': 'Usar histórico de paleta das páginas anteriores',
   'dashboard.colorizer.run': 'Colorizar página',
+  'dashboard.topbar.combineTextsSingleFile': "Combinar textos em um único arquivo",
 } as const;

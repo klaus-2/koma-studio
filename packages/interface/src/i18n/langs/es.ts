@@ -5596,4 +5596,5 @@ export const esMessages: TranslationCatalog = {
   'dashboard.colorizer.saturation': 'Saturation',
   'dashboard.colorizer.useHistory': 'Use previous pages palette history',
   'dashboard.colorizer.run': 'Colorize page',
+  'dashboard.topbar.combineTextsSingleFile': "Combinar textos en un solo archivo",
 } as const;

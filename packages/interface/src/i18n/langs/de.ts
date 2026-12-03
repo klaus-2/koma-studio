@@ -5649,4 +5649,5 @@ export const deMessages: TranslationCatalog = {
   'dashboard.colorizer.saturation': 'Saturation',
   'dashboard.colorizer.useHistory': 'Use previous pages palette history',
   'dashboard.colorizer.run': 'Colorize page',
+  'dashboard.topbar.combineTextsSingleFile': "Texte in einer einzigen Datei kombinieren",
 } as const;

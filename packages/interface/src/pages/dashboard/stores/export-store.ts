@@ -67,6 +67,7 @@ interface ExportStore {
   downloadIncludeTranslatedText: boolean;
   downloadIncludeInpaintedImage: boolean;
   downloadTextOnly: boolean;
+  downloadCombineTextFiles: boolean;
   downloadPsdCompression: PsdCompression;
   downloadPsdDpi: number;
   downloadPsdIncludeOcrOverlay: boolean;
@@ -96,6 +97,7 @@ interface ExportStore {
   setDownloadIncludeTranslatedText: (value: boolean) => void;
   setDownloadIncludeInpaintedImage: (value: boolean) => void;
   setDownloadTextOnly: (value: boolean) => void;
+  setDownloadCombineTextFiles: (value: boolean) => void;
   setDownloadPsdCompression: (value: PsdCompression) => void;
   setDownloadPsdDpi: (value: number) => void;
   setDownloadPsdIncludeOcrOverlay: (value: boolean) => void;
@@ -129,6 +131,7 @@ export const useExportStore = create<ExportStore>()(
       downloadIncludeTranslatedText: true,
       downloadIncludeInpaintedImage: true,
       downloadTextOnly: false,
+      downloadCombineTextFiles: false,
       downloadPsdCompression: 'rle',
       downloadPsdDpi: 300,
       downloadPsdIncludeOcrOverlay: true,
@@ -165,6 +168,8 @@ export const useExportStore = create<ExportStore>()(
       setDownloadIncludeInpaintedImage: (downloadIncludeInpaintedImage) =>
         set({ downloadIncludeInpaintedImage }),
       setDownloadTextOnly: (downloadTextOnly) => set({ downloadTextOnly }),
+      setDownloadCombineTextFiles: (downloadCombineTextFiles) =>
+        set({ downloadCombineTextFiles }),
       setDownloadPsdCompression: (downloadPsdCompression) =>
         set({ downloadPsdCompression }),
       setDownloadPsdDpi: (downloadPsdDpi) => set({ downloadPsdDpi }),

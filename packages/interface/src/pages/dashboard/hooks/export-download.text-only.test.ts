@@ -95,6 +95,7 @@ beforeEach(() => {
     downloadIncludeRawText: true,
     downloadIncludeTranslatedText: true,
     downloadIncludeInpaintedImage: true,
+    downloadCombineTextFiles: false,
     namingPattern: '',
   });
 });
@@ -126,6 +127,95 @@ describe('AIO text-only bundle', () => {
     const paths = packagedPaths();
     expect(paths.some((path) => path.startsWith('images/'))).toBe(true);
     expect(paths.some((path) => path.startsWith('texts/raw/'))).toBe(true);
+  });
+
+  it('combines all pages into single texts/raw.txt and texts/translated.txt with separators', async () => {
+    const page2 = {
+      id: 'img-2',
+      file: { name: 'p2.png', type: 'image/png' },
+      url: 'blob:p2',
+    } as unknown as LoadedImage;
+    useImageCollectionStore.setState({ images: [page, page2] });
+    useRegionEditorStore.setState({
+      aioDetectionsByImage: {
+        'img-1': regions,
+        'img-2': [
+          {
+            id: 'r2',
+            bbox: [1, 2, 30, 40],
+            recognizedText: 'さようなら',
+            translatedText: 'Adeus',
+          } as AioTextRegion,
+        ],
+      },
+    });
+    useExportStore.setState({
+      downloadTextOnly: true,
+      downloadIncludeRawText: true,
+      downloadIncludeTranslatedText: true,
+      downloadCombineTextFiles: true,
+    });
+    const bundle = renderBundle();
+    const entries = await bundle.prepareDownloadEntries('aio');
+    await bundle.buildDownloadBundleBlob('aio', entries);
+
+    const job = packageMock.mock.calls.at(-1)?.[0];
+    expect(job).toBeDefined();
+    const paths = (job?.zipEntries ?? []).map((entry) => entry.path);
+    expect(new Set(paths)).toEqual(new Set(['texts/raw.txt', 'texts/translated.txt']));
+    const translatedEntry = job?.zipEntries.find((entry) => entry.path === 'texts/translated.txt');
+    const decoded = new TextDecoder().decode(translatedEntry?.bytes);
+    expect(decoded).toContain('Page 001 — p1.png');
+    expect(decoded).toContain('Olá');
+    expect(decoded).toContain('Page 002 — p2.png');
+    expect(decoded).toContain('Adeus');
+  });
+
+  it('returns a direct single .txt file when text-only + translated-only + combine is enabled', async () => {
+    const page2 = {
+      id: 'img-2',
+      file: { name: 'p2.png', type: 'image/png' },
+      url: 'blob:p2',
+    } as unknown as LoadedImage;
+    useImageCollectionStore.setState({ images: [page, page2] });
+    useRegionEditorStore.setState({
+      aioDetectionsByImage: {
+        'img-1': regions,
+        'img-2': [
+          {
+            id: 'r2',
+            bbox: [1, 2, 30, 40],
+            recognizedText: 'さようなら',
+            translatedText: 'Adeus',
+          } as AioTextRegion,
+        ],
+      },
+    });
+    useExportStore.setState({
+      downloadTextOnly: true,
+      downloadIncludeRawText: false,
+      downloadIncludeTranslatedText: true,
+      downloadCombineTextFiles: true,
+    });
+    const bundle = renderBundle();
+    const entries = await bundle.prepareDownloadEntries('aio');
+    const result = await bundle.buildDownloadBundleBlob('aio', entries);
+
+    expect(packageMock).not.toHaveBeenCalled();
+    expect(result.fileName.endsWith('.txt')).toBe(true);
+    expect(result.blob).not.toBeNull();
+    const blob = result.blob;
+    if (!blob) throw new Error('expected combined text blob');
+    const text = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result ?? ''));
+      reader.onerror = () => reject(new Error('failed to read blob'));
+      reader.readAsText(blob);
+    });
+    expect(text).toContain('Page 001 — p1.png');
+    expect(text).toContain('Olá');
+    expect(text).toContain('Page 002 — p2.png');
+    expect(text).toContain('Adeus');
   });
 });
 

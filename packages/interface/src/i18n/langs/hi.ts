@@ -5526,4 +5526,5 @@ export const hiMessages: TranslationCatalog = {
   'dashboard.colorizer.saturation': 'Saturation',
   'dashboard.colorizer.useHistory': 'Use previous pages palette history',
   'dashboard.colorizer.run': 'Colorize page',
+  'dashboard.topbar.combineTextsSingleFile': "टेक्स्ट को एक फ़ाइल में जोड़ें",
 } as const;

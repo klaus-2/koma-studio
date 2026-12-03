@@ -5104,4 +5104,5 @@ export const zhMessages: TranslationCatalog = {
   'dashboard.colorizer.saturation': 'Saturation',
   'dashboard.colorizer.useHistory': 'Use previous pages palette history',
   'dashboard.colorizer.run': 'Colorize page',
+  'dashboard.topbar.combineTextsSingleFile': "將文字合併為單一檔案",
 } as const;

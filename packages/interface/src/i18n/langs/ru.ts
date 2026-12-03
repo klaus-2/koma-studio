@@ -5599,4 +5599,5 @@ export const ruMessages: TranslationCatalog = {
   'dashboard.colorizer.saturation': 'Saturation',
   'dashboard.colorizer.useHistory': 'Use previous pages palette history',
   'dashboard.colorizer.run': 'Colorize page',
+  'dashboard.topbar.combineTextsSingleFile': "Объединить тексты в один файл",
 } as const;
