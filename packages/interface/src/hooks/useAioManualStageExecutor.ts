@@ -55,6 +55,7 @@ import type { AioStageOption } from '../models/aioStageCatalog';
 import { TRANSLATION_MODELS_REGISTRY } from '../models/translation-models-registry';
 import { resolveTranslationStageExecutionKey } from '../utils/translationAutoResolution';
 import { useAioPipelineStore } from '../pages/dashboard/stores/aio-pipeline-store';
+import { useManualToolsStore } from '../pages/dashboard/stores/manual-tools-store';
 import { useRegionEditorStore } from '../pages/dashboard/stores/region-editor-store';
 import { patchAioSnapshotStageForImage } from '../pages/dashboard/hooks/aio-snapshot.commands';
 import { isPreviousManualStageFinished } from '../pages/dashboard/lib/manual-stage-gate';
@@ -268,6 +269,26 @@ export function useAioManualStageExecutor({
       | { refused: true }
       | { refused: false; notice: RuntimeExecutionNotice | null }
       | { skipped: true };
+    const isRerun =
+      progress.statusByStage[stageKey] === 'done'
+      || progress.statusByStage[stageKey] === 'skipped';
+    const clearStaleManualCleanBase = (): void => {
+      const existingEdit =
+        useManualToolsStore.getState().aioManualImageEditsByImage[activeId];
+      if (!existingEdit?.baseImageDataUrl) return;
+      useManualToolsStore.getState().setAioManualImageEditsByImage((prev) => {
+        const current = prev[activeId];
+        if (!current?.baseImageDataUrl) return prev;
+        return {
+          ...prev,
+          [activeId]: {
+            ...current,
+            baseImageDataUrl: null,
+          },
+        };
+      });
+    };
+
     const runStageBody = async (
       stageImage: MaterializedPage,
     ): Promise<ManualStageBodyResult> => {
@@ -282,7 +303,7 @@ export function useAioManualStageExecutor({
           { minRegionSize },
         );
 
-        if (normalizedSelectedRegions.length > 0) {
+        if (!isRerun && normalizedSelectedRegions.length > 0) {
           patchAioSnapshotStageForImage(activeId, stageIndex, normalizedSelectedRegions);
         } else {
           const detectReadiness = ensureReady({
@@ -488,6 +509,7 @@ export function useAioManualStageExecutor({
             blob: aiCleanBlob,
             sourceImageId: activeId,
           };
+          clearStaleManualCleanBase();
           patchAioSnapshotStageForImage(activeId, stageIndex, sourceRegions, aiCleanEntry);
         } else {
           const cleanReadiness = ensureReady({
@@ -538,6 +560,7 @@ export function useAioManualStageExecutor({
             blob: cleanBlob,
             sourceImageId: activeId,
           };
+          clearStaleManualCleanBase();
           patchAioSnapshotStageForImage(activeId, stageIndex, sourceRegions, cleanEntry);
         }
       } else {

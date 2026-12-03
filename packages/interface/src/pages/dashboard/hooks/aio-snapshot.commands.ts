@@ -1,3 +1,4 @@
+import { AIO_MANUAL_STAGE_ORDER } from '@/constants/dashboard.constants';
 import { resolveSnapshotSelectionForImage } from '@/pages/dashboard/helpers';
 import { isSnapshotIndex } from '@/pages/dashboard/hooks/aio-snapshot.queries';
 import { useAioPipelineStore } from '@/pages/dashboard/stores/aio-pipeline-store';
@@ -5,7 +6,9 @@ import { useExportStore } from '@/pages/dashboard/stores/export-store';
 import { useRegionEditorStore } from '@/pages/dashboard/stores/region-editor-store';
 import type {
   AioDownloadEntry,
+  AioManualStageStatus,
   AioPipelineSnapshot,
+  AioPipelineSnapshotKey,
   AioTextRegion,
 } from '@/types/dashboard.types';
 import {
@@ -305,4 +308,206 @@ export function refreshActiveSnapshotImage(
     useAioPipelineStore.getState().aioPipelineSnapshots[stageIndex];
 
   if (snapshot) applySnapshotRegionsToImage(imageId, snapshot);
+}
+
+function mergeStageOutputIntoDownstreamRegions(
+  stageKey: AioPipelineSnapshotKey,
+  sourceRegions: AioTextRegion[],
+  targetRegions: AioTextRegion[],
+): AioTextRegion[] {
+  if (targetRegions.length === 0) {
+    return cloneAioRegionsCoW(sourceRegions, targetRegions, cloneRenderStyle)
+      .regions;
+  }
+  const sourceById = new Map<string, AioTextRegion>(
+    sourceRegions.map((region) => [region.id, region]),
+  );
+  const hasMatchingId = targetRegions.some((region) =>
+    sourceById.has(region.id),
+  );
+  if (!hasMatchingId) {
+    return cloneAioRegionsCoW(sourceRegions, targetRegions, cloneRenderStyle)
+      .regions;
+  }
+
+  return targetRegions.map((existing) => {
+    const updated = sourceById.get(existing.id);
+    if (!updated) return existing;
+
+    if (stageKey === 'recognizeText') {
+      return {
+        ...existing,
+        recognizedText: updated.recognizedText,
+        ocrScore: updated.ocrScore,
+        ocrModelKey: updated.ocrModelKey,
+      };
+    }
+
+    if (stageKey === 'getTranslations') {
+      const shouldUpdateRenderText =
+        existing.renderText === undefined ||
+        existing.renderText === existing.translatedText;
+      return {
+        ...existing,
+        translatedText: updated.translatedText,
+        translatorModelKey: updated.translatorModelKey,
+        translationNotes: updated.translationNotes
+          ? [...updated.translationNotes]
+          : undefined,
+        translationNoteOverlay: updated.translationNoteOverlay
+          ? {
+              ...updated.translationNoteOverlay,
+              bbox: [...updated.translationNoteOverlay.bbox] as [
+                number,
+                number,
+                number,
+                number,
+              ],
+            }
+          : undefined,
+        ...(shouldUpdateRenderText
+          ? { renderText: updated.translatedText }
+          : {}),
+      };
+    }
+
+    if (stageKey === 'segmentText') {
+      return {
+        ...existing,
+        segmentBoxes: updated.segmentBoxes
+          ? updated.segmentBoxes.map(
+              (box) => [...box] as [number, number, number, number],
+            )
+          : undefined,
+        mergedSegmentBoxes: updated.mergedSegmentBoxes
+          ? updated.mergedSegmentBoxes.map(
+              (box) => [...box] as [number, number, number, number],
+            )
+          : undefined,
+        segmentModelKey: updated.segmentModelKey,
+      };
+    }
+
+    return existing;
+  });
+}
+
+export function propagateManualStageRerunDownstream(
+  imageId: string,
+  stageIndex: number,
+  statusByStage: Readonly<Record<AioPipelineSnapshotKey, AioManualStageStatus>>,
+): void {
+  const stageKey = AIO_MANUAL_STAGE_ORDER[stageIndex];
+  if (!stageKey || stageKey === 'render') return;
+
+  useAioPipelineStore.setState((state) => {
+    const snapshots = state.aioPipelineSnapshots;
+    if (!isSnapshotIndex(stageIndex, snapshots.length)) {
+      return state;
+    }
+
+    const source = snapshots[stageIndex];
+    if (!source) return state;
+
+    const sourceRegions = source.detectionsByImage[imageId] ?? [];
+    const sourceDownload =
+      source.aioDownloads.find((entry) => entry.sourceImageId === imageId) ??
+      null;
+
+    let nextSnapshots: AioPipelineSnapshot[] | null = null;
+    const ensureMutable = (): AioPipelineSnapshot[] => {
+      if (nextSnapshots === null) {
+        nextSnapshots = [...snapshots];
+      }
+      return nextSnapshots;
+    };
+
+    for (
+      let targetIndex = stageIndex + 1;
+      targetIndex < snapshots.length;
+      targetIndex += 1
+    ) {
+      const target = snapshots[targetIndex];
+      const targetKey = AIO_MANUAL_STAGE_ORDER[targetIndex];
+      if (!target || !targetKey) continue;
+
+      const previousRegions = target.detectionsByImage[imageId] ?? [];
+      let nextRegions: AioTextRegion[] = previousRegions;
+      let nextDownloads = target.aioDownloads;
+
+      if (stageKey === 'detectText') {
+        if (targetIndex === stageIndex + 1) {
+          nextRegions = cloneAioRegionsCoW(
+            sourceRegions,
+            previousRegions,
+            cloneRenderStyle,
+          ).regions;
+        } else {
+          nextRegions = [];
+        }
+        nextDownloads = replaceImageDownload(target.aioDownloads, imageId, null);
+      } else if (stageKey === 'cleanImage') {
+        nextDownloads = replaceImageDownload(
+          target.aioDownloads,
+          imageId,
+          sourceDownload,
+        );
+        if (statusByStage[targetKey] !== 'done') {
+          nextRegions = cloneAioRegionsCoW(
+            sourceRegions,
+            previousRegions,
+            cloneRenderStyle,
+          ).regions;
+        }
+      } else {
+        const isImmediateNext = targetIndex === stageIndex + 1;
+        if (isImmediateNext && statusByStage[targetKey] !== 'done') {
+          nextRegions = cloneAioRegionsCoW(
+            sourceRegions,
+            previousRegions,
+            cloneRenderStyle,
+          ).regions;
+        } else if (previousRegions.length > 0) {
+          nextRegions = mergeStageOutputIntoDownstreamRegions(
+            stageKey,
+            sourceRegions,
+            previousRegions,
+          );
+        }
+      }
+
+      const nextSelected = resolveSnapshotSelectionForImage(
+        target,
+        imageId,
+        nextRegions,
+        target.selectedRegionByImage[imageId] ?? null,
+      );
+      const regionsChanged = !areAioRegionsEqual(
+        previousRegions,
+        nextRegions,
+        cloneRenderStyle,
+      );
+      const selectionChanged =
+        target.selectedRegionByImage[imageId] !== nextSelected;
+      const downloadsChanged = nextDownloads !== target.aioDownloads;
+
+      if (!regionsChanged && !selectionChanged && !downloadsChanged) {
+        continue;
+      }
+
+      const mutable = ensureMutable();
+      mutable[targetIndex] = {
+        ...target,
+        detectionsByImage: regionsChanged
+          ? { ...target.detectionsByImage, [imageId]: nextRegions }
+          : target.detectionsByImage,
+        selectedRegionByImage: selectionChanged
+          ? { ...target.selectedRegionByImage, [imageId]: nextSelected }
+          : target.selectedRegionByImage,
+        aioDownloads: nextDownloads,
+      };
+    }
+
+    return nextSnapshots ? { aioPipelineSnapshots: nextSnapshots } : state;
+  });
 }

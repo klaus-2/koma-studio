@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 
 import {
   AIO_MANUAL_STAGE_ORDER,
@@ -16,9 +16,12 @@ import type {
 
 import {
   applyAioPipelineSnapshotToImage,
+  equalImageDownload,
+  propagateManualStageRerunDownstream,
   syncManualStagePreviewToNextStage,
 } from '../pages/dashboard/hooks/aio-snapshot.commands';
 import { useAioPipelineStore } from '../pages/dashboard/stores/aio-pipeline-store';
+import { useExportStore } from '../pages/dashboard/stores/export-store';
 import { useRegionEditorStore } from '../pages/dashboard/stores/region-editor-store';
 import { useStatusStore } from '../pages/dashboard/stores/status-store';
 
@@ -68,16 +71,50 @@ export function useAioManualProgressControls({
     const nextIndex = boundedCurrent < lastStageIndex ? boundedCurrent + 1 : boundedCurrent;
     const nextStageKey = AIO_MANUAL_STAGE_ORDER[nextIndex];
     if (!currentStageKey || !nextStageKey) return;
+
+    const wasAlreadyFinished =
+      progress.statusByStage[currentStageKey] === 'done'
+      || progress.statusByStage[currentStageKey] === 'skipped';
+    const isRerun = wasAlreadyFinished && status === 'done';
+
     const nextStatusByStage = {
       ...progress.statusByStage,
       [currentStageKey]: status,
     };
-    // Always sync when cleanImage completes so the new clean image is reflected in the
-    // render stage even if render was already 'done' from a prior AIO Auto run.
+
+    if (isRerun) {
+      propagateManualStageRerunDownstream(imageId, boundedCurrent, progress.statusByStage);
+      if (currentStageKey === 'detectText') {
+        for (let idx = boundedCurrent + 1; idx <= lastStageIndex; idx += 1) {
+          const downstreamKey = AIO_MANUAL_STAGE_ORDER[idx];
+          if (downstreamKey && nextStatusByStage[downstreamKey] === 'done') {
+            nextStatusByStage[downstreamKey] = 'pending';
+          }
+        }
+      }
+      if (nextIndex !== boundedCurrent && nextStatusByStage[nextStageKey] === 'locked') {
+        nextStatusByStage[nextStageKey] = 'pending';
+      }
+
+      useAioPipelineStore.getState().setAioManualProgressByImage((prev) => ({
+        ...prev,
+        [imageId]: {
+          ...progress,
+          currentIndex: boundedCurrent,
+          unlockedMaxIndex: nextUnlocked,
+          statusByStage: nextStatusByStage,
+        },
+      }));
+      void applyAioPipelineSnapshotToImage(imageId, boundedCurrent);
+      return;
+    }
+
+    // First-time execution (or Skip): sync preview into next stage whenever it
+    // has not been completed yet (locked OR pending), or always for cleanImage.
     const currentStageAlwaysPropagate = currentStageKey === 'cleanImage';
     const shouldSyncNextPreview =
       nextIndex !== boundedCurrent &&
-      (progress.statusByStage[nextStageKey] === 'locked' || currentStageAlwaysPropagate);
+      (progress.statusByStage[nextStageKey] !== 'done' || currentStageAlwaysPropagate);
     if (shouldSyncNextPreview) {
       syncManualStagePreviewToNextStage(imageId, boundedCurrent, nextIndex);
     }
@@ -97,9 +134,9 @@ export function useAioManualProgressControls({
     void applyAioPipelineSnapshotToImage(imageId, nextIndex);
   }, []);
 
-  let isSyncingActiveManualStage = false;
+  const isSyncingActiveManualStageRef = useRef(false);
   const syncActiveManualStageSnapshot = useCallback(() => {
-    if (isSyncingActiveManualStage) return;
+    if (isSyncingActiveManualStageRef.current) return;
     if (!activeId) return;
     const pipelineState = useAioPipelineStore.getState();
     const regionState = useRegionEditorStore.getState();
@@ -118,16 +155,33 @@ export function useAioManualProgressControls({
       : currentSelected;
     const currentIndex = pipelineState.aioImageSnapshotIndexById[activeId] ?? -1;
     const regionsChanged = !areAioRegionsEqual(currentRegions, expectedRegions, cloneRenderStyle);
+    const expectedDownload =
+      snapshot.aioDownloads.find((entry) => entry.sourceImageId === activeId) ?? null;
+    const currentDownloadItem =
+      useExportStore
+        .getState()
+        .downloadItems.find(
+          (item) => item.scope === 'aio' && item.sourceImageId === activeId,
+        ) ?? null;
+    const currentDownload = currentDownloadItem
+      ? {
+          fileName: currentDownloadItem.name,
+          blob: currentDownloadItem.blob,
+          sourceImageId: activeId,
+        }
+      : null;
+    const downloadChanged = !equalImageDownload(currentDownload, expectedDownload);
     const shouldSync =
       currentIndex !== stageIndex
       || regionsChanged
-      || currentSelected !== expectedSelected;
+      || currentSelected !== expectedSelected
+      || downloadChanged;
     if (!shouldSync) return;
-    isSyncingActiveManualStage = true;
+    isSyncingActiveManualStageRef.current = true;
     try {
       void applyAioPipelineSnapshotToImage(activeId, stageIndex);
     } finally {
-      isSyncingActiveManualStage = false;
+      isSyncingActiveManualStageRef.current = false;
     }
   }, [activeId]);
 
