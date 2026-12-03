@@ -1,8 +1,13 @@
 use crate::rag::repo_tools::RepoSnapshot;
 use crate::rag::RetrievedChunk;
 
-pub fn should_respond_to_message(is_dm: bool, is_mentioned: bool) -> bool {
-    is_dm || is_mentioned
+pub fn should_respond_to_message(
+    is_dm: bool,
+    is_mentioned: bool,
+    is_bot_thread: bool,
+    mentions_other_user_only: bool,
+) -> bool {
+    is_dm || is_mentioned || (is_bot_thread && !mentions_other_user_only)
 }
 
 pub fn build_agent_system_prompt(
@@ -165,11 +170,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn enforces_mention_or_dm_only_trigger_policy() {
-        assert!(should_respond_to_message(true, false));
-        assert!(should_respond_to_message(false, true));
-        assert!(should_respond_to_message(true, true));
-        assert!(!should_respond_to_message(false, false));
+    fn enforces_mention_dm_or_bot_thread_trigger_policy() {
+        assert!(should_respond_to_message(true, false, false, false));
+        assert!(should_respond_to_message(false, true, false, false));
+        assert!(should_respond_to_message(true, true, false, false));
+        assert!(!should_respond_to_message(false, false, false, false));
+        assert!(should_respond_to_message(false, false, true, false));
+        assert!(!should_respond_to_message(false, false, true, true));
+        assert!(should_respond_to_message(false, true, true, false));
     }
 
     #[test]

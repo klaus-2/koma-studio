@@ -13,8 +13,8 @@ AI-powered agentic technical support, identifier-aware repository RAG search, in
   - **Web Search (`/v1/search`)**: Automatic web search for external driver/OS/HuggingFace questions plus a `web_search` agent tool.
   - **Text-to-Speech (`/v1/audio/speech`)**: `/speak` command, `/ask audio:true`, and automatic voice attachments when users ask for an audio reply.
   - **Embeddings (`/v1/embeddings`)**: Family-consistent vector indexing (`embed_family_sig` tracking) with automatic backfill when `/v1/embeddings` becomes available.
-- **Strict Mention / Command Triggering**:
-  - Responds ONLY when explicitly `@mentioned` (including in configured `SUPPORT_CHANNEL_IDS` or threads), in DMs, or via `/ask` — never interrupting organic user conversations.
+- **Smart Triggering & Bot-Thread Auto-Reply**:
+  - Responds when `@mentioned`, in DMs, via `/ask`, or automatically inside threads opened by the bot without requiring `/ask` or `@mentions` (staying quiet when a thread message is explicitly directed at another human).
   - Reads replied-to message context and small attached `.log`/`.txt`/`.json`/`.md` files automatically.
 - **Discord-Native Markdown & `-#` Subtext Sources**:
   - Normalizes output to Discord's Markdown subset (converts `####`+ to `###`, turns GFM tables into clean bullet lists, removes `---` rules, wraps links cleanly, preserves fenced code blocks across message splits) and appends `-# Sources: ...` using Discord's native small subtext.

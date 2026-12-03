@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use serenity::all::{
     ActivityData, AutoArchiveDuration, Channel, ChannelId, ChannelType, Command, Context,
-    EventHandler, GuildId, Interaction, Message, OnlineStatus, Ready, UserId,
+    EventHandler, GetMessages, GuildChannel, GuildId, Interaction, Message, MessageType,
+    OnlineStatus, Ready, UserId,
 };
 use serenity::async_trait;
 use serenity::builder::{CreateAttachment, CreateEmbed, CreateMessage, CreateThread};
@@ -140,8 +141,28 @@ impl EventHandler for Handler {
         spawn_release_watcher(Arc::clone(&ctx.http), Arc::clone(&self.state));
     }
 
+    async fn thread_create(&self, ctx: Context, thread: GuildChannel) {
+        let stored_bot_id = self.state.bot_user_id();
+        let bot_id = if stored_bot_id != 0 {
+            UserId::new(stored_bot_id)
+        } else {
+            ctx.cache.current_user().id
+        };
+        if thread.owner_id == Some(bot_id) {
+            if let Err(err) = self.state.rag.register_thread(thread.id.get()) {
+                warn!(
+                    "failed registering bot-owned thread {} on create: {err:#}",
+                    thread.id
+                );
+            }
+        }
+    }
+
     async fn message(&self, ctx: Context, msg: Message) {
         if msg.author.bot {
+            return;
+        }
+        if !matches!(msg.kind, MessageType::Regular | MessageType::InlineReply) {
             return;
         }
 
@@ -197,20 +218,39 @@ impl EventHandler for Handler {
 
         let is_dm = msg.guild_id.is_none();
         let is_mentioned = is_bot_mentioned(&ctx, &msg, bot_id);
+        let mentions_other_user_only = !is_mentioned
+            && (msg.mentions.iter().any(|u| u.id != bot_id)
+                || msg
+                    .referenced_message
+                    .as_ref()
+                    .is_some_and(|r| r.author.id != bot_id && r.author.id != msg.author.id));
+        let is_bot_thread = resolve_is_bot_thread(&ctx, &msg, bot_id, &self.state).await;
 
-        if !should_respond_to_message(is_dm, is_mentioned) {
+        if !should_respond_to_message(is_dm, is_mentioned, is_bot_thread, mentions_other_user_only) {
             return;
         }
 
-        let cleaned = strip_bot_mentions(&ctx, &msg, bot_id);
+        let mut cleaned = strip_bot_mentions(&ctx, &msg, bot_id);
         if cleaned.is_empty() {
-            let _ = msg
-                .reply(
-                    &ctx.http,
-                    "Hi! How can I help with **KŌMA Studio**? Mention me (`@KŌMA`) with your question or use `/ask` and `/suggest`.\n-# Tip: include your KŌMA version and what happened for a faster, more accurate answer.",
-                )
-                .await;
-            return;
+            if !is_dm && !is_mentioned && is_bot_thread {
+                if has_readable_text_attachment(&msg) {
+                    cleaned = "Please inspect the attached file.".to_string();
+                } else {
+                    return;
+                }
+            } else {
+                let _ = msg
+                    .reply(
+                        &ctx.http,
+                        "Hi! How can I help with **KŌMA Studio**? Mention me (`@KŌMA`) with your question or use `/ask` and `/suggest`.\n-# Tip: include your KŌMA version and what happened for a faster, more accurate answer.",
+                    )
+                    .await;
+                return;
+            }
+        }
+
+        if is_bot_thread && self.state.recent_history(msg.channel_id.get()).await.is_empty() {
+            hydrate_thread_history(&ctx, &msg, bot_id, &self.state).await;
         }
 
         if let Some(wait_secs) = self
@@ -266,11 +306,6 @@ impl EventHandler for Handler {
             }
         }
 
-        let is_bot_thread = self
-            .state
-            .rag
-            .is_bot_thread(msg.channel_id.get())
-            .unwrap_or(false);
         let is_issue_candidate = result.github_opportunity.is_some();
 
         let (is_guild_text_channel, already_in_thread) =
@@ -536,6 +571,93 @@ async fn resolve_channel_thread_state(
             (gc.kind == ChannelType::Text && !is_thread, is_thread)
         }
         _ => (false, false),
+    }
+}
+
+fn has_readable_text_attachment(msg: &Message) -> bool {
+    msg.attachments.iter().take(2).any(|att| {
+        let name_lower = att.filename.to_ascii_lowercase();
+        let is_text_like = name_lower.ends_with(".log")
+            || name_lower.ends_with(".txt")
+            || name_lower.ends_with(".json")
+            || name_lower.ends_with(".md");
+        is_text_like && att.size > 0 && att.size <= 24 * 1024
+    })
+}
+
+async fn resolve_is_bot_thread(
+    ctx: &Context,
+    msg: &Message,
+    bot_id: UserId,
+    state: &BotState,
+) -> bool {
+    let Some(guild_id) = msg.guild_id else {
+        return false;
+    };
+    if state.rag.is_bot_thread(msg.channel_id.get()).unwrap_or(false) {
+        return true;
+    }
+
+    enum CacheLookup {
+        RegularChannel,
+        ThreadOwned(bool),
+        Unknown,
+    }
+
+    let lookup = ctx.cache.guild(guild_id).map_or(CacheLookup::Unknown, |guild| {
+        if guild.channels.contains_key(&msg.channel_id) {
+            CacheLookup::RegularChannel
+        } else if let Some(thread) = guild.threads.iter().find(|t| t.id == msg.channel_id) {
+            CacheLookup::ThreadOwned(thread.owner_id == Some(bot_id))
+        } else {
+            CacheLookup::Unknown
+        }
+    });
+
+    match lookup {
+        CacheLookup::RegularChannel => false,
+        CacheLookup::ThreadOwned(true) => {
+            let _ = state.rag.register_thread(msg.channel_id.get());
+            true
+        }
+        CacheLookup::ThreadOwned(false) => false,
+        CacheLookup::Unknown => match msg.channel_id.to_channel(&ctx.http).await {
+            Ok(Channel::Guild(ch))
+                if ch.thread_metadata.is_some() && ch.owner_id == Some(bot_id) =>
+            {
+                let _ = state.rag.register_thread(msg.channel_id.get());
+                true
+            }
+            _ => false,
+        },
+    }
+}
+
+async fn hydrate_thread_history(
+    ctx: &Context,
+    msg: &Message,
+    bot_id: UserId,
+    state: &BotState,
+) {
+    let Ok(mut recent) = msg
+        .channel_id
+        .messages(&ctx.http, GetMessages::new().before(msg.id).limit(6))
+        .await
+    else {
+        return;
+    };
+    recent.reverse();
+    for item in recent {
+        let content = item.content.trim();
+        if content.is_empty() {
+            continue;
+        }
+        let chat_msg = if item.author.id == bot_id {
+            ChatMessage::assistant(content.to_string())
+        } else {
+            ChatMessage::user(content.to_string())
+        };
+        state.push_history(msg.channel_id.get(), chat_msg).await;
     }
 }
 
