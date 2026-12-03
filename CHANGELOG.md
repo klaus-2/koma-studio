@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-03
+
+This OTA update fixes `tok/s` estimation for MoE and CPU-offloaded models in the Model Vault and restores explicit semantic red/orange/amber/green color coding for VRAM usage, grades, and speed indicators.
+
+### Fixed
+
+- **Model Vault MoE & Offload `tok/s` Estimation.** Accounted for full resident MoE weight footprint (`residentModelGB`) and System RAM bandwidth caps when experts spill off GPU VRAM, so offloading MoE models (e.g. 200% VRAM) no longer report faster speeds than fitting dense models, and `cannot-run` models omit speed estimates.
+- **Semantic Red VRAM & Danger Badges in Noir/Classic.** Replaced user-customizable `--noir-crimson` accent bindings on `>100%` VRAM pills, `F` grades, and `Above Your Hardware` badges with explicit semantic red/orange/amber/green colors, and color-coded `tok/s` speed labels.
+
 ## [1.5.1] - 2026-12-03
 
 This native release brings `canirun.ai`-style hardware detection, `S`–`F` compatibility grading, color-coded VRAM/RAM usage indicators, and manual hardware configuration across all 7 Model Vault stages, along with single-file combined text export, offline runtime overlay promotion, model runtime fixes, and security hardening.

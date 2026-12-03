@@ -133,7 +133,7 @@
     },
     "apps/tauri": {
       "name": "@koma/tauri",
-      "version": "1.5.1",
+      "version": "1.5.2",
       "dependencies": {
         "@koma/auth": "workspace:*",
         "@koma/interface": "workspace:*",
