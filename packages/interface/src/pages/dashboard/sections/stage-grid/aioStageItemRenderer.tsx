@@ -128,17 +128,16 @@ export function renderAioStageItemBody(
     (imageStageKey === 'detectText' || imageStageKey === 'render');
   const imageAllowsSegmentBrush =
     subMode === 'manual' && imageStageKey === 'segmentText';
-  const isManualEarlyStage =
-    subMode === 'manual' &&
-    (imageStageKey === 'detectText' ||
-      imageStageKey === 'recognizeText' ||
-      imageStageKey === 'getTranslations');
+  const isEarlyPipelineStage =
+    imageStageKey === 'detectText' ||
+    imageStageKey === 'recognizeText' ||
+    imageStageKey === 'getTranslations' ||
+    imageStageKey === 'segmentText';
   const isAioAiBaked = Boolean(aioAiBakedImageIds?.[img.id]);
   const shouldUseRenderPreview =
     isAioAiBaked ||
-    (!isManualEarlyStage && aioSteps.render) ||
-    (subMode === 'manual' && imageStageKey === 'render') ||
-    (manualImageTool !== 'none' && imageStageKey === 'render');
+    imageStageKey === 'render' ||
+    (!isEarlyPipelineStage && aioSteps.render);
 
   if (shouldUseRenderPreview) {
     return (

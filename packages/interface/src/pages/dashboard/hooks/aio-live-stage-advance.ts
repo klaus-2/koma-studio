@@ -71,23 +71,12 @@ export function advanceLiveStageView(
   );
   const { activeId, images } = useImageCollectionStore.getState();
   const canvasImageId = activeId ?? images[0]?.id ?? null;
+  applyAioPipelineSnapshotToImage(image.id, stageIndex);
   if (canvasImageId === image.id) {
-    applyAioPipelineSnapshotToImage(canvasImageId, stageIndex);
     useAioPipelineStore.setState((state) =>
       state.aioPipelineSnapshotIndex === stageIndex
         ? state
         : { aioPipelineSnapshotIndex: stageIndex },
-    );
-  } else {
-    useAioPipelineStore.setState((state) =>
-      state.aioImageSnapshotIndexById[image.id] === stageIndex
-        ? state
-        : {
-            aioImageSnapshotIndexById: {
-              ...state.aioImageSnapshotIndexById,
-              [image.id]: stageIndex,
-            },
-          },
     );
   }
   pipelineState.setAioManualProgressByImage((prev) => {
