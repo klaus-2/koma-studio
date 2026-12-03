@@ -310,12 +310,14 @@ async def _command(
     *,
     timeout_seconds: int,
     stage: str,
+    env: Mapping[str, str] | None = None,
 ) -> CommandResult:
     process = await asyncio.create_subprocess_exec(
         *arguments,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        env=dict(env) if env is not None else None,
     )
     try:
         async with asyncio.timeout(timeout_seconds):
@@ -352,18 +354,32 @@ async def _retry_command(
     timeout_seconds: int,
     stage: str,
     settings: Settings,
+    env: Mapping[str, str] | None = None,
 ) -> CommandResult:
     for attempt in range(settings.attempts):
         result = await _command(
             arguments,
             timeout_seconds=timeout_seconds,
             stage=stage,
+            env=env,
         )
         if result.exit_code == 0:
             return result
         if attempt + 1 < settings.attempts:
             await asyncio.sleep(min(20, 5 * (attempt + 1)))
     return result
+
+
+def _portable_llama_cmake_env() -> dict[str, str]:
+    """Ensure source builds of llama-cpp-python never bake host-only AVX-512 instructions."""
+    env = os.environ.copy()
+    machine = platform.machine().lower()
+    if machine in {"amd64", "x86_64", "x64"}:
+        existing = env.get("CMAKE_ARGS", "").strip()
+        portable_flags = "-DGGML_NATIVE=OFF -DGGML_CPU_ALL_VARIANTS=ON -DGGML_BACKEND_DL=ON"
+        if "-DGGML_NATIVE=" not in existing:
+            env["CMAKE_ARGS"] = f"{existing} {portable_flags}".strip()
+    return env
 
 
 def _standalone_uv_flags(settings: Settings) -> list[str]:
@@ -400,6 +416,7 @@ async def _install(
         timeout_seconds=settings.timeout_seconds,
         stage="install",
         settings=settings,
+        env=_portable_llama_cmake_env(),
     )
 
 

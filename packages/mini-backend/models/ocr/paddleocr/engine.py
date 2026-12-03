@@ -188,6 +188,9 @@ class PPOCRV5RecEngine(BaseOCR):
                     "Verifique KOMA_MODELS_ROOT.",
                 )
             self.model_dir = resolved_dir
+        self._det_rel = det_model_filename
+        self._rec_rel = rec_model_filename
+        self._dict_rel = dict_filename
         self.det_model_path = self.model_dir / det_model_filename
         self.model_path = self.model_dir / rec_model_filename
         self.dict_path = self.model_dir / dict_filename
@@ -207,7 +210,7 @@ class PPOCRV5RecEngine(BaseOCR):
 
     def _load_runtime(self) -> _PaddleRuntime:
         missing = missing_files(
-            self.model_dir, (self.det_model_path.name, self.model_path.name, self.dict_path.name)
+            self.model_dir, (self._det_rel, self._rec_rel, self._dict_rel)
         )
         if missing:
             raise ModelFilesMissingError(self.model_dir, missing)

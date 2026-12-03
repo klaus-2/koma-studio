@@ -155,17 +155,17 @@ class GGUFLocalAccelerationTests(unittest.TestCase):
             def close(self) -> None:
                 self.closed = True
 
-        translator = GGUFLocalTranslator("lfm2_350m_enjp_mt", model_dir=self.model_dir)
+        translator = GGUFLocalTranslator("vntl_llama3_8b_v2", model_dir=self.model_dir)
         fake_model = _ChunkEchoModel()
         translator._llm = fake_model
 
-        regions = tuple(_region(i, "長いセリフ" * 18) for i in range(6))
+        regions = tuple(_region(i, "長いセリフ" * 24) for i in range(6))
         results = translator._infer(
             TranslationRequest(regions=regions, source_language="ja", target_language="en")
         )
 
         self.assertGreater(len(calls), 1)
-        self.assertTrue(all(max_tokens == 512 for _, max_tokens in calls))
+        self.assertTrue(all(max_tokens == 1000 for _, max_tokens in calls))
         self.assertEqual(
             [item.translated_text for item in results],
             [f"EN:{i}" for i in range(6)],
@@ -305,7 +305,7 @@ class GGUFLocalAccelerationTests(unittest.TestCase):
                 {
                     "KOMA_LLAMA_SERVER_BIN": str(fake_bin),
                     "MINI_BACKEND_INTRA_OP_THREADS": "4",
-                    "KOMA_GGUF_BACKEND": "auto",
+                    "KOMA_GGUF_BACKEND": "llama-server",
                 },
                 clear=False,
             ),

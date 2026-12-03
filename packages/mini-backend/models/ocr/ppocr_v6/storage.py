@@ -11,6 +11,12 @@ from models.ocr.common import InstalledFilePayload, InstallPayload, ModelsRootNo
 
 PPOCR_V6_MANGA_MODEL_ID = "ppocr_v6_manga"
 PPOCR_V6_MEDIUM_MODEL_ID = "ppocr_v6_medium"
+PPOCR_V6_MEDIUM_REC_REPO = "PaddlePaddle/PP-OCRv6_medium_rec_onnx"
+PPOCR_V6_MEDIUM_INFERENCE_YML_SHA256 = (
+    "991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129"
+)
+PPOCR_V6_MEDIUM_INFERENCE_YML_SIZE = 150580
+PPOCR_V6_MEDIUM_DICT_FILENAME = "ppocrv6_medium_dict.txt"
 
 _SPECS: dict[str, list[tuple[str, str, str]]] = {
     PPOCR_V6_MANGA_MODEL_ID: [
@@ -19,8 +25,9 @@ _SPECS: dict[str, list[tuple[str, str, str]]] = {
         ("Kellenok/PP-OCRv6_manga", "ppocrv6_dict.txt", "ppocrv6_dict.txt"),
     ],
     PPOCR_V6_MEDIUM_MODEL_ID: [
-        ("PaddlePaddle/PP-OCRv6_medium_rec_onnx", "inference.onnx", "inference.onnx"),
-        ("PaddlePaddle/PP-OCRv6_medium_rec_onnx", "inference.json", "inference.json"),
+        (PPOCR_V6_MEDIUM_REC_REPO, "inference.onnx", "inference.onnx"),
+        (PPOCR_V6_MEDIUM_REC_REPO, "inference.json", "inference.json"),
+        (PPOCR_V6_MEDIUM_REC_REPO, "inference.yml", "inference.yml"),
         ("Kellenok/PP-OCRv6_manga", "det/manga_det.onnx", "det/manga_det.onnx"),
         ("Kellenok/PP-OCRv6_manga", "ppocrv6_dict.txt", "ppocrv6_dict.txt"),
     ],
@@ -37,12 +44,88 @@ def ppocr_v6_runtime_ready(model_id: str) -> bool:
     model_dir = resolve_ppocr_v6_model_dir(normalized)
     if entries is None or model_dir is None or not model_is_installed(normalized):
         return False
+    if normalized == PPOCR_V6_MEDIUM_MODEL_ID:
+        has_core = (model_dir / "inference.onnx").is_file() and (model_dir / "det/manga_det.onnx").is_file()
+        has_dict_source = (
+            (model_dir / PPOCR_V6_MEDIUM_DICT_FILENAME).is_file()
+            or (model_dir / "inference.yml").is_file()
+            or (model_dir / "ppocrv6_dict.txt").is_file()
+        )
+        return has_core and has_dict_source
     return all((model_dir / target).is_file() for _, _, target in entries)
 
 
+def _parse_character_dict_from_yml(yml_text: str) -> list[str]:
+    try:
+        import yaml  # pyright: ignore[reportMissingModuleSource]
+
+        parsed: Any = yaml.safe_load(yml_text)
+        chars = (
+            (parsed.get("PostProcess") or {}).get("character_dict")
+            if isinstance(parsed, dict)
+            else None
+        )
+        if isinstance(chars, list) and chars:
+            return [str(c) for c in chars]
+    except Exception:
+        pass
+
+    # Zero-dependency fallback for simple YAML list under `character_dict:`
+    chars_out: list[str] = []
+    in_dict = False
+    for raw_line in yml_text.splitlines():
+        stripped = raw_line.strip()
+        if not in_dict:
+            if stripped == "character_dict:":
+                in_dict = True
+            continue
+        if stripped.startswith("- "):
+            item = stripped[2:].strip()
+            if len(item) >= 2 and item[0] == item[-1] and item[0] in {"'", '"'}:
+                item = item[1:-1]
+            chars_out.append(item)
+        elif stripped and not stripped.startswith("#"):
+            break
+    return chars_out
+
+
+def ensure_ppocr_v6_medium_dict(model_dir: Path) -> Path:
+    """Ensure ppocrv6_medium_dict.txt (18,708 chars) exists, auto-fetching inference.yml if needed."""
+    dict_txt = model_dir / PPOCR_V6_MEDIUM_DICT_FILENAME
+    if dict_txt.is_file():
+        existing_lines = dict_txt.read_text(encoding="utf-8", errors="replace").splitlines()
+        if len(existing_lines) >= 18000:
+            return dict_txt
+
+    inf_yml = model_dir / "inference.yml"
+    if not inf_yml.is_file():
+        ensure_file_from_hf(
+            repo=PPOCR_V6_MEDIUM_REC_REPO,
+            candidate_paths=["inference.yml"],
+            target_path=inf_yml,
+            expected_sha256=PPOCR_V6_MEDIUM_INFERENCE_YML_SHA256,
+            expected_size=PPOCR_V6_MEDIUM_INFERENCE_YML_SIZE,
+        )
+
+    chars = _parse_character_dict_from_yml(inf_yml.read_text(encoding="utf-8"))
+    if not chars:
+        raise RuntimeError(f"Could not extract PostProcess.character_dict from {inf_yml}")
+
+    tmp_path = dict_txt.with_suffix(".txt.tmp")
+    tmp_path.write_text("\n".join(chars) + "\n", encoding="utf-8")
+    tmp_path.replace(dict_txt)
+    return dict_txt
+
+
 def _extract_dict_if_needed(model_dir: Path) -> None:
+    if (model_dir / "inference.yml").is_file():
+        try:
+            ensure_ppocr_v6_medium_dict(model_dir)
+            return
+        except Exception:
+            pass
     inf_json = model_dir / "inference.json"
-    dict_txt = model_dir / "ppocrv6_medium_dict.txt"
+    dict_txt = model_dir / PPOCR_V6_MEDIUM_DICT_FILENAME
     if inf_json.is_file() and not dict_txt.is_file():
         try:
             parsed: Any = json.loads(inf_json.read_text(encoding="utf-8"))

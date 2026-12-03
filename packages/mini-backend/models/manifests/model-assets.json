@@ -3471,6 +3471,11 @@
           "sha256": "0b2e25e990bd072f1bf77d59d67d508bce6c4bd44af6624e0fb27d6da2cd00e8"
         },
         {
+          "path": "inference.yml",
+          "size": 150580,
+          "sha256": "991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129"
+        },
+        {
           "path": "det/manga_det.onnx",
           "size": 1816958,
           "sha256": "97c434ae8deaad83513fb132b605d5085a3af8ffac2cb15e2aa096815c206172"
@@ -3481,7 +3486,7 @@
           "sha256": "4f0f8971ecb95e3a4d278985d6eaac154413e81fda0b4c941db17389580e9e9b"
         }
       ],
-      "totalBytes": 78670078
+      "totalBytes": 78820658
     },
     "paddleocr_vl_1_6": {
       "assets": [

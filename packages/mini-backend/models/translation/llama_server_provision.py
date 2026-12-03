@@ -21,7 +21,8 @@ from models.translation.errors import LocalModelError
 
 logger = logging.getLogger(__name__)
 
-_GITHUB_RELEASE_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"
+_GITHUB_RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases"
+_FALLBACK_RELEASE_TAG = "b12651"
 _PROVISION_LOCK = threading.Lock()
 _DOWNLOAD_TIMEOUT_SECONDS = 300.0
 _VERIFY_TIMEOUT_SECONDS = 15.0
@@ -194,28 +195,46 @@ def ensure_llama_server_binary(*, allow_download: bool = True) -> Path:
             return existing
 
         raise_if_cancelled()
+        prefer_gpu = get_device_info().has_gpu
+        candidates: list[dict[str, Any]] = []
+        headers = {"Accept": "application/vnd.github+json"}
         try:
             with httpx.Client(timeout=20.0, follow_redirects=True) as client:
-                resp = client.get(
-                    _GITHUB_RELEASE_API,
-                    headers={"Accept": "application/vnd.github+json"},
-                )
+                resp = client.get(f"{_GITHUB_RELEASES_API}?per_page=25", headers=headers)
                 resp.raise_for_status()
-                release = resp.json()
+                releases = resp.json()
+                if isinstance(releases, list):
+                    for rel in releases:
+                        if not isinstance(rel, dict):
+                            continue
+                        rel_assets = rel.get("assets")
+                        if not isinstance(rel_assets, list) or not rel_assets:
+                            continue
+                        matched = _select_asset_candidates(
+                            [a for a in rel_assets if isinstance(a, dict)],
+                            prefer_gpu=prefer_gpu,
+                        )
+                        if matched:
+                            candidates = matched
+                            break
+                if not candidates:
+                    tag_resp = client.get(
+                        f"{_GITHUB_RELEASES_API}/tags/{_FALLBACK_RELEASE_TAG}",
+                        headers=headers,
+                    )
+                    if tag_resp.status_code == 200:
+                        rel = tag_resp.json()
+                        rel_assets = rel.get("assets") if isinstance(rel, dict) else None
+                        if isinstance(rel_assets, list):
+                            candidates = _select_asset_candidates(
+                                [a for a in rel_assets if isinstance(a, dict)],
+                                prefer_gpu=prefer_gpu,
+                            )
         except Exception as exc:  # noqa: BLE001
             raise LocalModelError(
                 f"Failed to query llama.cpp releases to install llama-server: {exc}"
             ) from exc
 
-        assets = release.get("assets") if isinstance(release, dict) else None
-        if not isinstance(assets, list):
-            raise LocalModelError("Unexpected GitHub release payload for llama.cpp.")
-
-        prefer_gpu = get_device_info().has_gpu
-        candidates = _select_asset_candidates(
-            [a for a in assets if isinstance(a, dict)],
-            prefer_gpu=prefer_gpu,
-        )
         if not candidates:
             raise LocalModelError(
                 f"No compatible llama-server release asset found for {sys.platform}/{platform.machine()}."

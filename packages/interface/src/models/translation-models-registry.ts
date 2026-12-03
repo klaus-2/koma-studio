@@ -69,7 +69,26 @@ export const modelStageLabel = (stage: AioLocalModelStage): string => {
   return "Enhance Image";
 };
 
-const normalizeLanguage = (value: string): string => value.trim().toLowerCase();
+const normalizeLanguage = (value: string): string => {
+  const normalized = value.trim().toLowerCase().replace(/_/g, "-");
+  if (normalized === "jp") return "ja";
+  return normalized;
+};
+
+const matchesLanguageSet = (supported: ReadonlySet<string>, code: string): boolean => {
+  if (supported.has("*") || supported.has(code)) {
+    return true;
+  }
+  const dashIdx = code.indexOf("-");
+  if (dashIdx > 0) {
+    const base = code.slice(0, dashIdx);
+    // Preserve explicit regional distinction for Chinese/Portuguese when the model lists regional variants.
+    if (base !== "zh" && base !== "pt" && supported.has(base)) {
+      return true;
+    }
+  }
+  return false;
+};
 
 export const modelSupportsLanguage = (
   model: TranslationModel,
@@ -82,9 +101,7 @@ export const modelSupportsLanguage = (
   const sourceSet = new Set(model.sourceLanguages.map(normalizeLanguage));
   const targetSet = new Set(model.targetLanguages.map(normalizeLanguage));
 
-  const sourceMatches = sourceSet.has("*") || sourceSet.has(source);
-  const targetMatches = targetSet.has("*") || targetSet.has(target);
-  return sourceMatches && targetMatches;
+  return matchesLanguageSet(sourceSet, source) && matchesLanguageSet(targetSet, target);
 };
 
 export const listRegistryLanguages = (): string[] => {

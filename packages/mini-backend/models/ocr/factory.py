@@ -226,7 +226,7 @@ _SPECS: tuple[_OcrModelSpec, ...] = (
     _OcrModelSpec("ppocr_v6_medium", "PP-OCRv6 Medium (ONNX)", ("zh", "zh-cn", "zh-tw", "en"), "cpu_gpu", "High for Chinese/Banners",
                   "PP-OCRv6 medium recognizer for dense Chinese and large free-text."),
     _OcrModelSpec("hunyuan_ocr_1_5_gguf", "HunyuanOCR 1.5 (GGUF)", (_MULTI,), "cpu_gpu", "Compact GGUF VLM OCR",
-                  "Lightweight multimodal OCR via llama-server GGUF."),
+                  "Lightweight multimodal OCR via in-process GGUF (libllama + mtmd)."),
     _OcrModelSpec("manga_ocr_mobile", "Manga OCR Mobile (ONNX)", ("ja",), "cpu_gpu", "Fast mobile JA OCR",
                   "Split KV-cache ONNX Japanese manga OCR (~62 MB)."),
     _OcrModelSpec("manga_ocr_charspot", "Manga OCR CharSpot (ONNX, NC)", ("ja",), "cpu_gpu", "Non-AR JA OCR (NC)",

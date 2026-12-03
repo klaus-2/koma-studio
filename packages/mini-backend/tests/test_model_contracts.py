@@ -138,21 +138,21 @@ def test_sam2_text_maps_inputs_and_named_outputs_with_and_without_bbox() -> None
     assert captured_feeds[-1]["input_boxes"].shape == (1, 0, 4)
 
 
-def test_local_gguf_falls_back_to_llama_server_when_llama_cpp_unhealthy(tmp_path) -> None:
+def test_local_gguf_uses_in_process_llama_runtime_by_default(tmp_path) -> None:
     gguf_file = tmp_path / "Hy-MT3-1.8B-Q4_K_M.gguf"
     gguf_file.write_bytes(b"GGUF")
     translator = local_gguf.GGUFLocalTranslator("hy_mt3_1_8b", model_dir=tmp_path)
     sentinel = object()
 
     with (
-        patch.object(local_gguf, "_is_llama_cpp_healthy", return_value=False),
-        patch.object(local_gguf, "resolve_llama_server_binary", return_value=None),
-        patch.object(translator, "_build_llama_server", return_value=sentinel) as mock_srv,
+        patch.object(translator, "_build_llama_cpp", return_value=sentinel) as mock_inproc,
+        patch.object(translator, "_build_llama_server") as mock_srv,
     ):
         translator._ensure_runtime()
 
     assert translator._llm is sentinel
-    mock_srv.assert_called_once()
+    mock_inproc.assert_called_once()
+    mock_srv.assert_not_called()
 
 
 def test_workers_run_native_handles_six_concurrent_jobs_without_busy_error() -> None:

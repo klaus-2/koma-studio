@@ -18,7 +18,7 @@ from models.engine_cache import LruEngineCache
 from models.manifests import manifest_asset_is_valid, manifest_assets_by_path, manifest_declared_total
 from models.onnx_utils import create_session_with_trt_fallback
 from models.ocr.base_ocr import BaseOCR, OCRInputRegion, OCRTextResult
-from models.ocr.common import ModelFilesMissingError, missing_files
+from models.ocr.common import ModelFilesMissingError, OcrEngineError, missing_files
 
 logger = logging.getLogger(__name__)
 
@@ -275,9 +275,39 @@ class OsdScriptRouterOcrEngine(BaseOCR):
             grouped.setdefault((target_key, detected_lang), []).append((idx, region))
 
         for (target_key, detected_lang), entries in grouped.items():
-            engine = ocr_factory.get_ocr_engine(detected_lang, has_gpu=self.use_gpu, model_key=target_key)
             group_regions = [region for _, region in entries]
-            group_results = engine._recognize(rgb, group_regions, language=detected_lang)
+            group_results: list[OCRTextResult] | None = None
+            last_error: Exception | None = None
+            candidates = [target_key] + [
+                fb
+                for fb in ocr_factory._default_model_candidates_for_language(detected_lang)
+                if fb != self.key and fb != target_key
+            ]
+            for candidate_key in candidates:
+                if candidate_key != target_key:
+                    meta = ocr_factory.OCR_MODELS.get(candidate_key)
+                    if meta is None or not ocr_factory._model_is_implemented(
+                        candidate_key, {**meta, "_runtime_language": detected_lang}
+                    ):
+                        continue
+                try:
+                    engine = ocr_factory.get_ocr_engine(
+                        detected_lang, has_gpu=self.use_gpu, model_key=candidate_key
+                    )
+                    group_results = engine._recognize(rgb, group_regions, language=detected_lang)
+                    break
+                except (ModelFilesMissingError, OcrEngineError) as exc:
+                    last_error = exc
+                    logger.warning(
+                        "osd_script_router.target_failed_trying_fallback",
+                        extra={"target": candidate_key, "language": detected_lang, "error": str(exc)},
+                    )
+            if group_results is None:
+                if last_error is not None:
+                    raise last_error
+                raise RuntimeError(
+                    f"No working target OCR model available for detected script '{detected_lang}'."
+                )
             for (orig_idx, _), item in zip(entries, group_results, strict=False):
                 results[orig_idx] = item
 
