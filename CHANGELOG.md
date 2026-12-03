@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-03
+
+This native release brings `canirun.ai`-style hardware detection, `S`–`F` compatibility grading, color-coded VRAM/RAM usage indicators, and manual hardware configuration across all 7 Model Vault stages, along with single-file combined text export, offline runtime overlay promotion, model runtime fixes, and security hardening.
+
+### Added
+
+- **Model Vault Hardware Compatibility & Manual Hardware Config (All 7 Stages).** Added hybrid backend + WebGL/WebGPU hardware detection (with `system_ram_gb` from `/device/info`), full desktop/Apple Silicon/SBC GPU catalog, `S`–`F` compatibility grading, estimated `tok/s` for LLMs, color-coded VRAM/RAM usage pills (`green` / `amber` / `orange` / `red`) with localized user-friendly copy across all 14 languages, hardware-aware `REC` badges and Install Recommended selection, compatibility filter/sort, and a persistent searchable `HardwareProfileBar` (GPU/chip picker, GPU count, VRAM, bandwidth, system RAM, custom numeric inputs, and reset) in both Classic and Noir themes.
+- **Single-File Combined Text Export.** Added an optional single-file combined text export with page separators in the download menu and export store.
+- **Offline Runtime Overlay Promotion & Layer-1 Update Notifications.** Added local bundled overlay reconciliation in the Tauri layered runtime and Layer-1 engine update notices in the runtime banner and profile sections.
+- **Discord Support Bot Release Announcements.** Added release announcement commands, hourly GitHub release watcher, and automatic replies in bot-opened threads.
+
+### Fixed
+
+- **Local Model Runtimes & Batch Execution.** Repaired GGUF (`llama-server` auto-provisioning and `hunyuan_gguf`), `YSGYolo OBB`, `Split Detector`, `SAM 2.1`, and `LaMa Large ONNX` runtimes; prevented skipped stages and cleaning deadlocks under concurrent batch load; and reflected live execution stages on the canvas for single and batch runs.
+- **Security & Local API.** Remediated OpenVuln audit findings across services (`auth-server`, `tauri`, `electron`, `mini-backend`), updated vulnerable dependencies, and allowed local loopback custom LLM endpoints without a cloud session.
+
 ## [1.5.0] - 2026-12-02
 
 This native release delivers Phases 1–5 of the KŌMA Studio roadmap alongside real-weight model runtime fixes, hardware-calibrated VRAM/REC badges, UI refinements, and updated multilingual documentation.
