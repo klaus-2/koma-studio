@@ -14,6 +14,7 @@ import {
   GRADES,
   evaluateKomaModel,
   getMemoryUsageStyle,
+  getToksStyle,
   usesUnifiedMemory,
   type MemoryUsageTone,
   type ModelEvaluation,
@@ -32,17 +33,25 @@ const SPEED_LABEL_KEY: Record<string, string> = {
 };
 
 const MEM_USAGE_TONES: Record<MemoryUsageTone, string> = {
-  mint: "border-mint/45 bg-mint/10 text-mint",
-  gold: "border-gold/45 bg-gold/10 text-gold",
-  orange: "border-[#f97316]/50 bg-[#f97316]/12 text-[#fb923c]",
-  crimson: "border-crimson/55 bg-crimson/12 text-crimson",
+  mint: "border-[#22c55e]/50 bg-[#22c55e]/12 text-[#4ade80]",
+  gold: "border-[#f59e0b]/50 bg-[#f59e0b]/12 text-[#fbbf24]",
+  orange: "border-[#f97316]/55 bg-[#f97316]/15 text-[#fb923c]",
+  crimson: "border-[#ef4444]/60 bg-[#ef4444]/15 text-[#f87171]",
 };
 
-const Stamp = ({ tone, title, children }: { tone: "mint" | "gold" | "crimson" | "azure" | "neutral"; title?: string; children: React.ReactNode }) => {
+const TOKS_TEXT_TONES: Record<MemoryUsageTone, string> = {
+  mint: "text-[#4ade80]",
+  gold: "text-[#fbbf24]",
+  orange: "text-[#fb923c]",
+  crimson: "text-[#f87171]",
+};
+
+const Stamp = ({ tone, title, children }: { tone: "mint" | "gold" | "crimson" | "danger" | "azure" | "neutral"; title?: string; children: React.ReactNode }) => {
   const tones = {
-    mint: "border-mint/50 bg-mint/10 text-mint",
-    gold: "border-gold/50 bg-gold/10 text-gold",
+    mint: "border-[#22c55e]/50 bg-[#22c55e]/12 text-[#4ade80]",
+    gold: "border-[#f59e0b]/50 bg-[#f59e0b]/12 text-[#fbbf24]",
     crimson: "border-crimson/50 bg-crimson/10 text-crimson",
+    danger: "border-[#ef4444]/60 bg-[#ef4444]/15 text-[#f87171]",
     azure: "border-azure/50 bg-azure/10 text-azure",
     neutral: "border-paper/20 bg-paper/5 text-paper/50",
   };
@@ -159,7 +168,7 @@ export const ModelCardNoir = ({
             )}
             {evaluation.grade !== "?" && (
               <Stamp
-                tone={gradeInfo.tone}
+                tone={gradeInfo.tone === "crimson" ? "danger" : gradeInfo.tone}
                 title={t("modelCard.compat.scoreTooltip", { score: evaluation.score })}
               >
                 <strong className="font-black">{gradeInfo.letter}</strong> {t(gradeInfo.labelKey)}
@@ -223,14 +232,19 @@ export const ModelCardNoir = ({
                   </span>
                 );
               })()}
-              {evaluation.toksPerSec !== null && (
-                <>
-                  <span aria-hidden className="text-crimson/60">/</span>
-                  <span className="text-mint/85">
-                    ~{evaluation.toksPerSec} {t("modelCard.compat.toksUnit")}
-                  </span>
-                </>
-              )}
+              {evaluation.toksPerSec !== null && (() => {
+                const offloading =
+                  evaluation.status === "can-run-slow" || (evaluation.memPct ?? 0) > 100;
+                const toksStyle = getToksStyle(evaluation.toksPerSec, offloading);
+                return (
+                  <>
+                    <span aria-hidden className="text-crimson/60">/</span>
+                    <span className={TOKS_TEXT_TONES[toksStyle.tone]}>
+                      ~{evaluation.toksPerSec} {t("modelCard.compat.toksUnit")}
+                    </span>
+                  </>
+                );
+              })()}
               {evaluation.ramLimited && (
                 <>
                   <span aria-hidden className="text-crimson/60">/</span>

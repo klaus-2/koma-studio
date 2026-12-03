@@ -183,4 +183,25 @@ describe('all 7 KŌMA Studio stages catalog coverage', () => {
     expect(lowImg.get('qwen_image_edit_2511')?.recommendedForHardware).toBe(false);
     expect(lowImg.get('flux2_klein_4b_gguf_q2')?.aboveHardware).toBe(false);
   });
+
+  it('never estimates faster tok/s for offloading MoE models than fitting dense models on 4GB VRAM', () => {
+    const gtx1050 = presetHw('gpu:GTX 1050 Ti', 16);
+    const trans = AIO_LOCAL_MODELS_BY_STAGE.translation;
+    const findModel = (id: string) => {
+      const m = trans.find((item) => item.id === id);
+      if (!m) throw new Error(`Missing model ${id}`);
+      return m;
+    };
+
+    const galtransl = evaluateKomaModel(findModel('galtransl_v4_4b'), gtx1050);
+    const hy7b = evaluateKomaModel(findModel('hy_mt3_7b'), gtx1050);
+    const hy30bMoe = evaluateKomaModel(findModel('hy_mt3_30b_a3b'), gtx1050);
+    const gemma26bMoe = evaluateKomaModel(findModel('gemma4_26b_a4b_mt'), gtx1050);
+
+    expect(galtransl.toksPerSec).toBeGreaterThan(hy7b.toksPerSec ?? 0);
+    expect(galtransl.toksPerSec).toBeGreaterThan(hy30bMoe.toksPerSec ?? 0);
+    expect(galtransl.toksPerSec).toBeGreaterThan(gemma26bMoe.toksPerSec ?? 0);
+    expect(hy30bMoe.toksPerSec ?? 0).toBeLessThan(10);
+    expect(gemma26bMoe.toksPerSec ?? 0).toBeLessThan(10);
+  });
 });

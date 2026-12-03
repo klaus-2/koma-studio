@@ -64,12 +64,13 @@ export interface GradeInfo {
 
 export interface ModelHardwareProfile {
   vramNeededGB: number;
+  weightSizeGB: number;
+  residentModelGB: number;
   ramMinGB: number;
   requiresGpu: boolean;
   paramsBillions: number;
   activeParamsBillions?: number;
   memoryProfile: MemoryProfile;
-
   qualityTier: number;
   quantBits?: number;
 }

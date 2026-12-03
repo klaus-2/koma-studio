@@ -12,7 +12,7 @@ import type {
 } from './types';
 
 const MAX_IDENTICAL_GPUS = 8;
-const SYSTEM_RAM_BW_GBS = 50;
+const SYSTEM_RAM_BW_GBS = 40;
 
 export function usesUnifiedMemory(
   hw: Pick<HardwareInfo, 'isAppleSilicon' | 'isUnifiedMemory'>,
@@ -76,6 +76,7 @@ export function evaluateModel(vramNeeded: number, hw: HardwareInfo): ModelStatus
 
 export interface TokenSpeedOptions {
   residentModelGB?: number;
+  isMoE?: boolean;
 }
 
 export function estimateTokensPerSecond(
@@ -86,18 +87,23 @@ export function estimateTokensPerSecond(
   if (modelWorkingSetGB <= 0) return null;
   const bandwidth = scaledBandwidth(hw);
   if (!bandwidth) return null;
-  const efficiency = usesUnifiedMemory(hw) ? 0.65 : 0.7;
+  const vram = dedicatedVramGB(hw);
+  const isCpuOnly = !vram && !usesUnifiedMemory(hw);
+  const efficiency = isCpuOnly ? 0.45 : usesUnifiedMemory(hw) ? 0.65 : 0.7;
   const residentModelGB = Math.max(
     modelWorkingSetGB,
     options.residentModelGB ?? modelWorkingSetGB,
   );
 
-  const vram = dedicatedVramGB(hw);
   if (vram && residentModelGB > vram && hw.systemRAM) {
+    if (options.isMoE) {
+      const toks = (SYSTEM_RAM_BW_GBS / modelWorkingSetGB) * 0.4 * 0.75;
+      return Math.max(1, Math.round(toks));
+    }
     const fractionVRAM = Math.min(1, vram / residentModelGB);
     const fractionRAM = 1 - fractionVRAM;
     const effectiveBW = 1 / (fractionVRAM / bandwidth + fractionRAM / SYSTEM_RAM_BW_GBS);
-    const toks = (effectiveBW / modelWorkingSetGB) * efficiency * 0.85;
+    const toks = (effectiveBW / modelWorkingSetGB) * 0.45 * 0.75;
     return Math.max(1, Math.round(toks));
   }
 
@@ -172,6 +178,8 @@ export function scoreToGrade(score: number, status: ModelStatus): Grade {
 export interface CoreEvaluationOptions {
   activeParamsBillions?: number;
   memoryProfile?: MemoryProfile;
+  residentModelGB?: number;
+  weightSizeGB?: number;
 }
 
 export interface CoreEvaluationResult {
@@ -193,15 +201,16 @@ export function evaluateModelComplete(
     requestedActive && requestedActive > 0
       ? Math.min(requestedActive, paramsBillions)
       : paramsBillions;
-  const speedWorkingSetGB =
-    paramsBillions > 0 && activeParams < paramsBillions
-      ? Math.max(0.5, vramGB * (activeParams / paramsBillions))
-      : vramGB;
+  const isMoE = paramsBillions > 0 && activeParams < paramsBillions;
+  const residentGB = Math.max(vramGB, options.residentModelGB ?? vramGB);
+  const speedWorkingSetGB = isMoE
+    ? Math.max(0.5, residentGB * (activeParams / paramsBillions) + 0.6)
+    : Math.max(0.4, options.weightSizeGB ?? vramGB);
 
   const status = evaluateModel(vramGB, hw);
   const toksPerSec =
-    options.memoryProfile === 'autoregressive' && status !== 'unknown'
-      ? estimateTokensPerSecond(speedWorkingSetGB, hw, { residentModelGB: vramGB })
+    options.memoryProfile === 'autoregressive' && status !== 'unknown' && status !== 'cannot-run'
+      ? estimateTokensPerSecond(speedWorkingSetGB, hw, { residentModelGB: residentGB, isMoE })
       : null;
   const memPct = memoryPercentage(vramGB, hw);
   const score = computeScore(status, toksPerSec, paramsBillions, memPct);
@@ -240,6 +249,13 @@ export function getMemoryUsageStyle(memPct: number): MemoryUsageStyle {
   return { color: '#ef4444', tone: 'crimson' };
 }
 
+export function getToksStyle(toksPerSec: number, offloading: boolean): MemoryUsageStyle {
+  if (offloading || toksPerSec < 8) return { color: '#ef4444', tone: 'crimson' };
+  if (toksPerSec < 15) return { color: '#f97316', tone: 'orange' };
+  if (toksPerSec < 30) return { color: '#f59e0b', tone: 'gold' };
+  return { color: '#22c55e', tone: 'mint' };
+}
+
 function memorySweetSpotScore(memPct: number | null): number {
   if (memPct === null) return 0;
   if (memPct >= 25 && memPct <= 75) return 8;
@@ -271,6 +287,8 @@ export function evaluateKomaModel(
   const base = evaluateModelComplete(profile.vramNeededGB, hw, profile.paramsBillions, {
     activeParamsBillions: profile.activeParamsBillions,
     memoryProfile: profile.memoryProfile,
+    residentModelGB: profile.residentModelGB,
+    weightSizeGB: profile.weightSizeGB,
   });
 
   let { status, toksPerSec, memPct, score, grade } = base;
@@ -310,10 +328,14 @@ export function evaluateKomaModel(
     const ratio = profile.ramMinGB / Math.max(1, availableSystemRam);
     if (ratio > 2) {
       status = 'cannot-run';
+      toksPerSec = null;
       score = 0;
       grade = 'F';
     } else if (ratio > 1.35) {
       status = 'can-run-slow';
+      if (toksPerSec !== null) {
+        toksPerSec = Math.max(1, Math.round(toksPerSec * 0.5));
+      }
       score = computeScore(status, toksPerSec, profile.paramsBillions, memPct);
       grade = scoreToGrade(score, status);
     } else if (status === 'can-run') {

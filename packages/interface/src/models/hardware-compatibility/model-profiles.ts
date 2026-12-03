@@ -171,12 +171,22 @@ function buildProfile(model: TranslationModel): ModelHardwareProfile {
   const ramMinGB = parseRequirementGb(model.requirements.ramMin);
   const requiresGpu = model.requirements.gpu;
   const memoryProfile = inferMemoryProfile(model);
-  const fileGb = parseSizeToGb(model.fileSize) ?? 0.2;
+  const parsedFileGb = parseSizeToGb(model.fileSize);
+  const fileGb = parsedFileGb ?? 0.2;
   const declaredFloor = model.minVramGb ?? parseRequirementGb(model.requirements.vramMin);
 
   if (curated) {
+    const vramNeededGB = Math.max(curated.vram, declaredFloor);
+    const weightSizeGB =
+      parsedFileGb !== null ? Math.max(0.25, Math.round(parsedFileGb * 100) / 100) : vramNeededGB;
+    const residentModelGB = Math.max(
+      vramNeededGB,
+      parsedFileGb !== null ? Math.round(parsedFileGb * 10) / 10 : vramNeededGB,
+    );
     return {
-      vramNeededGB: Math.max(curated.vram, declaredFloor),
+      vramNeededGB,
+      weightSizeGB,
+      residentModelGB,
       ramMinGB,
       requiresGpu,
       paramsBillions: curated.params,
@@ -190,8 +200,16 @@ function buildProfile(model: TranslationModel): ModelHardwareProfile {
   const vramNeededGB = requiresGpu
     ? Math.max(declaredFloor, Math.round(fileGb * 1.2 * 10) / 10)
     : Math.max(Math.round(fileGb * 1.5 * 10) / 10, 0.3);
+  const weightSizeGB =
+    parsedFileGb !== null ? Math.max(0.25, Math.round(parsedFileGb * 100) / 100) : vramNeededGB;
+  const residentModelGB = Math.max(
+    vramNeededGB,
+    parsedFileGb !== null ? Math.round(parsedFileGb * 10) / 10 : vramNeededGB,
+  );
   return {
     vramNeededGB,
+    weightSizeGB,
+    residentModelGB,
     ramMinGB,
     requiresGpu,
     paramsBillions: memoryProfile === 'autoregressive' ? Math.round((fileGb / 0.6) * 10) / 10 : 0,

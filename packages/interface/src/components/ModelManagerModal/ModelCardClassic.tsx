@@ -20,6 +20,7 @@ import {
   GRADES,
   evaluateKomaModel,
   getMemoryUsageStyle,
+  getToksStyle,
   usesUnifiedMemory,
   type ModelEvaluation,
 } from '../../models/hardware-compatibility';
@@ -302,14 +303,19 @@ export const ModelCardClassic = ({
                   </span>
                 );
               })()}
-              {evaluation.toksPerSec !== null && (
-                <>
-                  <span className={styles.metaDot} aria-hidden="true" />
-                  <span>
-                    ~{evaluation.toksPerSec} {t('modelCard.compat.toksUnit')}
-                  </span>
-                </>
-              )}
+              {evaluation.toksPerSec !== null && (() => {
+                const offloading =
+                  evaluation.status === 'can-run-slow' || (evaluation.memPct ?? 0) > 100;
+                const toksStyle = getToksStyle(evaluation.toksPerSec, offloading);
+                return (
+                  <>
+                    <span className={styles.metaDot} aria-hidden="true" />
+                    <span style={{ color: toksStyle.color }}>
+                      ~{evaluation.toksPerSec} {t('modelCard.compat.toksUnit')}
+                    </span>
+                  </>
+                );
+              })()}
               {evaluation.ramLimited && (
                 <>
                   <span className={styles.metaDot} aria-hidden="true" />
