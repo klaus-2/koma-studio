@@ -598,8 +598,11 @@ async def run_clean_stage(
         job_rgb, job_mask = await asyncio.to_thread(
             _resize_for_inpaint, job_rgb, job_mask, plan
         )
-    inpainter = get_inpainter(
-        has_gpu=has_gpu, image_complexity="auto", model_key=settings.model_key
+    inpainter = await asyncio.to_thread(
+        get_inpainter,
+        has_gpu=has_gpu,
+        image_complexity="auto",
+        model_key=settings.model_key,
     )
     try:
         inpainted = await inpainter.inpaint(

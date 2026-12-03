@@ -109,7 +109,8 @@ class LruEngineCache[K: Hashable, V]:
             with self._lock:
                 if self._builds.get(key) is pending:
                     del self._builds[key]
-            pending.future.set_exception(exc)
+            if not pending.future.done():
+                pending.future.set_exception(exc)
             raise
 
         evicted: list[V] = []
@@ -130,7 +131,8 @@ class LruEngineCache[K: Hashable, V]:
             if self._builds.get(key) is pending:
                 del self._builds[key]
 
-        pending.future.set_result(engine)
+        if not pending.future.done():
+            pending.future.set_result(engine)
 
         if evicted:
             logger.info(
@@ -167,7 +169,14 @@ class LruEngineCache[K: Hashable, V]:
             previous_entries = self._entries
             self._entries = OrderedDict()
             self._last_used.clear()
+            in_flight = list(self._builds.values())
             self._builds.clear()
+
+        for pending in in_flight:
+            if not pending.future.done():
+                pending.future.set_exception(
+                    RuntimeError("Engine cache was cleared while model was loading")
+                )
 
         for item in previous_entries.values():
             _dispose_engine(item)

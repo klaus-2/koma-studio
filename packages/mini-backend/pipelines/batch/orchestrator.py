@@ -541,36 +541,41 @@ class BatchOrchestrator:
                     state.fail_from("detect", exc)
 
             if cfg.stages.ocr:
-                try:
-                    async def run_ocr(use_gpu: bool) -> StageOutput[OCRRecord]:
-                        return await stages.run_ocr_stage(
-                            image=image,
-                            image_bytes=await asyncio.to_thread(state.read_bytes_once),
-                            source_language=cfg.source_language,
-                            model_key=cfg.ocr_model_key,
-                            has_gpu=use_gpu,
-                            default_detection_model=cfg.default_detection_model,
-                            seeds=stages.ocr_seeds_from_detections(
-                                state.detected, cfg.default_detection_model
-                            ),
-                            cancellation_event=self._cancellation,
-                        )
+                if cfg.stages.detect and state.stage_failed("detect"):
+                    state.fail("ocr", "Skipped OCR because detection failed for this image.")
+                elif cfg.stages.detect and not state.detected:
+                    state.complete_without_work("ocr")
+                else:
+                    try:
+                        async def run_ocr(use_gpu: bool) -> StageOutput[OCRRecord]:
+                            return await stages.run_ocr_stage(
+                                image=image,
+                                image_bytes=await asyncio.to_thread(state.read_bytes_once),
+                                source_language=cfg.source_language,
+                                model_key=cfg.ocr_model_key,
+                                has_gpu=use_gpu,
+                                default_detection_model=cfg.default_detection_model,
+                                seeds=stages.ocr_seeds_from_detections(
+                                    state.detected, cfg.default_detection_model
+                                ),
+                                cancellation_event=self._cancellation,
+                            )
 
-                    execution = await self._run_gpu_stage(state, "ocr", cfg.gpu.ocr, run_ocr)
-                    out = execution.result
-                    if out.fallback_reason is not None:
-                        state.fell_back_stages["ocr"] = out.fallback_reason
-                    state.ocr = out.regions
-                    state.ocr_payload = {
-                        "regions_count": len(out.regions),
-                        "model_used": out.model_used,
-                        "image_width": image.width,
-                        "image_height": image.height,
-                        "regions": out.regions,
-                    }
-                    state.successful_stages += 1
-                except Exception as exc:  # noqa: BLE001 — per-stage fault isolation
-                    state.fail_from("ocr", exc)
+                        execution = await self._run_gpu_stage(state, "ocr", cfg.gpu.ocr, run_ocr)
+                        out = execution.result
+                        if out.fallback_reason is not None:
+                            state.fell_back_stages["ocr"] = out.fallback_reason
+                        state.ocr = out.regions
+                        state.ocr_payload = {
+                            "regions_count": len(out.regions),
+                            "model_used": out.model_used,
+                            "image_width": image.width,
+                            "image_height": image.height,
+                            "regions": out.regions,
+                        }
+                        state.successful_stages += 1
+                    except Exception as exc:  # noqa: BLE001 — per-stage fault isolation
+                        state.fail_from("ocr", exc)
         finally:
             image.close()
 
@@ -691,25 +696,31 @@ class BatchOrchestrator:
 
     async def _clean(self, state: _ImageState) -> None:
         cfg = self._config
+        if cfg.stages.detect and state.stage_failed("detect"):
+            state.fail("clean", "Skipped clean because detection failed for this image.")
+            return
         try:
             image = await stages.open_rgb_image(await asyncio.to_thread(state.read_bytes_once))
         except InvalidImageError as exc:
             state.fail("clean", f"Invalid image for the clean stage: {exc}")
             return
         try:
-            if cfg.gpu.clean and is_low_vram_gpu(self._device):
-                await asyncio.to_thread(stages.release_gpu_caches_for_clean)
-            execution = await self._run_gpu_stage(
-                state,
-                "clean",
-                cfg.gpu.clean,
-                lambda use_gpu: stages.run_clean_stage(
+            async def run_clean(use_gpu: bool) -> Any:
+                if use_gpu and is_low_vram_gpu(self._device):
+                    await asyncio.to_thread(stages.release_gpu_caches_for_clean)
+                return await stages.run_clean_stage(
                     image=image,
                     has_gpu=use_gpu,
                     settings=cfg.clean,
                     regions_for_mask=_mask_source_records(state),
                     default_detection_model=cfg.default_detection_model,
-                ),
+                )
+
+            execution = await self._run_gpu_stage(
+                state,
+                "clean",
+                cfg.gpu.clean,
+                run_clean,
             )
             result = execution.result
         except Exception as exc:  # noqa: BLE001 — per-stage fault isolation

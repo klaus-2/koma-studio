@@ -28,7 +28,7 @@ from models.errors import InferenceError
 logger = logging.getLogger(__name__)
 
 _MAX_WORKERS: Final[int] = min(4, os.cpu_count() or 1)
-_MAX_OUTSTANDING: Final[int] = _MAX_WORKERS * 2
+_MAX_OUTSTANDING: Final[int] = max(32, _MAX_WORKERS * 8)
 _COOPERATIVE_CANCEL_WAIT_SECONDS: Final[float] = 2.0
 
 
@@ -93,10 +93,17 @@ def _release_admission[T](_future: Future[T]) -> None:
 
 
 async def run_inference[T](operation: Callable[[], T]) -> T:
-    if not _admission.acquire(blocking=False):
-        raise InferenceBusyError("Inference capacity is exhausted")
-
     cancel_event = get_current_cancel_event()
+    acquired = _admission.acquire(blocking=False)
+    if not acquired:
+        deadline = time.monotonic() + 120.0
+        while not acquired:
+            if cancel_event is not None and cancel_event.is_set():
+                raise asyncio.CancelledError("Inference cancelled while waiting for capacity")
+            if time.monotonic() >= deadline:
+                raise InferenceBusyError("Inference capacity is exhausted")
+            await asyncio.sleep(0.02)
+            acquired = _admission.acquire(blocking=False)
     execution_id = get_current_execution_id()
     ctx = contextvars.copy_context()
 
