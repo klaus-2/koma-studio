@@ -14,6 +14,8 @@ import type {
 import { invokeCommand } from "./invoke";
 
 const MAX_STAGED_CACHE_ENTRIES = 512;
+const STAGE_CONCURRENCY = 6;
+const HYDRATE_CONCURRENCY = 6;
 const RETRYABLE_STAGED_ERROR = /authorization|expired|changed|staged/i;
 
 const stagedTokenBySha256 = new Map<string, string>();
@@ -64,8 +66,37 @@ export const toArrayBuffer = (value: ArrayBuffer | Uint8Array): ArrayBuffer => {
   return copy.buffer;
 };
 
+export const invalidateStagedAssetCache = (): void => {
+  stagedTokenBySha256.clear();
+};
+
 export const resetStagedAssetCacheForTests = (): void => {
   stagedTokenBySha256.clear();
+};
+
+const runWithConcurrency = async <TInput, TOutput>(
+  items: readonly TInput[],
+  limit: number,
+  worker: (item: TInput, index: number) => Promise<TOutput>,
+): Promise<TOutput[]> => {
+  if (items.length === 0) return [];
+  const results: TOutput[] = Array.from({ length: items.length });
+  const workerCount = Math.min(Math.max(1, limit), items.length);
+  let cursor = 0;
+
+  const runners = Array.from({ length: workerCount }, async () => {
+    while (cursor < items.length) {
+      const index = cursor;
+      cursor += 1;
+      const item = items[index];
+      if (item !== undefined) {
+        results[index] = await worker(item, index);
+      }
+    }
+  });
+
+  await Promise.all(runners);
+  return results;
 };
 
 const cacheStagedToken = (sha256: string, sourceToken: string): void => {
@@ -123,34 +154,47 @@ const stageAssets = async (
   payload: WorkspacePackagePayload,
 ): Promise<{ refs: Array<{ sourceToken: string }>; hashes: string[] }> => {
   const aligned = alignManifestAssets(payload);
-  const refs: Array<{ sourceToken: string }> = [];
-  const hashes: string[] = [];
+  const inFlightBySha = new Map<string, Promise<string>>();
 
-  for (const asset of aligned) {
-    const sha256 = await computeSha256Hex(asset.buffer);
-    hashes.push(sha256);
-    const cached = readCachedStagedToken(sha256);
-    if (cached !== undefined) {
-      refs.push({ sourceToken: cached });
-      continue;
-    }
-    const receipt = await invokeCommand<StagedAssetReceipt>(
-      desktopCommandChannels.workspace.stageAssetRaw,
-      asset.buffer,
-      {
-        headers: {
-          "x-koma-asset-id": encodeURIComponent(asset.id),
-          "x-koma-asset-path": encodeURIComponent(asset.path),
-          "x-koma-file-name": encodeURIComponent(asset.fileName),
-          "x-koma-mime-type": encodeURIComponent(asset.mimeType),
-        },
-      },
-    );
-    cacheStagedToken(sha256, receipt.sourceToken);
-    refs.push({ sourceToken: receipt.sourceToken });
-  }
+  const entries = await runWithConcurrency(
+    aligned,
+    STAGE_CONCURRENCY,
+    async (asset): Promise<{ ref: { sourceToken: string }; sha256: string }> => {
+      const sha256 = await computeSha256Hex(asset.buffer);
+      const cached = readCachedStagedToken(sha256);
+      if (cached !== undefined) {
+        return { ref: { sourceToken: cached }, sha256 };
+      }
 
-  return { refs, hashes };
+      let pending = inFlightBySha.get(sha256);
+      if (!pending) {
+        pending = invokeCommand<StagedAssetReceipt>(
+          desktopCommandChannels.workspace.stageAssetRaw,
+          asset.buffer,
+          {
+            headers: {
+              "x-koma-asset-id": encodeURIComponent(asset.id),
+              "x-koma-asset-path": encodeURIComponent(asset.path),
+              "x-koma-file-name": encodeURIComponent(asset.fileName),
+              "x-koma-mime-type": encodeURIComponent(asset.mimeType),
+            },
+          },
+        ).then((receipt) => {
+          cacheStagedToken(sha256, receipt.sourceToken);
+          return receipt.sourceToken;
+        });
+        inFlightBySha.set(sha256, pending);
+      }
+
+      const sourceToken = await pending;
+      return { ref: { sourceToken }, sha256 };
+    },
+  );
+
+  return {
+    refs: entries.map((entry) => entry.ref),
+    hashes: entries.map((entry) => entry.sha256),
+  };
 };
 
 const commitWithRetry = async <T>(
@@ -176,21 +220,37 @@ const commitWithRetry = async <T>(
 const hydrateAssets = async (
   descriptors: StagedAssetDescriptor[],
 ): Promise<WorkspaceBinaryAssetPayload[]> => {
-  return Promise.all(
-    descriptors.map(async (descriptor) => {
-      const raw = await invokeCommand<ArrayBuffer | Uint8Array>(
-        desktopCommandChannels.workspace.readStagedAsset,
-        { assetId: descriptor.id, sourceToken: descriptor.sourceToken },
-      );
-      cacheStagedToken(descriptor.sha256, descriptor.sourceToken);
+  const inFlightBySha = new Map<string, Promise<ArrayBuffer>>();
+  const firstOwnerBySha = new Set<string>();
+
+  return runWithConcurrency(
+    descriptors,
+    HYDRATE_CONCURRENCY,
+    async (descriptor): Promise<WorkspaceBinaryAssetPayload> => {
+      let pending = inFlightBySha.get(descriptor.sha256);
+      let isPrimary = false;
+      if (!pending) {
+        isPrimary = true;
+        firstOwnerBySha.add(descriptor.sha256);
+        pending = invokeCommand<ArrayBuffer | Uint8Array>(
+          desktopCommandChannels.workspace.readStagedAsset,
+          { assetId: descriptor.id, sourceToken: descriptor.sourceToken },
+        ).then((raw) => {
+          cacheStagedToken(descriptor.sha256, descriptor.sourceToken);
+          return toArrayBuffer(raw);
+        });
+        inFlightBySha.set(descriptor.sha256, pending);
+      }
+
+      const buffer = await pending;
       return {
         id: descriptor.id,
         path: descriptor.path,
         fileName: descriptor.fileName,
         mimeType: descriptor.mimeType,
-        buffer: toArrayBuffer(raw),
+        buffer: isPrimary ? buffer : buffer.slice(0),
       };
-    }),
+    },
   );
 };
 

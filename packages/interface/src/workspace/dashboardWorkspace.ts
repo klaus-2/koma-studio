@@ -29,4 +29,5 @@ export {
 export {
   buildWorkspaceHistorySignature,
   buildWorkspaceAutosaveSignature,
+  buildWorkspaceSignatures,
 } from "./dashboardWorkspace.signature";

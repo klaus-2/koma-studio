@@ -392,6 +392,12 @@ const AppShell = () => {
   }, [applyRouteState, isProductionBrowserRuntime, queueRouteTransition, t]);
 
   useEffect(() => {
+    if (isAuthenticated || route === "dashboard") {
+      void preloadRoute("dashboard").catch(() => undefined);
+    }
+  }, [isAuthenticated, route]);
+
+  useEffect(() => {
     if (isLoading) {
       return;
     }
@@ -503,6 +509,7 @@ const AppShell = () => {
         active={showInitialSessionTransition || isTransitionActive}
         message={showInitialSessionTransition ? t("app.session.validating") : transitionMessage}
         variant={showInitialSessionTransition ? "minimal" : "default"}
+        minDuration={showInitialSessionTransition ? 80 : 150}
       />
       <div className="koma-route-shell" data-route={route}>
         <ErrorBoundary>

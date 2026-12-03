@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildWorkspaceAutosaveSignature,
   buildWorkspaceHistorySignature,
+  buildWorkspaceSignatures,
 } from './dashboardWorkspace.signature';
 import type { DashboardWorkspaceCaptureState } from './dashboardWorkspace';
 import type { DownloadItem, ImageFilters, LoadedImage } from '../types/dashboard.types';
@@ -402,5 +403,13 @@ describe('workspace signature builders', () => {
     expect(buildWorkspaceHistorySignature(first)).toBe(
       buildWorkspaceHistorySignature(second),
     );
+  });
+
+  it('buildWorkspaceSignatures matches both standalone builders byte-for-byte', () => {
+    const state = buildCaptureState();
+    const combined = buildWorkspaceSignatures(state);
+
+    expect(combined.historySignature).toBe(buildWorkspaceHistorySignature(state));
+    expect(combined.autosaveSignature).toBe(buildWorkspaceAutosaveSignature(state));
   });
 });

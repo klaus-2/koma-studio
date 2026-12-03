@@ -18,6 +18,7 @@ export interface WorkspaceAssetManifestEntry {
   fileName: string;
   mimeType: string;
   byteLength: number;
+  sha256?: string;
 }
 
 export interface WorkspaceAssetRef {

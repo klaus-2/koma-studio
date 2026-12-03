@@ -1,20 +1,23 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import {
   subscribeWorkspaceDomainStores,
   useWorkspaceCaptureState,
 } from './workspace-persistence.capture';
 import { useWorkspaceRestoreState } from './workspace-persistence.restore';
-import { WORKSPACE_PERSISTENCE_STORES } from './workspace-persistence.registry';
+import {
+  WORKSPACE_PERSISTENCE_STORES,
+  resetWorkspaceStoresForClose,
+} from './workspace-persistence.registry';
 import type { AuthUser } from '../../../contexts/AuthContext';
 import { useI18n } from '../../../i18n';
 import { desktopBridge } from '../../../lib/desktop-bridge';
+import { invalidateStagedAssetCache } from '../../../lib/tauri/workspace-staged';
 import { setWindowDirty } from '../lib/desktop-batch-bus';
 import { useWorkspaceHistory } from '../../../hooks/useWorkspaceHistory';
 import {
-  buildWorkspaceAutosaveSignature,
   buildWorkspaceExportPayload,
-  buildWorkspaceHistorySignature,
+  buildWorkspaceSignatures,
   captureWorkspaceDocument,
   captureWorkspaceHistorySnapshot,
   releaseWorkspaceHistorySnapshot,
@@ -24,6 +27,9 @@ import {
   type DashboardWorkspaceHistorySnapshot,
 } from '../../../workspace/dashboardWorkspace';
 import { runWorkspaceSerialization } from '../../../workspace/workspaceSerializerJob';
+import { getOrCreateThumbnailForPage } from '../../../utils/getOrCreateThumbnail';
+import { runWhenIdle } from '../../../utils/runWhenIdle';
+import type { LoadedImage } from '../../../types/dashboard.types';
 import { useImageCollectionStore } from '../stores/image-collection-store';
 import { useStatusStore } from '../stores/status-store';
 import { useUiShellStore } from '../stores/ui-shell-store';
@@ -49,6 +55,91 @@ const workspaceRestore: { hydratedFor: string | null } = {
   hydratedFor: null,
 };
 
+const CHANGE_SIGNAL_DEBOUNCE_MS = 180;
+const THUMBNAIL_HYDRATE_CONCURRENCY = 2;
+const THUMBNAIL_HYDRATE_BATCH_SIZE = 4;
+
+export const invalidateWorkspaceHydration = (): void => {
+  workspaceRestore.hydratedFor = null;
+  invalidateStagedAssetCache();
+  const persistence = useWorkspacePersistenceStore.getState();
+  persistence.workspaceAutosaveDirty = false;
+  persistence.latestWorkspaceCaptureState = null;
+  setWindowDirty(false);
+};
+
+const orderImagesForThumbnailHydration = (
+  images: readonly LoadedImage[],
+  activeImageId: string | null,
+): LoadedImage[] => {
+  const pending = images.filter(
+    (image) => image.url !== '' && (!image.thumbnailUrl || image.thumbnailUrl === image.url),
+  );
+  if (pending.length <= 1 || !activeImageId) {
+    return pending;
+  }
+  const activeIdx = pending.findIndex((image) => image.id === activeImageId);
+  if (activeIdx <= 0) {
+    return pending;
+  }
+  const ordered: LoadedImage[] = [];
+  const active = pending[activeIdx];
+  if (active) ordered.push(active);
+  for (let offset = 1; ordered.length < pending.length; offset += 1) {
+    const next = pending[activeIdx + offset];
+    if (next) ordered.push(next);
+    const prev = pending[activeIdx - offset];
+    if (prev) ordered.push(prev);
+  }
+  return ordered;
+};
+
+const hydrateRestoredThumbnailsInBackground = (
+  images: readonly LoadedImage[],
+  activeImageId: string | null,
+  signal: AbortSignal,
+): void => {
+  const queue = orderImagesForThumbnailHydration(images, activeImageId);
+  if (queue.length === 0) return;
+
+  let cursor = 0;
+  const pendingBatch = new Map<string, string>();
+
+  const flushBatch = (): void => {
+    if (signal.aborted || pendingBatch.size === 0) return;
+    const snapshot = new Map(pendingBatch);
+    pendingBatch.clear();
+    useImageCollectionStore.getState().updateImageThumbnails(snapshot);
+  };
+
+  const runWorker = async (): Promise<void> => {
+    while (!signal.aborted && cursor < queue.length) {
+      const index = cursor;
+      cursor += 1;
+      const image = queue[index];
+      if (!image || image.url === '') continue;
+      const thumbUrl = await getOrCreateThumbnailForPage(image.file, image.url).catch(
+        () => null,
+      );
+      if (signal.aborted) return;
+      if (thumbUrl && thumbUrl !== image.url) {
+        pendingBatch.set(image.id, thumbUrl);
+        if (pendingBatch.size >= THUMBNAIL_HYDRATE_BATCH_SIZE) {
+          flushBatch();
+        }
+      }
+    }
+  };
+
+  runWhenIdle(() => {
+    if (signal.aborted) return;
+    const workerCount = Math.min(THUMBNAIL_HYDRATE_CONCURRENCY, queue.length);
+    void Promise.all(Array.from({ length: workerCount }, () => runWorker())).finally(() => {
+      flushBatch();
+    });
+  });
+};
+
 const forwardWorkspaceDirtyToShell = (): void => {
   setWindowDirty(
     useWorkspacePersistenceStore.getState().workspaceAutosaveDirty,
@@ -61,6 +152,9 @@ export function useWorkspacePersistence({
   const { t } = useI18n();
   const workspaceAutosaveSettings = useWorkspacePersistenceStore(
     (s) => s.workspaceAutosaveSettings,
+  );
+  const workspaceHydrated = useWorkspacePersistenceStore(
+    (s) => s.workspaceHydrated,
   );
   const setWorkspaceStatus = useWorkspacePersistenceStore(
     (s) => s.setWorkspaceStatus,
@@ -77,10 +171,29 @@ export function useWorkspacePersistence({
   const setStatusMessage = useStatusStore((s) => s.setStatusMessage);
   const setTonedStatus = useStatusStore((s) => s.setTonedStatus);
   const images = useImageCollectionStore((s) => s.images);
-  const setImages = useImageCollectionStore((s) => s.setImages);
-  const setActiveId = useImageCollectionStore((s) => s.setActiveId);
-  const setMode = useUiShellStore((s) => s.setMode);
   const processing = useUiShellStore((s) => s.processing);
+  const thumbnailHydrationAbortRef = useRef<AbortController | null>(null);
+
+  const startBackgroundThumbnailHydration = useCallback(
+    (restoredImages: readonly LoadedImage[], activeImageId: string | null) => {
+      thumbnailHydrationAbortRef.current?.abort();
+      const controller = new AbortController();
+      thumbnailHydrationAbortRef.current = controller;
+      hydrateRestoredThumbnailsInBackground(
+        restoredImages,
+        activeImageId,
+        controller.signal,
+      );
+    },
+    [],
+  );
+
+  useEffect(() => {
+    return () => {
+      thumbnailHydrationAbortRef.current?.abort();
+      thumbnailHydrationAbortRef.current = null;
+    };
+  }, []);
   const {
     releaseWorkspaceObjectUrls,
     buildCurrentWorkspaceCaptureState,
@@ -100,10 +213,11 @@ export function useWorkspacePersistence({
         statusDetail: t('dashboard.status.historyRestored'),
       });
       const restoredCaptureState = buildCurrentWorkspaceCaptureState();
+      const signatures = buildWorkspaceSignatures(restoredCaptureState);
       useWorkspacePersistenceStore.getState().workspaceHistorySignature =
-        buildWorkspaceHistorySignature(restoredCaptureState);
+        signatures.historySignature;
       useWorkspacePersistenceStore.getState().workspaceAutosaveSignature =
-        buildWorkspaceAutosaveSignature(restoredCaptureState);
+        signatures.autosaveSignature;
     },
     [
       applyRestoredWorkspaceState,
@@ -125,10 +239,11 @@ export function useWorkspacePersistence({
     useWorkspacePersistenceStore.getState().workspaceAutosaveDirty = false;
     forwardWorkspaceDirtyToShell();
     const captureState = buildCurrentWorkspaceCaptureState();
+    const signatures = buildWorkspaceSignatures(captureState);
     useWorkspacePersistenceStore.getState().workspaceHistorySignature =
-      buildWorkspaceHistorySignature(captureState);
+      signatures.historySignature;
     useWorkspacePersistenceStore.getState().workspaceAutosaveSignature =
-      buildWorkspaceAutosaveSignature(captureState);
+      signatures.autosaveSignature;
     workspaceHistory.setBaseline(
       captureWorkspaceHistorySnapshot(captureState),
     );
@@ -160,47 +275,83 @@ export function useWorkspacePersistence({
     const desktopWorkspace = desktopBridge.desktop?.workspace;
     if (!desktopWorkspace) return false;
     if (workspaceHistory.isRestoringRef.current) return false;
-    if (useWorkspacePersistenceStore.getState().workspaceAutosaveSaving) return false;
-    useWorkspacePersistenceStore.getState().workspaceAutosaveSaving = true;
-    try {
-      const saveChangeVersion =
-        useWorkspacePersistenceStore.getState().workspaceChangeVersion;
-      const captureState =
-        captureStateOverride ??
-        useWorkspacePersistenceStore.getState().latestWorkspaceCaptureState ??
-        buildCurrentWorkspaceCaptureState();
-      setWorkspaceStatus('saving');
-      setWorkspaceStatusDetail(t('dashboard.footer.workspace.saving'));
-      const { payload, autosaveSignature } = await runWorkspaceSerialization(captureState);
-      await desktopWorkspace.saveAutosave({
-        userId: authUser?.id ?? null,
-        payload,
-      });
-      const currentPersistence = useWorkspacePersistenceStore.getState();
-      if (currentPersistence.workspaceChangeVersion === saveChangeVersion) {
-        currentPersistence.workspaceAutosaveSignature = autosaveSignature;
-        currentPersistence.workspaceAutosaveDirty = false;
-        forwardWorkspaceDirtyToShell();
-        setWorkspaceStatus('saved');
-        setWorkspaceStatusDetail(t('dashboard.status.saved'));
-      }
-      setWorkspaceLastSavedAt(
-        Date.parse(payload.manifest.document.savedAt) || Date.now(),
-      );
-      // The live state is on disk now, so the forced render sizes are durable.
-      markWorkspaceRenderSizesMigrated();
-      return true;
-    } catch (error) {
-      setWorkspaceStatus('error');
-      setWorkspaceStatusDetail(
-        error instanceof Error
-          ? error.message
-          : t('dashboard.status.autosaveSaveFailed'),
-      );
-      return false;
-    } finally {
-      useWorkspacePersistenceStore.getState().workspaceAutosaveSaving = false;
+
+    const persistenceState = useWorkspacePersistenceStore.getState();
+    if (persistenceState.workspaceAutosaveSaving) {
+      persistenceState.workspaceAutosavePendingFlush = true;
+      return persistenceState.workspaceInFlightSavePromise ?? Promise.resolve(false);
     }
+
+    const executeSave = async (): Promise<boolean> => {
+      const store = useWorkspacePersistenceStore.getState();
+      store.workspaceAutosaveSaving = true;
+      try {
+        const saveChangeVersion = store.workspaceChangeVersion;
+        const captureState =
+          captureStateOverride ??
+          store.latestWorkspaceCaptureState ??
+          buildCurrentWorkspaceCaptureState();
+        setWorkspaceStatus('saving');
+        setWorkspaceStatusDetail(t('dashboard.footer.workspace.saving'));
+        const { payload, autosaveSignature } = await runWorkspaceSerialization(captureState);
+        await desktopWorkspace.saveAutosave({
+          userId: authUser?.id ?? null,
+          payload,
+        });
+        const currentPersistence = useWorkspacePersistenceStore.getState();
+        if (currentPersistence.workspaceChangeVersion === saveChangeVersion) {
+          currentPersistence.workspaceAutosaveSignature = autosaveSignature;
+          currentPersistence.workspaceAutosaveDirty = false;
+          forwardWorkspaceDirtyToShell();
+          setWorkspaceStatus('saved');
+          setWorkspaceStatusDetail(t('dashboard.status.saved'));
+        } else {
+          // Edits arrived while this save was in flight: clear the 'saving'
+          // spinner back to pending and schedule one coalesced follow-up flush.
+          currentPersistence.workspaceAutosavePendingFlush = true;
+          setWorkspaceStatus('idle');
+          setWorkspaceStatusDetail(t('dashboard.status.workspacePendingChanges'));
+        }
+        setWorkspaceLastSavedAt(
+          Date.parse(payload.manifest.document.savedAt) || Date.now(),
+        );
+        // The live state is on disk now, so the forced render sizes are durable.
+        markWorkspaceRenderSizesMigrated();
+        return true;
+      } catch (error) {
+        setWorkspaceStatus('error');
+        setWorkspaceStatusDetail(
+          error instanceof Error
+            ? error.message
+            : t('dashboard.status.autosaveSaveFailed'),
+        );
+        return false;
+      } finally {
+        const current = useWorkspacePersistenceStore.getState();
+        current.workspaceAutosaveSaving = false;
+        current.workspaceInFlightSavePromise = null;
+        if (
+          current.workspaceAutosavePendingFlush &&
+          current.workspaceAutosaveDirty &&
+          !workspaceHistory.isRestoringRef.current &&
+          !useUiShellStore.getState().processing
+        ) {
+          current.workspaceAutosavePendingFlush = false;
+          queueMicrotask(() => {
+            const latest = useWorkspacePersistenceStore.getState();
+            if (latest.workspaceAutosaveDirty && !latest.workspaceAutosaveSaving) {
+              void latest.saveWorkspaceAutosaveImpl();
+            }
+          });
+        } else {
+          current.workspaceAutosavePendingFlush = false;
+        }
+      }
+    };
+
+    const promise = executeSave();
+    persistenceState.workspaceInFlightSavePromise = promise;
+    return promise;
   }, [authUser?.id, buildCurrentWorkspaceCaptureState, setWorkspaceLastSavedAt, setWorkspaceStatus, setWorkspaceStatusDetail, t, workspaceHistory.isRestoringRef]);
 
   useEffect(() => {
@@ -233,23 +384,17 @@ export function useWorkspacePersistence({
     }
     const sendDirtyAutosave = () => {
       const persistence = useWorkspacePersistenceStore.getState();
-      const desktopWorkspace = desktopBridge.desktop?.workspace;
-      if (
-        !desktopWorkspace ||
-        !persistence.workspaceAutosaveDirty ||
-        persistence.workspaceAutosaveSaving ||
-        !persistence.latestWorkspaceCaptureState
-      ) {
+      if (!persistence.workspaceAutosaveDirty) {
         return;
       }
-      void runWorkspaceSerialization(persistence.latestWorkspaceCaptureState)
-        .then(({ payload }) => {
-          desktopWorkspace.sendAutosave({
-            userId: authUser?.id ?? null,
-            payload,
-          });
-        })
-        .catch(() => undefined);
+      if (persistence.workspaceAutosaveSaving) {
+        persistence.workspaceAutosavePendingFlush = true;
+        return;
+      }
+      const captureState =
+        persistence.latestWorkspaceCaptureState ??
+        buildCurrentWorkspaceCaptureState();
+      void persistence.saveWorkspaceAutosaveImpl(captureState);
     };
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
@@ -262,7 +407,7 @@ export function useWorkspacePersistence({
       window.removeEventListener('beforeunload', sendDirtyAutosave);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [authUser?.id, runWorkspaceSerialization, workspaceAutosaveSettings.enabled]);
+  }, [buildCurrentWorkspaceCaptureState, workspaceAutosaveSettings.enabled]);
 
   const exportCurrentWorkspace = useCallback(async () => {
     const desktopWorkspace = desktopBridge.desktop?.workspace;
@@ -307,6 +452,10 @@ export function useWorkspacePersistence({
       await applyRestoredWorkspaceState(restored, {
         statusDetail: t('dashboard.status.importSuccess'),
       });
+      startBackgroundThumbnailHydration(
+        restored.images,
+        restored.document.view.activeImageId,
+      );
       seedWorkspaceHistory();
       setTonedStatus(t('dashboard.status.importSuccess'), 'success');
       if (workspaceAutosaveSettings.enabled) {
@@ -358,15 +507,17 @@ export function useWorkspacePersistence({
     );
     if (!confirmed) return;
     try {
+      thumbnailHydrationAbortRef.current?.abort();
+      thumbnailHydrationAbortRef.current = null;
+      workspaceHistory.cancelPendingCommit();
       const desktopWorkspace = desktopBridge.desktop?.workspace;
       if (desktopWorkspace) {
         await desktopWorkspace.clearAutosave({
           userId: authUser?.id ?? null,
         });
       }
-      setImages([]);
-      setActiveId('');
-      setMode('aio');
+      invalidateStagedAssetCache();
+      resetWorkspaceStoresForClose(releaseWorkspaceObjectUrls);
       setWorkspaceStatus('idle');
       setWorkspaceStatusDetail('');
       setWorkspaceLastSavedAt(null);
@@ -379,11 +530,14 @@ export function useWorkspacePersistence({
         'error',
       );
     }
-  }, [authUser?.id, seedWorkspaceHistory, setActiveId, setImages, setMode, setTonedStatus, setWorkspaceLastSavedAt, setWorkspaceStatus, setWorkspaceStatusDetail, t]);
+  }, [authUser?.id, releaseWorkspaceObjectUrls, seedWorkspaceHistory, setTonedStatus, setWorkspaceLastSavedAt, setWorkspaceStatus, setWorkspaceStatusDetail, t, workspaceHistory]);
 
   useEffect(() => {
     const currentUserId = authUser?.id ?? null;
-    if (workspaceRestore.hydratedFor === currentUserId) return;
+    const persistence = useWorkspacePersistenceStore.getState();
+    const needsReload = persistence.workspaceNeedsReload;
+    if (!needsReload && workspaceRestore.hydratedFor === currentUserId) return;
+    persistence.workspaceNeedsReload = false;
     setWorkspaceHydrated(false);
     const desktopWorkspace = desktopBridge.desktop?.workspace;
     if (!desktopWorkspace) {
@@ -414,6 +568,10 @@ export function useWorkspacePersistence({
         await applyRestoredWorkspaceState(restored, {
           statusDetail: t('dashboard.status.workspaceRestoredFromAutosave'),
         });
+        startBackgroundThumbnailHydration(
+          restored.images,
+          restored.document.view.activeImageId,
+        );
         seedWorkspaceHistory();
         setWorkspaceLastSavedAt(
           Date.parse(result.payload.manifest.document.savedAt) || Date.now(),
@@ -427,9 +585,23 @@ export function useWorkspacePersistence({
             .getState()
             .saveWorkspaceAutosaveImpl(buildCurrentWorkspaceCaptureState());
         }
-      } catch {
+      } catch (error: unknown) {
+        if (cancelled) return;
+        void desktopBridge.desktop
+          ?.sessionLog({
+            level: 'warn',
+            source: 'renderer',
+            message: `workspace autosave load failed: ${error instanceof Error ? error.message : String(error)}`,
+          })
+          .catch(() => undefined);
         seedWorkspaceHistory();
         setWorkspaceLastSavedAt(null);
+        setWorkspaceStatus('error');
+        setWorkspaceStatusDetail(
+          error instanceof Error
+            ? error.message
+            : t('dashboard.status.workspaceImportFailed'),
+        );
         setWorkspaceHydrated(true);
         workspaceRestore.hydratedFor = currentUserId;
       }
@@ -438,7 +610,7 @@ export function useWorkspacePersistence({
     return () => {
       cancelled = true;
     };
-  }, [authUser?.id, buildCurrentWorkspaceCaptureState, setWorkspaceHydrated, setWorkspaceLastSavedAt]);
+  }, [applyRestoredWorkspaceState, authUser?.id, buildCurrentWorkspaceCaptureState, seedWorkspaceHistory, setWorkspaceHydrated, setWorkspaceLastSavedAt, setWorkspaceStatus, setWorkspaceStatusDetail, startBackgroundThumbnailHydration, t]);
 
   const workspaceChangeSignal = useCallback(() => {
     const persistence = useWorkspacePersistenceStore.getState();
@@ -447,15 +619,16 @@ export function useWorkspacePersistence({
     const captureState =
       persistence.latestWorkspaceCaptureState ??
       buildCurrentWorkspaceCaptureState();
-    const historySignature = buildWorkspaceHistorySignature(captureState);
-    const processing = useUiShellStore.getState().processing;
+    const { historySignature, autosaveSignature } =
+      buildWorkspaceSignatures(captureState);
+    const isProcessing = useUiShellStore.getState().processing;
 
     if (!persistence.workspaceHistoryReady) {
       persistence.workspaceHistoryReady = true;
       persistence.workspaceHistorySignature = historySignature;
-      persistence.workspaceAutosaveSignature = processing
+      persistence.workspaceAutosaveSignature = isProcessing
         ? null
-        : buildWorkspaceAutosaveSignature(captureState);
+        : autosaveSignature;
       return;
     }
 
@@ -475,14 +648,13 @@ export function useWorkspacePersistence({
       return;
     }
 
-    if (processing) {
+    if (isProcessing) {
       persistence.workspaceChangeVersion += 1;
       persistence.workspaceAutosaveDirty = true;
       forwardWorkspaceDirtyToShell();
       return;
     }
 
-    const autosaveSignature = buildWorkspaceAutosaveSignature(captureState);
     if (autosaveSignature !== persistence.workspaceAutosaveSignature) {
       persistence.workspaceChangeVersion += 1;
       persistence.workspaceAutosaveSignature = autosaveSignature;
@@ -502,16 +674,36 @@ export function useWorkspacePersistence({
   ]);
 
   useEffect(() => {
+    let debounceTimer: number | null = null;
+    const scheduleChangeSignal = () => {
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer);
+      }
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        workspaceChangeSignal();
+      }, CHANGE_SIGNAL_DEBOUNCE_MS);
+    };
+
+    const domainStores = WORKSPACE_PERSISTENCE_STORES.filter(
+      (store) => store !== useWorkspacePersistenceStore && store !== useStatusStore,
+    );
     const unsubscribesAll = subscribeWorkspaceDomainStores(
-      WORKSPACE_PERSISTENCE_STORES,
-      workspaceChangeSignal,
+      domainStores,
+      scheduleChangeSignal,
     );
     workspaceChangeSignal();
-    return unsubscribesAll;
+    return () => {
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
+      unsubscribesAll();
+    };
   }, [workspaceChangeSignal]);
 
   useEffect(() => {
-    if (!useWorkspacePersistenceStore.getState().workspaceHydrated) return;
+    if (!workspaceHydrated) return;
     if (!desktopBridge.desktop?.workspace) return;
     if (!workspaceAutosaveSettings.enabled) return;
 
@@ -533,6 +725,7 @@ export function useWorkspacePersistence({
     };
   }, [
     processing,
+    workspaceHydrated,
     workspaceAutosaveSettings.enabled,
     workspaceAutosaveSettings.intervalSeconds,
     workspaceHistory.isRestoringRef,

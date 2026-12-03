@@ -78,9 +78,21 @@ export function useWorkspaceCaptureState({
   }, [buildCurrentWorkspaceCaptureState]);
 
   useEffect(() => {
+    let scheduled = false;
+    const scheduleMirror = () => {
+      if (scheduled) return;
+      scheduled = true;
+      queueMicrotask(() => {
+        scheduled = false;
+        mirrorWorkspaceCaptureState();
+      });
+    };
+
     const unsubscribesAll = subscribeWorkspaceDomainStores(
-      WORKSPACE_PERSISTENCE_STORES,
-      mirrorWorkspaceCaptureState,
+      WORKSPACE_PERSISTENCE_STORES.filter(
+        (store) => store !== useWorkspacePersistenceStore,
+      ),
+      scheduleMirror,
     );
     mirrorWorkspaceCaptureState();
     return unsubscribesAll;

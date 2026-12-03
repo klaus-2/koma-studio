@@ -1,26 +1,33 @@
 use std::{
+    collections::HashSet,
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::{BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
+    time::{Duration, SystemTime},
 };
 
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager, Runtime};
 use uuid::Uuid;
-use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+use zip::ZipWriter;
 
 use crate::{
     error::{AppError, AppResult},
     models::workspace::{WorkspaceAssetManifestEntry, WorkspacePackageManifestV1},
     services::workspace::{
-        MANIFEST_PATH, MAX_ASSET_BYTES, MAX_MANIFEST_BYTES, atomic_replace_with_rotation,
-        check_asset_entry_limits, normalized_manifest, open_workspace_archive, sync_directory,
-        validate_manifest_entries,
+        MANIFEST_PATH, MAX_ASSET_BYTES, MAX_MANIFEST_BYTES, PackageReplaceMode, atomic_replace,
+        atomic_replace_with_rotation, check_asset_entry_limits, normalize_optional_sha256,
+        normalized_manifest, open_workspace_archive, sync_directory, validate_manifest_entries,
+        zip_manifest_options, zip_options_for_mime,
     },
 };
 
 const STAGING_DIR_NAME: &str = "workspace-staging";
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
+const STAGED_IO_BUFFER_BYTES: usize = 256 * 1024;
+pub const DEFAULT_STAGING_MAX_BYTES: u64 = 1_500 * 1024 * 1024;
+const STAGING_MAX_FILE_AGE: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+const STAGING_ORPHAN_TMP_MIN_AGE: Duration = Duration::from_secs(300);
 #[allow(dead_code)]
 pub const SPARSE_TILE_SIZE: usize = 64;
 
@@ -102,10 +109,32 @@ pub fn stage_raw_bytes(staging_dir: &Path, bytes: &[u8]) -> AppResult<(PathBuf, 
     Ok((target, sha256))
 }
 
+fn staged_sha256_from_path(path: &Path) -> Option<String> {
+    if path.extension().and_then(|ext| ext.to_str()) != Some("bin") {
+        return None;
+    }
+    let stem = path.file_stem()?.to_str()?;
+    normalize_optional_sha256(Some(stem))
+}
+
 pub fn write_staged_workspace_package(
     file_path: &Path,
     manifest: &WorkspacePackageManifestV1,
     staged_paths: &[PathBuf],
+) -> AppResult<()> {
+    write_staged_workspace_package_with_mode(
+        file_path,
+        manifest,
+        staged_paths,
+        PackageReplaceMode::RotateBackups,
+    )
+}
+
+pub fn write_staged_workspace_package_with_mode(
+    file_path: &Path,
+    manifest: &WorkspacePackageManifestV1,
+    staged_paths: &[PathBuf],
+    mode: PackageReplaceMode,
 ) -> AppResult<()> {
     if manifest.package_version != 1 || manifest.document_version != 1 {
         return Err(AppError::Archive(
@@ -145,25 +174,27 @@ pub fn write_staged_workspace_package(
             .create_new(true)
             .write(true)
             .open(&temp_path)?;
-        let mut writer = ZipWriter::new(file);
-        let options = SimpleFileOptions::default()
-            .compression_method(CompressionMethod::Deflated)
-            .compression_level(Some(6))
-            .unix_permissions(0o600);
+        let mut writer = ZipWriter::new(BufWriter::with_capacity(STAGED_IO_BUFFER_BYTES, file));
 
-        let normalized = normalized_manifest(manifest)?;
-        let manifest_bytes = serde_json::to_vec_pretty(&normalized)?;
+        let mut normalized = normalized_manifest(manifest)?;
+        for (entry, source) in normalized.assets.iter_mut().zip(staged_paths) {
+            if entry.sha256.is_none() {
+                entry.sha256 = staged_sha256_from_path(source);
+            }
+        }
+        let manifest_bytes = serde_json::to_vec(&normalized)?;
         if manifest_bytes.len() as u64 > MAX_MANIFEST_BYTES {
             return Err(AppError::invalid_input(
                 "Workspace manifest exceeds the supported size.",
             ));
         }
-        writer.start_file(MANIFEST_PATH, options)?;
+        writer.start_file(MANIFEST_PATH, zip_manifest_options())?;
         writer.write_all(&manifest_bytes)?;
 
         for (entry, source) in normalized.assets.iter().zip(staged_paths) {
-            writer.start_file(entry.path.as_str(), options)?;
-            let mut limited = File::open(source)?.take(entry.byte_length.saturating_add(1));
+            writer.start_file(entry.path.as_str(), zip_options_for_mime(&entry.mime_type))?;
+            let reader = BufReader::with_capacity(STAGED_IO_BUFFER_BYTES, File::open(source)?);
+            let mut limited = reader.take(entry.byte_length.saturating_add(1));
             let copied = std::io::copy(&mut limited, &mut writer)?;
             if copied != entry.byte_length {
                 return Err(AppError::invalid_input(
@@ -172,10 +203,18 @@ pub fn write_staged_workspace_package(
             }
         }
 
-        let file = writer.finish()?;
+        let buf = writer.finish()?;
+        let file = buf.into_inner().map_err(|error| error.into_error())?;
         file.sync_all()?;
         drop(file);
-        atomic_replace_with_rotation(&temp_path, file_path)?;
+        match mode {
+            PackageReplaceMode::RotateBackups => {
+                atomic_replace_with_rotation(&temp_path, file_path)?;
+            }
+            PackageReplaceMode::AtomicNoBackup => {
+                atomic_replace(&temp_path, file_path)?;
+            }
+        }
         sync_directory(parent)?;
         Ok(())
     })();
@@ -184,6 +223,30 @@ pub fn write_staged_workspace_package(
         let _ = fs::remove_file(&temp_path);
     }
     operation
+}
+
+fn verify_reader_sha256(
+    mut reader: impl Read,
+    expected_length: u64,
+    expected_sha256: &str,
+) -> AppResult<bool> {
+    let mut hasher = Sha256::new();
+    let mut total = 0_u64;
+    let mut buffer = vec![0_u8; COPY_BUFFER_BYTES];
+    loop {
+        let read = reader.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+        total += read as u64;
+    }
+    if total != expected_length {
+        return Err(AppError::Archive(
+            "Workspace asset size does not match its manifest entry.".to_owned(),
+        ));
+    }
+    Ok(hex::encode(hasher.finalize()) == expected_sha256)
 }
 
 pub fn read_staged_workspace_package(
@@ -195,15 +258,45 @@ pub fn read_staged_workspace_package(
 
     let mut assets = Vec::with_capacity(manifest.assets.len());
     for entry in &manifest.assets {
-        let source = archive.by_name(&entry.path)?;
-        check_asset_entry_limits(
-            source.is_file(),
-            source.size(),
-            source.compressed_size(),
-            entry,
-        )?;
-        let limited = source.take(entry.byte_length.saturating_add(1));
-        let (path, sha256) = stage_reader(staging_dir, limited, entry.byte_length)?;
+        let cached_sha = entry.sha256.as_deref().and_then(|sha| {
+            let target = staged_file_path(staging_dir, sha);
+            fs::metadata(&target)
+                .ok()
+                .filter(|metadata| metadata.is_file() && metadata.len() == entry.byte_length)
+                .map(|_| (target, sha.to_owned()))
+        });
+
+        let (path, sha256) = if let Some((target, expected_sha)) = cached_sha {
+            let matched = {
+                let source = archive.by_name(&entry.path)?;
+                check_asset_entry_limits(
+                    source.is_file(),
+                    source.size(),
+                    source.compressed_size(),
+                    entry,
+                )?;
+                let limited = source.take(entry.byte_length.saturating_add(1));
+                verify_reader_sha256(limited, entry.byte_length, &expected_sha)?
+            };
+            if matched {
+                (target, expected_sha)
+            } else {
+                let source = archive.by_name(&entry.path)?;
+                let limited = source.take(entry.byte_length.saturating_add(1));
+                stage_reader(staging_dir, limited, entry.byte_length)?
+            }
+        } else {
+            let source = archive.by_name(&entry.path)?;
+            check_asset_entry_limits(
+                source.is_file(),
+                source.size(),
+                source.compressed_size(),
+                entry,
+            )?;
+            let limited = source.take(entry.byte_length.saturating_add(1));
+            stage_reader(staging_dir, limited, entry.byte_length)?
+        };
+
         assets.push(StagedExtractedAsset {
             entry: entry.clone(),
             path,
@@ -224,10 +317,11 @@ fn stage_reader(
         let mut hasher = Sha256::new();
         let mut total = 0_u64;
         {
-            let mut file = OpenOptions::new()
+            let file = OpenOptions::new()
                 .create_new(true)
                 .write(true)
                 .open(&temp)?;
+            let mut writer = BufWriter::with_capacity(STAGED_IO_BUFFER_BYTES, file);
             let mut buffer = vec![0_u8; COPY_BUFFER_BYTES];
             loop {
                 let read = reader.read(&mut buffer)?;
@@ -235,10 +329,10 @@ fn stage_reader(
                     break;
                 }
                 hasher.update(&buffer[..read]);
-                file.write_all(&buffer[..read])?;
+                writer.write_all(&buffer[..read])?;
                 total += read as u64;
             }
-            file.flush()?;
+            writer.flush()?;
         }
         if total != expected_length {
             return Err(AppError::Archive(
@@ -270,6 +364,87 @@ fn stage_reader(
         let _ = fs::remove_file(&temp);
     }
     outcome
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct StagingSweepReport {
+    pub removed_files: usize,
+    pub reclaimed_bytes: u64,
+}
+
+pub fn sweep_workspace_staging(
+    staging_dir: &Path,
+    active_paths: &HashSet<PathBuf>,
+    max_total_bytes: u64,
+    min_age: Duration,
+) -> StagingSweepReport {
+    let mut report = StagingSweepReport::default();
+    let Ok(entries) = fs::read_dir(staging_dir) else {
+        return report;
+    };
+
+    let now = SystemTime::now();
+    let tmp_min_age = min_age.min(STAGING_ORPHAN_TMP_MIN_AGE);
+    let mut total_bin_bytes: u64 = 0;
+    let mut evictable: Vec<(PathBuf, SystemTime, u64)> = Vec::new();
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        let age = now.duration_since(modified).unwrap_or(Duration::ZERO);
+        let len = metadata.len();
+
+        if name.starts_with('.') && name.ends_with(".tmp") {
+            if age >= tmp_min_age && fs::remove_file(&path).is_ok() {
+                report.removed_files += 1;
+                report.reclaimed_bytes = report.reclaimed_bytes.saturating_add(len);
+            }
+            continue;
+        }
+
+        if !name.ends_with(".bin") {
+            continue;
+        }
+
+        total_bin_bytes = total_bin_bytes.saturating_add(len);
+        if active_paths.contains(&path) {
+            continue;
+        }
+        if let Ok(canonical) = fs::canonicalize(&path) {
+            if active_paths.contains(&canonical) {
+                continue;
+            }
+        }
+        if age >= min_age {
+            evictable.push((path, modified, len));
+        }
+    }
+
+    evictable.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+
+    for (path, modified, len) in evictable {
+        let age = now.duration_since(modified).unwrap_or(Duration::ZERO);
+        let expired = age >= STAGING_MAX_FILE_AGE;
+        if total_bin_bytes <= max_total_bytes && !expired {
+            break;
+        }
+        if fs::remove_file(&path).is_ok() {
+            total_bin_bytes = total_bin_bytes.saturating_sub(len);
+            report.removed_files += 1;
+            report.reclaimed_bytes = report.reclaimed_bytes.saturating_add(len);
+        }
+    }
+
+    report
 }
 
 #[allow(dead_code)]
@@ -383,6 +558,7 @@ mod tests {
                 file_name: "page.png".to_owned(),
                 mime_type: "image/png".to_owned(),
                 byte_length,
+                sha256: None,
             }],
         }
     }
@@ -498,5 +674,73 @@ mod tests {
 
         let restored = materialize_sparse_rgba_layer(&staging, &manifest).unwrap();
         assert_eq!(restored, rgba);
+    }
+
+    #[test]
+    fn staged_package_stores_png_uncompressed_and_deflates_manifest() {
+        let temp = tempfile::tempdir().unwrap();
+        let staging = temp.path().join("staging");
+        let package = temp.path().join("smart.koma");
+
+        let (staged_path, _) = stage_raw_bytes(&staging, &[137, 80, 78, 71, 1, 2, 3, 4]).unwrap();
+        write_staged_workspace_package(&package, &manifest(8), &[staged_path]).unwrap();
+
+        let file = File::open(&package).unwrap();
+        let mut archive = zip::ZipArchive::new(file).unwrap();
+        assert_eq!(
+            archive.by_name(MANIFEST_PATH).unwrap().compression(),
+            zip::CompressionMethod::Deflated
+        );
+        assert_eq!(
+            archive.by_name("assets/page.png").unwrap().compression(),
+            zip::CompressionMethod::Stored
+        );
+    }
+
+    #[test]
+    fn export_mode_writes_without_creating_workspace_backups() {
+        let temp = tempfile::tempdir().unwrap();
+        let staging = temp.path().join("staging");
+        let export_path = temp.path().join("chapter.koma");
+        let (staged_path, _) = stage_raw_bytes(&staging, &[1, 2, 3, 4]).unwrap();
+
+        write_staged_workspace_package_with_mode(
+            &export_path,
+            &manifest(4),
+            std::slice::from_ref(&staged_path),
+            PackageReplaceMode::AtomicNoBackup,
+        )
+        .unwrap();
+        write_staged_workspace_package_with_mode(
+            &export_path,
+            &manifest(4),
+            std::slice::from_ref(&staged_path),
+            PackageReplaceMode::AtomicNoBackup,
+        )
+        .unwrap();
+
+        assert!(!temp.path().join(crate::services::workspace::WORKSPACE_BACKUP_DIR_NAME).exists());
+    }
+
+    #[test]
+    fn sweep_workspace_staging_removes_orphan_tmp_and_oldest_bins_preserving_active() {
+        let temp = tempfile::tempdir().unwrap();
+        let staging = temp.path();
+
+        let old_tmp = staging.join(".orphan.tmp");
+        fs::write(&old_tmp, b"tmp").unwrap();
+        let old_bin = staging.join("1111111111111111111111111111111111111111111111111111111111111111.bin");
+        fs::write(&old_bin, vec![1_u8; 64]).unwrap();
+        let active_bin = staging.join("2222222222222222222222222222222222222222222222222222222222222222.bin");
+        fs::write(&active_bin, vec![2_u8; 64]).unwrap();
+
+        let mut active = HashSet::new();
+        active.insert(active_bin.clone());
+
+        let report = sweep_workspace_staging(staging, &active, 64, Duration::ZERO);
+        assert_eq!(report.removed_files, 2);
+        assert!(!old_tmp.exists());
+        assert!(!old_bin.exists());
+        assert!(active_bin.exists());
     }
 }

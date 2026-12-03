@@ -508,3 +508,74 @@ export const applyRestoredWorkspaceToStores = (
     step.run(restored, ctx);
   }
 };
+
+/**
+ * Resets all project-scoped domain store fields on explicit workspace close,
+ * releasing object URLs while preserving user-level settings (LLM profiles,
+ * language pairs, presets, autosave settings).
+ */
+export const resetWorkspaceStoresForClose = (
+  releaseWorkspaceObjectUrls: () => void,
+): void => {
+  releaseWorkspaceObjectUrls();
+
+  useImageCollectionStore.getState().setImages([]);
+  useImageCollectionStore.getState().setActiveId(null);
+  useImageCollectionStore.getState().setIsExtractingUploads(false);
+
+  useExportStore.getState().setDownloadItems([]);
+  useExportStore.getState().setLastActionScope(null);
+
+  useUiShellStore.getState().setMode('aio');
+  useUiShellStore.getState().setProcessing(false);
+  useUiShellStore.getState().setProgress(0);
+
+  const aio = useAioPipelineStore.getState();
+  aio.setAioPipelineSnapshots([]);
+  aio.setAioPipelineSnapshotIndex(-1);
+  aio.setAioImageSnapshotIndexById({});
+  aio.setAioAutoHistoryAvailable(false);
+  aio.setAioAutoProcessedImageById({});
+  aio.setAioManualProgressByImage({});
+
+  const regionEditor = useRegionEditorStore.getState();
+  regionEditor.setAioDetectionsByImage({});
+  regionEditor.setAioSelectedRegionByImage({});
+
+  const manualTools = useManualToolsStore.getState();
+  manualTools.setAioManualImageEditsByImage({});
+  manualTools.setAioManualHealingBusyByImage({});
+
+  const cleaner = useCleanerStore.getState();
+  cleaner.setCleanerDetectionsByImage({});
+  cleaner.setCleanerSelectedRegionByImage({});
+  cleaner.setCleanerProcessedBaseByImage({});
+  cleaner.setCleanerRunMetaByImage({});
+  cleaner.setCleanerManualImageEditsByImage({});
+  cleaner.setCleanerHealingBusyByImage({});
+
+  const translator = useTranslatorStore.getState();
+  translator.setTranslatorDraftText('');
+  translator.setTranslatorTranslatedText('');
+  translator.setTranslatorTextDirty(false);
+  translator.setTranslatorDetectionsByImage({});
+  translator.setTranslatorSelectedRegionByImage({});
+  translator.setTranslatorRunMetaByImage({});
+  translator.setTranslatorProcessedBaseByImage({});
+  translator.setTranslatorVisualRunning(false);
+  translator.setTranslatorTextRunning(false);
+
+  const typographer = useTypographerStore.getState();
+  typographer.setTypographerQueueSelectedId(null);
+  typographer.setTypographerSelectedSnapshotId(null);
+  typographer.setTypographerSessionsByImage({});
+
+  const utility = useUtilityStore.getState();
+  utility.setSplitterWorkspaceState(null);
+  utility.setWatermarkWorkspaceState(null);
+  utility.setOptimizerWorkspaceState(null);
+  utility.setStitchBatchIndexes([]);
+  utility.setStitchSelectedBatchIndex(0);
+
+  useWorkspacePersistenceStore.getState().setWorkspaceRestoreToken((prev) => prev + 1);
+};

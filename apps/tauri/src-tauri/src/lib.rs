@@ -245,6 +245,32 @@ pub fn run() {
                     log::warn!("mini-backend startup failed: {error}");
                 }
             });
+            let gc_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+                if let Ok(staging_dir) = services::workspace_staging::workspace_staging_dir(&gc_handle) {
+                    let active = gc_handle
+                        .state::<state::WorkspaceAssetStore>()
+                        .active_source_paths()
+                        .await;
+                    let _ = tauri::async_runtime::spawn_blocking(move || {
+                        let report = services::workspace_staging::sweep_workspace_staging(
+                            &staging_dir,
+                            &active,
+                            services::workspace_staging::DEFAULT_STAGING_MAX_BYTES,
+                            std::time::Duration::from_secs(3600),
+                        );
+                        if report.removed_files > 0 {
+                            log::info!(
+                                "workspace-staging GC removed {} file(s) ({} bytes)",
+                                report.removed_files,
+                                report.reclaimed_bytes
+                            );
+                        }
+                    })
+                    .await;
+                }
+            });
             Ok(())
         })
         .on_window_event(|window, event| {

@@ -39,6 +39,7 @@ pub struct AuthorizedWorkspaceAsset {
 struct StoredAuthorization {
     asset: AuthorizedWorkspaceAsset,
     expires_at: Instant,
+    last_used: Instant,
 }
 
 #[derive(Debug, Default)]
@@ -59,9 +60,15 @@ impl WorkspaceAssetStore {
         assets.retain(|_, entry| entry.expires_at > now);
 
         if assets.len() >= MAX_AUTHORIZED_ASSETS {
-            return Err(AppError::conflict(
-                "The workspace asset authorization limit was reached.",
-            ));
+            let evict_count = (MAX_AUTHORIZED_ASSETS / 10).max(1);
+            let mut by_age: Vec<(WorkspaceAssetToken, Instant)> = assets
+                .iter()
+                .map(|(k, v)| (k.clone(), v.last_used))
+                .collect();
+            by_age.sort_by_key(|(_, last_used)| *last_used);
+            for (old_token, _) in by_age.into_iter().take(evict_count) {
+                assets.remove(&old_token);
+            }
         }
 
         assets.insert(
@@ -69,6 +76,7 @@ impl WorkspaceAssetStore {
             StoredAuthorization {
                 asset: asset.clone(),
                 expires_at: now + AUTHORIZATION_TTL,
+                last_used: now,
             },
         );
 
@@ -123,6 +131,16 @@ impl WorkspaceAssetStore {
         Ok(resolved)
     }
 
+    pub async fn active_source_paths(&self) -> HashSet<PathBuf> {
+        let now = Instant::now();
+        let assets = self.assets.read().await;
+        assets
+            .values()
+            .filter(|stored| stored.expires_at > now)
+            .map(|stored| stored.asset.source_path.clone())
+            .collect()
+    }
+
     /// Token-bound resolution for upload flows: the token alone is useless
     /// without the matching asset id, and the on-disk file must still match
     /// the authorized metadata.
@@ -131,37 +149,7 @@ impl WorkspaceAssetStore {
         id: &WorkspaceAssetId,
         token: &WorkspaceAssetToken,
     ) -> AppResult<AuthorizedWorkspaceAsset> {
-        let assets = self.assets.read().await;
-        let stored = assets
-            .get(token)
-            .filter(|stored| stored.expires_at > Instant::now())
-            .ok_or_else(|| {
-                AppError::security("The workspace asset authorization is invalid or expired.")
-            })?;
-
-        if &stored.asset.id != id {
-            return Err(AppError::security(
-                "Workspace asset ID does not match its authorization.",
-            ));
-        }
-
-        let metadata = std::fs::metadata(&stored.asset.source_path)?;
-        if !metadata.is_file() || metadata.len() != stored.asset.byte_length {
-            return Err(AppError::Conflict(
-                "The authorized asset changed after authorization.".to_string(),
-            ));
-        }
-
-        Ok(stored.asset.clone())
-    }
-
-    pub async fn resolve_staged_path(
-        &self,
-        token: &WorkspaceAssetToken,
-        expected_byte_length: u64,
-        staging_root: &Path,
-    ) -> AppResult<PathBuf> {
-        let source_path = {
+        let asset = {
             let assets = self.assets.read().await;
             let stored = assets
                 .get(token)
@@ -170,30 +158,99 @@ impl WorkspaceAssetStore {
                     AppError::security("The workspace asset authorization is invalid or expired.")
                 })?;
 
-            if stored.asset.byte_length != expected_byte_length {
+            if &stored.asset.id != id {
+                return Err(AppError::security(
+                    "Workspace asset ID does not match its authorization.",
+                ));
+            }
+            stored.asset.clone()
+        };
+
+        let check_path = asset.source_path.clone();
+        let expected_len = asset.byte_length;
+        tauri::async_runtime::spawn_blocking(move || {
+            let metadata = std::fs::metadata(&check_path)?;
+            if !metadata.is_file() || metadata.len() != expected_len {
                 return Err(AppError::Conflict(
                     "The authorized asset changed after authorization.".to_string(),
                 ));
             }
-            stored.asset.source_path.clone()
+            Ok(())
+        })
+        .await??;
+
+        Ok(asset)
+    }
+
+    pub async fn resolve_staged_path(
+        &self,
+        token: &WorkspaceAssetToken,
+        expected_byte_length: u64,
+        staging_root: &Path,
+    ) -> AppResult<PathBuf> {
+        let mut paths = self
+            .resolve_staged_paths_batch(
+                &[(token.clone(), expected_byte_length)],
+                staging_root.to_path_buf(),
+            )
+            .await?;
+        paths
+            .pop()
+            .ok_or_else(|| AppError::security("The workspace asset authorization is invalid or expired."))
+    }
+
+    pub async fn resolve_staged_paths_batch(
+        &self,
+        items: &[(WorkspaceAssetToken, u64)],
+        staging_root: PathBuf,
+    ) -> AppResult<Vec<PathBuf>> {
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+        let pairs: Vec<(PathBuf, u64)> = {
+            let now = Instant::now();
+            let assets = self.assets.read().await;
+            let mut out = Vec::with_capacity(items.len());
+            for (token, expected_byte_length) in items {
+                let stored = assets
+                    .get(token)
+                    .filter(|stored| stored.expires_at > now)
+                    .ok_or_else(|| {
+                        AppError::security(
+                            "The workspace asset authorization is invalid or expired.",
+                        )
+                    })?;
+                if stored.asset.byte_length != *expected_byte_length {
+                    return Err(AppError::Conflict(
+                        "The authorized asset changed after authorization.".to_string(),
+                    ));
+                }
+                out.push((stored.asset.source_path.clone(), *expected_byte_length));
+            }
+            out
         };
 
-        let canonical_root = std::fs::canonicalize(staging_root)?;
-        let canonical_path = std::fs::canonicalize(&source_path)?;
-        if !canonical_path.starts_with(&canonical_root) {
-            return Err(AppError::security(
-                "The staged workspace asset path escapes staging storage.",
-            ));
-        }
-
-        let metadata = std::fs::metadata(&canonical_path)?;
-        if !metadata.is_file() || metadata.len() != expected_byte_length {
-            return Err(AppError::Conflict(
-                "The authorized asset changed after authorization.".to_string(),
-            ));
-        }
-
-        Ok(canonical_path)
+        tauri::async_runtime::spawn_blocking(move || {
+            let canonical_root = std::fs::canonicalize(&staging_root)?;
+            let mut resolved = Vec::with_capacity(pairs.len());
+            for (source_path, expected_byte_length) in pairs {
+                let canonical_path = std::fs::canonicalize(&source_path)?;
+                if !canonical_path.starts_with(&canonical_root) {
+                    return Err(AppError::security(
+                        "The staged workspace asset path escapes staging storage.",
+                    ));
+                }
+                let metadata = std::fs::metadata(&canonical_path)?;
+                if !metadata.is_file() || metadata.len() != expected_byte_length {
+                    return Err(AppError::Conflict(
+                        "The authorized asset changed after authorization.".to_string(),
+                    ));
+                }
+                resolved.push(canonical_path);
+            }
+            Ok(resolved)
+        })
+        .await?
     }
 }
 

@@ -151,6 +151,8 @@ export interface DashboardWorkspaceHistorySnapshot {
     height: number;
     rotation: number;
     filters: ImageFilters;
+    chapterId?: string;
+    chapterLabel?: string;
   }>;
   downloadItems: Array<{
     name: string;

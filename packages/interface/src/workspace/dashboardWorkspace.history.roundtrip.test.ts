@@ -542,4 +542,21 @@ describe('workspace history round trip', () => {
       'The binary history asset is no longer available for restoration.',
     );
   });
+
+  it('preserves optional chapterId and chapterLabel across history capture and restore', async () => {
+    const state = buildCaptureState();
+    const firstImage = requireValue(state.images[0], 'image');
+    firstImage.chapterId = 'ch-1';
+    firstImage.chapterLabel = 'Chapter 1';
+
+    const snapshot = captureWorkspaceHistorySnapshot(state);
+    try {
+      const restored = await restoreWorkspaceHistorySnapshot(snapshot);
+      const restoredImage = requireValue(restored.images[0], 'restored image');
+      expect(restoredImage.chapterId).toBe('ch-1');
+      expect(restoredImage.chapterLabel).toBe('Chapter 1');
+    } finally {
+      releaseWorkspaceHistorySnapshot(snapshot);
+    }
+  });
 });

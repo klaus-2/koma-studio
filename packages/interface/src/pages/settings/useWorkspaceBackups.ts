@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { desktopBridge } from "@/lib/desktop-bridge";
+import { invalidateWorkspaceHydration } from "../dashboard/hooks/workspace-persistence";
+import { useWorkspacePersistenceStore } from "../dashboard/stores/workspace-persistence-store";
 import type { DesktopBackupEntry } from "@shared/desktop-api";
 import type { useI18n } from "../../i18n";
 
@@ -105,6 +107,8 @@ export const useWorkspaceBackups = ({
     void restoreBackup({ fileName })
       .then((result) => {
         if (result.ok) {
+          invalidateWorkspaceHydration();
+          useWorkspacePersistenceStore.getState().requestWorkspaceReload();
           setFeedback({
             type: "success",
             message: t("desktop.backups.restoreSuccess", { value: fileName }),

@@ -205,3 +205,7 @@ export const defaultTranslationCatalogs: TranslationCatalogMap =
   Object.freeze({
     [DEFAULT_APP_LOCALE]: defaultMessages,
   });
+
+export const getLoadedTranslationCatalogs = (): Partial<
+  Record<AppLocale, TranslationCatalog>
+> => ({ ...loadedCatalogs });

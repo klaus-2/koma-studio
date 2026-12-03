@@ -18,9 +18,9 @@ use crate::{
         WorkspacePackagePayload,
     },
     services::workspace::{
-        WORKSPACE_BACKUP_DIR_NAME, WORKSPACE_FILE_EXTENSION, atomic_replace, normalize_asset_path,
-        parse_backup_live_name, read_workspace_package, workspace_autosave_path,
-        write_workspace_package,
+        PackageReplaceMode, WORKSPACE_BACKUP_DIR_NAME, WORKSPACE_FILE_EXTENSION, atomic_replace,
+        normalize_asset_path, parse_backup_live_name, read_workspace_package,
+        workspace_autosave_path, write_workspace_package, write_workspace_package_with_mode,
     },
     state::{AuthorizedWorkspaceAsset, WorkspaceAssetStore},
 };
@@ -297,8 +297,10 @@ pub async fn export_current(
     }
 
     let output_path = final_path.clone();
-    tauri::async_runtime::spawn_blocking(move || write_workspace_package(&output_path, &payload))
-        .await??;
+    tauri::async_runtime::spawn_blocking(move || {
+        write_workspace_package_with_mode(&output_path, &payload, PackageReplaceMode::AtomicNoBackup)
+    })
+    .await??;
 
     Ok(WorkspaceExportResult {
         cancelled: false,
@@ -774,6 +776,7 @@ mod tests {
                     file_name: "page.png".to_string(),
                     mime_type: "image/png".to_string(),
                     byte_length: 4,
+                    sha256: None,
                 }],
             },
             assets: vec![crate::models::workspace::WorkspaceBinaryAssetPayload {
@@ -809,6 +812,7 @@ mod tests {
                     file_name: "a.png".to_string(),
                     mime_type: "image/png".to_string(),
                     byte_length: (512 * 1024 * 1024) + 1,
+                    sha256: None,
                 }],
             },
             assets: vec![crate::models::workspace::WorkspaceBinaryAssetPayload {

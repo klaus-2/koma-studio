@@ -16,6 +16,8 @@ pub struct WorkspaceAssetManifestEntry {
     pub file_name: String,
     pub mime_type: String,
     pub byte_length: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

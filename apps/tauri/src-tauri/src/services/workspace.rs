@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::{BufWriter, Read, Write},
     path::{Component, Path, PathBuf},
 };
 
@@ -349,9 +349,76 @@ pub fn parse_backup_live_name(backup_name: &str) -> Option<String> {
     Some(live_name.to_owned())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageReplaceMode {
+    RotateBackups,
+    AtomicNoBackup,
+}
+
+const ZIP_IO_BUFFER_BYTES: usize = 256 * 1024;
+
+pub(crate) fn is_precompressed_mime(mime_type: &str) -> bool {
+    let base = mime_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    matches!(
+        base.as_str(),
+        "image/png"
+            | "image/jpeg"
+            | "image/jpg"
+            | "image/webp"
+            | "image/avif"
+            | "image/gif"
+            | "application/zip"
+            | "application/pdf"
+            | "application/gzip"
+            | "application/zstd"
+            | "application/x-7z-compressed"
+    )
+}
+
+pub(crate) fn zip_options_for_mime(mime_type: &str) -> SimpleFileOptions {
+    if is_precompressed_mime(mime_type) {
+        SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Stored)
+            .unix_permissions(0o600)
+    } else {
+        SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Deflated)
+            .compression_level(Some(3))
+            .unix_permissions(0o600)
+    }
+}
+
+pub(crate) fn zip_manifest_options() -> SimpleFileOptions {
+    SimpleFileOptions::default()
+        .compression_method(CompressionMethod::Deflated)
+        .compression_level(Some(3))
+        .unix_permissions(0o600)
+}
+
+pub(crate) fn normalize_optional_sha256(value: Option<&str>) -> Option<String> {
+    let trimmed = value?.trim();
+    if trimmed.len() != 64 || !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(trimmed.to_ascii_lowercase())
+}
+
 pub fn write_workspace_package(
     file_path: &Path,
     payload: &WorkspacePackagePayload,
+) -> AppResult<()> {
+    write_workspace_package_with_mode(file_path, payload, PackageReplaceMode::RotateBackups)
+}
+
+pub fn write_workspace_package_with_mode(
+    file_path: &Path,
+    payload: &WorkspacePackagePayload,
+    mode: PackageReplaceMode,
 ) -> AppResult<()> {
     validate_package(payload)?;
 
@@ -375,32 +442,37 @@ pub fn write_workspace_package(
             .write(true)
             .open(&temp_path)?;
 
-        let mut writer = ZipWriter::new(file);
-        let options = SimpleFileOptions::default()
-            .compression_method(CompressionMethod::Deflated)
-            .compression_level(Some(6))
-            .unix_permissions(0o600);
+        let mut writer = ZipWriter::new(BufWriter::with_capacity(ZIP_IO_BUFFER_BYTES, file));
 
         let normalized_manifest = normalized_manifest(&payload.manifest)?;
-        let manifest_bytes = serde_json::to_vec_pretty(&normalized_manifest)?;
+        let manifest_bytes = serde_json::to_vec(&normalized_manifest)?;
         if manifest_bytes.len() as u64 > MAX_MANIFEST_BYTES {
             return Err(AppError::invalid_input(
                 "Workspace manifest exceeds the supported size.",
             ));
         }
 
-        writer.start_file(MANIFEST_PATH, options)?;
+        writer.start_file(MANIFEST_PATH, zip_manifest_options())?;
         writer.write_all(&manifest_bytes)?;
 
         for asset in &payload.assets {
             let normalized_path = normalize_asset_path(&asset.path)?;
-            writer.start_file(normalized_path, options)?;
+            writer.start_file(normalized_path, zip_options_for_mime(&asset.mime_type))?;
             writer.write_all(&asset.buffer)?;
         }
 
-        let file = writer.finish()?;
+        let buf = writer.finish()?;
+        let file = buf.into_inner().map_err(|error| error.into_error())?;
         file.sync_all()?;
-        atomic_replace_with_rotation(&temp_path, file_path)?;
+        drop(file);
+        match mode {
+            PackageReplaceMode::RotateBackups => {
+                atomic_replace_with_rotation(&temp_path, file_path)?;
+            }
+            PackageReplaceMode::AtomicNoBackup => {
+                atomic_replace(&temp_path, file_path)?;
+            }
+        }
         sync_directory(parent)?;
 
         Ok(())
@@ -427,6 +499,7 @@ pub(crate) fn normalized_manifest(
                 file_name: entry.file_name.clone(),
                 mime_type: entry.mime_type.clone(),
                 byte_length: entry.byte_length,
+                sha256: normalize_optional_sha256(entry.sha256.as_deref()),
             })
         })
         .collect::<AppResult<Vec<_>>>()?;
@@ -649,6 +722,7 @@ mod tests {
                     file_name: "page.png".to_string(),
                     mime_type: "image/png".to_string(),
                     byte_length: 4,
+                    sha256: None,
                 }],
             },
             assets: vec![WorkspaceBinaryAssetPayload {

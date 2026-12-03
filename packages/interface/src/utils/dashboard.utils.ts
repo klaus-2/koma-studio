@@ -219,6 +219,21 @@ export const blobToDataUrl = (blob: Blob): Promise<string> =>
 
 
 
+const decodeBase64ToBytes = (payload: string): Uint8Array<ArrayBuffer> => {
+  const ctor = Uint8Array as Uint8ArrayConstructor & {
+    fromBase64?: (input: string) => Uint8Array<ArrayBuffer>;
+  };
+  if (typeof ctor.fromBase64 === "function") {
+    return ctor.fromBase64(payload);
+  }
+  const binary = atob(payload);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+};
+
 export const dataUrlToBlob = async (dataUrl: string): Promise<Blob> => {
   if (!dataUrl.startsWith("data:")) {
     throw new Error("Invalid data URL for blob conversion.");
@@ -239,11 +254,7 @@ export const dataUrlToBlob = async (dataUrl: string): Promise<Blob> => {
     return new Blob([decoded], { type: mimeType });
   }
 
-  const binary = atob(payload);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
+  const bytes = decodeBase64ToBytes(payload);
   return new Blob([bytes], { type: mimeType });
 };
 

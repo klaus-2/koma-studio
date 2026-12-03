@@ -33,7 +33,7 @@ import {
   shouldMigrateWorkspaceRenderSizes,
 } from "../utils/renderSizeDefaults";
 import { blobToDataUrl, dataUrlToBlob } from "../utils/dashboard.utils";
-import { getOrCreateThumbnailForPage } from "../utils/getOrCreateThumbnail";
+import { getCachedThumbnailUrl } from "../utils/imagePerformance";
 import { createDirectPageFile } from "../utils/page-source";
 import { stitchWorkspaceCodec } from "../components/dashboard/stitch/workspaceCodec";
 import { splitterWorkspaceCodec } from "../components/dashboard/splitter/workspaceCodec";
@@ -140,6 +140,7 @@ const sanitizeAssetFileName = (fileName: string): string =>
 
 class WorkspaceAssetCollector {
   private readonly assets: WorkspaceBinaryAssetPayload[] = [];
+  private consumed = false;
 
   async add(
     namespace: string,
@@ -208,6 +209,10 @@ class WorkspaceAssetCollector {
   }
 
   getAssets(): WorkspaceBinaryAssetPayload[] {
+    if (!this.consumed) {
+      this.consumed = true;
+      return this.assets.map((asset) => ({ ...asset }));
+    }
     return this.assets.map((asset) => ({
       ...asset,
       buffer: asset.buffer.slice(0),
@@ -522,15 +527,25 @@ const requireAsset = (
   return asset;
 };
 
+const resolveAssetBlobPart = (
+  asset: WorkspaceBinaryAssetPayload,
+): ArrayBuffer => {
+  if (asset.buffer instanceof ArrayBuffer) {
+    return asset.buffer;
+  }
+  const buffer = cloneArrayBufferLike(asset.buffer);
+  if (!buffer) {
+    throw new Error(`Buffer binário inválido no asset de workspace: ${asset.id}`);
+  }
+  return buffer;
+};
+
 const toFileFromAsset = (
   assetMap: Map<string, WorkspaceBinaryAssetPayload>,
   assetId: string,
 ): File => {
   const asset = requireAsset(assetMap, assetId);
-  const buffer = cloneArrayBufferLike(asset.buffer);
-  if (!buffer) {
-    throw new Error(`Buffer binário inválido no asset de workspace: ${assetId}`);
-  }
+  const buffer = resolveAssetBlobPart(asset);
   return new File([buffer], asset.fileName, {
     type: asset.mimeType,
     lastModified: Date.now(),
@@ -542,10 +557,7 @@ const toBlobFromAsset = (
   assetId: string,
 ): Blob => {
   const asset = requireAsset(assetMap, assetId);
-  const buffer = cloneArrayBufferLike(asset.buffer);
-  if (!buffer) {
-    throw new Error(`Buffer binário inválido no asset de workspace: ${assetId}`);
-  }
+  const buffer = resolveAssetBlobPart(asset);
   return new Blob([buffer], { type: asset.mimeType });
 };
 
@@ -554,16 +566,14 @@ const toDataUrlFromAsset = async (
   assetId: string,
 ): Promise<string> => blobToDataUrl(toBlobFromAsset(assetMap, assetId));
 
-const restoreLoadedImage = async (
+const restoreLoadedImage = (
   assetMap: Map<string, WorkspaceBinaryAssetPayload>,
   item: WorkspaceLoadedImageDocument,
-): Promise<LoadedImage> => {
+): LoadedImage => {
   const file = toFileFromAsset(assetMap, item.source.assetId);
   const pageFile = createDirectPageFile(file);
   const url = URL.createObjectURL(file);
-  const thumbnailUrl = await getOrCreateThumbnailForPage(pageFile, url)
-    .then((thumbnail) => thumbnail ?? url)
-    .catch(() => url);
+  const cachedThumbnail = getCachedThumbnailUrl(url);
   const image: LoadedImage = {
     id: item.id,
     file: pageFile,
@@ -575,8 +585,8 @@ const restoreLoadedImage = async (
   };
   if (item.chapterId) image.chapterId = item.chapterId;
   if (item.chapterLabel) image.chapterLabel = item.chapterLabel;
-  if (thumbnailUrl !== url) {
-    image.thumbnailUrl = thumbnailUrl;
+  if (cachedThumbnail && cachedThumbnail !== url) {
+    image.thumbnailUrl = cachedThumbnail;
   }
   return image;
 };
@@ -662,9 +672,7 @@ export const restoreWorkspaceDocument = async (
   const assetMap = buildAssetMap(payload);
   const document = payload.manifest.document;
 
-  const images = await Promise.all(
-    document.images.map((item) => restoreLoadedImage(assetMap, item)),
-  );
+  const images = document.images.map((item) => restoreLoadedImage(assetMap, item));
   const downloadItems = document.downloadItems.map((item) => restoreDownloadItem(assetMap, item));
   const codecAssetSource: WorkspaceCodecAssetSource = {
     resolveFile: (assetId) => toFileFromAsset(assetMap, assetId),

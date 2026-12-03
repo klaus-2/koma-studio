@@ -38,6 +38,7 @@ interface ImageCollectionStore {
   ) => void;
   updateImageUrl: (imageId: string, url: string) => void;
   updateImageUrls: (updates: ReadonlyMap<string, string>) => void;
+  updateImageThumbnails: (updates: ReadonlyMap<string, string>) => void;
   evictPageUrl: (imageId: string) => void;
 }
 
@@ -225,6 +226,24 @@ export const useImageCollectionStore = create<ImageCollectionStore>()(
             }
             changed = true;
             return { ...img, url: nextUrl };
+          });
+          return changed ? { images } : state;
+        }),
+      updateImageThumbnails: (updates) =>
+        set((state) => {
+          if (updates.size === 0) return state;
+          let changed = false;
+          const images = state.images.map((img) => {
+            const nextThumb = updates.get(img.id);
+            if (
+              nextThumb === undefined ||
+              nextThumb === img.url ||
+              img.thumbnailUrl === nextThumb
+            ) {
+              return img;
+            }
+            changed = true;
+            return { ...img, thumbnailUrl: nextThumb };
           });
           return changed ? { images } : state;
         }),

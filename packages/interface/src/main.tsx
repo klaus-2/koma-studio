@@ -9,7 +9,8 @@ import "./App.css";
 import "@koma/ui/styles/cursor.css";
 import "@koma/ui/styles/cursor-noir.css";
 import "@koma/ui/styles/page-transition.css";
-import { I18nProvider } from "./i18n";
+import { I18nProvider, preloadInitialLocaleCatalog } from "./i18n";
+import { parseHashRoute, preloadRoute } from "./app-router";
 import { appQueryClient } from "./query/client";
 import { desktopBridge } from "@/lib/desktop-bridge";
 import { installTauriRuntimeConfigSubscription } from "@/lib/tauri/api";
@@ -89,14 +90,28 @@ const bootstrap = async (): Promise<void> => {
   installCloseGuardSubscription();
 
   preloadCriticalBrandAsset();
-  installBundledFonts();
+
+  // Kick off route chunk + active locale catalog preload in parallel with
+  // desktop runtime config hydration to eliminate the serial startup waterfall.
+  const initialRoute = parseHashRoute();
+  void preloadRoute(initialRoute).catch(() => undefined);
+  const localePreloadPromise = preloadInitialLocaleCatalog();
 
   // Eager hydration BEFORE React render: on first launch after MSI install
   // the IPC bridge may not be ready; a single-shot call leaves localhost
   // defaults and breaks the first sign-in.
-  if (desktopBridge.isDesktopRuntime()) {
-    await hydrateRuntimeConfigWithRetry();
-  }
+  const runtimeConfigPromise = desktopBridge.isDesktopRuntime()
+    ? hydrateRuntimeConfigWithRetry()
+    : Promise.resolve();
+
+  const localeBudgetPromise = new Promise<void>((resolve) => {
+    window.setTimeout(resolve, 150);
+  });
+
+  await Promise.all([
+    runtimeConfigPromise,
+    Promise.race([localePreloadPromise, localeBudgetPromise]),
+  ]);
 
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement, {
     onUncaughtError: (error, errorInfo) => {
@@ -114,6 +129,10 @@ const bootstrap = async (): Promise<void> => {
       </QueryClientProvider>
     </React.StrictMode>,
   );
+
+  runWhenIdle(() => {
+    installBundledFonts();
+  });
 
   if (import.meta.env.PROD && !desktopBridge.isDesktopRuntime()) {
     if (!isConstrainedConnection()) {

@@ -21,7 +21,7 @@ import {
   type AppLocale,
 } from "./config";
 import {
-  defaultTranslationCatalogs,
+  getLoadedTranslationCatalogs,
   loadTranslationCatalog,
   translateDynamicMessage,
   translateMessage,
@@ -86,13 +86,29 @@ const readDesktopLocalePreferences = async (): Promise<DesktopLocalePreferences 
   }
 };
 
-const detectInitialLocale = (): AppLocale => readStoredLocale() ?? readBrowserLocales()[0] ?? DEFAULT_APP_LOCALE;
+export const detectInitialLocale = (): AppLocale =>
+  readStoredLocale() ?? readBrowserLocales()[0] ?? DEFAULT_APP_LOCALE;
+
+export const preloadInitialLocaleCatalog = async (): Promise<void> => {
+  const initialLocale = detectInitialLocale();
+  const nonDefaultLocales = resolveLocaleChain(initialLocale).filter(
+    (entry) => entry !== DEFAULT_APP_LOCALE,
+  );
+  if (nonDefaultLocales.length === 0) {
+    return;
+  }
+  await Promise.all(
+    nonDefaultLocales.map((entry) =>
+      loadTranslationCatalog(entry).catch(() => undefined),
+    ),
+  );
+};
 
 export const I18nProvider = ({ children }: { children: ReactNode }) => {
   const [locale, setLocaleState] = useState<AppLocale>(detectInitialLocale);
   const [systemLocales, setSystemLocales] = useState<AppLocale[]>(readBrowserLocales);
   const [catalogs, setCatalogs] =
-    useState<Partial<Record<AppLocale, TranslationCatalog>>>(defaultTranslationCatalogs);
+    useState<Partial<Record<AppLocale, TranslationCatalog>>>(getLoadedTranslationCatalogs);
 
   useEffect(() => {
     let active = true;

@@ -22,12 +22,13 @@ use crate::{
     },
     services::{
         workspace::{
-            MAX_ASSET_BYTES, WORKSPACE_FILE_EXTENSION, normalize_asset_path,
+            MAX_ASSET_BYTES, PackageReplaceMode, WORKSPACE_FILE_EXTENSION, normalize_asset_path,
             workspace_autosave_path,
         },
         workspace_staging::{
             StagedLoadedWorkspace, read_staged_workspace_package, stage_raw_bytes,
             workspace_staging_dir, write_staged_workspace_package,
+            write_staged_workspace_package_with_mode,
         },
     },
     state::{AuthorizedWorkspaceAsset, WorkspaceAssetStore},
@@ -90,15 +91,15 @@ async fn resolve_staged_paths(
             "Workspace manifest and asset list have different lengths.",
         ));
     }
-    let mut paths = Vec::with_capacity(assets.len());
-    for (entry, asset) in manifest.assets.iter().zip(assets) {
-        paths.push(
-            store
-                .resolve_staged_path(&asset.source_token, entry.byte_length, staging_dir)
-                .await?,
-        );
-    }
-    Ok(paths)
+    let items: Vec<(WorkspaceAssetToken, u64)> = manifest
+        .assets
+        .iter()
+        .zip(assets)
+        .map(|(entry, asset)| (asset.source_token.clone(), entry.byte_length))
+        .collect();
+    store
+        .resolve_staged_paths_batch(&items, staging_dir.to_path_buf())
+        .await
 }
 
 async fn authorize_extracted(
@@ -250,7 +251,12 @@ pub async fn commit_staged_export(
 
     let output_path = final_path.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        write_staged_workspace_package(&output_path, &manifest, &staged)
+        write_staged_workspace_package_with_mode(
+            &output_path,
+            &manifest,
+            &staged,
+            PackageReplaceMode::AtomicNoBackup,
+        )
     })
     .await??;
 

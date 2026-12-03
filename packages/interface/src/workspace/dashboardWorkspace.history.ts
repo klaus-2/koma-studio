@@ -53,9 +53,6 @@ type HistoryAssetEntry =
     };
 
 const historyAssetPool = new Map<string, HistoryAssetEntry>();
-// LRU ordering: re-insert on access to keep recently-used entries at the end.
-const historyAssetAccessOrder: string[] = [];
-// Max pool size: 200 MB total estimated. Data URLs are ~1.33x binary, blobs are 1:1.
 const historyBlobAssetIds = new WeakMap<Blob, string>();
 const historyDataUrlAssetIds = new Map<string, string>();
 
@@ -84,18 +81,14 @@ const retainHistoryBlob = (blob: Blob): HistoryBlobHandle => {
 
   if (existing) {
     existing.refCount += 1;
-    const idx = historyAssetAccessOrder.indexOf(assetId);
-    if (idx !== -1) {
-      historyAssetAccessOrder.splice(idx, 1);
-      historyAssetAccessOrder.push(assetId);
-    }
+    historyAssetPool.delete(assetId);
+    historyAssetPool.set(assetId, existing);
   } else {
     historyAssetPool.set(assetId, {
       kind: "blob",
       value: blob,
       refCount: 1,
     });
-    historyAssetAccessOrder.push(assetId);
   }
 
   return {
@@ -124,8 +117,6 @@ const releaseHistoryBlob = (handle: HistoryBlobHandle): void => {
   entry.refCount -= 1;
   if (entry.refCount <= 0) {
     historyAssetPool.delete(handle.assetId);
-    const idx = historyAssetAccessOrder.indexOf(handle.assetId);
-    if (idx !== -1) historyAssetAccessOrder.splice(idx, 1);
   }
 };
 
@@ -147,18 +138,14 @@ const retainHistoryDataUrl = (
 
   if (existing) {
     existing.refCount += 1;
-    const idx = historyAssetAccessOrder.indexOf(assetId);
-    if (idx !== -1) {
-      historyAssetAccessOrder.splice(idx, 1);
-      historyAssetAccessOrder.push(assetId);
-    }
+    historyAssetPool.delete(assetId);
+    historyAssetPool.set(assetId, existing);
   } else {
     historyAssetPool.set(assetId, {
       kind: "data-url",
       value: dataUrl,
       refCount: 1,
     });
-    historyAssetAccessOrder.push(assetId);
   }
 
   return {
@@ -427,6 +414,8 @@ export const captureWorkspaceHistorySnapshot = (
     height: item.height,
     rotation: item.rotation,
     filters: toJsonClone(item.filters),
+    ...(item.chapterId ? { chapterId: item.chapterId } : {}),
+    ...(item.chapterLabel ? { chapterLabel: item.chapterLabel } : {}),
   })),
   downloadItems: state.downloadItems.map((item) => ({
     name: item.name,
@@ -499,6 +488,8 @@ export const restoreWorkspaceHistorySnapshot = async (
       height: item.height,
       rotation: item.rotation,
       filters: toJsonClone(item.filters),
+      ...(item.chapterId ? { chapterId: item.chapterId } : {}),
+      ...(item.chapterLabel ? { chapterLabel: item.chapterLabel } : {}),
     });
   }
 

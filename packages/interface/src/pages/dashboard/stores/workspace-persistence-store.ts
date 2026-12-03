@@ -35,6 +35,9 @@ interface WorkspacePersistenceStore {
   workspaceAutosaveInterval: number | null;
   workspaceAutosaveDirty: boolean;
   workspaceAutosaveSaving: boolean;
+  workspaceAutosavePendingFlush: boolean;
+  workspaceInFlightSavePromise: Promise<boolean> | null;
+  workspaceNeedsReload: boolean;
   workspaceChangeVersion: number;
   latestWorkspaceCaptureState: DashboardWorkspaceCaptureState | null;
   saveWorkspaceAutosaveImpl: SaveWorkspaceAutosaveFn;
@@ -47,6 +50,7 @@ interface WorkspacePersistenceStore {
   setWorkspaceRestoreToken: (
     token: number | ((prev: number) => number),
   ) => void;
+  requestWorkspaceReload: () => void;
 }
 
 export const useWorkspacePersistenceStore =
@@ -74,6 +78,9 @@ export const useWorkspacePersistenceStore =
         workspaceAutosaveInterval: null,
         workspaceAutosaveDirty: false,
         workspaceAutosaveSaving: false,
+        workspaceAutosavePendingFlush: false,
+        workspaceInFlightSavePromise: null,
+        workspaceNeedsReload: false,
         workspaceChangeVersion: 0,
         latestWorkspaceCaptureState: null,
         // Same no-op the page ref started with until effect 44 mirrors the
@@ -97,6 +104,13 @@ export const useWorkspacePersistenceStore =
                 ? token(state.workspaceRestoreToken)
                 : token,
           })),
+        requestWorkspaceReload: () =>
+          set((state) => {
+            state.workspaceNeedsReload = true;
+            state.workspaceAutosaveDirty = false;
+            state.latestWorkspaceCaptureState = null;
+            return { workspaceHydrated: false };
+          }),
       }),
       { name: 'workspace-persistence-store', enabled: import.meta.env.DEV },
     ),

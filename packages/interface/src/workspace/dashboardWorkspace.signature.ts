@@ -106,12 +106,15 @@ const normalizeSignatureValue = (
     );
   }
 
-  return Object.fromEntries(
-    Object.entries(replaced).flatMap(([key, entry]) => {
-      const normalized = normalizeSignatureValue(entry, seen, depth + 1);
-      return normalized === undefined ? [] : [[key, normalized] as const];
-    }),
-  );
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(replaced)) {
+    const entry = (replaced as Record<string, unknown>)[key];
+    const normalized = normalizeSignatureValue(entry, seen, depth + 1);
+    if (normalized !== undefined) {
+      out[key] = normalized;
+    }
+  }
+  return out;
 };
 
 const buildSignatureString = (value: unknown): string =>
@@ -195,3 +198,32 @@ export const buildWorkspaceAutosaveSignature = (
     batchThreads: state.batchThreads,
     ...buildWorkspaceSignatureBase(state),
   });
+
+/**
+ * Computes both signatures in a single shared base traversal, producing
+ * byte-identical strings to calling `buildWorkspaceHistorySignature` and
+ * `buildWorkspaceAutosaveSignature` separately.
+ */
+export const buildWorkspaceSignatures = (
+  state: DashboardWorkspaceCaptureState,
+): { readonly historySignature: string; readonly autosaveSignature: string } => {
+  const historySignature = buildSignatureString(
+    buildWorkspaceSignatureBase(state),
+  );
+  const headerJson = buildSignatureString({
+    autosaveScope: state.autosaveScope,
+    autosaveUserId: state.autosaveUserId,
+    mode: state.mode,
+    subMode: state.subMode,
+    activeImageId: state.activeImageId,
+    viewMode: state.viewMode,
+    translatorWorkspaceMode: state.translatorWorkspaceMode,
+    batchThreadsEnabled: state.batchThreadsEnabled,
+    batchThreads: state.batchThreads,
+  });
+  const autosaveSignature =
+    headerJson.length > 2 && historySignature.length > 2
+      ? `${headerJson.slice(0, -1)},${historySignature.slice(1)}`
+      : buildWorkspaceAutosaveSignature(state);
+  return { historySignature, autosaveSignature };
+};
