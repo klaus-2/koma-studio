@@ -19,6 +19,7 @@ import {
   isCloudOcrModelKey,
   isCloudTranslationModelKey,
   isCustomModelSelectionKey,
+  isLocalCustomLlmApiBase,
   requiresCustomLlmApiKey,
   shouldUseLocalDesktopTranslationForCustomProfile,
 } from '../utils/customLlm';
@@ -213,9 +214,12 @@ function readyPlanFor(
   customProfile: ReadinessCustomProfile | null,
 ): StageReadinessReady {
   if (stage === 'recognizeText') {
-    const useCloud = isCloudOcrModelKey(modelKey);
+    const isLocalCustom =
+      isCustomModelSelectionKey(modelKey) &&
+      Boolean(customProfile && isLocalCustomLlmApiBase(customProfile.apiBase));
+    const useCloud = isLocalCustom ? false : isCloudOcrModelKey(modelKey);
     const useLlmSettings =
-      useCloud
+      (useCloud || isCustomModelSelectionKey(modelKey))
       && hasAnyLlmCapability(
         option?.llm_capabilities
         ?? inferLlmCapabilitiesForModelSelection('ocr', modelKey),
@@ -229,8 +233,11 @@ function readyPlanFor(
     };
   }
   if (stage === 'getTranslations') {
+    const isLocalCustom =
+      isCustomModelSelectionKey(modelKey) &&
+      Boolean(customProfile && isLocalCustomLlmApiBase(customProfile.apiBase));
     const useCloud = isCustomModelSelectionKey(modelKey)
-      ? !shouldUseLocalDesktopTranslationForCustomProfile(customProfile)
+      ? !(isLocalCustom || shouldUseLocalDesktopTranslationForCustomProfile(customProfile))
       : isCloudTranslationModelKey(modelKey);
     const useLlmSettings =
       (useCloud || isCustomModelSelectionKey(modelKey))

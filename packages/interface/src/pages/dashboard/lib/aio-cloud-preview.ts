@@ -3,6 +3,7 @@ import {
   isCloudOcrModelKey,
   isCloudTranslationModelKey,
   isCustomModelSelectionKey,
+  isLocalCustomLlmApiBase,
   shouldUseLocalDesktopTranslationForCustomProfile,
 } from '@/utils/customLlm';
 
@@ -94,7 +95,10 @@ const buildOcrDestination = (
 ): RemoteStageDestination | null => {
   if (modelKey.startsWith('custom_ocr:')) {
     if (profile !== null) {
-      if (shouldUseLocalDesktopTranslationForCustomProfile(profile)) {
+      if (
+        isLocalCustomLlmApiBase(profile.apiBase) ||
+        shouldUseLocalDesktopTranslationForCustomProfile(profile)
+      ) {
         return null;
       }
       return {
@@ -133,7 +137,10 @@ const buildImageEditDestination = (
     return null;
   }
   if (profile !== null) {
-    if (shouldUseLocalDesktopTranslationForCustomProfile(profile)) {
+    if (
+      isLocalCustomLlmApiBase(profile.apiBase) ||
+      shouldUseLocalDesktopTranslationForCustomProfile(profile)
+    ) {
       return null;
     }
     return {
@@ -171,6 +178,7 @@ export function resolveCloudPreviewGate(
       const profile = input.customTranslationProfile;
       if (
         profile !== null &&
+        !isLocalCustomLlmApiBase(profile.apiBase) &&
         !shouldUseLocalDesktopTranslationForCustomProfile(profile)
       ) {
         translation = {

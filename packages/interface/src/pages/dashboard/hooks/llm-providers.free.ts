@@ -45,8 +45,6 @@ interface UseLlmProviderTestResult {
 
 /** SYNC-EXTERNAL: probes the local backend (`/provider/test`) with draft or saved provider configs. */
 export function useLlmProviderTest(): UseLlmProviderTestResult {
-  const apiConfig = getApiConfig();
-
   const testFreeProviderConfig = useCallback(
     async (
       stage: FreeProviderStage,
@@ -58,11 +56,15 @@ export function useLlmProviderTest(): UseLlmProviderTestResult {
         return { ok: false, message: 'Provider/stage configuration not found.' };
       }
 
-      const response = await fetch(
-        `${apiConfig.localUrl.replace(/\/+$/, '')}/provider/test`,
-        {
+      const localUrl = getApiConfig().localUrl.replace(/\/+$/, '');
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 45_000);
+      let response: Response;
+      try {
+        response = await fetch(`${localUrl}/provider/test`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             transport: definition.transport,
             stage,
@@ -70,8 +72,22 @@ export function useLlmProviderTest(): UseLlmProviderTestResult {
             apiKey: draft.apiKey,
             model: draft.model,
           }),
-        },
-      );
+        });
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          return {
+            ok: false,
+            message: 'Provider test timed out after 45s. Check that the local backend and target API are responsive.',
+          };
+        }
+        const detail = error instanceof Error ? error.message : String(error);
+        return {
+          ok: false,
+          message: `Could not reach the local KŌMA backend at ${localUrl} (${detail}).`,
+        };
+      } finally {
+        clearTimeout(timeoutId);
+      }
 
       const payload = (await response.json().catch(() => null)) as {
         ok?: boolean;
@@ -96,7 +112,7 @@ export function useLlmProviderTest(): UseLlmProviderTestResult {
           (payload?.ok ? 'Provider test succeeded.' : 'Provider test failed.'),
       };
     },
-    [apiConfig.localUrl],
+    [],
   );
 
   const testCustomProfileConfig = useCallback(

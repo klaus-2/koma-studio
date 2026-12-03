@@ -23,6 +23,7 @@ from services.openai_compatible import (
     is_gemini_host,
     is_groq_host,
     is_huggingface_host,
+    is_loopback_url,
     is_ollama_cloud_host,
     is_nlp_cloud_host,
     is_openrouter_host,
@@ -267,7 +268,10 @@ async def _ocr_gemini(
             "maxOutputTokens": settings.max_tokens,
         },
     }
-    async with httpx.AsyncClient(timeout=90.0) as client:
+    async with httpx.AsyncClient(
+        timeout=90.0,
+        trust_env=not is_loopback_url(api_base),
+    ) as client:
         response = await client.post(
             f"{api_base.rstrip('/')}/{model_name}:generateContent?key={quote(api_key)}",
             json=payload,
@@ -319,7 +323,10 @@ async def _ocr_google_cloud_vision(
             },
         ],
     }
-    async with httpx.AsyncClient(timeout=90.0) as client:
+    async with httpx.AsyncClient(
+        timeout=90.0,
+        trust_env=not is_loopback_url(api_base),
+    ) as client:
         response = await client.post(
             f"{api_base.rstrip('/')}/images:annotate?key={quote(api_key)}",
             json=payload,
@@ -333,7 +340,10 @@ async def _ocr_microsoft_vision(
 ) -> str:
     if not api_base:
         raise RuntimeError("MINI_BACKEND_MICROSOFT_VISION_API_BASE is not configured.")
-    async with httpx.AsyncClient(timeout=90.0) as client:
+    async with httpx.AsyncClient(
+        timeout=90.0,
+        trust_env=not is_loopback_url(api_base),
+    ) as client:
         response = await client.post(
             f"{api_base.rstrip('/')}/computervision/imageanalysis:analyze?api-version=2024-02-01&features=read",
             headers={

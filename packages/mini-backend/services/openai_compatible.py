@@ -14,8 +14,15 @@ _HUGGINGFACE_ROUTER_API_BASE = "https://router.huggingface.co/v1"
 _AUTH_ERROR_STATUSES = frozenset({401, 403})
 
 
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
+
+
 def _normalized_hostname(url: str) -> str:
     return (urlparse(url).hostname or "").strip().lower()
+
+
+def is_loopback_url(url: str) -> bool:
+    return _normalized_hostname(url) in _LOOPBACK_HOSTS
 
 
 @dataclass(frozen=True)
@@ -316,7 +323,10 @@ async def _get_json(
     follow_redirects: bool,
     none_on_404: bool,
 ) -> Any:
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with httpx.AsyncClient(
+        timeout=timeout,
+        trust_env=not is_loopback_url(url),
+    ) as client:
         response = await client.get(
             url, headers=headers or None, follow_redirects=follow_redirects
         )
@@ -412,7 +422,10 @@ async def post_openai_compatible_json(
     request_url = resolve_openai_compatible_chat_endpoint(api_base)
     headers = build_openai_compatible_headers(api_key)
 
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with httpx.AsyncClient(
+        timeout=timeout,
+        trust_env=not is_loopback_url(request_url),
+    ) as client:
         redirects_followed = 0
         while True:
             response = await post_with_retry(
@@ -457,7 +470,10 @@ async def post_ollama_chat_json(
     request_url = resolve_ollama_chat_endpoint(api_base)
     headers = build_openai_compatible_headers(api_key)
 
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with httpx.AsyncClient(
+        timeout=timeout,
+        trust_env=not is_loopback_url(request_url),
+    ) as client:
         response = await client.post(
             request_url,
             headers=headers or None,
