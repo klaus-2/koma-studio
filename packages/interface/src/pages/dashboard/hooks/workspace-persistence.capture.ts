@@ -28,18 +28,14 @@ export const subscribeWorkspaceDomainStores = (
  * history/autosave interlock — see the entry file) even where the body reads
  * `getState()` instead.
  */
-import { useCallback, useEffect } from 'react';
+import { useCallback } from 'react';
 import type { AuthUser } from '../../../contexts/AuthContext';
 import type { DashboardWorkspaceCaptureState } from '../../../workspace/dashboardWorkspace';
-import {
-  WORKSPACE_PERSISTENCE_STORES,
-  buildWorkspaceCaptureState,
-} from './workspace-persistence.registry';
+import { buildWorkspaceCaptureState } from './workspace-persistence.registry';
 import { revokeLoadedImageUrls } from '../../../utils/imagePerformance';
 import { resolveUtilityWorkspaceSnapshots } from './utility-workspaces';
 import { useImageCollectionStore } from '../stores/image-collection-store';
 import { useExportStore } from '../stores/export-store';
-import { useWorkspacePersistenceStore } from '../stores/workspace-persistence-store';
 
 interface UseWorkspaceCaptureStateArgs {
   authUser: AuthUser | null;
@@ -65,38 +61,6 @@ export function useWorkspaceCaptureState({
       buildWorkspaceCaptureState(authUser?.id ?? null),
     [authUser?.id],
   );
-
-  const mirrorWorkspaceCaptureState = useCallback(() => {
-    const { workspaceAutosaveSettings } = useWorkspacePersistenceStore.getState();
-    if (!workspaceAutosaveSettings.enabled) {
-      useWorkspacePersistenceStore.getState().latestWorkspaceCaptureState = null;
-      return;
-    }
-
-    useWorkspacePersistenceStore.getState().latestWorkspaceCaptureState =
-      buildCurrentWorkspaceCaptureState();
-  }, [buildCurrentWorkspaceCaptureState]);
-
-  useEffect(() => {
-    let scheduled = false;
-    const scheduleMirror = () => {
-      if (scheduled) return;
-      scheduled = true;
-      queueMicrotask(() => {
-        scheduled = false;
-        mirrorWorkspaceCaptureState();
-      });
-    };
-
-    const unsubscribesAll = subscribeWorkspaceDomainStores(
-      WORKSPACE_PERSISTENCE_STORES.filter(
-        (store) => store !== useWorkspacePersistenceStore,
-      ),
-      scheduleMirror,
-    );
-    mirrorWorkspaceCaptureState();
-    return unsubscribesAll;
-  }, [mirrorWorkspaceCaptureState]);
 
   return {
     releaseWorkspaceObjectUrls,

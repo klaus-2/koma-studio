@@ -291,9 +291,7 @@ export function useWorkspacePersistence({
       try {
         const saveChangeVersion = store.workspaceChangeVersion;
         const captureState =
-          captureStateOverride ??
-          store.latestWorkspaceCaptureState ??
-          buildCurrentWorkspaceCaptureState();
+          captureStateOverride ?? buildCurrentWorkspaceCaptureState();
         setWorkspaceStatus('saving');
         setWorkspaceStatusDetail(t('dashboard.footer.workspace.saving'));
         const { payload, autosaveSignature } = await runWorkspaceSerialization(captureState);
@@ -369,15 +367,14 @@ export function useWorkspacePersistence({
         desktopBridge.desktop?.workspace &&
         workspaceAutosaveSettings.enabled &&
         persistence.workspaceAutosaveDirty &&
-        !persistence.workspaceAutosaveSaving &&
-        persistence.latestWorkspaceCaptureState
+        !persistence.workspaceAutosaveSaving
       ) {
         void persistence.saveWorkspaceAutosaveImpl(
-          persistence.latestWorkspaceCaptureState,
+          buildCurrentWorkspaceCaptureState(),
         );
       }
     };
-  }, [workspaceAutosaveSettings.enabled]);
+  }, [buildCurrentWorkspaceCaptureState, workspaceAutosaveSettings.enabled]);
 
   // Fire-and-forget save on app close / tab hide — async saveAutosave can be
   // torn down mid-flight during flushSync navigation.
@@ -394,9 +391,7 @@ export function useWorkspacePersistence({
         persistence.workspaceAutosavePendingFlush = true;
         return;
       }
-      const captureState =
-        persistence.latestWorkspaceCaptureState ??
-        buildCurrentWorkspaceCaptureState();
+      const captureState = buildCurrentWorkspaceCaptureState();
       void persistence.saveWorkspaceAutosaveImpl(captureState);
     };
     const onVisibility = () => {
@@ -632,9 +627,7 @@ export function useWorkspacePersistence({
     const persistence = useWorkspacePersistenceStore.getState();
     if (!persistence.workspaceHydrated) return;
     if (workspaceHistory.isRestoringRef.current) return;
-    const captureState =
-      persistence.latestWorkspaceCaptureState ??
-      buildCurrentWorkspaceCaptureState();
+    const captureState = buildCurrentWorkspaceCaptureState();
     const requestSeq = changeSignalSeqRef.current + 1;
     changeSignalSeqRef.current = requestSeq;
 
