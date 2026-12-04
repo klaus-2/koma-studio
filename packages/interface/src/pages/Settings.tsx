@@ -5,6 +5,7 @@ import { useAuth } from "../hooks/useAuth";
 import { useUpdater } from "../hooks/useUpdater";
 import { useI18n } from "../i18n";
 import { useThemeStore } from "@koma/ui/stores/theme-store";
+import { createFamilyComponent } from "@koma/ui/themes/family-skins";
 
 import { desktopBridge } from "@/lib/desktop-bridge";
 import { renderSettingsIntegrationsTab } from "./settings/SettingsIntegrationsTabFacade";
@@ -42,6 +43,18 @@ import {
 } from "../components/onboarding/onboardingStorage";
 import './SettingsPresets.css';
 import './SettingsIntegrations.css';
+
+type SettingsPageShellProps = Parameters<typeof SettingsPageShellClassic>[0];
+
+const SettingsPageShellNoirAdapter = ({
+  initials: _initials,
+  ...props
+}: SettingsPageShellProps) => <SettingsPageShellNoir {...props} />;
+
+const SettingsPageShell = createFamilyComponent<SettingsPageShellProps>(
+  SettingsPageShellClassic,
+  SettingsPageShellNoirAdapter,
+);
 
 export const SettingsPage = ({ onBackDashboard }: SettingsPageProps) => {
   const { locale, localeLabels, setLocale, supportedLocales, systemLocales, t } = useI18n();
@@ -215,22 +228,8 @@ export const SettingsPage = ({ onBackDashboard }: SettingsPageProps) => {
     performance: renderPerformanceTab,
   };
 
-  if (currentFamily === 'noir') {
-    return (
-      <SettingsPageShellNoir
-        onBackDashboard={onBackDashboard}
-        user={user}
-        t={t}
-        updater={updater}
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
-        tabContent={tabContent}
-      />
-    );
-  }
-
   return (
-    <SettingsPageShellClassic
+    <SettingsPageShell
       onBackDashboard={onBackDashboard}
       initials={initials}
       user={user}

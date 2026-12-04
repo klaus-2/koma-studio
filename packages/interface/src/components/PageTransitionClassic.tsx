@@ -1,20 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useMemo, type CSSProperties } from "react";
 import { useI18n } from "../i18n";
 import brandLogo from "@koma/ui/assets/logo-1.webp";
+import {
+  usePageTransitionPhase,
+  type PageTransitionProps,
+} from "./usePageTransitionPhase";
 
-type TransitionVariant = "default" | "panels" | "minimal";
-type TransitionPhase = "idle" | "entering" | "visible" | "exiting" | "done";
-
-interface PageTransitionProps {
-  active: boolean;
-  variant?: TransitionVariant;
-  message?: string;
-  minDuration?: number;
-  onExitComplete?: () => void;
-}
-
-const ENTER_DURATION = 450;
-const EXIT_DURATION = 500;
 const FLOATING_PANELS = [
   { cls: "koma-transition__panel--1", gradient: "linear-gradient(150deg, #1a0533, #7c3aed)" },
   { cls: "koma-transition__panel--2", gradient: "linear-gradient(150deg, #042f2e, #06b6d4)" },
@@ -151,68 +142,13 @@ export const PageTransitionClassic = ({
   const speedlineSpecs = useMemo(buildSpeedlineSpecs, []);
   const particleSpecs = useMemo(buildParticleSpecs, []);
 
-  const [phase, setPhase] = useState<TransitionPhase>("idle");
-  const [tipIndex, setTipIndex] = useState(0);
-
-  const enteredAtRef = useRef(0);
-  const phaseRef = useRef<TransitionPhase>("idle");
-  const onExitCompleteRef = useRef(onExitComplete);
-
-  const updatePhase = useCallback((nextPhase: TransitionPhase) => {
-    phaseRef.current = nextPhase;
-    setPhase(nextPhase);
-  }, []);
-
-  useEffect(() => {
-    onExitCompleteRef.current = onExitComplete;
-  }, [onExitComplete]);
-
-  useEffect(() => {
-    if (active) {
-      if (phaseRef.current !== "entering" && phaseRef.current !== "visible") {
-        enteredAtRef.current = Date.now();
-        updatePhase("entering");
-      }
-      return;
-    }
-    if (phaseRef.current !== "entering" && phaseRef.current !== "visible") {
-      return;
-    }
-    const remaining = Math.max(0, minDuration - (Date.now() - enteredAtRef.current));
-    const timer = setTimeout(() => updatePhase("exiting"), remaining);
-    return () => clearTimeout(timer);
-  }, [active, minDuration, updatePhase]);
-
-  useEffect(() => {
-    if (phase !== "entering") {
-      return;
-    }
-    const timer = setTimeout(() => updatePhase("visible"), ENTER_DURATION);
-    return () => clearTimeout(timer);
-  }, [phase, updatePhase]);
-
-  useEffect(() => {
-    if (phase !== "exiting") {
-      return;
-    }
-    const timer = setTimeout(() => {
-      updatePhase("done");
-      onExitCompleteRef.current?.();
-    }, EXIT_DURATION);
-    return () => clearTimeout(timer);
-  }, [phase, updatePhase]);
-
-  useEffect(() => {
-    if (phase !== "visible" || Boolean(message)) {
-      return;
-    }
-
-    const intervalId = setInterval(() => {
-      setTipIndex((current) => (current + 1) % tips.length);
-    }, 2200);
-
-    return () => clearInterval(intervalId);
-  }, [message, phase, tips.length]);
+  const { phase, tipIndex } = usePageTransitionPhase({
+    active,
+    message,
+    minDuration,
+    tipsCount: tips.length,
+    onExitComplete,
+  });
 
   if (phase === "idle" || phase === "done") {
     return null;

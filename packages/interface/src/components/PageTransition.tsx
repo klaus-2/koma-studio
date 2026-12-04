@@ -1,24 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useMemo } from "react";
 import { m } from "framer-motion";
 import { useI18n } from "../i18n";
 import brandLogo from "@koma/ui/assets/logo-1.webp";
 import { EASE } from "./system/v2/kit";
-import { useThemeStore } from "@koma/ui/stores/theme-store";
+import { createFamilyComponent } from "@koma/ui/themes/family-skins";
 import { PageTransitionClassic } from "./PageTransitionClassic";
+import {
+  usePageTransitionPhase,
+  type PageTransitionProps,
+} from "./usePageTransitionPhase";
 
-type TransitionVariant = "default" | "panels" | "minimal";
-type TransitionPhase = "idle" | "entering" | "visible" | "exiting" | "done";
-
-interface PageTransitionProps {
-  active: boolean;
-  variant?: TransitionVariant;
-  message?: string;
-  minDuration?: number;
-  onExitComplete?: () => void;
-}
-
-const ENTER_DURATION = 450;
-const EXIT_DURATION = 500;
 const STRIPS = 5;
 const SFX = ["ドン", "ザッ", "バン"] as const;
 
@@ -31,54 +22,13 @@ const PageTransitionNoir = ({
     t("transition.tips.organizing"), t("transition.tips.warming"), t("transition.tips.workflow"),
   ], [t]);
 
-  const [phase, setPhase] = useState<TransitionPhase>("idle");
-  const [tipIndex, setTipIndex] = useState(0);
-
-  const enteredAtRef = useRef(0);
-  const phaseRef = useRef<TransitionPhase>("idle");
-  const onExitCompleteRef = useRef(onExitComplete);
-
-  const updatePhase = useCallback((next: TransitionPhase) => {
-    phaseRef.current = next;
-    setPhase(next);
-  }, []);
-
-  useEffect(() => { onExitCompleteRef.current = onExitComplete; }, [onExitComplete]);
-
-  useEffect(() => {
-    if (active) {
-      if (phaseRef.current !== "entering" && phaseRef.current !== "visible") {
-        enteredAtRef.current = Date.now();
-        updatePhase("entering");
-      }
-      return;
-    }
-    if (phaseRef.current !== "entering" && phaseRef.current !== "visible") return;
-    const remaining = Math.max(0, minDuration - (Date.now() - enteredAtRef.current));
-    const id = setTimeout(() => updatePhase("exiting"), remaining);
-    return () => clearTimeout(id);
-  }, [active, minDuration, updatePhase]);
-
-  useEffect(() => {
-    if (phase !== "entering") return;
-    const id = setTimeout(() => updatePhase("visible"), ENTER_DURATION);
-    return () => clearTimeout(id);
-  }, [phase, updatePhase]);
-
-  useEffect(() => {
-    if (phase !== "exiting") return;
-    const id = setTimeout(() => {
-      updatePhase("done");
-      onExitCompleteRef.current?.();
-    }, EXIT_DURATION);
-    return () => clearTimeout(id);
-  }, [phase, updatePhase]);
-
-  useEffect(() => {
-    if (phase !== "visible" || Boolean(message)) return;
-    const id = setInterval(() => setTipIndex((c) => (c + 1) % tips.length), 2200);
-    return () => clearInterval(id);
-  }, [message, phase, tips.length]);
+  const { phase, tipIndex } = usePageTransitionPhase({
+    active,
+    message,
+    minDuration,
+    tipsCount: tips.length,
+    onExitComplete,
+  });
 
   if (phase === "idle" || phase === "done") return null;
 
@@ -184,7 +134,7 @@ const PageTransitionNoir = ({
   );
 };
 
-export const PageTransition = (props: PageTransitionProps) => {
-  const family = useThemeStore((s) => s.family);
-  return family === "noir" ? <PageTransitionNoir {...props} /> : <PageTransitionClassic {...props} />;
-};
+export const PageTransition = createFamilyComponent(
+  PageTransitionClassic,
+  PageTransitionNoir,
+);

@@ -29,6 +29,17 @@ export function currentFamilySkin<T>(skins: FamilySkins<T>): T {
   return skins[useThemeStore.getState().family];
 }
 
+/** Create a render helper that dispatches to the active theme family skin. */
+export function createFamilyRender<A extends readonly unknown[], R>(
+  classic: (...args: A) => R,
+  noir: (...args: A) => R,
+): (...args: A) => R {
+  return (...args: A) =>
+    useThemeStore.getState().family === 'noir'
+      ? noir(...args)
+      : classic(...args);
+}
+
 export function createFamilyComponent<P extends object>(
   classic: FunctionComponent<P>,
   noir: FunctionComponent<P>,
