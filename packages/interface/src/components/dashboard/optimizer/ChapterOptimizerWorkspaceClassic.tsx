@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { zipSync } from 'fflate';
+import { OPTIMIZER_PREVIEW_DEBOUNCE_MS } from './optimizerConstants';
 
 import type {
   OptimizationPreset,
@@ -206,7 +207,7 @@ export default function ChapterOptimizerWorkspaceClassic({
     // Debounce push-up (300ms) so slider ticks don't thrash the parent.
     const timer = window.setTimeout(() => {
       pushWorkspaceState();
-    }, 300);
+    }, OPTIMIZER_PREVIEW_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [effectiveActiveImageId, onWorkspaceStateChange, recipe, results, selectedPreset, pushWorkspaceState]);
 
@@ -279,7 +280,7 @@ export default function ChapterOptimizerWorkspaceClassic({
                 );
               }
             });
-        }, 300);
+        }, OPTIMIZER_PREVIEW_DEBOUNCE_MS);
 
         return () => {
           jobCancelled = true;

@@ -665,7 +665,13 @@ const RenderTextPreviewClassic = ({
   return (
     <>
       <div
+        role="button"
+        tabIndex={0}
+        aria-pressed={active}
         onClick={onCardSelect}
+        onKeyDown={(e) => {
+          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onCardSelect(); }
+        }}
         data-tour={active ? 'dashboard-active-preview-card' : undefined}
         className={cn('koma-preview-card', active && 'koma-preview-card--active')}
         style={{ zoom }}

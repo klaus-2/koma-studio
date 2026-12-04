@@ -150,7 +150,7 @@ const loadImageBitmapSource = async (file: Blob): Promise<ImageBitmap | HTMLImag
   try {
     return await loadImageFromSource(objectUrl);
   } catch {
-    throw new Error('Falha ao carregar imagem para sugestao inteligente.');
+    throw new Error('watermark.smartSuggestion.loadFailed');
   } finally {
     URL.revokeObjectURL(objectUrl);
   }

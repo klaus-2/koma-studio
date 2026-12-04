@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { OPTIMIZER_PREVIEW_DEBOUNCE_MS } from '../optimizerConstants';
 import type { OptimizationRecipe } from '../../../../types';
 import { useI18n } from '../../../../i18n';
 import type {
@@ -161,7 +162,7 @@ export const useChapterOptimizerPreviewNoir = ({
               : t('optimizer.error.preview'),
           );
         });
-    }, 280);
+    }, OPTIMIZER_PREVIEW_DEBOUNCE_MS);
 
     return () => {
       jobCancelled = true;

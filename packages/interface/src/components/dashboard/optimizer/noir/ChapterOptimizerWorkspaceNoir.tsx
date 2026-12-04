@@ -8,6 +8,7 @@ import {
 import { useReducedMotion } from 'framer-motion';
 import { useRafCoalescedState } from '../../../../hooks/useRafCoalescedState';
 import { zipSync } from 'fflate';
+import { OPTIMIZER_PREVIEW_DEBOUNCE_MS } from '../optimizerConstants';
 
 import type {
   OptimizationPreset,
@@ -334,7 +335,7 @@ export default function ChapterOptimizerWorkspace({
     // Debounce push-up (300ms) so slider ticks don't thrash the parent.
     const timer = window.setTimeout(() => {
       pushWorkspaceState();
-    }, 300);
+    }, OPTIMIZER_PREVIEW_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [
     activeImageId,

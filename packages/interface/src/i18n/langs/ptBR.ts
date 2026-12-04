@@ -5941,4 +5941,5 @@ export const ptBrMessages: TranslationCatalog = {
   'dashboard.footer.runtime.errorLabel': 'Erro no runtime',
   'dashboard.footer.runtime.errorTitle': 'Falha ao iniciar o runtime',
   'dashboard.footer.runtime.errorDetail': 'O runtime local falhou ao iniciar.',
+  'watermark.smartSuggestion.loadFailed': 'Falha ao carregar a imagem para a sugestão inteligente.',
 } as const;

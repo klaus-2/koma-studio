@@ -5968,4 +5968,5 @@ export const enMessages = {
   'dashboard.footer.runtime.errorLabel': 'Runtime error',
   'dashboard.footer.runtime.errorTitle': 'Runtime startup failed',
   'dashboard.footer.runtime.errorDetail': 'The local runtime failed to start.',
+  'watermark.smartSuggestion.loadFailed': 'Failed to load the image for the smart suggestion.',
 } as const;
