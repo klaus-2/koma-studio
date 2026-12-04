@@ -16,10 +16,12 @@ import {
 import {
   resetWorkspaceSerializerForTests,
   runWorkspaceSerialization,
+  runWorkspaceSignatures,
   setWorkspaceSerializerWorkerFactory,
   toWireCaptureState,
   type WorkspaceSerializeRequest,
   type WorkspaceSerializeResponse,
+  type WorkspaceWorkerRequest,
 } from './workspaceSerializerJob';
 import { attachWorkerScopeForTest } from './workspaceSerializerWorker';
 
@@ -93,14 +95,16 @@ class FakeSerializerWorker {
   onmessage: ((event: MessageEvent<WorkspaceSerializeResponse>) => void) | null = null;
   onerror: ((event: ErrorEvent) => void) | null = null;
   terminated = false;
-  readonly posted: WorkspaceSerializeRequest[] = [];
+  readonly posted: WorkspaceWorkerRequest[] = [];
+  readonly postedTransfers: (Transferable[] | undefined)[] = [];
 
   constructor() {
     FakeSerializerWorker.instances.push(this);
   }
 
-  postMessage(message: WorkspaceSerializeRequest): void {
+  postMessage(message: WorkspaceWorkerRequest, transfer?: Transferable[]): void {
     this.posted.push(message);
+    this.postedTransfers.push(transfer);
   }
 
   terminate(): void {
@@ -154,7 +158,7 @@ const driveWorkerEntry = async (
 ): Promise<CapturedResponse[]> => {
   const captured: CapturedResponse[] = [];
   const scope = {
-    onmessage: null as ((event: MessageEvent<WorkspaceSerializeRequest>) => void) | null,
+    onmessage: null as ((event: MessageEvent<WorkspaceWorkerRequest>) => void) | null,
     postMessage: (response: WorkspaceSerializeResponse, transfer?: Transferable[]): void => {
       captured.push({ response, transfer });
     },
@@ -408,6 +412,67 @@ describe('workspaceSerializerJob (bridge with fake worker)', () => {
     expect(warnSpy).not.toHaveBeenCalled();
     expect(errorSpy).not.toHaveBeenCalled();
   });
+
+  it('transfers decoded data URL buffers to the worker for processedBaseByImage', async () => {
+    const baseState = seedStateWithDirectPage();
+    const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const state: DashboardWorkspaceCaptureState = {
+      ...baseState,
+      cleaner: {
+        ...baseState.cleaner,
+        processedBaseByImage: { 'serialize-direct-1': dataUrl },
+      },
+    };
+    const created = trackFakeWorkers();
+    const promise = runWorkspaceSerialization(state);
+    await flushMicrotasks();
+
+    const worker = created[0];
+    if (!worker) throw new Error('no fake worker was created');
+    const request = worker.posted[0];
+    const transfers = worker.postedTransfers[0];
+    expect(request?.kind).toBe('serialize');
+    const wireEntry = request?.state.cleaner.processedBaseByImage['serialize-direct-1'];
+    expect(wireEntry?.kind).toBe('bytes');
+    expect(transfers).toBeDefined();
+    expect(transfers?.length).toBeGreaterThanOrEqual(1);
+    if (wireEntry?.kind === 'bytes') {
+      expect(transfers).toContain(wireEntry.bytes.buffer);
+    }
+
+    worker.respondWith({
+      kind: 'serialize-success',
+      id: request?.id ?? '',
+      payload: await captureWorkspaceDocument(state),
+      autosaveSignature: 'sig-a',
+      historySignature: 'sig-h',
+    });
+    const result = await promise;
+    expect(result.autosaveSignature).toBe('sig-a');
+  });
+
+  it('computes signatures off-thread via runWorkspaceSignatures without payload', async () => {
+    const state = seedStateWithDirectPage();
+    const created = trackFakeWorkers();
+    const promise = runWorkspaceSignatures(state);
+    await flushMicrotasks();
+
+    const worker = created[0];
+    if (!worker) throw new Error('no fake worker was created');
+    const request = worker.posted[0];
+    expect(request?.kind).toBe('signature');
+    if (!request) throw new Error('worker received no request');
+
+    worker.respondWith({
+      kind: 'signature-success',
+      id: request.id,
+      autosaveSignature: 'worker-sig-auto',
+      historySignature: 'worker-sig-hist',
+    });
+    const result = await promise;
+    expect(result.autosaveSignature).toBe('worker-sig-auto');
+    expect(result.historySignature).toBe('worker-sig-hist');
+  });
 });
 
 describe('workspaceSerializerWorker (real module, same-thread driver)', () => {
@@ -446,7 +511,7 @@ describe('workspaceSerializerWorker (real module, same-thread driver)', () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const state = seedStateWithDirectPage();
     const scope = {
-      onmessage: null as ((event: MessageEvent<WorkspaceSerializeRequest>) => void) | null,
+      onmessage: null as ((event: MessageEvent<WorkspaceWorkerRequest>) => void) | null,
       postMessage: (): void => {
         throw new Error('postMessage bridge is closed');
       },
@@ -474,5 +539,51 @@ describe('workspaceSerializerWorker (real module, same-thread driver)', () => {
       '[workspace-serializer] failed to report the serialization error',
     );
     errorSpy.mockRestore();
+  });
+
+  it('handles signature requests in the worker and returns byte-identical signatures', async () => {
+    const baseState = seedStateWithDirectPage();
+    const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const state: DashboardWorkspaceCaptureState = {
+      ...baseState,
+      cleaner: {
+        ...baseState.cleaner,
+        processedBaseByImage: { 'serialize-direct-1': dataUrl },
+      },
+    };
+    const captured: CapturedResponse[] = [];
+    const scope = {
+      onmessage: null as ((event: MessageEvent<WorkspaceWorkerRequest>) => void) | null,
+      postMessage: (response: WorkspaceSerializeResponse, transfer?: Transferable[]): void => {
+        captured.push({ response, transfer });
+      },
+    };
+    attachWorkerScopeForTest(scope);
+    if (!scope.onmessage) throw new Error('worker did not register onmessage');
+
+    scope.onmessage(
+      new MessageEvent('message', {
+        data: {
+          kind: 'signature',
+          id: 'sig-req-1',
+          state: toWireCaptureState(state),
+        },
+      }),
+    );
+
+    for (let waited = 0; captured.length === 0 && waited < 5000; waited += 10) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    expect(captured).toHaveLength(1);
+    const response = captured[0]?.response;
+    if (response?.kind === 'serialize-error') {
+      throw new Error(`worker returned serialize-error: ${response.message}`);
+    }
+    expect(response?.kind).toBe('signature-success');
+    if (response?.kind === 'signature-success') {
+      expect(response.autosaveSignature).toBe(buildWorkspaceAutosaveSignature(state));
+      expect(response.historySignature).toBe(buildWorkspaceHistorySignature(state));
+    }
   });
 });

@@ -2,12 +2,19 @@
 
 import type {
   WireCaptureState,
+  WireDataUrl,
+  WireManualImageEditState,
   WirePageFile,
   WorkspaceSerializeError,
   WorkspaceSerializeRequest,
   WorkspaceSerializeResponse,
   WorkspaceSerializeSuccess,
+  WorkspaceSignatureRequest,
+  WorkspaceSignatureSuccess,
+  WorkspaceWorkerRequest,
 } from './workspaceSerializerJob';
+import type { AioManualImageEditState } from '../types/dashboard.types';
+import { encodeBytesToBase64 } from '../utils/base64';
 import type { DashboardWorkspaceCaptureState } from './dashboardWorkspace';
 import { captureWorkspaceDocument } from './dashboardWorkspace.serialization';
 import {
@@ -28,7 +35,7 @@ import {
  */
 interface WorkerMessageScope {
   postMessage(message: WorkspaceSerializeResponse, transfer?: Transferable[]): void;
-  onmessage: ((event: MessageEvent<WorkspaceSerializeRequest>) => void) | null;
+  onmessage: ((event: MessageEvent<WorkspaceWorkerRequest>) => void) | null;
 }
 
 declare const self: WorkerMessageScope;
@@ -50,12 +57,69 @@ const rehydratePageFile = (file: WirePageFile): PageFile => {
   return { ...page, lastModified: file.lastModified };
 };
 
+const decodeWireDataUrl = (wire: WireDataUrl): string =>
+  wire.kind === 'bytes'
+    ? `data:${wire.mimeType};base64,${encodeBytesToBase64(wire.bytes)}`
+    : wire.value;
+
+const decodeWireDataUrlMap = (
+  map: Record<string, WireDataUrl>,
+): Record<string, string> => {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(map)) {
+    out[key] = decodeWireDataUrl(value);
+  }
+  return out;
+};
+
+const decodeWireManualEditsMap = (
+  map: Record<string, WireManualImageEditState>,
+): Record<string, AioManualImageEditState> => {
+  const out: Record<string, AioManualImageEditState> = {};
+  for (const [key, edit] of Object.entries(map)) {
+    out[key] = {
+      paintLayerDataUrl:
+        edit.paintLayerDataUrl !== null
+          ? decodeWireDataUrl(edit.paintLayerDataUrl)
+          : null,
+      baseImageDataUrl:
+        edit.baseImageDataUrl !== null
+          ? decodeWireDataUrl(edit.baseImageDataUrl)
+          : null,
+      wandMaskDataUrl:
+        edit.wandMaskDataUrl !== null
+          ? decodeWireDataUrl(edit.wandMaskDataUrl)
+          : null,
+      segmentBrushDataUrl:
+        edit.segmentBrushDataUrl !== null
+          ? decodeWireDataUrl(edit.segmentBrushDataUrl)
+          : null,
+    };
+  }
+  return out;
+};
+
 const rehydrateCaptureState = (wire: WireCaptureState): DashboardWorkspaceCaptureState => ({
   ...wire,
   images: wire.images.map((image) => ({
     ...image,
     file: rehydratePageFile(image.file),
   })),
+  cleaner: {
+    ...wire.cleaner,
+    processedBaseByImage: decodeWireDataUrlMap(
+      wire.cleaner.processedBaseByImage,
+    ),
+    manualImageEditsByImage: decodeWireManualEditsMap(
+      wire.cleaner.manualImageEditsByImage,
+    ),
+  },
+  translator: {
+    ...wire.translator,
+    translatorProcessedBaseByImage: decodeWireDataUrlMap(
+      wire.translator.translatorProcessedBaseByImage,
+    ),
+  },
 });
 
 const handleSerializeRequest = async (request: WorkspaceSerializeRequest): Promise<void> => {
@@ -83,12 +147,40 @@ const handleSerializeRequest = async (request: WorkspaceSerializeRequest): Promi
         ? error.message
         : 'Workspace serialization failed in the worker.',
     };
-    messageTarget.postMessage(response);
+    messageTarget.postMessage(response, []);
   }
 };
 
-function handleWorkerMessage(event: MessageEvent<WorkspaceSerializeRequest>): void {
+const handleSignatureRequest = (request: WorkspaceSignatureRequest): void => {
+  try {
+    const state = rehydrateCaptureState(request.state);
+    const autosaveSignature = buildWorkspaceAutosaveSignature(state);
+    const historySignature = buildWorkspaceHistorySignature(state);
+    const response: WorkspaceSignatureSuccess = {
+      kind: 'signature-success',
+      id: request.id,
+      autosaveSignature,
+      historySignature,
+    };
+    messageTarget.postMessage(response, []);
+  } catch (error) {
+    const response: WorkspaceSerializeError = {
+      kind: 'serialize-error',
+      id: request.id,
+      message: error instanceof Error
+        ? error.message
+        : 'Workspace signature computation failed in the worker.',
+    };
+    messageTarget.postMessage(response, []);
+  }
+};
+
+function handleWorkerMessage(event: MessageEvent<WorkspaceWorkerRequest>): void {
   const request = event.data;
+  if (request.kind === 'signature') {
+    handleSignatureRequest(request);
+    return;
+  }
   if (request.kind !== 'serialize') return;
   // The catch-block's error report must never reject itself: an unhandled
   // rejection here would surface as another worker failure upstream.

@@ -1,6 +1,7 @@
 import type { WorkspacePackagePayload } from "../../../../packages/types/src/workspace";
-import type { LoadedImage } from "../types/dashboard.types";
+import type { AioManualImageEditState, LoadedImage } from "../types/dashboard.types";
 import type { ArchiveChapter, ArchiveEntryMeta } from "../utils/archive-chapter-reader";
+import { decodeBase64ToBytes } from "../utils/base64";
 import type { PageFile } from "../utils/page-source";
 import type { DashboardWorkspaceCaptureState } from "./dashboardWorkspace";
 import { captureWorkspaceDocument } from "./dashboardWorkspace.serialization";
@@ -36,8 +37,102 @@ export type WireLoadedImage = Omit<LoadedImage, 'file'> & {
   readonly file: WirePageFile;
 };
 
-export type WireCaptureState = Omit<DashboardWorkspaceCaptureState, 'images'> & {
+export type WireDataUrl =
+  | {
+      readonly kind: 'bytes';
+      readonly mimeType: string;
+      readonly bytes: Uint8Array<ArrayBuffer>;
+    }
+  | {
+      readonly kind: 'raw';
+      readonly value: string;
+    };
+
+export interface WireManualImageEditState {
+  readonly paintLayerDataUrl: WireDataUrl | null;
+  readonly baseImageDataUrl: WireDataUrl | null;
+  readonly wandMaskDataUrl: WireDataUrl | null;
+  readonly segmentBrushDataUrl: WireDataUrl | null;
+}
+
+export type WireCaptureState = Omit<
+  DashboardWorkspaceCaptureState,
+  'images' | 'cleaner' | 'translator'
+> & {
   readonly images: WireLoadedImage[];
+  readonly cleaner: Omit<
+    DashboardWorkspaceCaptureState['cleaner'],
+    'processedBaseByImage' | 'manualImageEditsByImage'
+  > & {
+    readonly processedBaseByImage: Record<string, WireDataUrl>;
+    readonly manualImageEditsByImage: Record<string, WireManualImageEditState>;
+  };
+  readonly translator: Omit<
+    DashboardWorkspaceCaptureState['translator'],
+    'translatorProcessedBaseByImage'
+  > & {
+    readonly translatorProcessedBaseByImage: Record<string, WireDataUrl>;
+  };
+};
+
+const encodeWireDataUrl = (
+  value: string,
+  transfers: Transferable[],
+): WireDataUrl => {
+  if (value.startsWith('data:')) {
+    const markerIndex = value.indexOf(';base64,');
+    if (markerIndex > 5) {
+      const mimeType = value.slice(5, markerIndex);
+      const payload = value.slice(markerIndex + ';base64,'.length);
+      try {
+        const bytes = decodeBase64ToBytes(payload);
+        transfers.push(bytes.buffer);
+        return { kind: 'bytes', mimeType, bytes };
+      } catch {
+        return { kind: 'raw', value };
+      }
+    }
+  }
+  return { kind: 'raw', value };
+};
+
+const encodeWireDataUrlMap = (
+  map: Record<string, string>,
+  transfers: Transferable[],
+): Record<string, WireDataUrl> => {
+  const out: Record<string, WireDataUrl> = {};
+  for (const [key, value] of Object.entries(map)) {
+    out[key] = encodeWireDataUrl(value, transfers);
+  }
+  return out;
+};
+
+const encodeWireManualEditsMap = (
+  map: Record<string, AioManualImageEditState>,
+  transfers: Transferable[],
+): Record<string, WireManualImageEditState> => {
+  const out: Record<string, WireManualImageEditState> = {};
+  for (const [key, edit] of Object.entries(map)) {
+    out[key] = {
+      paintLayerDataUrl:
+        edit.paintLayerDataUrl !== null
+          ? encodeWireDataUrl(edit.paintLayerDataUrl, transfers)
+          : null,
+      baseImageDataUrl:
+        edit.baseImageDataUrl !== null
+          ? encodeWireDataUrl(edit.baseImageDataUrl, transfers)
+          : null,
+      wandMaskDataUrl:
+        edit.wandMaskDataUrl !== null
+          ? encodeWireDataUrl(edit.wandMaskDataUrl, transfers)
+          : null,
+      segmentBrushDataUrl:
+        edit.segmentBrushDataUrl !== null
+          ? encodeWireDataUrl(edit.segmentBrushDataUrl, transfers)
+          : null,
+    };
+  }
+  return out;
 };
 
 export const toWirePageFile = (file: PageFile): WirePageFile => {
@@ -54,15 +149,41 @@ export const toWirePageFile = (file: PageFile): WirePageFile => {
   };
 };
 
+export const toWireCaptureStateWithTransfers = (
+  state: DashboardWorkspaceCaptureState,
+): { readonly state: WireCaptureState; readonly transfers: Transferable[] } => {
+  const transfers: Transferable[] = [];
+  const wireState: WireCaptureState = {
+    ...state,
+    images: state.images.map((image) => ({
+      ...image,
+      file: toWirePageFile(image.file),
+    })),
+    cleaner: {
+      ...state.cleaner,
+      processedBaseByImage: encodeWireDataUrlMap(
+        state.cleaner.processedBaseByImage,
+        transfers,
+      ),
+      manualImageEditsByImage: encodeWireManualEditsMap(
+        state.cleaner.manualImageEditsByImage,
+        transfers,
+      ),
+    },
+    translator: {
+      ...state.translator,
+      translatorProcessedBaseByImage: encodeWireDataUrlMap(
+        state.translator.translatorProcessedBaseByImage,
+        transfers,
+      ),
+    },
+  };
+  return { state: wireState, transfers };
+};
+
 export const toWireCaptureState = (
   state: DashboardWorkspaceCaptureState,
-): WireCaptureState => ({
-  ...state,
-  images: state.images.map((image) => ({
-    ...image,
-    file: toWirePageFile(image.file),
-  })),
-});
+): WireCaptureState => toWireCaptureStateWithTransfers(state).state;
 
 export interface WorkspaceSerializeRequest {
   readonly kind: 'serialize';
@@ -70,10 +191,27 @@ export interface WorkspaceSerializeRequest {
   readonly state: WireCaptureState;
 }
 
+export interface WorkspaceSignatureRequest {
+  readonly kind: 'signature';
+  readonly id: string;
+  readonly state: WireCaptureState;
+}
+
+export type WorkspaceWorkerRequest =
+  | WorkspaceSerializeRequest
+  | WorkspaceSignatureRequest;
+
 export interface WorkspaceSerializeSuccess {
   readonly kind: 'serialize-success';
   readonly id: string;
   readonly payload: WorkspacePackagePayload;
+  readonly autosaveSignature: string;
+  readonly historySignature: string;
+}
+
+export interface WorkspaceSignatureSuccess {
+  readonly kind: 'signature-success';
+  readonly id: string;
   readonly autosaveSignature: string;
   readonly historySignature: string;
 }
@@ -86,6 +224,7 @@ export interface WorkspaceSerializeError {
 
 export type WorkspaceSerializeResponse =
   | WorkspaceSerializeSuccess
+  | WorkspaceSignatureSuccess
   | WorkspaceSerializeError;
 
 /**
@@ -94,7 +233,7 @@ export type WorkspaceSerializeResponse =
  * type assertions.
  */
 export interface WorkerTransport {
-  postMessage(message: WorkspaceSerializeRequest, transfer?: Transferable[]): void;
+  postMessage(message: WorkspaceWorkerRequest, transfer?: Transferable[]): void;
   terminate(): void;
   onmessage: ((event: MessageEvent<WorkspaceSerializeResponse>) => void) | null;
   onerror: ((event: ErrorEvent) => void) | null;
@@ -104,6 +243,11 @@ export type CreateWorkerTransport = () => WorkerTransport | null;
 
 export interface WorkerSerializeResult {
   readonly payload: WorkspacePackagePayload;
+  readonly autosaveSignature: string;
+  readonly historySignature: string;
+}
+
+export interface WorkerSignatureResult {
   readonly autosaveSignature: string;
   readonly historySignature: string;
 }
@@ -123,6 +267,7 @@ const defaultCreateWorkerTransport = (): WorkerTransport | null => {
 };
 
 interface PendingSerializeJob {
+  readonly kind: 'serialize';
   readonly id: string;
   readonly state: DashboardWorkspaceCaptureState;
   readonly resolve: (result: WorkerSerializeResult) => void;
@@ -130,14 +275,25 @@ interface PendingSerializeJob {
   timer: ReturnType<typeof setTimeout> | null;
 }
 
-const pendingSerializeJobs = new Map<string, PendingSerializeJob>();
+interface PendingSignatureJob {
+  readonly kind: 'signature';
+  readonly id: string;
+  readonly state: DashboardWorkspaceCaptureState;
+  readonly resolve: (result: WorkerSignatureResult) => void;
+  readonly reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+type PendingWorkerJob = PendingSerializeJob | PendingSignatureJob;
+
+const pendingSerializeJobs = new Map<string, PendingWorkerJob>();
 let createWorkerTransport: CreateWorkerTransport = defaultCreateWorkerTransport;
 let sharedSerializerWorker: WorkerTransport | null = null;
 let workerFailureCount = 0;
 let workerPermanentlyDegraded = false;
 let nextSerializeJobId = 1;
 
-const clearSerializeTimer = (job: PendingSerializeJob): void => {
+const clearSerializeTimer = (job: PendingWorkerJob): void => {
   if (job.timer !== null) {
     clearTimeout(job.timer);
     job.timer = null;
@@ -176,8 +332,19 @@ const runFallbackSerialization = async (
   historySignature: buildWorkspaceHistorySignature(state),
 });
 
-const settleJobFromFallback = async (job: PendingSerializeJob): Promise<void> => {
+const runFallbackSignatures = (
+  state: DashboardWorkspaceCaptureState,
+): WorkerSignatureResult => ({
+  autosaveSignature: buildWorkspaceAutosaveSignature(state),
+  historySignature: buildWorkspaceHistorySignature(state),
+});
+
+const settleJobFromFallback = async (job: PendingWorkerJob): Promise<void> => {
   try {
+    if (job.kind === 'signature') {
+      job.resolve(runFallbackSignatures(job.state));
+      return;
+    }
     job.resolve(await runFallbackSerialization(job.state));
   } catch (error) {
     job.reject(error instanceof Error ? error : new Error(String(error)));
@@ -211,7 +378,7 @@ const handleSerializerMessage = (response: WorkspaceSerializeResponse): void => 
   if (!job) return;
   pendingSerializeJobs.delete(job.id);
   clearSerializeTimer(job);
-  if (response.kind === 'serialize-success') {
+  if (response.kind === 'serialize-success' && job.kind === 'serialize') {
     workerFailureCount = 0;
     job.resolve({
       payload: response.payload,
@@ -220,9 +387,20 @@ const handleSerializerMessage = (response: WorkspaceSerializeResponse): void => 
     });
     return;
   }
+  if (response.kind === 'signature-success' && job.kind === 'signature') {
+    workerFailureCount = 0;
+    job.resolve({
+      autosaveSignature: response.autosaveSignature,
+      historySignature: response.historySignature,
+    });
+    return;
+  }
   console.warn(
     '[workspace-serializer] worker serialization failed; falling back.',
-    { jobId: response.id, message: response.message },
+    {
+      jobId: response.id,
+      message: response.kind === 'serialize-error' ? response.message : 'mismatched response kind',
+    },
   );
   void settleJobFromFallback(job);
 };
@@ -231,14 +409,14 @@ const handleSerializerMessage = (response: WorkspaceSerializeResponse): void => 
  * A timed-out transport is unusable for every job on it, so all pending jobs
  * settle from the fallback together instead of waiting out their own timers.
  */
-const handleSerializerTimeout = (job: PendingSerializeJob): void => {
+const handleSerializerTimeout = (job: PendingWorkerJob): void => {
   job.timer = null;
   dropSharedTransport();
   countWorkerFailure();
   settleAllPendingFromFallback();
 };
 
-const handleSerializerSendFailure = (job: PendingSerializeJob): void => {
+const handleSerializerSendFailure = (job: PendingWorkerJob): void => {
   pendingSerializeJobs.delete(job.id);
   clearSerializeTimer(job);
   countWorkerFailure();
@@ -265,15 +443,19 @@ const handleSerializerWorkerError = (transport: WorkerTransport): void => {
   }
 };
 
-const postSerializeJob = (transport: WorkerTransport, job: PendingSerializeJob): void => {
+const postSerializeJob = (transport: WorkerTransport, job: PendingWorkerJob): void => {
   clearSerializeTimer(job);
   job.timer = setTimeout(() => handleSerializerTimeout(job), SERIALIZE_TIMEOUT_MS);
   try {
-    transport.postMessage({
-      kind: 'serialize',
-      id: job.id,
-      state: toWireCaptureState(job.state),
-    });
+    const { state: wireState, transfers } = toWireCaptureStateWithTransfers(job.state);
+    transport.postMessage(
+      {
+        kind: job.kind,
+        id: job.id,
+        state: wireState,
+      },
+      transfers,
+    );
   } catch {
     handleSerializerSendFailure(job);
   }
@@ -288,7 +470,30 @@ export const runWorkspaceSerialization = (
   }
   return new Promise<WorkerSerializeResult>((resolve, reject) => {
     const job: PendingSerializeJob = {
+      kind: 'serialize',
       id: `workspace-serialize-${nextSerializeJobId}`,
+      state,
+      resolve,
+      reject,
+      timer: null,
+    };
+    nextSerializeJobId += 1;
+    pendingSerializeJobs.set(job.id, job);
+    postSerializeJob(transport, job);
+  });
+};
+
+export const runWorkspaceSignatures = (
+  state: DashboardWorkspaceCaptureState,
+): Promise<WorkerSignatureResult> => {
+  const transport = ensureSerializerWorker();
+  if (!transport) {
+    return Promise.resolve(runFallbackSignatures(state));
+  }
+  return new Promise<WorkerSignatureResult>((resolve, reject) => {
+    const job: PendingSignatureJob = {
+      kind: 'signature',
+      id: `workspace-signature-${nextSerializeJobId}`,
       state,
       resolve,
       reject,

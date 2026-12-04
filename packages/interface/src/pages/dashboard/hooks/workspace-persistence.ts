@@ -26,7 +26,10 @@ import {
   type DashboardWorkspaceCaptureState,
   type DashboardWorkspaceHistorySnapshot,
 } from '../../../workspace/dashboardWorkspace';
-import { runWorkspaceSerialization } from '../../../workspace/workspaceSerializerJob';
+import {
+  runWorkspaceSerialization,
+  runWorkspaceSignatures,
+} from '../../../workspace/workspaceSerializerJob';
 import { getOrCreateThumbnailForPage } from '../../../utils/getOrCreateThumbnail';
 import { runWhenIdle } from '../../../utils/runWhenIdle';
 import type { LoadedImage } from '../../../types/dashboard.types';
@@ -612,6 +615,8 @@ export function useWorkspacePersistence({
     };
   }, [applyRestoredWorkspaceState, authUser?.id, buildCurrentWorkspaceCaptureState, seedWorkspaceHistory, setWorkspaceHydrated, setWorkspaceLastSavedAt, setWorkspaceStatus, setWorkspaceStatusDetail, startBackgroundThumbnailHydration, t]);
 
+  const changeSignalSeqRef = useRef(0);
+
   const workspaceChangeSignal = useCallback(() => {
     const persistence = useWorkspacePersistenceStore.getState();
     if (!persistence.workspaceHydrated) return;
@@ -619,50 +624,61 @@ export function useWorkspacePersistence({
     const captureState =
       persistence.latestWorkspaceCaptureState ??
       buildCurrentWorkspaceCaptureState();
-    const { historySignature, autosaveSignature } =
-      buildWorkspaceSignatures(captureState);
-    const isProcessing = useUiShellStore.getState().processing;
+    const requestSeq = changeSignalSeqRef.current + 1;
+    changeSignalSeqRef.current = requestSeq;
 
-    if (!persistence.workspaceHistoryReady) {
-      persistence.workspaceHistoryReady = true;
-      persistence.workspaceHistorySignature = historySignature;
-      persistence.workspaceAutosaveSignature = isProcessing
-        ? null
-        : autosaveSignature;
-      return;
-    }
+    void runWorkspaceSignatures(captureState)
+      .then(({ historySignature, autosaveSignature }) => {
+        if (changeSignalSeqRef.current !== requestSeq) return;
+        const latestPersistence = useWorkspacePersistenceStore.getState();
+        if (!latestPersistence.workspaceHydrated) return;
+        if (workspaceHistory.isRestoringRef.current) return;
+        const isProcessing = useUiShellStore.getState().processing;
 
-    if (historySignature !== persistence.workspaceHistorySignature) {
-      persistence.workspaceHistorySignature = historySignature;
-      commitWorkspaceHistory(250);
-    }
+        if (!latestPersistence.workspaceHistoryReady) {
+          latestPersistence.workspaceHistoryReady = true;
+          latestPersistence.workspaceHistorySignature = historySignature;
+          latestPersistence.workspaceAutosaveSignature = isProcessing
+            ? null
+            : autosaveSignature;
+          return;
+        }
 
-    if (!desktopBridge.desktop?.workspace) {
-      return;
-    }
+        if (historySignature !== latestPersistence.workspaceHistorySignature) {
+          latestPersistence.workspaceHistorySignature = historySignature;
+          commitWorkspaceHistory(250);
+        }
 
-    if (!workspaceAutosaveSettings.enabled) {
-      persistence.workspaceAutosaveSignature = null;
-      persistence.workspaceAutosaveDirty = false;
-      forwardWorkspaceDirtyToShell();
-      return;
-    }
+        if (!desktopBridge.desktop?.workspace) {
+          return;
+        }
 
-    if (isProcessing) {
-      persistence.workspaceChangeVersion += 1;
-      persistence.workspaceAutosaveDirty = true;
-      forwardWorkspaceDirtyToShell();
-      return;
-    }
+        if (!workspaceAutosaveSettings.enabled) {
+          latestPersistence.workspaceAutosaveSignature = null;
+          latestPersistence.workspaceAutosaveDirty = false;
+          forwardWorkspaceDirtyToShell();
+          return;
+        }
 
-    if (autosaveSignature !== persistence.workspaceAutosaveSignature) {
-      persistence.workspaceChangeVersion += 1;
-      persistence.workspaceAutosaveSignature = autosaveSignature;
-      persistence.workspaceAutosaveDirty = true;
-      forwardWorkspaceDirtyToShell();
-      setWorkspaceStatus('idle');
-      setWorkspaceStatusDetail(t('dashboard.status.workspacePendingChanges'));
-    }
+        if (isProcessing) {
+          latestPersistence.workspaceChangeVersion += 1;
+          latestPersistence.workspaceAutosaveDirty = true;
+          forwardWorkspaceDirtyToShell();
+          return;
+        }
+
+        if (autosaveSignature !== latestPersistence.workspaceAutosaveSignature) {
+          latestPersistence.workspaceChangeVersion += 1;
+          latestPersistence.workspaceAutosaveSignature = autosaveSignature;
+          latestPersistence.workspaceAutosaveDirty = true;
+          forwardWorkspaceDirtyToShell();
+          setWorkspaceStatus('idle');
+          setWorkspaceStatusDetail(t('dashboard.status.workspacePendingChanges'));
+        }
+      })
+      .catch((error: unknown) => {
+        console.warn('[workspace-persistence] signature computation failed:', error);
+      });
   }, [
     buildCurrentWorkspaceCaptureState,
     commitWorkspaceHistory,

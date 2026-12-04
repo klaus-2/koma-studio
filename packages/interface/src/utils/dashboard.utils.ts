@@ -65,19 +65,10 @@ export const normalizeDetectedGradient = (
 
 
 
-export const getFileExtension = (fileName: string): string => {
-  const normalized = fileName.trim().toLowerCase();
-  const lastDotIndex = normalized.lastIndexOf(".");
-  if (lastDotIndex < 0) return "";
-  return normalized.slice(lastDotIndex);
-};
+import { decodeBase64ToBytes } from "./base64";
+import { getFileExtension, inferMimeTypeFromFileName } from "./mime";
 
-export const inferMimeTypeFromFileName = (fileName: string): string => {
-  const ext = getFileExtension(fileName);
-  if (ext === ".jpg" || ext === ".jpeg") return "image/jpeg";
-  if (ext === ".webp") return "image/webp";
-  return "image/png";
-};
+export { getFileExtension, inferMimeTypeFromFileName };
 
 export const isDirectImageUploadFile = (file: File): boolean => {
   const ext = getFileExtension(file.name);
@@ -218,21 +209,6 @@ export const blobToDataUrl = (blob: Blob): Promise<string> =>
 
 
 
-
-const decodeBase64ToBytes = (payload: string): Uint8Array<ArrayBuffer> => {
-  const ctor = Uint8Array as Uint8ArrayConstructor & {
-    fromBase64?: (input: string) => Uint8Array<ArrayBuffer>;
-  };
-  if (typeof ctor.fromBase64 === "function") {
-    return ctor.fromBase64(payload);
-  }
-  const binary = atob(payload);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return bytes;
-};
 
 export const dataUrlToBlob = async (dataUrl: string): Promise<Blob> => {
   if (!dataUrl.startsWith("data:")) {
