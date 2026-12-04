@@ -456,8 +456,10 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       });
   }, [locale, queryClient, token, user]);
 
+  const userId = user?.id ?? null;
+
   useEffect(() => {
-    if (!user) {
+    if (!userId) {
       return;
     }
 
@@ -536,7 +538,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       window.removeEventListener("scroll", trackActivity);
       window.removeEventListener("touchstart", trackActivity);
     };
-  }, [refreshSession, user]);
+  }, [refreshSession, userId]);
 
   const login = useCallback(
     async (
@@ -858,6 +860,14 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     setActiveBan(null);
   }, [queryClient]);
 
+  const getAuthToken = useCallback(
+    () =>
+      queryClient.getQueryData<AuthSessionSnapshot | null>(
+        appQueryKeys.auth.session,
+      )?.accessToken ?? null,
+    [queryClient],
+  );
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -873,7 +883,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       logout,
       refreshSession,
       markEmailVerified,
-      getAuthToken: () => token,
+      getAuthToken,
       hydrateSession,
       clearBanState,
     }),
@@ -889,7 +899,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       logout,
       refreshSession,
       markEmailVerified,
-      token,
+      getAuthToken,
       hydrateSession,
       clearBanState,
     ],
