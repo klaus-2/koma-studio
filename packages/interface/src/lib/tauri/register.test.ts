@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { localApiSessionHeader } from "@shared/desktop-api";
+import {
+  invalidateLocalApiSessionSecret,
+  loadMemoizedLocalApiSessionSecret,
+} from "./local-api-session-secret";
 import { createLocalApiSessionFetch, type FetchFn } from "./register";
 
 describe("createLocalApiSessionFetch", () => {
@@ -40,5 +44,39 @@ describe("createLocalApiSessionFetch", () => {
       { url: "http://127.0.0.1:51606/pipeline/batch", sessionHeader: "secret-token-123" },
       { url: "http://127.0.0.1:8001/health", sessionHeader: null },
     ]);
+  });
+
+  it("memoizes concurrent session secret loads and reloads after invalidation or error", async () => {
+    invalidateLocalApiSessionSecret();
+    const fetcher = vi
+      .fn<() => Promise<string | null>>()
+      .mockResolvedValueOnce("secret-1")
+      .mockRejectedValueOnce(new Error("sidecar restarting"))
+      .mockResolvedValueOnce("secret-2");
+
+    const firstBatch = await Promise.all([
+      loadMemoizedLocalApiSessionSecret(fetcher),
+      loadMemoizedLocalApiSessionSecret(fetcher),
+      loadMemoizedLocalApiSessionSecret(fetcher),
+      loadMemoizedLocalApiSessionSecret(fetcher),
+      loadMemoizedLocalApiSessionSecret(fetcher),
+    ]);
+    expect(firstBatch).toEqual([
+      "secret-1",
+      "secret-1",
+      "secret-1",
+      "secret-1",
+      "secret-1",
+    ]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    invalidateLocalApiSessionSecret();
+    const failed = await loadMemoizedLocalApiSessionSecret(fetcher);
+    expect(failed).toBeNull();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+
+    const recovered = await loadMemoizedLocalApiSessionSecret(fetcher);
+    expect(recovered).toBe("secret-2");
+    expect(fetcher).toHaveBeenCalledTimes(3);
   });
 });

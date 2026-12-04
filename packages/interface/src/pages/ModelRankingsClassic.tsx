@@ -128,14 +128,18 @@ const ModelRankingsPageClassic = ({
     [selectedModelId],
   );
 
+  const currentUserId = user?.id ?? 'anonymous';
+
   const leaderboardQuery = useModelReviewsLeaderboardQuery(
     client,
+    currentUserId,
     effectiveFilters,
     filtersKey,
   );
 
   const detailQuery = useModelReviewDetailQuery(
     client,
+    currentUserId,
     selectedModelId,
     detailPage,
     10,
@@ -235,6 +239,7 @@ const ModelRankingsPageClassic = ({
     refreshCurrentModel,
   } = useModelReviewMutations(
     client,
+    currentUserId,
     selectedModelId,
     filtersKey,
   );

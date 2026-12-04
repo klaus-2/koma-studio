@@ -1,5 +1,7 @@
-import { buildUrl } from "../config/api";
-import { fetchWithTimeoutAndRetry } from "../utils/http";
+import {
+  createAuthorizedRequest,
+  type AuthorizedRequestAuth,
+} from "./authorized-request";
 
 export type RankingMetric = "overall" | "quality" | "speed" | "costBenefit" | "easeOfUse";
 
@@ -117,11 +119,6 @@ export interface ModelReviewFormPayload {
   deviceType: ModelReviewDeviceType | null;
 }
 
-interface ModelReviewsClientAuth {
-  getAuthToken: () => string | null;
-  refreshSession: () => Promise<string | null>;
-}
-
 const toQueryString = (filters: ModelLeaderboardFilters): string => {
   const params = new URLSearchParams({
     ranking: filters.ranking,
@@ -136,53 +133,7 @@ const toQueryString = (filters: ModelLeaderboardFilters): string => {
   return params.toString();
 };
 
-const parseApiError = async (response: Response): Promise<string> => {
-  try {
-    const payload = (await response.json()) as { error?: string; detail?: string } | null;
-    return payload?.error ?? payload?.detail ?? `Error ${response.status}`;
-  } catch {
-    return `Error ${response.status}`;
-  }
-};
-
-const createAuthorizedRequest = ({ getAuthToken, refreshSession }: ModelReviewsClientAuth) => {
-  return async <TPayload>(path: string, init: RequestInit = {}): Promise<TPayload> => {
-    const doRequest = async (token: string): Promise<Response> =>
-      fetchWithTimeoutAndRetry(buildUrl("authUrl", path), {
-        ...init,
-        headers: {
-          "Content-Type": "application/json",
-          ...init.headers,
-          Authorization: `Bearer ${token}`,
-        },
-      });
-
-    let token = getAuthToken();
-    if (!token) {
-      token = await refreshSession();
-    }
-    if (!token) {
-      throw new Error("Session expired. Please sign in again.");
-    }
-
-    let response = await doRequest(token);
-    if (response.status === 401) {
-      const refreshedToken = await refreshSession();
-      if (!refreshedToken) {
-        throw new Error("Session expired. Please sign in again.");
-      }
-      response = await doRequest(refreshedToken);
-    }
-
-    if (!response.ok) {
-      throw new Error(await parseApiError(response));
-    }
-
-    return (await response.json()) as TPayload;
-  };
-};
-
-export const createModelReviewsClient = (auth: ModelReviewsClientAuth) => {
+export const createModelReviewsClient = (auth: AuthorizedRequestAuth) => {
   const authorizedRequest = createAuthorizedRequest(auth);
 
   return {

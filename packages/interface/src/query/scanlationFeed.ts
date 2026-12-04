@@ -41,11 +41,12 @@ export interface ScanlationFeedQueryData {
 
 export const useScanlationFeedQuery = (
   client: ScanlationFeedClientLike,
+  userId: string,
   tab: string,
   canModerate: boolean,
 ) =>
   useQuery({
-    queryKey: appQueryKeys.scanlationFeed.data(tab, canModerate),
+    queryKey: appQueryKeys.scanlationFeed.data(userId, tab, canModerate),
     queryFn: async (): Promise<ScanlationFeedQueryData> => {
       const [prof, postsPl, sentPl, recvPl] = await Promise.all([
         client.getProfile(),
@@ -118,7 +119,11 @@ export const useScanlationFeedMutations = (
   currentUser: { id?: string; name?: string; email?: string },
 ) => {
   const queryClient = useQueryClient();
-  const queryKey = appQueryKeys.scanlationFeed.data(tab, canModerate);
+  const queryKey = appQueryKeys.scanlationFeed.data(
+    currentUser.id ?? "anonymous",
+    tab,
+    canModerate,
+  );
 
   const saveProfileMutation = useMutation({
     mutationFn: (payload: Parameters<ScanlationFeedClientLike["saveProfile"]>[0]) =>

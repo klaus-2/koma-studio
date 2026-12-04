@@ -332,7 +332,12 @@ export const ScanlationFeedPage = ({
     details: '',
   });
 
-  const feedDataQuery = useScanlationFeedQuery(client, tab, canModerate);
+  const feedDataQuery = useScanlationFeedQuery(
+    client,
+    user?.id ?? 'anonymous',
+    tab,
+    canModerate,
+  );
   const {
     saveProfileMutation,
     createPostMutation,

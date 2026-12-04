@@ -3,6 +3,10 @@ import { desktopBridge, setDesktopBridgeProvider } from "../desktop-bridge";
 import { setUiI18n } from "@koma/ui/i18n-port";
 import { setUiScaleNativeZoomHandler } from "@koma/ui/utils/applyUiScale";
 import { invokeCommand, tauriApi } from "./api";
+import {
+  invalidateLocalApiSessionSecret,
+  loadMemoizedLocalApiSessionSecret,
+} from "./local-api-session-secret";
 import { setRuntimeAdapter } from "@koma/auth/runtime-adapter";
 import { isAuthDisabledFlag } from "@shared/auth-disabled";
 import { desktopCommandChannels, localApiSessionHeader } from "@shared/desktop-api";
@@ -27,17 +31,14 @@ setUiScaleNativeZoomHandler(async (scale) => {
   }
 });
 
-const loadSessionSecret = async (): Promise<string | null> => {
-  try {
-    const value = await invokeCommand<string | null>(
+export { invalidateLocalApiSessionSecret };
+
+const loadSessionSecret = (): Promise<string | null> =>
+  loadMemoizedLocalApiSessionSecret(() =>
+    invokeCommand<string | null>(
       desktopCommandChannels.localBackend.getSessionSecret,
-    );
-    return typeof value === "string" && value.trim() ? value : null;
-  } catch (error) {
-    console.error("[local-api] failed to load the session secret:", error);
-    return null;
-  }
-};
+    ),
+  );
 
 const resolveLocalApiBase = (): string | null => {
   try {

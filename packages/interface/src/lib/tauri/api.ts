@@ -8,6 +8,7 @@ import type {
 import {
   desktopCommandChannels,
 } from "@shared/desktop-api";
+import { invalidateLocalApiSessionSecret } from "./local-api-session-secret";
 import type {
   AuthLoginPayload,
   AuthRegisterPayload,
@@ -168,6 +169,7 @@ export const installTauriRuntimeConfigSubscription = (): void => {
   runtimeConfigUpdatedBound = true;
   void listenToDesktopEvent("desktop:runtime-config:updated", (payload) => {
     runtimeConfigCache = mergeRuntimeConfigWithBuildEnv(payload);
+    invalidateLocalApiSessionSecret();
   }).catch((error: unknown) => {
     runtimeConfigUpdatedBound = false;
     console.warn("[tauri-runtime-config] failed to bind update events:", error);
@@ -496,8 +498,13 @@ const tauriDesktopBridge: IDesktopBridge = {
     getPreferences: () => invokeCommand(desktopCommandChannels.locale.getPreferences),
   },
   checkLocalBackend: () => invokeCommand(desktopCommandChannels.localBackend.check),
-  restartLocalBackend: () =>
-    invokeCommand(desktopCommandChannels.localBackend.restart),
+  restartLocalBackend: async () => {
+    try {
+      return await invokeCommand(desktopCommandChannels.localBackend.restart);
+    } finally {
+      invalidateLocalApiSessionSecret();
+    }
+  },
   sessionLog: (payload: DesktopSessionLogPayload) =>
     invokeCommand<void>(desktopCommandChannels.logging.sessionLog, { payload }),
   openExternal: (url: string) =>

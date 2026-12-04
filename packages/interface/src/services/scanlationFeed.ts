@@ -1,5 +1,7 @@
-import { buildUrl } from "../config/api";
-import { fetchWithTimeoutAndRetry } from "../utils/http";
+import {
+  createAuthorizedRequest,
+  type AuthorizedRequestAuth,
+} from "./authorized-request";
 
 export type FeedProfileStatus = "pending_setup" | "active" | "suspended";
 export type FeedPostType = "recruitment" | "showcase";
@@ -148,60 +150,10 @@ export interface FeedBan {
   matchedTargets?: Array<{ targetType: string; targetHash: string }>;
 }
 
-interface FeedClientAuth {
-  getAuthToken: () => string | null;
-  refreshSession: () => Promise<string | null>;
-}
-
-const parseApiError = async (response: Response): Promise<string> => {
-  try {
-    const payload = (await response.json()) as { error?: string; detail?: string } | null;
-    return payload?.error ?? payload?.detail ?? `Error ${response.status}`;
-  } catch {
-    return `Error ${response.status}`;
-  }
-};
-
-const createAuthorizedRequest = ({ getAuthToken, refreshSession }: FeedClientAuth) => {
-  return async <TPayload>(path: string, init: RequestInit = {}): Promise<TPayload> => {
-    const doRequest = async (token: string): Promise<Response> =>
-      fetchWithTimeoutAndRetry(buildUrl("authUrl", path), {
-        ...init,
-        headers: {
-          "Content-Type": "application/json",
-          ...init.headers,
-          Authorization: `Bearer ${token}`,
-        },
-      });
-
-    let token = getAuthToken();
-    if (!token) {
-      token = await refreshSession();
-    }
-    if (!token) {
-      throw new Error("Session expired. Please sign in again.");
-    }
-
-    let response = await doRequest(token);
-    if (response.status === 401) {
-      const initialUnauthorizedMessage = await parseApiError(response.clone());
-      const refreshedToken = await refreshSession();
-      if (!refreshedToken) {
-        throw new Error(initialUnauthorizedMessage);
-      }
-      response = await doRequest(refreshedToken);
-    }
-
-    if (!response.ok) {
-      throw new Error(await parseApiError(response));
-    }
-
-    return (await response.json()) as TPayload;
-  };
-};
-
-export const createScanlationFeedClient = (auth: FeedClientAuth) => {
-  const authorizedRequest = createAuthorizedRequest(auth);
+export const createScanlationFeedClient = (auth: AuthorizedRequestAuth) => {
+  const authorizedRequest = createAuthorizedRequest(auth, {
+    preserveUnauthorizedMessage: true,
+  });
 
   return {
     getProfile: (): Promise<FeedProfile> => authorizedRequest("/api/feed/profile"),

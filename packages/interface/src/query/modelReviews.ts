@@ -17,30 +17,33 @@ interface ModelReviewsClientLike {
 
 export const useModelReviewsLeaderboardQuery = (
   client: ModelReviewsClientLike,
+  userId: string,
   filters: ModelLeaderboardFilters,
   filtersKey: string,
 ) =>
   useQuery({
-    queryKey: appQueryKeys.modelReviews.leaderboard(filtersKey),
+    queryKey: appQueryKeys.modelReviews.leaderboard(userId, filtersKey),
     queryFn: () => client.fetchLeaderboard(filters),
   });
 
 export const useModelReviewDetailQuery = (
   client: ModelReviewsClientLike,
+  userId: string,
   modelId: string | null,
   page: number,
   pageSize: number,
 ) =>
   useQuery({
     queryKey: modelId
-      ? appQueryKeys.modelReviews.detail(modelId, page, pageSize)
-      : ["model-reviews", "detail", "idle"],
+      ? appQueryKeys.modelReviews.detail(userId, modelId, page, pageSize)
+      : ["model-reviews", "detail", userId, "idle"],
     queryFn: () => client.fetchModelDetail(modelId as string, page, pageSize),
     enabled: Boolean(modelId),
   });
 
 export const useModelReviewMutations = (
   client: ModelReviewsClientLike,
+  userId: string,
   modelId: string | null,
   filtersKey: string,
 ) => {
@@ -49,10 +52,10 @@ export const useModelReviewMutations = (
   const refreshCurrentModel = async (targetId: string, page = 1, pageSize = 10) => {
     await Promise.all([
       queryClient.invalidateQueries({
-        queryKey: appQueryKeys.modelReviews.leaderboard(filtersKey),
+        queryKey: appQueryKeys.modelReviews.leaderboard(userId, filtersKey),
       }),
       queryClient.invalidateQueries({
-        queryKey: appQueryKeys.modelReviews.detail(targetId, page, pageSize),
+        queryKey: appQueryKeys.modelReviews.detail(userId, targetId, page, pageSize),
       }),
     ]);
   };
