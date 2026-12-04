@@ -1,4 +1,5 @@
 import { desktopBridge } from "@/lib/desktop-bridge";
+import { fetchWithTimeoutAndRetry } from "@/utils/http";
 export type DiscordWebhookEventKey =
   | "processStart"
   | "processComplete"
@@ -349,13 +350,23 @@ const shouldSkipByDedupe = (eventKey: DiscordWebhookEventKey, context: DiscordWe
   const now = Date.now();
   const previousExpiry = cache[dedupeRule.key];
   if (typeof previousExpiry === "number" && previousExpiry > now) {
-    writeDedupeCache(cache);
     return true;
   }
 
-  cache[dedupeRule.key] = now + dedupeRule.ttlMs;
-  writeDedupeCache(cleanupDedupeCache(cache));
   return false;
+};
+
+const recordDedupeSent = (
+  eventKey: DiscordWebhookEventKey,
+  context: DiscordWebhookEventContext,
+): void => {
+  const dedupeRule = buildDedupeRule(eventKey, context);
+  if (!dedupeRule) {
+    return;
+  }
+  const cache = cleanupDedupeCache(readDedupeCache());
+  cache[dedupeRule.key] = Date.now() + dedupeRule.ttlMs;
+  writeDedupeCache(cleanupDedupeCache(cache));
 };
 
 const formatMetricValue = (value: string | number | boolean | null | undefined): string | null => {
@@ -472,7 +483,7 @@ const sendWebhookPayload = async (
   }
 
   try {
-    const response = await fetch(validatedUrl, {
+    const response = await fetchWithTimeoutAndRetry(validatedUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -548,7 +559,15 @@ export const sendDiscordWebhookEvent = async (
   const payload = buildEventPayload(config, eventKey, context);
   const result = await sendWebhookPayload(validation.normalizedUrl, payload);
   if (!result.ok) {
+    desktopBridge.desktop
+      ?.sessionLog({
+        level: "warn",
+        source: "renderer",
+        message: `discord webhook failed (${eventKey}): ${result.error ?? "send-failed"}`,
+      })
+      .catch(() => undefined);
     return { sent: false, reason: result.error ?? "send-failed", result };
   }
+  recordDedupeSent(eventKey, context);
   return { sent: true, result };
 };
