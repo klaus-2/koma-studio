@@ -254,6 +254,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
   const clearLocalSession = useCallback(() => {
     queryClient.setQueryData<AuthSessionSnapshot | null>(appQueryKeys.auth.session, null);
+    queryClient.removeQueries({ queryKey: ["scanlation-feed"] });
+    queryClient.removeQueries({ queryKey: ["model-reviews"] });
   }, [queryClient]);
 
   const clearBanState = useCallback(() => {

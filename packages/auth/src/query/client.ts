@@ -20,11 +20,13 @@ export const appQueryKeys = {
   },
   authConfig: ["auth-config"] as const,
   modelReviews: {
-    leaderboard: (filtersKey: string) => ["model-reviews", "leaderboard", filtersKey] as const,
-    detail: (modelId: string, page: number, pageSize: number) =>
-      ["model-reviews", "detail", modelId, page, pageSize] as const,
+    leaderboard: (userId: string, filtersKey: string) =>
+      ["model-reviews", "leaderboard", userId, filtersKey] as const,
+    detail: (userId: string, modelId: string, page: number, pageSize: number) =>
+      ["model-reviews", "detail", userId, modelId, page, pageSize] as const,
   },
   scanlationFeed: {
-    data: (tab: string, canModerate: boolean) => ["scanlation-feed", "data", tab, canModerate] as const,
+    data: (userId: string, tab: string, canModerate: boolean) =>
+      ["scanlation-feed", "data", userId, tab, canModerate] as const,
   },
 };

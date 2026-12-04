@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AuthProvider, useAuthContext, type AuthUser } from "./context";
+import { appQueryKeys } from "./query/client";
 import { setRuntimeAdapter, type KomaRuntimeAdapter } from "./runtime-adapter";
 import { setUiI18n } from "@koma/ui/i18n-port";
 import type {
@@ -69,10 +70,11 @@ let latestGetToken: (() => string | null) | null = null;
 let latestAuthenticated = false;
 let latestAuthDisabled = false;
 let latestLoading = false;
+let latestLogout: (() => Promise<void>) | null = null;
 
 const Probe = () => {
   probeRenders += 1;
-  const { user, refreshSession, getAuthToken, isAuthenticated, isAuthDisabled, isLoading } =
+  const { user, refreshSession, getAuthToken, isAuthenticated, isAuthDisabled, isLoading, logout } =
     useAuthContext();
   latestUser = user;
   latestRefresh = refreshSession;
@@ -80,6 +82,7 @@ const Probe = () => {
   latestAuthenticated = isAuthenticated;
   latestAuthDisabled = isAuthDisabled;
   latestLoading = isLoading;
+  latestLogout = logout;
   return null;
 };
 
@@ -98,6 +101,7 @@ const renderProbe = (
       </AuthProvider>
     </QueryClientProvider>,
   );
+  return queryClient;
 };
 
 describe("AuthProvider session snapshot identity", () => {
@@ -159,5 +163,24 @@ describe("AuthProvider session snapshot identity", () => {
     expect(latestAuthDisabled).toBe(true);
     expect(latestLoading).toBe(false);
     expect(latestUser).toBeNull();
+  });
+
+  it("purges user-scoped feed and model review caches on logout", async () => {
+    const sessionImpl = vi.fn(async () => sessionEnvelope("token-1"));
+    const queryClient = renderProbe(sessionImpl);
+
+    await waitFor(() => expect(latestUser).not.toBeNull());
+
+    const feedKey = appQueryKeys.scanlationFeed.data("user-1", "recruitment", false);
+    const reviewsKey = appQueryKeys.modelReviews.leaderboard("user-1", "all");
+    queryClient.setQueryData(feedKey, { posts: ["secret"] });
+    queryClient.setQueryData(reviewsKey, { leaderboard: ["secret"] });
+
+    await act(async () => {
+      await latestLogout?.();
+    });
+
+    expect(queryClient.getQueryData(feedKey)).toBeUndefined();
+    expect(queryClient.getQueryData(reviewsKey)).toBeUndefined();
   });
 });
