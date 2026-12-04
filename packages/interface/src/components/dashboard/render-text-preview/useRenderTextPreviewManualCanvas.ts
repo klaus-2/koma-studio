@@ -4,7 +4,7 @@
 // Note: the preset-submenu reset effect logically belongs to the context-menu
 // cluster but sits here to preserve the original hook order.
 
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type React from 'react';
 import type { LoadedImage } from '../../../types/dashboard.types';
 import {
@@ -18,11 +18,23 @@ import {
   createWandFrameCanvas,
 } from './canvasDrawing';
 
-const paintSegBrush = async (ctx: CanvasRenderingContext2D, dataUrl: string): Promise<void> => {
+const paintSegBrush = async (
+  ctx: CanvasRenderingContext2D,
+  dataUrl: string,
+  isCurrent: () => boolean,
+): Promise<void> => {
   try {
     const blob = await dataUrlToBlob(dataUrl);
+    if (!isCurrent()) return;
     const source = await decodeToImageBitmap(blob);
-    ctx.drawImage(source, 0, 0, ctx.canvas.width, ctx.canvas.height);
+    try {
+      if (!isCurrent()) return;
+      ctx.drawImage(source, 0, 0, ctx.canvas.width, ctx.canvas.height);
+    } finally {
+      if ('close' in source && typeof source.close === 'function') {
+        source.close();
+      }
+    }
   } catch {
   }
 };
@@ -150,6 +162,13 @@ export const useRenderTextPreviewManualCanvas = ({
     [image.width, image.height],
   );
 
+  const segBrushPaintSeqRef = useRef(0);
+  const segBrushLastPaintRef = useRef<{ w: number; h: number; url: string | null }>({
+    w: 0,
+    h: 0,
+    url: null,
+  });
+
   const redrawSegBrushCanvas = useCallback(() => {
     const canvas = segBrushCanvasRef.current;
     const container = overlayRef.current;
@@ -158,14 +177,26 @@ export const useRenderTextPreviewManualCanvas = ({
     if (rect.width <= 0 || rect.height <= 0) return;
     const newW = Math.round(rect.width);
     const newH = Math.round(rect.height);
+    const savedUrl = segBrushDataUrlRef.current;
+    const last = segBrushLastPaintRef.current;
+    if (
+      canvas.width === newW &&
+      canvas.height === newH &&
+      last.w === newW &&
+      last.h === newH &&
+      last.url === savedUrl
+    ) {
+      return;
+    }
+    const seq = (segBrushPaintSeqRef.current += 1);
+    segBrushLastPaintRef.current = { w: newW, h: newH, url: savedUrl };
     canvas.width = newW;
     canvas.height = newH;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.clearRect(0, 0, newW, newH);
-    const savedUrl = segBrushDataUrlRef.current;
     if (!savedUrl) return;
-    void paintSegBrush(ctx, savedUrl);
+    void paintSegBrush(ctx, savedUrl, () => segBrushPaintSeqRef.current === seq);
   }, []);
 
   const commitPaintLayer = useCallback(() => {

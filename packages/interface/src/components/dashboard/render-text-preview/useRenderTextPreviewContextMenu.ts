@@ -106,9 +106,21 @@ export const useRenderTextPreviewContextMenu = ({
   useEffect(() => {
     const container = overlayRef.current;
     if (!container) return;
-    const observer = new ResizeObserver(() => redrawSegBrushCanvas());
+    let rafId = 0;
+    const observer = new ResizeObserver(() => {
+      if (rafId !== 0) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        redrawSegBrushCanvas();
+      });
+    });
     observer.observe(container);
-    return () => observer.disconnect();
+    return () => {
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+      }
+      observer.disconnect();
+    };
   }, [redrawSegBrushCanvas]);
 
   useEffect(() => {

@@ -464,11 +464,14 @@ export const useDashboardModeCoachmarks = ({
     }
 
     if (driverRef.current?.isActive()) {
-      navSeqRef.current += 1;
-      persistStatusRef.current = 'dismissed';
+      const restartToken = (navSeqRef.current += 1);
+      persistStatusRef.current = null;
       driverRef.current.destroy();
       driverRef.current = null;
       await settleTourUi(32);
+      if (navSeqRef.current !== restartToken) {
+        return;
+      }
     }
 
     stepsRef.current = steps;

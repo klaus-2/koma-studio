@@ -213,14 +213,36 @@ export const useCompareReviewModel = ({
     },
     [panOffset.x, panOffset.y],
   );
+  const pendingPanRef = useRef<{ x: number; y: number } | null>(null);
+  const panRafRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (panRafRef.current !== null) {
+        window.cancelAnimationFrame(panRafRef.current);
+        panRafRef.current = null;
+      }
+    },
+    [],
+  );
+
   const movePan = useCallback(
     (event: ReactPointerEvent<HTMLElement>): void => {
       const drag = panDragRef.current;
       if (drag === null || drag.pointerId !== event.pointerId) return;
-      setPanOffset({
+      pendingPanRef.current = {
         x: drag.originX + (event.clientX - drag.startX),
         y: drag.originY + (event.clientY - drag.startY),
-      });
+      };
+      if (panRafRef.current === null) {
+        panRafRef.current = window.requestAnimationFrame(() => {
+          panRafRef.current = null;
+          const next = pendingPanRef.current;
+          if (next !== null) {
+            pendingPanRef.current = null;
+            setPanOffset(next);
+          }
+        });
+      }
     },
     [setPanOffset],
   );
@@ -228,11 +250,20 @@ export const useCompareReviewModel = ({
     (event: ReactPointerEvent<HTMLElement>): void => {
       if (panDragRef.current?.pointerId !== event.pointerId) return;
       panDragRef.current = null;
+      if (panRafRef.current !== null) {
+        window.cancelAnimationFrame(panRafRef.current);
+        panRafRef.current = null;
+      }
+      const pending = pendingPanRef.current;
+      if (pending !== null) {
+        pendingPanRef.current = null;
+        setPanOffset(pending);
+      }
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
       }
     },
-    [],
+    [setPanOffset],
   );
 
   // Same paint protocol as the render stage's preview canvas: one rAF-gated

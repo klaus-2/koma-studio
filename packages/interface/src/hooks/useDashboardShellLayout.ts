@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { getEffectiveCssRootZoom } from '@koma/ui/utils/applyUiScale';
 
 import {
@@ -126,6 +126,14 @@ export function useDashboardShellLayout({
     topbarToolsRevealRef,
   ]);
 
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      resizeCleanupRef.current?.();
+    },
+    [],
+  );
+
   const startSidebarResize = useCallback((side: 'left' | 'right', startX: number) => {
     if (isCompactViewport) {
       return;
@@ -166,15 +174,28 @@ export function useDashboardShellLayout({
       }
     };
 
-    const stopResize = () => {
+    let stopped = false;
+    const teardownResize = () => {
+      if (stopped) return;
+      stopped = true;
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
       window.removeEventListener('mousemove', handlePointerMove);
       window.removeEventListener('mouseup', stopResize);
+      window.removeEventListener('blur', stopResize);
+      window.removeEventListener('pointercancel', stopResize);
       if (frame !== null) {
         window.cancelAnimationFrame(frame);
         frame = null;
       }
+      if (resizeCleanupRef.current === teardownResize) {
+        resizeCleanupRef.current = null;
+      }
+    };
+
+    const stopResize = () => {
+      if (stopped) return;
+      teardownResize();
       if (side === 'left') {
         setLeftSidebarWidth(pendingWidth);
       } else {
@@ -182,17 +203,16 @@ export function useDashboardShellLayout({
       }
     };
 
+    resizeCleanupRef.current?.();
+    resizeCleanupRef.current = teardownResize;
     document.body.style.cursor = 'ew-resize';
     document.body.style.userSelect = 'none';
     window.addEventListener('mousemove', handlePointerMove);
     window.addEventListener('mouseup', stopResize);
+    window.addEventListener('blur', stopResize);
+    window.addEventListener('pointercancel', stopResize);
 
-    return () => {
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-      window.removeEventListener('mousemove', handlePointerMove);
-      window.removeEventListener('mouseup', stopResize);
-    };
+    return teardownResize;
   }, [isCompactViewport, leftSidebarWidth, rightSidebarWidth, leftSidebarRef, rightSidebarRef]);
 
   const resizeLeftSidebarBy = useCallback((delta: number) => {
