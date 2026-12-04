@@ -38,16 +38,19 @@ if (playwrightWebAccess) {
 
 /** First-launch MSI/Tauri IPC may not be ready — retry with backoff. */
 const hydrateRuntimeConfigWithRetry = async (): Promise<void> => {
+  let lastError: unknown = null;
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
       await desktopBridge.hydrateRuntimeConfig();
       return;
-    } catch {
+    } catch (error: unknown) {
+      lastError = error;
       if (attempt < 4) {
         await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1)));
       }
     }
   }
+  console.warn("[bootstrap] runtime config hydration exhausted retries:", lastError);
 };
 
 const appendKomaFontStylesheet = (): void => {
@@ -101,21 +104,18 @@ const bootstrap = async (): Promise<void> => {
   void preloadRoute(resolveInitialPreloadRoute(initialRoute)).catch(() => undefined);
   const localePreloadPromise = preloadInitialLocaleCatalog();
 
-  // Eager hydration BEFORE React render: on first launch after MSI install
-  // the IPC bridge may not be ready; a single-shot call leaves localhost
-  // defaults and breaks the first sign-in.
-  const runtimeConfigPromise = desktopBridge.isDesktopRuntime()
-    ? hydrateRuntimeConfigWithRetry()
-    : Promise.resolve();
+  // Hydrate desktop runtime config in the background so slow first-launch IPC
+  // never blocks first paint; getApiConfig() reads the cache lazily and
+  // installTauriRuntimeConfigSubscription() pushes updates when ready.
+  if (desktopBridge.isDesktopRuntime()) {
+    void hydrateRuntimeConfigWithRetry();
+  }
 
   const localeBudgetPromise = new Promise<void>((resolve) => {
     window.setTimeout(resolve, 150);
   });
 
-  await Promise.all([
-    runtimeConfigPromise,
-    Promise.race([localePreloadPromise, localeBudgetPromise]),
-  ]);
+  await Promise.race([localePreloadPromise, localeBudgetPromise]);
 
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement, {
     onUncaughtError: (error, errorInfo) => {
