@@ -71,7 +71,8 @@ export async function syncDiscordRpcEnabled(
   if (typeof window !== "undefined") {
     try {
       window.localStorage.setItem(DISCORD_RPC_STORAGE_KEY, String(enabled));
-    } catch {
+    } catch (error: unknown) {
+      console.warn("[discord-rpc] failed to persist preference:", error);
     }
   }
   if (!bridge) {

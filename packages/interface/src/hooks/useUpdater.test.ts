@@ -866,4 +866,30 @@ describe("useUpdater", () => {
       vi.useRealTimers();
     }
   });
+
+  it("reverts autoInstallOnQuit when bridge setAutoInstall rejects", async () => {
+    const bridge = createTestUpdaterBridge();
+    const setAutoInstallMock = vi.fn().mockRejectedValue(new Error("IPC failed"));
+    Object.assign(bridge, { setAutoInstall: setAutoInstallMock });
+    bridge.getState.mockResolvedValue(buildBridgeState({ autoInstallOnQuit: true }));
+    updaterBridgeRef.current = bridge;
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    try {
+      const view = renderUpdater();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(view.result.current.api.autoInstallOnQuit).toBe(true);
+
+      await act(async () => {
+        await view.result.current.api.setAutoInstall(false);
+      });
+
+      expect(view.result.current.api.autoInstallOnQuit).toBe(true);
+      expect(warnSpy).toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
 });

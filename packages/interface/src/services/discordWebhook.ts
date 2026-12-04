@@ -452,7 +452,8 @@ const parseResponseError = async (response: Response): Promise<string> => {
     const json = JSON.parse(text) as Record<string, unknown>;
     const message = sanitizeText(String(json.message ?? json.error ?? ""), MAX_ERROR_LENGTH);
     if (message) return message;
-  } catch {
+  } catch (error: unknown) {
+    console.warn("[discordWebhook] non-JSON error response:", error);
   }
 
   return sanitizeText(text, MAX_ERROR_LENGTH) || `HTTP error ${response.status}`;

@@ -71,7 +71,8 @@ function persistHardwareOverrides(overrides: HardwareOverrides): void {
     } else {
       window.localStorage.setItem(HARDWARE_OVERRIDES_STORAGE_KEY, JSON.stringify(clean));
     }
-  } catch {
+  } catch (error: unknown) {
+    console.warn("[hardware-profile] failed to persist overrides:", error);
   }
 }
 

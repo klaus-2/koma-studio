@@ -140,8 +140,8 @@ export const markCalibrationOfferAnswered = (): void => {
       CALIBRATION_OFFER_STORAGE_KEY,
       JSON.stringify({ answeredAt: new Date().toISOString() }),
     );
-  } catch {
-
+  } catch (error: unknown) {
+    console.warn("[calibration-offer] failed to persist response:", error);
   }
 };
 

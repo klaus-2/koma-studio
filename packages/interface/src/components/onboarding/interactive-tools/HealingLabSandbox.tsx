@@ -189,7 +189,8 @@ export function HealingLabSandbox({
     setErrorMessage(null);
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
+    } catch (error: unknown) {
+      console.warn('[HealingLabSandbox] setPointerCapture failed:', error);
     }
 
     setLiveStroke([pt]);
@@ -214,7 +215,8 @@ export function HealingLabSandbox({
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
       }
-    } catch {
+    } catch (error: unknown) {
+      console.warn('[HealingLabSandbox] releasePointerCapture failed:', error);
     }
 
     const pt = surfaceRef.current

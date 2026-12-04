@@ -35,7 +35,8 @@ const paintSegBrush = async (
         source.close();
       }
     }
-  } catch {
+  } catch (error: unknown) {
+    console.warn('[useRenderTextPreviewManualCanvas] failed to paint brush:', error);
   }
 };
 

@@ -217,7 +217,8 @@ export const I18nProvider = ({ children }: { children: ReactNode }) => {
 
     try {
       window.localStorage.setItem(LOCALE_STORAGE_KEY, locale);
-    } catch {
+    } catch (error: unknown) {
+      console.warn("[i18n] failed to persist locale:", error);
     }
   }, [locale]);
 

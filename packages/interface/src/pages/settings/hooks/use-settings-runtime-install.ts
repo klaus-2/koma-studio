@@ -164,7 +164,8 @@ export const useSettingsRuntimeInstall = ({ t }: UseSettingsRuntimeInstallArgs) 
     try {
       await desktopBridge.desktop.cancelMiniBackendRuntimeInstall();
       setRuntimeInstallFeedback("Runtime installation cancelled. Partial downloads are kept for resume.");
-    } catch {
+    } catch (error: unknown) {
+      console.warn("[settings-runtime] cancel install failed:", error);
     }
   }, []);
 

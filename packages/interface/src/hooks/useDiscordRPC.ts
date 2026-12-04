@@ -54,7 +54,8 @@ const toDashboardName = (user: DiscordDashboardUser, fallbackLabel: string): str
 const runSilently = async (callback: () => Promise<void>): Promise<void> => {
   try {
     await callback();
-  } catch {
+  } catch (error: unknown) {
+    console.warn("[discord-rpc] activity update failed:", error);
   }
 };
 

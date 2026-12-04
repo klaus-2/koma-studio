@@ -34,7 +34,8 @@ const saveCleanerAiModelConfig = (config: ImageEditModelConfig): void => {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(CLEANER_AI_MODEL_CONFIG_STORAGE_KEY, JSON.stringify(config));
-  } catch {
+  } catch (error: unknown) {
+    console.warn('[cleaner-store] failed to persist AI model config:', error);
   }
 };
 

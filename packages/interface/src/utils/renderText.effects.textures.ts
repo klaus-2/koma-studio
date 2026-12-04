@@ -40,7 +40,8 @@ const safePutImageData = (
 ): void => {
   try {
     ctx.putImageData(imageData, 0, 0);
-  } catch {
+  } catch (error: unknown) {
+    console.warn("[render-text-textures] putImageData failed:", error);
   }
 };
 

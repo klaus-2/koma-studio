@@ -754,6 +754,7 @@ const useProvideUpdater = (): { api: UseUpdaterApi; progress: UpdaterProgress } 
       await runGithubCheck(channel);
     },
     setAutoInstall: async (enabled: boolean) => {
+      const previous = state.autoInstallOnQuit;
       patchState({
         autoInstallOnQuit: enabled,
       });
@@ -762,7 +763,9 @@ const useProvideUpdater = (): { api: UseUpdaterApi; progress: UpdaterProgress } 
         if (nextState) {
           patchState({ autoInstallOnQuit: nextState.autoInstallOnQuit });
         }
-      } catch {
+      } catch (error: unknown) {
+        patchState({ autoInstallOnQuit: previous });
+        console.warn("[updater] setAutoInstall failed:", error);
       }
     },
   }), [

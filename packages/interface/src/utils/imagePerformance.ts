@@ -10,7 +10,8 @@ export const decodeToImageBitmap = async (
   if (typeof createImageBitmap === "function") {
     try {
       return await createImageBitmap(source);
-    } catch {
+    } catch (error: unknown) {
+      console.warn("[imagePerformance] createImageBitmap failed, falling back to Image:", error);
     }
   }
 

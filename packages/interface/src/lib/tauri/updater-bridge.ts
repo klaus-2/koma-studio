@@ -28,7 +28,8 @@ const bindUpdaterEvents = (): void => {
     updaterListeners.forEach((listener) => {
       try {
         listener(parsed);
-      } catch {
+      } catch (error: unknown) {
+        console.warn("[tauri-updater] listener threw:", error);
       }
     });
   }).catch((error: unknown) => {

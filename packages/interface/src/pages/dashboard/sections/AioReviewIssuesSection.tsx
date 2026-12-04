@@ -55,7 +55,8 @@ const readStoredFilterKind = (): AioReviewFilterKind => {
 const writeStoredFilterKind = (kind: AioReviewFilterKind): void => {
   try {
     window.localStorage.setItem(AIO_REVIEW_FILTER_STORAGE_KEY, kind);
-  } catch {
+  } catch (error: unknown) {
+    console.warn('[AioReviewIssuesSection] failed to persist filter:', error);
   }
 };
 

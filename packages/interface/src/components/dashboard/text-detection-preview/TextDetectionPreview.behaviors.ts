@@ -20,7 +20,8 @@ const paintSegBrush = async (ctx: CanvasRenderingContext2D, dataUrl: string): Pr
     const blob = await dataUrlToBlob(dataUrl);
     const source = await decodeToImageBitmap(blob);
     ctx.drawImage(source, 0, 0, ctx.canvas.width, ctx.canvas.height);
-  } catch {
+  } catch (error: unknown) {
+    console.warn('[TextDetectionPreview] failed to paint segmentation brush:', error);
   }
 };
 
