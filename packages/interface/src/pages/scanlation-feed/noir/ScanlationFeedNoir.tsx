@@ -870,7 +870,7 @@ export const ScanlationFeedPage = ({
      Render
      ═══════════════════════════════════════════ */
   return (
-    <div className="relative">
+    <div className="relative pb-20">
       {/* ScanlationFeedContent is memoized — every prop here must stay
           referentially stable across composer keystrokes (no inline arrows). */}
       <ScanlationFeedContent
