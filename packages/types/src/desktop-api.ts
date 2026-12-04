@@ -863,7 +863,7 @@ export interface IDesktopBridge {
     workingResolutionMegapixels?: number | null;
     workingResolutionOcrClean?: boolean | null;
   }): Promise<unknown>;
-  onMiniBackendRuntimeState(listener: MiniBackendRuntimeListener): void;
+  onMiniBackendRuntimeState(listener: MiniBackendRuntimeListener): (() => void) | void;
   offMiniBackendRuntimeState(listener: MiniBackendRuntimeListener): void;
   locale: {
     getPreferences(): Promise<unknown>;

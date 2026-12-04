@@ -480,6 +480,46 @@ describe("tauri api wrapper", () => {
 
     expect(getCachedTauriRuntimeConfig().localApiUrl).toBe("http://127.0.0.1:54321");
   });
+
+  it("multiplexes onMiniBackendRuntimeState across 5 subscribers with a single native listen/unlisten", async () => {
+    mockedIsTauri.mockReturnValue(true);
+    const unlisten = vi.fn<UnlistenFn>();
+    let handler: ((event: Event<MiniBackendRuntimeStatePayload>) => void) | undefined;
+
+    mockedListen.mockImplementationOnce(async (_eventName, cb) => {
+      handler = cb as (event: Event<MiniBackendRuntimeStatePayload>) => void;
+      return unlisten;
+    });
+
+    const desktop = tauriApi.desktop;
+    expect(desktop).not.toBeNull();
+
+    const listeners = Array.from({ length: 5 }, () => vi.fn());
+    const unsubs = listeners.map((fn) => desktop?.onMiniBackendRuntimeState(fn));
+
+    await Promise.resolve();
+    expect(mockedListen).toHaveBeenCalledTimes(1);
+
+    handler?.({
+      event: "mini-backend-runtime:event",
+      id: 42,
+      payload: runtimeStatePayload,
+    } as Event<MiniBackendRuntimeStatePayload>);
+
+    for (const fn of listeners) {
+      expect(fn).toHaveBeenCalledTimes(1);
+      expect(fn).toHaveBeenCalledWith(runtimeStatePayload);
+    }
+
+    for (const unsub of unsubs) {
+      if (typeof unsub === "function") {
+        unsub();
+      }
+    }
+    await vi.waitFor(() => {
+      expect(unlisten).toHaveBeenCalledTimes(1);
+    });
+  });
 });
 
 const updaterStatePayload: UpdaterStatusPayload = {

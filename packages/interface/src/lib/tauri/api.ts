@@ -176,79 +176,132 @@ export const installTauriRuntimeConfigSubscription = (): void => {
   });
 };
 
-const registerListener = <TListener>(
-  listeners: Map<TListener, Promise<UnlistenFn>>,
-  listener: TListener,
-  unlistenPromise: Promise<UnlistenFn>,
-): void => {
-  listeners.set(listener, unlistenPromise);
-  void unlistenPromise.catch((error) => {
-    console.error("[desktopBridge] Failed to register event listener", error);
-    listeners.delete(listener);
-  });
+interface MultiplexedEventChannel<TPayload> {
+  subscribe: (listener: (payload: TPayload) => void) => () => void;
+  unsubscribe: (listener: (payload: TPayload) => void) => void;
+  subscribeWithStatus: (listener: (payload: TPayload) => void) => Promise<boolean>;
+}
+
+const createMultiplexedEventChannel = <TPayload>(
+  bind: (dispatch: (payload: TPayload) => void) => Promise<UnlistenFn>,
+): MultiplexedEventChannel<TPayload> => {
+  const listeners = new Set<(payload: TPayload) => void>();
+  let unlistenPromise: Promise<UnlistenFn> | null = null;
+  let generation = 0;
+
+  const dispatch = (payload: TPayload): void => {
+    for (const listener of Array.from(listeners)) {
+      try {
+        listener(payload);
+      } catch (error: unknown) {
+        console.error("[desktopBridge] Event listener threw", error);
+      }
+    }
+  };
+
+  const ensureBound = (): Promise<UnlistenFn> => {
+    if (unlistenPromise) {
+      return unlistenPromise;
+    }
+    generation += 1;
+    const currentGeneration = generation;
+    const pending = bind(dispatch)
+      .then((unlisten) => {
+        if (currentGeneration !== generation || listeners.size === 0) {
+          unlisten();
+          return () => undefined;
+        }
+        return unlisten;
+      })
+      .catch((error: unknown) => {
+        console.error("[desktopBridge] Failed to register event listener", error);
+        if (currentGeneration === generation) {
+          unlistenPromise = null;
+        }
+        throw error;
+      });
+    unlistenPromise = pending;
+    return pending;
+  };
+
+  const unsubscribe = (listener: (payload: TPayload) => void): void => {
+    if (!listeners.delete(listener)) {
+      return;
+    }
+    if (listeners.size === 0 && unlistenPromise) {
+      const pending = unlistenPromise;
+      unlistenPromise = null;
+      generation += 1;
+      void pending
+        .then((unlisten) => unlisten())
+        .catch((error: unknown) => {
+          console.error("[desktopBridge] Failed to unregister event listener", error);
+        });
+    }
+  };
+
+  const subscribe = (listener: (payload: TPayload) => void): (() => void) => {
+    listeners.add(listener);
+    void ensureBound().catch(() => undefined);
+    return () => {
+      unsubscribe(listener);
+    };
+  };
+
+  const subscribeWithStatus = (
+    listener: (payload: TPayload) => void,
+  ): Promise<boolean> => {
+    listeners.add(listener);
+    return ensureBound().then(
+      () => true,
+      () => false,
+    );
+  };
+
+  return { subscribe, unsubscribe, subscribeWithStatus };
 };
 
-const unregisterListener = <TListener>(
-  listeners: Map<TListener, Promise<UnlistenFn>>,
-  listener: TListener,
-): void => {
-  const unlistenPromise = listeners.get(listener);
-  listeners.delete(listener);
-  if (!unlistenPromise) {
-    return;
-  }
-  void unlistenPromise.then((unlisten) => unlisten()).catch((error) => {
-    console.error("[desktopBridge] Failed to unregister event listener", error);
-  });
-};
-
-const registerEventMapListener = <P>(
-  listeners: Map<(payload: P) => void, Promise<UnlistenFn>>,
+const createNormalizedEventChannel = <TPayload>(
   eventName: string,
-  normalize: (value: unknown) => P | null,
-  listener: (payload: P) => void,
-): (() => void) => {
-  registerListener(
-    listeners,
-    listener,
+  normalize: (value: unknown) => TPayload | null,
+): MultiplexedEventChannel<TPayload> =>
+  createMultiplexedEventChannel<TPayload>((dispatch) =>
     listen<unknown>(eventName, (event) => {
       const payload = normalize(event.payload);
       if (payload) {
-        listener(payload);
+        dispatch(payload);
       }
     }),
   );
-  return () => {
-    unregisterListener(listeners, listener);
-  };
-};
-
-const miniBackendRuntimeListeners = new Map<
-  MiniBackendRuntimeListener,
-  Promise<UnlistenFn>
->();
-const modelManagerListeners = new Map<ModelManagerListener, Promise<UnlistenFn>>();
-const forwardedFilesListeners = new Map<
-  (payload: DesktopForwardedFilesPayload) => void,
-  Promise<UnlistenFn>
->();
-const watchFileListeners = new Map<
-  (payload: DesktopWatchFileEvent) => void,
-  Promise<UnlistenFn>
->();
-const batchTrayActionListeners = new Map<
-  (payload: { action: "pause" | "resume" }) => void,
-  Promise<UnlistenFn>
->();
-const closeRequestedListeners = new Map<
-  (payload: { hasUnsavedWork: boolean; batchRunning: boolean }) => void,
-  Promise<UnlistenFn>
->();
 
 const FORWARDED_FILES_EVENT = "desktop:files:forwarded";
 const WATCH_FILE_EVENT = "desktop:watch:file";
 const BATCH_TRAY_ACTION_EVENT = "desktop:batch:tray-action";
 const CLOSE_REQUESTED_EVENT = "desktop:window:close-requested";
+
+const miniBackendRuntimeChannel =
+  createMultiplexedEventChannel<Parameters<MiniBackendRuntimeListener>[0]>((dispatch) =>
+    listenToDesktopEvent("mini-backend-runtime:event", dispatch),
+  );
+const modelManagerChannel = createMultiplexedEventChannel<Parameters<ModelManagerListener>[0]>(
+  (dispatch) => listenToDesktopEvent("model-manager:event", dispatch),
+);
+const forwardedFilesChannel = createNormalizedEventChannel(
+  FORWARDED_FILES_EVENT,
+  (value) => normalizeForwardedFilesPayload(value),
+);
+const watchFileChannel = createNormalizedEventChannel(
+  WATCH_FILE_EVENT,
+  (value) => normalizeWatchFileEvent(value),
+);
+const batchTrayActionChannel = createNormalizedEventChannel(
+  BATCH_TRAY_ACTION_EVENT,
+  (value) => normalizeBatchTrayAction(value),
+);
+const closeRequestedChannel = createNormalizedEventChannel(
+  CLOSE_REQUESTED_EVENT,
+  (value) => normalizeCloseRequestedPayload(value),
+);
 
 const normalizeFontEntry = (entry: unknown): DesktopFontEntry | null => {
   if (!entry || typeof entry !== "object") {
@@ -448,23 +501,12 @@ const tauriDesktopBridge: IDesktopBridge = {
       desktopCommandChannels.runtime.setMiniBackendThreadOverride,
       { payload },
     ),
-  onMiniBackendRuntimeState: (listener) => {
-    registerListener(
-      miniBackendRuntimeListeners,
-      listener,
-      listenToDesktopEvent("mini-backend-runtime:event", listener),
-    );
-  },
+  onMiniBackendRuntimeState: (listener) =>
+    miniBackendRuntimeChannel.subscribe(listener),
   offMiniBackendRuntimeState: (listener) => {
-    unregisterListener(miniBackendRuntimeListeners, listener);
+    miniBackendRuntimeChannel.unsubscribe(listener);
   },
-  onForwardedFiles: (listener) =>
-    registerEventMapListener(
-      forwardedFilesListeners,
-      FORWARDED_FILES_EVENT,
-      normalizeForwardedFilesPayload,
-      listener,
-    ),
+  onForwardedFiles: (listener) => forwardedFilesChannel.subscribe(listener),
   batch: {
     setState: (payload: DesktopBatchStatePayload) =>
       invokeCommand<{ accepted: boolean }>(
@@ -479,21 +521,10 @@ const tauriDesktopBridge: IDesktopBridge = {
       invokeCommand<void>(desktopCommandChannels.window.closeForce),
   },
   onBatchTrayAction: (listener: (payload: { action: "pause" | "resume" }) => void) =>
-    registerEventMapListener(
-      batchTrayActionListeners,
-      BATCH_TRAY_ACTION_EVENT,
-      normalizeBatchTrayAction,
-      listener,
-    ),
+    batchTrayActionChannel.subscribe(listener),
   onCloseRequested: (
     listener: (payload: { hasUnsavedWork: boolean; batchRunning: boolean }) => void,
-  ) =>
-    registerEventMapListener(
-      closeRequestedListeners,
-      CLOSE_REQUESTED_EVENT,
-      normalizeCloseRequestedPayload,
-      listener,
-    ),
+  ) => closeRequestedChannel.subscribe(listener),
   locale: {
     getPreferences: () => invokeCommand(desktopCommandChannels.locale.getPreferences),
   },
@@ -532,16 +563,10 @@ const tauriDesktopBridge: IDesktopBridge = {
     getStorageConfig: () => invokeCommand(desktopCommandChannels.models.getStorageConfig),
     chooseStorageDir: () => invokeCommand(desktopCommandChannels.models.chooseStorageDir),
     resetStorageDir: () => invokeCommand(desktopCommandChannels.models.resetStorageDir),
-    on: (listener: ModelManagerListener) => {
-      const unlistenPromise = listenToDesktopEvent("model-manager:event", listener);
-      registerListener(modelManagerListeners, listener, unlistenPromise);
-      return unlistenPromise.then(
-        () => true,
-        () => false,
-      );
-    },
+    on: (listener: ModelManagerListener) =>
+      modelManagerChannel.subscribeWithStatus(listener),
     off: (listener: ModelManagerListener) => {
-      unregisterListener(modelManagerListeners, listener);
+      modelManagerChannel.unsubscribe(listener);
     },
   },
   workspace: {
@@ -629,12 +654,7 @@ const tauriDesktopBridge: IDesktopBridge = {
     stop: () => invokeCommand<void>(desktopCommandChannels.watch.stop),
   },
   onWatchFile: (listener: (payload: DesktopWatchFileEvent) => void) =>
-    registerEventMapListener(
-      watchFileListeners,
-      WATCH_FILE_EVENT,
-      normalizeWatchFileEvent,
-      listener,
-    ),
+    watchFileChannel.subscribe(listener),
   api: {
     auth: {
       config: () =>

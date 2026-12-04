@@ -632,7 +632,9 @@ export interface IDesktopBridge {
     clearedPaths: string[];
   }>;
   restartApp: () => Promise<{ restarting: true }>;
-  onMiniBackendRuntimeState: (listener: DesktopMiniBackendRuntimeStateListener) => void;
+  onMiniBackendRuntimeState: (
+    listener: DesktopMiniBackendRuntimeStateListener,
+  ) => (() => void) | void;
   offMiniBackendRuntimeState: (listener: DesktopMiniBackendRuntimeStateListener) => void;
   checkLocalBackend: () => Promise<boolean>;
   restartLocalBackend: () => Promise<boolean>;
