@@ -43,17 +43,17 @@ interface CleanerToolsPanelProps {
   cleanImageValue: string;
   cleanerAiModelKey: string;
   cleanerAiModelOptions: AioStageOption[];
-  availableOcrStageOptions: any[];
-  availableSegmentStageOptions: any[];
-  availableCleanStageOptions: any[];
-  selectedOcrCloudOption: any;
-  selectedSegmentModel: any;
-  selectedCleanModel: any;
+  availableOcrStageOptions: AioStageOption[];
+  availableSegmentStageOptions: AioStageOption[];
+  availableCleanStageOptions: AioStageOption[];
+  selectedOcrCloudOption: AioStageOption | null;
+  selectedSegmentModel: AioStageOption | null;
+  selectedCleanModel: AioStageOption | null;
   selectedCleanerAiOption: AioStageOption | null;
   selectedOcrStatusText: string | null;
   selectedSegmentStatusText: string | null;
   selectedCleanStatusText: string | null;
-  formatAioStageOptionLabel: (option: any) => string;
+  formatAioStageOptionLabel: (option: AioStageOption) => string;
   setRecognizeTextModel: (modelKey: string) => void;
   selectSegmentTextModel: (modelKey: string) => void;
   selectCleanImageModel: (modelKey: string) => void;
@@ -99,7 +99,7 @@ interface CleanerToolsPanelProps {
 const renderModeToggle = (
   cleanerMode: CleanerMode,
   setCleanerMode: (value: CleanerMode) => void,
-  t: (key: any) => string,
+  t: ReturnType<typeof useI18n>['t'],
 ) => (
   <div className="koma-submode-toggle">
     <button

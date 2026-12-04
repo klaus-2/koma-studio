@@ -1,31 +1,34 @@
 
+import type { ComponentProps } from 'react';
 import StitchSidebarToolbox from './stitch/StitchSidebarToolbox';
 import SplitterSidebarToolbox from './splitter/SplitterSidebarToolbox';
+
+type StitchToolboxProps = ComponentProps<typeof StitchSidebarToolbox>;
 
 interface WorkflowSidebarPanelsProps {
   mode: string;
   imagesCount: number;
-  stitchLayoutMode: any;
-  setStitchLayoutMode: (value: any) => void;
-  stitchBatchStrategy: any;
-  setStitchBatchStrategy: (value: any) => void;
+  stitchLayoutMode: StitchToolboxProps['layoutMode'];
+  setStitchLayoutMode: StitchToolboxProps['onLayoutModeChange'];
+  stitchBatchStrategy: StitchToolboxProps['batchStrategy'];
+  setStitchBatchStrategy: StitchToolboxProps['onBatchStrategyChange'];
   stitchBatchSize: number;
   setStitchBatchSize: (value: number) => void;
-  stitchTargetPrimaryAxis: any;
+  stitchTargetPrimaryAxis: StitchToolboxProps['targetPrimaryAxis'];
   stitchTargetAxisLabel: string;
-  setStitchTargetPrimaryAxis: (value: any) => void;
+  setStitchTargetPrimaryAxis: StitchToolboxProps['onTargetPrimaryAxisChange'];
   stitchGap: number;
   setStitchGap: (value: number) => void;
-  stitchAlignMode: any;
-  setStitchAlignMode: (value: any) => void;
+  stitchAlignMode: StitchToolboxProps['alignMode'];
+  setStitchAlignMode: StitchToolboxProps['onAlignModeChange'];
   stitchBackground: string;
   setStitchBackground: (value: string) => void;
-  stitchSingleExportFormat: any;
-  setStitchSingleExportFormat: (value: any) => void;
+  stitchSingleExportFormat: StitchToolboxProps['singleExportFormat'];
+  setStitchSingleExportFormat: StitchToolboxProps['onSingleExportFormatChange'];
   stitchFileBaseName: string;
   setStitchFileBaseName: (value: string) => void;
   stitchSelectedBatchIndex: number;
-  stitchBatchPlans: any[];
+  stitchBatchPlans: StitchToolboxProps['batchPlans'];
   moveLastToNext: () => void;
   pullFirstFromNext: () => void;
   resetPlanning: () => void;

@@ -8,6 +8,8 @@ import TranslationModelControl from '../../AioStageModelControls/TranslationMode
 
 import KlSlider from '../KlSlider';
 import { useI18n } from '../../../i18n';
+import type { AioStageOption } from '@/models/aioStageCatalog';
+import type { LlmRequestSettings } from '@/utils/customLlm';
 import type { TranslationKey } from '../../../i18n/messages';
 import { AioSection } from '../../../pages/AioSection';
 import { TranslatorWorkspaceToggle } from '../../../pages/TranslatorWorkspaceToggle';
@@ -29,16 +31,16 @@ interface TranslatorToolsPanelProps {
   sourceLanguageOptions: Array<{ value: string; label: TranslationKey }>;
   targetLanguageOptions: Array<{ value: string; label: TranslationKey }>;
   aioRecognizeTextValue: string;
-  translatorAvailableOcrStageOptions: any[];
-  selectedTranslatorOcrCloudOption: any;
+  translatorAvailableOcrStageOptions: AioStageOption[];
+  selectedTranslatorOcrCloudOption: (AioStageOption & { tier?: string[] }) | null;
   selectedOcrStatusText: string;
-  formatAioStageOptionLabel: (o: any) => string;
+  formatAioStageOptionLabel: (o: AioStageOption) => string;
   setAioRecognizeTextModel: (k: string) => void;
   openRecognizeTextManager: () => void;
   translationSelectedModelId: string;
   modelUserTier?: string;
   modelEntries: Record<string, unknown>;
-  availableTranslationStageOptions: any[];
+  availableTranslationStageOptions: AioStageOption[];
   installedCount: number;
   updatesCount: number;
   translationAutoResolved: TranslationAutoResolved | null;
@@ -47,15 +49,25 @@ interface TranslatorToolsPanelProps {
   translationSelectedSummary: string;
   translationSupportSummary: string;
   translatorSfxCleanModelKey: string;
-  translatorSfxCleanModelOptions: any[];
-  selectedTranslatorSfxCleanOption: any;
+  translatorSfxCleanModelOptions: AioStageOption[];
+  selectedTranslatorSfxCleanOption: AioStageOption | null;
   selectTranslatorSfxCleanModel: (k: string) => void;
   translatorSfxAdditionalInstructions: string;
   setTranslatorSfxAdditionalInstructions: (v: string) => void;
   showLlmSettingsPanel: boolean;
-  llmSettings: { extra_context: string; translation_notes_enabled: boolean; image_input_enabled: boolean; temperature: number; top_p: number; max_tokens: number };
-  setLlmSettings: (updater: (prev: any) => any) => void;
-  clampLlmRequestSettings: (next: any) => any;
+  llmSettings: Pick<
+    LlmRequestSettings,
+    | 'extra_context'
+    | 'translation_notes_enabled'
+    | 'image_input_enabled'
+    | 'temperature'
+    | 'top_p'
+    | 'max_tokens'
+  >;
+  setLlmSettings: (
+    updater: LlmRequestSettings | ((prev: LlmRequestSettings) => LlmRequestSettings),
+  ) => void;
+  clampLlmRequestSettings: (next: LlmRequestSettings) => LlmRequestSettings;
   translatorTextImportRef: React.RefObject<HTMLInputElement | null>;
   translatorImageImportRef: React.RefObject<HTMLInputElement | null>;
   translatorDraftText: string;
