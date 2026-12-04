@@ -6,7 +6,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::{State, ipc::Response};
+use tauri::{Manager, State, ipc::Response};
 
 use crate::{
     error::AppError,
@@ -241,18 +241,34 @@ pub async fn desktop_api_allow_paths(
     Ok(outcomes)
 }
 
+static THUMBNAIL_DECODE_SEMAPHORE: std::sync::LazyLock<tokio::sync::Semaphore> =
+    std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(4));
+
 #[tauri::command(rename = "desktop-api:images:thumbnail")]
 pub async fn desktop_api_thumbnail(
+    app: tauri::AppHandle,
     scopes: State<'_, MediaScopes>,
     payload: DesktopImageThumbnailPayload,
 ) -> Result<Response, AppError> {
     let max_dim = validate_thumbnail_max_dim(payload.max_dim.unwrap_or(DEFAULT_THUMBNAIL_MAX_DIM))?;
 
     let canonical = resolve_scoped_image_path(&scopes.images, Path::new(&payload.file_path))?;
-    let bytes =
-        tauri::async_runtime::spawn_blocking(move || encode_thumbnail_png(&canonical, max_dim))
-            .await
-            .map_err(blocking_task_error)??;
+    let _permit = THUMBNAIL_DECODE_SEMAPHORE
+        .acquire()
+        .await
+        .map_err(|_| AppError::internal("thumbnail", "semaphore closed"))?;
+    let cache_dir = app.path().app_cache_dir().ok();
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        let metadata = fs::metadata(&canonical)?;
+        crate::protocol::thumbnail_cache::load_or_generate_thumbnail(
+            &canonical,
+            &metadata,
+            max_dim,
+            cache_dir.as_deref(),
+        )
+    })
+    .await
+    .map_err(blocking_task_error)??;
     Ok(Response::new(bytes))
 }
 

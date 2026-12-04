@@ -1,2 +1,2 @@
 pub mod media;
-mod thumbnail_cache;
+pub(crate) mod thumbnail_cache;

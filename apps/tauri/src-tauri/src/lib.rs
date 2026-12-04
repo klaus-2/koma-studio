@@ -253,6 +253,7 @@ pub fn run() {
                         .state::<state::WorkspaceAssetStore>()
                         .active_source_paths()
                         .await;
+                    let thumb_cache_dir = gc_handle.path().app_cache_dir().ok();
                     let _ = tauri::async_runtime::spawn_blocking(move || {
                         let report = services::workspace_staging::sweep_workspace_staging(
                             &staging_dir,
@@ -266,6 +267,20 @@ pub fn run() {
                                 report.removed_files,
                                 report.reclaimed_bytes
                             );
+                        }
+                        if let Some(cache_root) = thumb_cache_dir {
+                            let thumb_report = protocol::thumbnail_cache::sweep_thumbnail_cache(
+                                &cache_root,
+                                protocol::thumbnail_cache::DEFAULT_THUMBNAIL_CACHE_MAX_BYTES,
+                                std::time::Duration::from_secs(7 * 24 * 3600),
+                            );
+                            if thumb_report.removed_files > 0 {
+                                log::info!(
+                                    "thumbnail-cache GC removed {} file(s) ({} bytes)",
+                                    thumb_report.removed_files,
+                                    thumb_report.reclaimed_bytes
+                                );
+                            }
                         }
                     })
                     .await;

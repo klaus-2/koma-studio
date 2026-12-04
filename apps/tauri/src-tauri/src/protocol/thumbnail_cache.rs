@@ -1,8 +1,8 @@
 use std::{
     fs::{self, Metadata},
     io::Write,
-    path::Path,
-    time::UNIX_EPOCH,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use sha2::{Digest, Sha256};
@@ -15,6 +15,76 @@ use crate::{
 
 const CACHE_DIR_NAME: &str = "koma-thumbs";
 const THUMB_QUERY_KEY: &str = "thumb";
+pub(crate) const DEFAULT_THUMBNAIL_CACHE_MAX_BYTES: u64 = 128 * 1024 * 1024;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ThumbnailSweepReport {
+    pub removed_files: usize,
+    pub reclaimed_bytes: u64,
+}
+
+pub(crate) fn sweep_thumbnail_cache(
+    cache_root: &Path,
+    max_bytes: u64,
+    max_age: Duration,
+) -> ThumbnailSweepReport {
+    let directory = cache_root.join(CACHE_DIR_NAME);
+    let Ok(entries) = fs::read_dir(&directory) else {
+        return ThumbnailSweepReport::default();
+    };
+
+    let now = SystemTime::now();
+    let mut report = ThumbnailSweepReport::default();
+    let mut live: Vec<(PathBuf, u64, SystemTime)> = Vec::new();
+    let mut total_bytes: u64 = 0;
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        let len = metadata.len();
+        let modified = metadata.modified().unwrap_or(UNIX_EPOCH);
+        let is_tmp = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(".tmp"));
+        let is_expired = now
+            .duration_since(modified)
+            .map(|age| age > max_age)
+            .unwrap_or(false);
+
+        if is_tmp || is_expired {
+            if fs::remove_file(&path).is_ok() {
+                report.removed_files += 1;
+                report.reclaimed_bytes = report.reclaimed_bytes.saturating_add(len);
+            }
+            continue;
+        }
+
+        total_bytes = total_bytes.saturating_add(len);
+        live.push((path, len, modified));
+    }
+
+    if total_bytes > max_bytes {
+        live.sort_by_key(|(_, _, modified)| *modified);
+        for (path, len, _) in live {
+            if total_bytes <= max_bytes {
+                break;
+            }
+            if fs::remove_file(&path).is_ok() {
+                total_bytes = total_bytes.saturating_sub(len);
+                report.removed_files += 1;
+                report.reclaimed_bytes = report.reclaimed_bytes.saturating_add(len);
+            }
+        }
+    }
+
+    report
+}
 
 pub(crate) fn parse_thumb_query(query: Option<&str>) -> Result<Option<u32>, AppError> {
     let Some(query) = query else {

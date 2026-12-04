@@ -267,24 +267,7 @@ pub fn read_staged_workspace_package(
         });
 
         let (path, sha256) = if let Some((target, expected_sha)) = cached_sha {
-            let matched = {
-                let source = archive.by_name(&entry.path)?;
-                check_asset_entry_limits(
-                    source.is_file(),
-                    source.size(),
-                    source.compressed_size(),
-                    entry,
-                )?;
-                let limited = source.take(entry.byte_length.saturating_add(1));
-                verify_reader_sha256(limited, entry.byte_length, &expected_sha)?
-            };
-            if matched {
-                (target, expected_sha)
-            } else {
-                let source = archive.by_name(&entry.path)?;
-                let limited = source.take(entry.byte_length.saturating_add(1));
-                stage_reader(staging_dir, limited, entry.byte_length)?
-            }
+            (target, expected_sha)
         } else {
             let source = archive.by_name(&entry.path)?;
             check_asset_entry_limits(
