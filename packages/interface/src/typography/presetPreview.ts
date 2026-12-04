@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import {
   applyDetectedGradientToStyle,
   cloneRenderStyle,
@@ -40,29 +41,35 @@ export const usePresetPreviewOverride = (
 ): PresetPreviewOverride | null => {
   const previewPresetId = usePresetPreviewSignal();
   const previewEffectId = useTextEffectPreviewSignal();
-  const region = regions.find((entry) => entry.id === targetRegionId) ?? null;
-  if (!region) return null;
 
-  const preset = previewPresetId && presets
-    ? presets.find((entry) => entry.id === previewPresetId) ?? null
-    : null;
-  if (preset) {
-    return {
-      regionId: region.id,
-      region: applyTypographyPresetToRegionBody(region, preset, fallbackStyle),
-    };
-  }
+  return useMemo(() => {
+    if (!previewPresetId && previewEffectId === null) {
+      return null;
+    }
+    const region = regions.find((entry) => entry.id === targetRegionId) ?? null;
+    if (!region) return null;
 
-  if (previewEffectId !== null) {
-    const baseStyle = cloneRenderStyle(region.renderStyle ?? fallbackStyle);
-    return {
-      regionId: region.id,
-      region: {
-        ...region,
-        renderStyle: applyNativeTextEffectPreset(baseStyle, previewEffectId),
-      },
-    };
-  }
+    const preset = previewPresetId && presets
+      ? presets.find((entry) => entry.id === previewPresetId) ?? null
+      : null;
+    if (preset) {
+      return {
+        regionId: region.id,
+        region: applyTypographyPresetToRegionBody(region, preset, fallbackStyle),
+      };
+    }
 
-  return null;
+    if (previewEffectId !== null) {
+      const baseStyle = cloneRenderStyle(region.renderStyle ?? fallbackStyle);
+      return {
+        regionId: region.id,
+        region: {
+          ...region,
+          renderStyle: applyNativeTextEffectPreset(baseStyle, previewEffectId),
+        },
+      };
+    }
+
+    return null;
+  }, [targetRegionId, regions, previewPresetId, previewEffectId, fallbackStyle, presets]);
 };

@@ -155,15 +155,17 @@ export default function AioReviewIssuesSection(props: {
   const [showBilingualSpread, setShowBilingualSpread] = useState(false);
   const bilingualRows = useMemo(
     () =>
-      images.flatMap((image) =>
-        (aioDetectionsByImage[image.id] ?? EMPTY_AIO_REGIONS).map((region) => ({
-          imageId: image.id,
-          regionId: region.id,
-          original: (region.recognizedText ?? '').trim(),
-          translated: (region.renderText ?? region.translatedText ?? '').trim(),
-        })),
-      ),
-    [images, aioDetectionsByImage],
+      showBilingualSpread
+        ? images.flatMap((image) =>
+            (aioDetectionsByImage[image.id] ?? EMPTY_AIO_REGIONS).map((region) => ({
+              imageId: image.id,
+              regionId: region.id,
+              original: (region.recognizedText ?? '').trim(),
+              translated: (region.renderText ?? region.translatedText ?? '').trim(),
+            })),
+          )
+        : [],
+    [showBilingualSpread, images, aioDetectionsByImage],
   );
   const regionIssues = useMemo(
     () =>

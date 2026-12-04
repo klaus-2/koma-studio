@@ -109,13 +109,47 @@ export default function VirtualizedSidebarList({
     onVisibleRangeChange({ start: first.index, end: last.index });
   }, [onVisibleRangeChange, virtualItems]);
 
-  const renderRow = (row: SidebarVirtualRow, index: number, style?: CSSProperties, ref?: (node: HTMLLIElement | null) => void): ReactNode => (
+  const rowDomPropsCacheRef = useRef(
+    new Map<
+      string,
+      {
+        readonly index: number;
+        readonly top: number | undefined;
+        readonly ref: ((node: HTMLLIElement | null) => void) | undefined;
+        readonly props: VirtualizedSidebarRowDomProps;
+      }
+    >(),
+  );
+
+  const getStableRowDomProps = (
+    rowId: string,
+    index: number,
+    top: number | undefined,
+    ref: ((node: HTMLLIElement | null) => void) | undefined,
+  ): VirtualizedSidebarRowDomProps => {
+    const cached = rowDomPropsCacheRef.current.get(rowId);
+    if (cached && cached.index === index && cached.top === top && cached.ref === ref) {
+      return cached.props;
+    }
+    const nextProps: VirtualizedSidebarRowDomProps = {
+      'data-index': index,
+      ...(top === undefined
+        ? {}
+        : { style: { position: 'absolute', top, left: 0, width: '100%' } }),
+      ...(ref === undefined ? {} : { ref }),
+    };
+    rowDomPropsCacheRef.current.set(rowId, { index, top, ref, props: nextProps });
+    return nextProps;
+  };
+
+  const renderRow = (
+    row: SidebarVirtualRow,
+    index: number,
+    top?: number,
+    ref?: (node: HTMLLIElement | null) => void,
+  ): ReactNode => (
     <Fragment key={row.id}>
-      {renderItemRow(row, {
-        'data-index': index,
-        ...(style === undefined ? {} : { style }),
-        ...(ref === undefined ? {} : { ref }),
-      })}
+      {renderItemRow(row, getStableRowDomProps(row.id, index, top, ref))}
     </Fragment>
   );
 
@@ -137,7 +171,7 @@ export default function VirtualizedSidebarList({
               const row = rows[item.index];
               return row === undefined
                 ? null
-                : renderRow(row, item.index, { position: 'absolute', top: item.start, left: 0, width: '100%' }, virtualizer.measureElement);
+                : renderRow(row, item.index, item.start, virtualizer.measureElement);
             })
           : rows.map((row, index) => renderRow(row, index))}
       </ul>
