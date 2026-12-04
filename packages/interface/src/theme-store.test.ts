@@ -91,13 +91,13 @@ describe("theme store family persistence", () => {
     const { useThemeStore } = await import("@koma/ui/stores/theme-store");
 
     expect(useThemeStore.getState().family).toBe("noir");
-    expect(window.localStorage.getItem("koma_theme")).toContain('"version":2');
+    expect(window.localStorage.getItem("koma_theme")).toContain('"version":3');
   });
 
   it("keeps a classic family chosen on the current storage version", async () => {
     window.localStorage.setItem(
       "koma_theme",
-      JSON.stringify({ state: { theme: "dark", family: "classic" }, version: 2 }),
+      JSON.stringify({ state: { theme: "dark", family: "classic" }, version: 3 }),
     );
 
     const { useThemeStore } = await import("@koma/ui/stores/theme-store");

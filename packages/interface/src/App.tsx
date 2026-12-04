@@ -1,5 +1,5 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LazyMotion, MotionConfig, domMax } from "framer-motion";
+import { LazyMotion, MotionConfig } from "framer-motion";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { DesktopCloseGuard } from "./components/DesktopCloseGuard";
 import { flushSync } from "react-dom";
@@ -392,10 +392,10 @@ const AppShell = () => {
   }, [applyRouteState, isProductionBrowserRuntime, queueRouteTransition, t]);
 
   useEffect(() => {
-    if (isAuthenticated || route === "dashboard") {
+    if (isAuthenticated) {
       void preloadRoute("dashboard").catch(() => undefined);
     }
-  }, [isAuthenticated, route]);
+  }, [isAuthenticated]);
 
   useEffect(() => {
     if (isLoading) {
@@ -544,13 +544,16 @@ const AppShell = () => {
   );
 };
 
+const loadMotionFeatures = () =>
+  import("./motion-features").then((mod) => mod.domMax);
+
 const App = () => {
   const { enabled: customCursorEnabled } = useCustomCursor();
   const economicHidden = useEconomicUiStore((state) => state.hidden);
   const aioRunning = useAioPipelineStore((s) => s.aioExecutionStatus !== null);
 
   return (
-    <LazyMotion features={domMax} strict>
+    <LazyMotion features={loadMotionFeatures} strict>
       <MotionConfig reducedMotion={economicHidden || aioRunning ? "always" : "user"}>
         <UpdaterProvider>
           <AuthProvider>

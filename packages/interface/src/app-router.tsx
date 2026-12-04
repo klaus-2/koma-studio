@@ -119,6 +119,9 @@ export const parseHashRoute = (): RoutePath => {
   return "dashboard";
 };
 
+export const resolveInitialPreloadRoute = (initialRoute: RoutePath): RoutePath =>
+  initialRoute === "dashboard" ? "login" : initialRoute;
+
 export const setHashRoute = (route: RoutePath): void => {
   window.location.hash = `/${route}`;
 };
