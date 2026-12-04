@@ -17,28 +17,16 @@ import {
 } from "./blogger-shared";
 
 import { desktopBridge } from "@/lib/desktop-bridge";
+import { encodeBytesToBase64 } from "@/utils/base64";
+import { runWithConcurrency } from "@/utils/concurrency";
 import { loadImageFromSource } from "@/utils/dashboard.utils";
 const BLOGGER_STORAGE_KEY = "koma-studio.blogger-config.v1";
+const DEFAULT_BLOGGER_PREPROCESS_CONCURRENCY = 4;
 
 const isBrowser = (): boolean => typeof window !== "undefined";
 
-const toBase64Payload = async (blob: Blob): Promise<string> => {
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        resolve(reader.result);
-        return;
-      }
-      reject(new Error("Failed to convert the blob to base64."));
-    };
-    reader.onerror = () => reject(reader.error ?? new Error("Failed to read the blob."));
-    reader.readAsDataURL(blob);
-  });
-
-  const [, base64 = ""] = dataUrl.split(",", 2);
-  return base64;
-};
+const toBase64Payload = async (blob: Blob): Promise<string> =>
+  encodeBytesToBase64(new Uint8Array(await blob.arrayBuffer()));
 
 const loadImageElement = async (file: File): Promise<HTMLImageElement> => {
   const objectUrl = URL.createObjectURL(file);
@@ -240,6 +228,27 @@ export const preprocessBloggerImageFile = async (
     height: targetHeight,
     byteLength: blob.size,
   };
+};
+
+export const preprocessBloggerImageFiles = async (
+  files: readonly File[],
+  preprocess: BloggerPreprocessConfig,
+  options?: {
+    readonly concurrency?: number;
+    readonly onProgress?: (completed: number, total: number) => void;
+  },
+): Promise<BloggerUploadItemInput[]> => {
+  let completed = 0;
+  return runWithConcurrency(
+    files,
+    options?.concurrency ?? DEFAULT_BLOGGER_PREPROCESS_CONCURRENCY,
+    async (file) => {
+      const item = await preprocessBloggerImageFile(file, preprocess);
+      completed += 1;
+      options?.onProgress?.(completed, files.length);
+      return item;
+    },
+  );
 };
 
 export interface BloggerBulkOutputOptions {
