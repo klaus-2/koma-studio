@@ -28,10 +28,30 @@ const installFailureMessage = (error: unknown): string =>
 
 const CHANNEL_STORAGE_KEY = "updater-channel";
 const CHANNEL_STORAGE_EXPLICIT_KEY = "updater-channel-explicit";
+const LAST_CHECK_STORAGE_KEY = "koma-studio.updater-last-check.v1";
 const CHECK_DELAY_MS = 8_000;
 const PERIODIC_CHECK_MS = 4 * 60 * 60 * 1_000;
 const FOCUS_COOLDOWN_MS = 30 * 60 * 1_000;
 const MAX_BACKOFF_ATTEMPTS = 4;
+
+const readLastCheckTimestamp = (): number => {
+  try {
+    const raw = localStorage.getItem(LAST_CHECK_STORAGE_KEY);
+    if (!raw) return 0;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+};
+
+const persistLastCheckTimestamp = (timestamp: number): void => {
+  try {
+    localStorage.setItem(LAST_CHECK_STORAGE_KEY, String(timestamp));
+  } catch {
+    // Ignore storage quota / privacy mode failures.
+  }
+};
 
 const ZERO_PROGRESS: UpdaterProgress = Object.freeze({
   percent: 0,
@@ -354,10 +374,20 @@ const useProvideUpdater = (): { api: UseUpdaterApi; progress: UpdaterProgress } 
   }, []);
 
   const statusRef = useRef<UpdaterStatus>(state.status);
+  const channelRef = useRef<UpdaterChannel>(state.channel);
+  const currentVersionRef = useRef<string | null>(state.currentVersion);
 
   useEffect(() => {
     statusRef.current = state.status;
   }, [state.status]);
+
+  useEffect(() => {
+    channelRef.current = state.channel;
+  }, [state.channel]);
+
+  useEffect(() => {
+    currentVersionRef.current = state.currentVersion;
+  }, [state.currentVersion]);
 
   const { autoInstallSupported, updaterBridgeRef } = useInstallerUpdaterBridge({
     patchState,
@@ -368,7 +398,7 @@ const useProvideUpdater = (): { api: UseUpdaterApi; progress: UpdaterProgress } 
     channelOverride?: UpdaterChannel,
     options?: { background?: boolean; reason?: "focus" | "timer" },
   ): Promise<void> => {
-    const installedVersion = state.currentVersion;
+    const installedVersion = currentVersionRef.current;
     if (!installedVersion) {
       return;
     }
@@ -390,7 +420,8 @@ const useProvideUpdater = (): { api: UseUpdaterApi; progress: UpdaterProgress } 
     }
 
     lastCheckAttemptAtRef.current = now;
-    const effectiveChannel = channelOverride ?? state.channel;
+    persistLastCheckTimestamp(now);
+    const effectiveChannel = channelOverride ?? channelRef.current;
     const nativeCheck = updaterBridgeRef.current?.check;
 
     if (!lifecycleActive) {
@@ -533,7 +564,7 @@ const useProvideUpdater = (): { api: UseUpdaterApi; progress: UpdaterProgress } 
         error: `Failed to check for updates: ${message}`,
       });
     }
-  }, [patchState, state.channel, state.currentVersion, updaterBridgeRef]);
+  }, [patchState, updaterBridgeRef]);
 
   useEffect(() => {
     const storedChannel = localStorage.getItem(CHANNEL_STORAGE_KEY);
@@ -559,7 +590,14 @@ const useProvideUpdater = (): { api: UseUpdaterApi; progress: UpdaterProgress } 
       });
     };
 
-    timer = setTimeout(tick, CHECK_DELAY_MS);
+    const lastCheckAt = readLastCheckTimestamp();
+    const elapsed = lastCheckAt > 0 ? Date.now() - lastCheckAt : Infinity;
+    const initialDelay =
+      elapsed >= 0 && elapsed < PERIODIC_CHECK_MS
+        ? Math.max(CHECK_DELAY_MS, PERIODIC_CHECK_MS - elapsed)
+        : CHECK_DELAY_MS;
+
+    timer = setTimeout(tick, initialDelay);
 
     return () => {
       cancelled = true;

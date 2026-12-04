@@ -848,4 +848,22 @@ describe("useUpdater", () => {
     expect(requestedUrls.some((url) => url.includes("koma-release-manifest.json"))).toBe(false);
     expect(requestedUrls[0]).toContain("https://api.github.com/repos/");
   });
+
+  it("skips the 8s startup check when a recent check timestamp is persisted", async () => {
+    vi.useFakeTimers();
+    try {
+      getAppVersionMock.mockReturnValue("1.4.0");
+      storageMap.set("koma-studio.updater-last-check.v1", String(Date.now() - 60_000));
+
+      renderUpdater();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+
+      expect(fetchReleaseMock).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -536,9 +536,9 @@ const AppShell = () => {
         </ErrorBoundary>
       </div>
       <SessionTimeout />
-      <RuntimeStartupToast />
+      {route === "dashboard" ? <RuntimeStartupToast /> : null}
       <UpdateToast />
-      <FirstRunSlowNotice />
+      {route === "dashboard" ? <FirstRunSlowNotice /> : null}
       <DesktopCloseGuard />
     </>
   );
