@@ -1,9 +1,10 @@
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, fs::File, io::Read, path::Path, time::Duration};
 
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use minisign_verify::{PublicKey, Signature};
 use semver::Version;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Runtime};
 
 pub const UPDATER_MINISIGN_PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEI1NjcwODIxODU5MzkwNDIKUldSQ2tKT0ZJUWhudGRIcW1qd3ZmaVVTWEk0aE1QZzZmQ1FMU0dJTC9ReGwxTHlwblRpbG5EdmsK";
@@ -188,6 +189,46 @@ pub fn verify_minisign_bytes(
         .verify(data, &signature, true)
         .map_err(|error| format!("minisign signature verification failed: {error}"))?;
     Ok(signature.trusted_comment().to_string())
+}
+
+/// Verifies a minisign signature and computes the lowercase hex SHA-256 of
+/// `path` in a single streaming 64 KiB pass without buffering the file in RAM.
+/// Falls back to in-memory verification only if the signature is legacy
+/// non-prehashed (which `minisign_verify::StreamVerifier` rejects up front).
+pub fn verify_minisign_file_and_sha256(
+    pubkey_str: &str,
+    path: &Path,
+    sig_str: &str,
+) -> Result<(String, String), String> {
+    let public_key = decode_minisign_pubkey(pubkey_str)?;
+    let signature = decode_minisign_signature(sig_str)?;
+
+    if let Ok(mut verifier) = public_key.verify_stream(&signature) {
+        let mut file = File::open(path).map_err(|error| error.to_string())?;
+        let mut hasher = Sha256::new();
+        let mut buf = [0_u8; 64 * 1024];
+        loop {
+            let read = file.read(&mut buf).map_err(|error| error.to_string())?;
+            if read == 0 {
+                break;
+            }
+            let chunk = &buf[..read];
+            verifier.update(chunk);
+            hasher.update(chunk);
+        }
+        verifier
+            .finalize()
+            .map_err(|error| format!("minisign signature verification failed: {error}"))?;
+        let sha256_hex = hex::encode(hasher.finalize());
+        return Ok((signature.trusted_comment().to_string(), sha256_hex));
+    }
+
+    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+    public_key
+        .verify(&bytes, &signature, true)
+        .map_err(|error| format!("minisign signature verification failed: {error}"))?;
+    let sha256_hex = hex::encode(Sha256::digest(&bytes));
+    Ok((signature.trusted_comment().to_string(), sha256_hex))
 }
 
 pub fn verify_minisign_trusted_version(

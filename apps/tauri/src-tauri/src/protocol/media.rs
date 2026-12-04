@@ -407,9 +407,6 @@ fn resolve_request_path(
 
 fn parse_range(header: Option<&HeaderValue>, total: u64) -> Result<Option<(u64, u64)>, AppError> {
     let Some(header) = header else {
-        if total > MAX_RANGE_BYTES {
-            return Ok(Some((0, MAX_RANGE_BYTES - 1)));
-        }
         return Ok(None);
     };
     let unsatisfiable = || AppError::RangeNotSatisfiable { size: total };
@@ -821,11 +818,42 @@ mod tests {
     }
 
     #[test]
-    fn parse_range_caps_unranged_large_files() {
+    fn parse_range_returns_none_for_unranged_large_files_and_caps_explicit_ranges() {
         assert_eq!(parse_range(None, 1024).unwrap(), None);
+        assert_eq!(parse_range(None, MAX_RANGE_BYTES + 500).unwrap(), None);
+        let explicit = HeaderValue::from_static("bytes=0-");
         assert_eq!(
-            parse_range(None, MAX_RANGE_BYTES + 500).unwrap(),
+            parse_range(Some(&explicit), MAX_RANGE_BYTES + 500).unwrap(),
             Some((0, MAX_RANGE_BYTES - 1))
         );
+    }
+
+    #[test]
+    fn serve_with_cache_returns_full_200_for_unranged_large_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("large.png");
+        let total = usize::try_from(MAX_RANGE_BYTES + 1024).unwrap();
+        fs::write(&file_path, vec![0x42_u8; total]).unwrap();
+
+        let scope = MediaScope::default();
+        scope.allow_dir(dir.path()).unwrap();
+        let encoded = utf8_percent_encode(&file_path.to_string_lossy(), NON_ALPHANUMERIC).to_string();
+        let request = Request::builder()
+            .method(Method::GET)
+            .uri(format!("http://koma-image.localhost/{encoded}"))
+            .body(Vec::new())
+            .unwrap();
+
+        let response = serve_with_cache(&scope, MediaKind::Image, &request, None).unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(response.headers().get(header::CONTENT_RANGE).is_none());
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok()),
+            Some(total.to_string().as_str())
+        );
+        assert_eq!(response.body().len(), total);
     }
 }

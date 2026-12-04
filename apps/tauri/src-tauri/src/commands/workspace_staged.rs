@@ -106,19 +106,24 @@ async fn authorize_extracted(
     store: &WorkspaceAssetStore,
     loaded: StagedLoadedWorkspace,
 ) -> AppResult<(WorkspacePackageManifestV1, Vec<StagedAssetDescriptor>)> {
-    let mut descriptors = Vec::with_capacity(loaded.assets.len());
-    for asset in loaded.assets {
-        let source = store
-            .authorize(AuthorizedWorkspaceAsset {
-                id: WorkspaceAssetId(asset.entry.id.clone()),
-                path: asset.entry.path.clone(),
-                file_name: asset.entry.file_name.clone(),
-                mime_type: asset.entry.mime_type.clone(),
-                byte_length: asset.entry.byte_length,
-                source_path: asset.path,
-            })
-            .await?;
-        descriptors.push(StagedAssetDescriptor {
+    let batch: Vec<AuthorizedWorkspaceAsset> = loaded
+        .assets
+        .iter()
+        .map(|asset| AuthorizedWorkspaceAsset {
+            id: WorkspaceAssetId(asset.entry.id.clone()),
+            path: asset.entry.path.clone(),
+            file_name: asset.entry.file_name.clone(),
+            mime_type: asset.entry.mime_type.clone(),
+            byte_length: asset.entry.byte_length,
+            source_path: asset.path.clone(),
+        })
+        .collect();
+    let sources = store.authorize_many(batch).await?;
+    let descriptors = loaded
+        .assets
+        .into_iter()
+        .zip(sources)
+        .map(|(asset, source)| StagedAssetDescriptor {
             id: asset.entry.id,
             path: asset.entry.path,
             file_name: asset.entry.file_name,
@@ -126,8 +131,8 @@ async fn authorize_extracted(
             byte_length: asset.entry.byte_length,
             source_token: source.source_token,
             sha256: asset.sha256,
-        });
-    }
+        })
+        .collect();
     Ok((loaded.manifest, descriptors))
 }
 

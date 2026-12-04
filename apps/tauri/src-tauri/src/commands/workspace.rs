@@ -75,10 +75,7 @@ pub async fn select_asset_files(
     })
     .await??;
 
-    let mut assets = Vec::with_capacity(prepared.len());
-    for asset in prepared {
-        assets.push(store.authorize(asset).await?);
-    }
+    let assets = store.authorize_many(prepared).await?;
 
     Ok(WorkspaceAssetSelectionResult {
         cancelled: false,
@@ -147,11 +144,7 @@ pub async fn register_internal_assets(
     })
     .await??;
 
-    let mut output = Vec::with_capacity(prepared.len());
-
-    for asset in prepared {
-        output.push(store.authorize(asset).await?);
-    }
+    let output = store.authorize_many(prepared).await?;
 
     Ok(output)
 }

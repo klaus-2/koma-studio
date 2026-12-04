@@ -1,11 +1,14 @@
 use std::{
     collections::{HashMap, HashSet},
     env, fs,
+    io::Read,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
+use base64::Engine;
 use futures_util::StreamExt;
+use sha2::{Digest, Sha256, Sha512};
 use tauri::{AppHandle, Runtime};
 
 use crate::runtime::manifest_trust::{
@@ -372,20 +375,51 @@ async fn download_once_with_resume<R: Runtime>(
     Ok(())
 }
 
+const CHECKSUM_BUF_BYTES: usize = 256 * 1024;
+
 fn verify_part_checksum(path: &Path, part: &LayeredArtifactPart) -> Result<(), RuntimeError> {
-    if !part.sha512.trim().is_empty() && sha512_base64_file(path)? != part.sha512.trim() {
-        return Err(RuntimeError::Integrity(format!(
-            "Runtime part sha512 mismatch: {}",
-            part.file
-        )));
+    let expected_sha512 = part.sha512.trim();
+    let expected_sha256 = part.sha256.trim();
+    if expected_sha512.is_empty() && expected_sha256.is_empty() {
+        return Ok(());
     }
-    if !part.sha256.trim().is_empty()
-        && !sha256_hex_file(path)?.eq_ignore_ascii_case(part.sha256.trim())
-    {
-        return Err(RuntimeError::Integrity(format!(
-            "Runtime part sha256 mismatch: {}",
-            part.file
-        )));
+
+    let mut file = fs::File::open(path)?;
+    let mut sha512 = (!expected_sha512.is_empty()).then(Sha512::new);
+    let mut sha256 = (!expected_sha256.is_empty()).then(Sha256::new);
+    let mut buf = vec![0_u8; CHECKSUM_BUF_BYTES];
+
+    loop {
+        let read = file.read(&mut buf)?;
+        if read == 0 {
+            break;
+        }
+        let chunk = &buf[..read];
+        if let Some(hasher) = sha512.as_mut() {
+            hasher.update(chunk);
+        }
+        if let Some(hasher) = sha256.as_mut() {
+            hasher.update(chunk);
+        }
+    }
+
+    if let Some(hasher) = sha512 {
+        let actual = base64::engine::general_purpose::STANDARD.encode(hasher.finalize());
+        if actual != expected_sha512 {
+            return Err(RuntimeError::Integrity(format!(
+                "Runtime part sha512 mismatch: {}",
+                part.file
+            )));
+        }
+    }
+    if let Some(hasher) = sha256 {
+        let actual = hex::encode(hasher.finalize());
+        if !actual.eq_ignore_ascii_case(expected_sha256) {
+            return Err(RuntimeError::Integrity(format!(
+                "Runtime part sha256 mismatch: {}",
+                part.file
+            )));
+        }
     }
     Ok(())
 }
@@ -412,10 +446,21 @@ pub(crate) async fn ensure_remote_overlay_installed<R: Runtime>(
 
     let temp_dir = env::temp_dir().join(RUNTIME_DOWNLOAD_DIR);
     let archive_path = temp_dir.join(&overlay.file);
-    let cached_valid = fs::metadata(&archive_path).map(|meta| meta.len()).ok()
+    let cached_valid = if fs::metadata(&archive_path).map(|meta| meta.len()).ok()
         == Some(overlay.size)
         && !overlay.sha256.trim().is_empty()
-        && sha256_hex_file(&archive_path)?.eq_ignore_ascii_case(overlay.sha256.trim());
+    {
+        let check_path = archive_path.clone();
+        let expected_sha256 = overlay.sha256.trim().to_string();
+        tokio::task::spawn_blocking(move || {
+            sha256_hex_file(&check_path)
+                .map(|actual| actual.eq_ignore_ascii_case(&expected_sha256))
+        })
+        .await
+        .map_err(|error| RuntimeError::Message(error.to_string()))??
+    } else {
+        false
+    };
 
     if !cached_valid {
         download_file_with_resume(
@@ -594,8 +639,17 @@ pub(crate) async fn install_layered_runtime_from_manifest<R: Runtime>(
             ensure_runtime_disk_space(&disk_targets, required_bytes)?;
 
             for (part, part_path) in record.parts.iter().zip(&part_paths) {
-                let already_ok = fs::metadata(part_path).map(|m| m.len()).ok() == Some(part.size)
-                    && verify_part_checksum(part_path, part).is_ok();
+                let already_ok = if fs::metadata(part_path).map(|m| m.len()).ok() == Some(part.size) {
+                    let check_path = part_path.clone();
+                    let check_part = part.clone();
+                    tokio::task::spawn_blocking(move || {
+                        verify_part_checksum(&check_path, &check_part).is_ok()
+                    })
+                    .await
+                    .unwrap_or(false)
+                } else {
+                    false
+                };
                 if already_ok {
                     completed_bytes += part.size;
                     continue;
@@ -650,15 +704,13 @@ pub(crate) async fn install_layered_runtime_from_manifest<R: Runtime>(
 
             let tmp_clone = temp_extract_dir.clone();
             let parts_clone = part_paths.clone();
-            let parts_meta_clone = record.parts.clone();
             let py_rel_clone = python_rel.clone();
             let engine_dir_clone = engine_dir.clone();
             tokio::task::spawn_blocking(move || {
                 if tmp_clone.exists() {
                     fs::remove_dir_all(&tmp_clone)?;
                 }
-                for (part_path, part_meta) in parts_clone.iter().zip(parts_meta_clone.iter()) {
-                    verify_part_checksum(part_path, part_meta)?;
+                for part_path in &parts_clone {
                     extract_tar_zst_file(part_path, &tmp_clone)?;
                 }
                 let staged_python = tmp_clone.join(&py_rel_clone);
@@ -883,4 +935,46 @@ pub(crate) fn list_layered_artifact_options(
             recommended: recommended_profile == Some(entry.profile.as_str()),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_part(sha256: &str, sha512: &str) -> LayeredArtifactPart {
+        LayeredArtifactPart {
+            file: "engine.part0.tar.zst".to_string(),
+            url: "https://example.com/engine.part0.tar.zst".to_string(),
+            size: 11,
+            sha256: sha256.to_string(),
+            sha512: sha512.to_string(),
+        }
+    }
+
+    #[test]
+    fn verify_part_checksum_validates_sha256_and_sha512_in_single_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("part.bin");
+        let payload = b"hello world";
+        fs::write(&file_path, payload).unwrap();
+
+        let expected_sha256 = hex::encode(Sha256::digest(payload));
+        let expected_sha512 =
+            base64::engine::general_purpose::STANDARD.encode(Sha512::digest(payload));
+
+        let ok_part = sample_part(&expected_sha256, &expected_sha512);
+        assert!(verify_part_checksum(&file_path, &ok_part).is_ok());
+
+        let bad_sha512 = sample_part(&expected_sha256, "invalid-sha512");
+        assert!(matches!(
+            verify_part_checksum(&file_path, &bad_sha512),
+            Err(RuntimeError::Integrity(_))
+        ));
+
+        let bad_sha256 = sample_part("0000", &expected_sha512);
+        assert!(matches!(
+            verify_part_checksum(&file_path, &bad_sha256),
+            Err(RuntimeError::Integrity(_))
+        ));
+    }
 }

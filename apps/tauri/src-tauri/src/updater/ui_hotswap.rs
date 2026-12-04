@@ -1,9 +1,11 @@
 use std::{
     borrow::Cow,
     env, fs,
-    io::Write,
     path::{Component, Path, PathBuf},
-    sync::{Arc, RwLock},
+    sync::{
+        Arc, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -13,6 +15,7 @@ use tauri::{
     App, AppHandle, Manager, Runtime,
     utils::assets::{AssetKey, CspHash},
 };
+use tokio::io::AsyncWriteExt;
 
 use crate::runtime::{
     layered::{
@@ -24,7 +27,7 @@ use crate::runtime::{
 
 use super::release_manifest::{
     UPDATER_MINISIGN_PUBKEY, UiBundleDescriptor, current_native_abi_version, parse_semver_lenient,
-    verify_minisign_bytes, verify_minisign_trusted_version,
+    verify_minisign_file_and_sha256, verify_minisign_trusted_version,
 };
 
 const UI_STATE_FILE_NAME: &str = "ui-state.json";
@@ -490,6 +493,21 @@ pub async fn download_and_stage_ui_bundle<R: Runtime, F>(
     manifest_url: &str,
     descriptor: &UiBundleDescriptor,
     version: &str,
+    on_progress: F,
+) -> Result<(), String>
+where
+    F: FnMut(u64, u64, f64),
+{
+    download_and_stage_ui_bundle_with_cancel(app, manifest_url, descriptor, version, None, on_progress)
+        .await
+}
+
+pub async fn download_and_stage_ui_bundle_with_cancel<R: Runtime, F>(
+    app: &AppHandle<R>,
+    manifest_url: &str,
+    descriptor: &UiBundleDescriptor,
+    version: &str,
+    cancel: Option<&AtomicBool>,
     mut on_progress: F,
 ) -> Result<(), String>
 where
@@ -499,48 +517,111 @@ where
     validate_manifest_relative_path(version).map_err(|error| error.to_string())?;
     ensure_runtime_archive_url(manifest_url, &descriptor.url).map_err(|error| error.to_string())?;
 
+    let downloads_dir = env::temp_dir().join("koma-ui-downloads");
+    tokio::fs::create_dir_all(&downloads_dir)
+        .await
+        .map_err(|error| error.to_string())?;
+    let temp_archive = downloads_dir.join(&descriptor.file);
+
+    let existing_len = tokio::fs::metadata(&temp_archive)
+        .await
+        .map(|meta| meta.len())
+        .unwrap_or(0);
+    let already_complete = descriptor.size > 0 && existing_len == descriptor.size;
+
     let client = crate::security::cert_pinning::pinned_http_client(app, Duration::from_secs(60))
         .map_err(|error| error.to_string())?;
-    let response = client
-        .get(&descriptor.url)
-        .timeout(Duration::from_secs(60))
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("HTTP {} downloading UI bundle", response.status()));
-    }
-    let total = response.content_length().unwrap_or(descriptor.size).max(1);
 
-    let downloads_dir = env::temp_dir().join("koma-ui-downloads");
-    fs::create_dir_all(&downloads_dir).map_err(|error| error.to_string())?;
-    let temp_archive = downloads_dir.join(&descriptor.file);
-    let mut out = fs::File::create(&temp_archive).map_err(|error| error.to_string())?;
+    if !already_complete {
+        let mut request = client
+            .get(&descriptor.url)
+            .timeout(Duration::from_secs(60));
+        let resume_offset = if existing_len > 0 && (descriptor.size == 0 || existing_len < descriptor.size) {
+            request = request.header("Range", format!("bytes={existing_len}-"));
+            existing_len
+        } else {
+            0
+        };
 
-    let started = Instant::now();
-    let mut last_emit = Instant::now();
-    let mut transferred: u64 = 0;
-    let mut all_bytes = Vec::with_capacity(usize::try_from(descriptor.size).unwrap_or(0));
-    let mut stream = response.bytes_stream();
+        let response = request
+            .send()
+            .await
+            .map_err(|error| error.to_string())?;
+        let status = response.status();
+        let (append_mode, mut transferred) = if status == reqwest::StatusCode::PARTIAL_CONTENT && resume_offset > 0 {
+            (true, resume_offset)
+        } else if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE && existing_len > 0 && existing_len == descriptor.size {
+            (true, existing_len)
+        } else if status.is_success() {
+            (false, 0)
+        } else {
+            return Err(format!("HTTP {status} downloading UI bundle"));
+        };
 
-    while let Some(chunk_res) = tokio::time::timeout(Duration::from_secs(30), stream.next())
-        .await
-        .map_err(|_| "UI bundle download timed out".to_string())?
-    {
-        let chunk = chunk_res.map_err(|error| error.to_string())?;
-        out.write_all(&chunk).map_err(|error| error.to_string())?;
-        all_bytes.extend_from_slice(&chunk);
-        transferred += chunk.len() as u64;
-        if last_emit.elapsed() >= Duration::from_millis(100) {
-            last_emit = Instant::now();
+        if status != reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+            let total = if append_mode {
+                descriptor
+                    .size
+                    .max(response.content_length().unwrap_or(0).saturating_add(transferred))
+                    .max(1)
+            } else {
+                response.content_length().unwrap_or(descriptor.size).max(1)
+            };
+
+            let mut out = if append_mode {
+                tokio::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&temp_archive)
+                    .await
+                    .map_err(|error| error.to_string())?
+            } else {
+                tokio::fs::OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(true)
+                    .open(&temp_archive)
+                    .await
+                    .map_err(|error| error.to_string())?
+            };
+
+            let started = Instant::now();
+            let mut last_emit = Instant::now();
+            let session_start = transferred;
+            let mut stream = response.bytes_stream();
+
+            while let Some(chunk_res) = tokio::time::timeout(Duration::from_secs(30), stream.next())
+                .await
+                .map_err(|_| "UI bundle download timed out".to_string())?
+            {
+                if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                    return Err("UI bundle download cancelled".to_string());
+                }
+                let chunk = chunk_res.map_err(|error| error.to_string())?;
+                out.write_all(&chunk)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                transferred += chunk.len() as u64;
+                if last_emit.elapsed() >= Duration::from_millis(100) {
+                    last_emit = Instant::now();
+                    let elapsed = started.elapsed().as_secs_f64().max(0.001);
+                    on_progress(
+                        transferred,
+                        total,
+                        (transferred.saturating_sub(session_start) as f64) / elapsed,
+                    );
+                }
+            }
+            out.flush().await.map_err(|error| error.to_string())?;
+            drop(out);
             let elapsed = started.elapsed().as_secs_f64().max(0.001);
-            on_progress(transferred, total, (transferred as f64) / elapsed);
+            on_progress(
+                transferred,
+                total,
+                (transferred.saturating_sub(session_start) as f64) / elapsed,
+            );
         }
     }
-    out.flush().map_err(|error| error.to_string())?;
-    drop(out);
-    let elapsed = started.elapsed().as_secs_f64().max(0.001);
-    on_progress(transferred, total, (transferred as f64) / elapsed);
 
     let signature_text = if !descriptor.signature.trim().is_empty() {
         descriptor.signature.clone()
@@ -561,17 +642,29 @@ where
         sig_res.text().await.map_err(|error| error.to_string())?
     };
 
-    let trusted_comment =
-        verify_minisign_bytes(UPDATER_MINISIGN_PUBKEY, &all_bytes, &signature_text)?;
+    let verify_path = temp_archive.clone();
+    let expected_sha = descriptor.sha256.trim().to_string();
+    let (trusted_comment, actual_sha) = tokio::task::spawn_blocking(move || {
+        verify_minisign_file_and_sha256(UPDATER_MINISIGN_PUBKEY, &verify_path, &signature_text)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+
+    if !expected_sha.is_empty() && !actual_sha.eq_ignore_ascii_case(&expected_sha) {
+        let _ = fs::remove_file(&temp_archive);
+        return Err(format!(
+            "UI bundle sha256 mismatch: expected {expected_sha}, got {actual_sha}"
+        ));
+    }
     verify_minisign_trusted_version(&trusted_comment, version, false)?;
 
     let app_clone = app.clone();
     let temp_clone = temp_archive.clone();
-    let expected_sha = descriptor.sha256.clone();
     let version_owned = version.to_string();
     let abi = descriptor.native_abi_version;
     let stage_res = tokio::task::spawn_blocking(move || {
-        stage_ui_bundle(&app_clone, &temp_clone, &expected_sha, &version_owned, abi)
+        // SHA-256 was already verified in the single streaming pass above.
+        stage_ui_bundle(&app_clone, &temp_clone, "", &version_owned, abi)
     })
     .await
     .map_err(|error| error.to_string())?;

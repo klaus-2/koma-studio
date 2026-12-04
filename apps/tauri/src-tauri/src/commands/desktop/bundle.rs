@@ -3,7 +3,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, RwLock},
     time::SystemTime,
 };
 
@@ -109,9 +109,12 @@ impl BundleSession {
     }
 }
 
+type SessionSlot = Arc<Mutex<Option<BundleSession>>>;
+type SessionMap = RwLock<HashMap<String, SessionSlot>>;
+
 #[derive(Default)]
 pub(crate) struct BundleSessionStore {
-    sessions: Arc<Mutex<HashMap<String, BundleSession>>>,
+    sessions: Arc<SessionMap>,
 }
 
 fn store_poisoned() -> AppError {
@@ -240,11 +243,8 @@ fn dialog_file_name_for_extension(raw: &str, extension: BundleExtension) -> Stri
     format!("{stem}.{}", extension.as_str())
 }
 
-fn begin_session(
-    sessions: &Mutex<HashMap<String, BundleSession>>,
-    target: &Path,
-) -> AppResult<String> {
-    let mut map = sessions.lock().map_err(|_| store_poisoned())?;
+fn begin_session(sessions: &SessionMap, target: &Path) -> AppResult<String> {
+    let mut map = sessions.write().map_err(|_| store_poisoned())?;
     sweep_expired_sessions(&mut map);
     if map.len() >= MAX_ACTIVE_EXPORT_SESSIONS {
         return Err(AppError::conflict("Too many active export sessions."));
@@ -267,33 +267,45 @@ fn begin_session(
     let session_id = Uuid::new_v4().to_string();
     map.insert(
         session_id.clone(),
-        BundleSession {
+        Arc::new(Mutex::new(Some(BundleSession {
             writer: ZipWriter::new(file),
             temp_path,
             target_path: target.to_path_buf(),
             used_names: HashSet::new(),
             created_at_ms: unix_millis(),
-        },
+        }))),
     );
     Ok(session_id)
 }
 
-fn sweep_expired_sessions(map: &mut HashMap<String, BundleSession>) {
+fn sweep_expired_sessions(map: &mut HashMap<String, SessionSlot>) {
     let now_ms = unix_millis();
     let expired: Vec<String> = map
         .iter()
-        .filter(|(_, session)| now_ms.saturating_sub(session.created_at_ms) > BUNDLE_SESSION_TTL_MS)
+        .filter(|(_, slot)| {
+            slot.lock()
+                .ok()
+                .and_then(|guard| {
+                    guard.as_ref().map(|session| {
+                        now_ms.saturating_sub(session.created_at_ms) > BUNDLE_SESSION_TTL_MS
+                    })
+                })
+                .unwrap_or(false)
+        })
         .map(|(session_id, _)| session_id.clone())
         .collect();
     for session_id in expired {
-        if let Some(session) = map.remove(&session_id) {
+        if let Some(slot) = map.remove(&session_id)
+            && let Ok(mut guard) = slot.lock()
+            && let Some(session) = guard.take()
+        {
             session.abort();
         }
     }
 }
 
 fn append_session_entry(
-    sessions: &Mutex<HashMap<String, BundleSession>>,
+    sessions: &SessionMap,
     session_id: &str,
     raw_name: &str,
     bytes: &[u8],
@@ -306,13 +318,20 @@ fn append_session_entry(
 }
 
 fn write_session_entry(
-    sessions: &Mutex<HashMap<String, BundleSession>>,
+    sessions: &SessionMap,
     session_id: &str,
     raw_name: &str,
     bytes: &[u8],
 ) -> AppResult<()> {
-    let mut map = sessions.lock().map_err(|_| store_poisoned())?;
-    let Some(session) = map.get_mut(session_id) else {
+    let slot = {
+        let map = sessions.read().map_err(|_| store_poisoned())?;
+        map.get(session_id)
+            .cloned()
+            .ok_or_else(|| AppError::invalid_input("Unknown export session."))?
+    };
+
+    let mut guard = slot.lock().map_err(|_| store_poisoned())?;
+    let Some(session) = guard.as_mut() else {
         return Err(AppError::invalid_input("Unknown export session."));
     };
 
@@ -327,23 +346,29 @@ fn write_session_entry(
     Ok(())
 }
 
-fn abort_session(sessions: &Mutex<HashMap<String, BundleSession>>, session_id: &str) {
-    let session = match sessions.lock() {
+fn abort_session(sessions: &SessionMap, session_id: &str) {
+    let slot = match sessions.write() {
         Ok(mut map) => map.remove(session_id),
         Err(_) => None,
     };
-    if let Some(session) = session {
+    if let Some(slot) = slot
+        && let Ok(mut guard) = slot.lock()
+        && let Some(session) = guard.take()
+    {
         session.abort();
     }
 }
 
-fn finalize_session(
-    sessions: &Mutex<HashMap<String, BundleSession>>,
-    session_id: &str,
-) -> AppResult<PathBuf> {
-    let session = {
-        let mut map = sessions.lock().map_err(|_| store_poisoned())?;
+fn finalize_session(sessions: &SessionMap, session_id: &str) -> AppResult<PathBuf> {
+    let slot = {
+        let mut map = sessions.write().map_err(|_| store_poisoned())?;
         map.remove(session_id)
+            .ok_or_else(|| AppError::invalid_input("Unknown export session."))?
+    };
+    let session = {
+        let mut guard = slot.lock().map_err(|_| store_poisoned())?;
+        guard
+            .take()
             .ok_or_else(|| AppError::invalid_input("Unknown export session."))?
     };
 
@@ -501,11 +526,13 @@ mod tests {
         }
 
         {
-            let mut map = store.sessions.lock().unwrap();
-            for (_, session) in map.iter_mut() {
-                session.created_at_ms = session
-                    .created_at_ms
-                    .saturating_sub(BUNDLE_SESSION_TTL_MS + 60_000);
+            let map = store.sessions.read().unwrap();
+            for slot in map.values() {
+                if let Some(session) = slot.lock().unwrap().as_mut() {
+                    session.created_at_ms = session
+                        .created_at_ms
+                        .saturating_sub(BUNDLE_SESSION_TTL_MS + 60_000);
+                }
             }
         }
 
@@ -513,7 +540,7 @@ mod tests {
         assert!(fresh.is_ok(), "expired sessions are swept before the cap");
 
         {
-            let map = store.sessions.lock().unwrap();
+            let map = store.sessions.read().unwrap();
             assert!(map.contains_key(&fresh.unwrap()));
             assert_eq!(map.len(), 1);
         }
@@ -655,5 +682,40 @@ mod tests {
             dialog_file_name_for_extension("manga", BundleExtension::Zip),
             "manga.zip"
         );
+    }
+
+    #[test]
+    fn concurrent_sessions_append_independently() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = new_store();
+        let target_a = temp.path().join("a.cbz");
+        let target_b = temp.path().join("b.cbz");
+        let id_a = begin_at(&store, &target_a);
+        let id_b = begin_at(&store, &target_b);
+
+        let sessions_a = Arc::clone(&store.sessions);
+        let sessions_b = Arc::clone(&store.sessions);
+        let id_a_clone = id_a.clone();
+        let id_b_clone = id_b.clone();
+
+        let t1 = std::thread::spawn(move || {
+            for i in 0..5 {
+                append_session_entry(&sessions_a, &id_a_clone, &format!("a-{i}.png"), b"payload-a")
+                    .unwrap();
+            }
+        });
+        let t2 = std::thread::spawn(move || {
+            for i in 0..5 {
+                append_session_entry(&sessions_b, &id_b_clone, &format!("b-{i}.png"), b"payload-b")
+                    .unwrap();
+            }
+        });
+        t1.join().unwrap();
+        t2.join().unwrap();
+
+        finalize_session(&store.sessions, &id_a).unwrap();
+        finalize_session(&store.sessions, &id_b).unwrap();
+        assert_eq!(zip::ZipArchive::new(File::open(&target_a).unwrap()).unwrap().len(), 5);
+        assert_eq!(zip::ZipArchive::new(File::open(&target_b).unwrap()).unwrap().len(), 5);
     }
 }

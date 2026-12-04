@@ -43,51 +43,80 @@ struct StoredAuthorization {
 }
 
 #[derive(Debug, Default)]
+struct AssetStoreInner {
+    entries: HashMap<WorkspaceAssetToken, StoredAuthorization>,
+    order: VecDeque<WorkspaceAssetToken>,
+}
+
+#[derive(Debug, Default)]
 pub struct WorkspaceAssetStore {
-    assets: RwLock<HashMap<WorkspaceAssetToken, StoredAuthorization>>,
+    assets: RwLock<AssetStoreInner>,
 }
 
 impl WorkspaceAssetStore {
+    pub async fn authorize_many(
+        &self,
+        batch: Vec<AuthorizedWorkspaceAsset>,
+    ) -> AppResult<Vec<WorkspaceAssetSource>> {
+        if batch.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut inner = self.assets.write().await;
+        let now = Instant::now();
+        let AssetStoreInner { entries, order } = &mut *inner;
+        entries.retain(|_, entry| entry.expires_at > now);
+        order.retain(|tok| entries.contains_key(tok));
+
+        let mut results = Vec::with_capacity(batch.len());
+        let evict_count = (MAX_AUTHORIZED_ASSETS / 10).max(1);
+
+        for asset in batch {
+            if inner.entries.len() >= MAX_AUTHORIZED_ASSETS {
+                let mut evicted = 0usize;
+                while evicted < evict_count {
+                    let Some(old_token) = inner.order.pop_front() else {
+                        break;
+                    };
+                    if inner.entries.remove(&old_token).is_some() {
+                        evicted += 1;
+                    }
+                }
+            }
+
+            let token = WorkspaceAssetToken(Uuid::new_v4().to_string());
+            let source_path = asset.source_path.to_string_lossy().into_owned();
+            inner.entries.insert(
+                token.clone(),
+                StoredAuthorization {
+                    asset: asset.clone(),
+                    expires_at: now + AUTHORIZATION_TTL,
+                    last_used: now,
+                },
+            );
+            inner.order.push_back(token.clone());
+
+            results.push(WorkspaceAssetSource {
+                id: asset.id,
+                path: asset.path,
+                file_name: asset.file_name,
+                mime_type: asset.mime_type,
+                byte_length: asset.byte_length,
+                source_token: token,
+                source_path,
+            });
+        }
+
+        Ok(results)
+    }
+
     pub async fn authorize(
         &self,
         asset: AuthorizedWorkspaceAsset,
     ) -> AppResult<WorkspaceAssetSource> {
-        let token = WorkspaceAssetToken(Uuid::new_v4().to_string());
-        let source_path = asset.source_path.to_string_lossy().into_owned();
-
-        let mut assets = self.assets.write().await;
-        let now = Instant::now();
-        assets.retain(|_, entry| entry.expires_at > now);
-
-        if assets.len() >= MAX_AUTHORIZED_ASSETS {
-            let evict_count = (MAX_AUTHORIZED_ASSETS / 10).max(1);
-            let mut by_age: Vec<(WorkspaceAssetToken, Instant)> = assets
-                .iter()
-                .map(|(k, v)| (k.clone(), v.last_used))
-                .collect();
-            by_age.sort_by_key(|(_, last_used)| *last_used);
-            for (old_token, _) in by_age.into_iter().take(evict_count) {
-                assets.remove(&old_token);
-            }
-        }
-
-        assets.insert(
-            token.clone(),
-            StoredAuthorization {
-                asset: asset.clone(),
-                expires_at: now + AUTHORIZATION_TTL,
-                last_used: now,
-            },
-        );
-
-        Ok(WorkspaceAssetSource {
-            id: asset.id,
-            path: asset.path,
-            file_name: asset.file_name,
-            mime_type: asset.mime_type,
-            byte_length: asset.byte_length,
-            source_token: token,
-            source_path,
+        let mut results = self.authorize_many(vec![asset]).await?;
+        results.pop().ok_or_else(|| {
+            AppError::internal("workspace_asset_store", "authorize_many returned empty")
         })
     }
 
@@ -96,8 +125,9 @@ impl WorkspaceAssetStore {
         &self,
         source: &WorkspaceAssetSource,
     ) -> AppResult<AuthorizedWorkspaceAsset> {
-        let assets = self.assets.read().await;
-        let stored = assets
+        let inner = self.assets.read().await;
+        let stored = inner
+            .entries
             .get(&source.source_token)
             .filter(|stored| stored.expires_at > Instant::now())
             .ok_or_else(|| {
@@ -133,8 +163,9 @@ impl WorkspaceAssetStore {
 
     pub async fn active_source_paths(&self) -> HashSet<PathBuf> {
         let now = Instant::now();
-        let assets = self.assets.read().await;
-        assets
+        let inner = self.assets.read().await;
+        inner
+            .entries
             .values()
             .filter(|stored| stored.expires_at > now)
             .map(|stored| stored.asset.source_path.clone())
@@ -150,8 +181,9 @@ impl WorkspaceAssetStore {
         token: &WorkspaceAssetToken,
     ) -> AppResult<AuthorizedWorkspaceAsset> {
         let asset = {
-            let assets = self.assets.read().await;
-            let stored = assets
+            let inner = self.assets.read().await;
+            let stored = inner
+                .entries
                 .get(token)
                 .filter(|stored| stored.expires_at > Instant::now())
                 .ok_or_else(|| {
@@ -209,10 +241,11 @@ impl WorkspaceAssetStore {
         }
         let pairs: Vec<(PathBuf, u64)> = {
             let now = Instant::now();
-            let assets = self.assets.read().await;
+            let inner = self.assets.read().await;
             let mut out = Vec::with_capacity(items.len());
             for (token, expected_byte_length) in items {
-                let stored = assets
+                let stored = inner
+                    .entries
                     .get(token)
                     .filter(|stored| stored.expires_at > now)
                     .ok_or_else(|| {
@@ -508,5 +541,31 @@ mod tests {
                 "c_reserved".to_string(),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn authorize_many_preserves_order_and_resolves_all_entries() {
+        let store = WorkspaceAssetStore::default();
+        assert!(store.authorize_many(Vec::new()).await.unwrap().is_empty());
+
+        let batch: Vec<AuthorizedWorkspaceAsset> = (0..5)
+            .map(|i| AuthorizedWorkspaceAsset {
+                id: WorkspaceAssetId(format!("asset-{i}")),
+                path: format!("pages/page-{i}.png"),
+                file_name: format!("page-{i}.png"),
+                mime_type: "image/png".to_string(),
+                byte_length: 128 + i as u64,
+                source_path: PathBuf::from(format!("/tmp/page-{i}.png")),
+            })
+            .collect();
+
+        let authorized = store.authorize_many(batch).await.unwrap();
+        assert_eq!(authorized.len(), 5);
+        for (i, src) in authorized.iter().enumerate() {
+            assert_eq!(src.id.0, format!("asset-{i}"));
+            let resolved = store.resolve(src).await.unwrap();
+            assert_eq!(resolved.byte_length, 128 + i as u64);
+        }
+        assert_eq!(store.active_source_paths().await.len(), 5);
     }
 }
