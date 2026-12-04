@@ -188,6 +188,7 @@ export function useAioPipelineExecution(
     openModelManagerForStage: args.openModelManagerForStage,
     refreshSession: args.refreshSession,
     getAuthToken: args.getAuthToken,
+    getAbortSignal: () => activeRef.current?.controller.signal ?? null,
     invalidateAioPipelineHistory:
       useAioPipelineStore.getState().invalidateAioPipelineHistory,
     setAioManualImageEditsByImage: args.setAioManualImageEditsByImage,

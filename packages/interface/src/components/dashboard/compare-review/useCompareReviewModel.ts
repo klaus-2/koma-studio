@@ -255,6 +255,7 @@ export const useCompareReviewModel = ({
       }
       try {
         await renderRegionsToCanvas(ctx, {
+          imageId: image.id,
           imageWidth: image.width,
           imageHeight: image.height,
           regions: displayRegions,

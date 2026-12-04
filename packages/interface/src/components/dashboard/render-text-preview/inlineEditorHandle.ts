@@ -2,6 +2,7 @@
 // classic and noir previews; the type dock's style updater provides the
 // selection-aware bold/italic/underline toggle.
 
+import { useMemo } from 'react';
 import type React from 'react';
 import type { RenderTextStyle } from '../../../utils/renderText';
 import type { InlineEditorLineBox } from '../../../utils/inlineEditorLayout';
@@ -67,3 +68,81 @@ export const buildInlineEditorHandle = ({
   dockPointerDownRef: refs.dockPointerDownRef,
   dockRef: refs.dockRef,
 });
+
+export type UseInlineEditorHandleParams = Omit<
+  BuildInlineEditorHandleParams,
+  'inlineEditor'
+> & {
+  readonly inlineEditor: RenderTextPreviewInlineEditorState | null;
+};
+
+export const useInlineEditorHandle = ({
+  inlineEditor,
+  selection,
+  refs,
+  actions,
+}: UseInlineEditorHandleParams): InlineTextEditorHandle | null => {
+  const { contentEditableStyle, lineBoxes, caretColor, canvasSelection } = selection;
+  const { contentEditableRef, dockRef, dockPointerDownRef } = refs;
+  const {
+    onInput,
+    syncSelection,
+    cancel,
+    save,
+    toggleRegionStyle,
+    setState,
+    beginComposition,
+    endComposition,
+    setSelection,
+  } = actions;
+
+  return useMemo(
+    () =>
+      inlineEditor
+        ? buildInlineEditorHandle({
+          inlineEditor,
+          selection: {
+            contentEditableStyle,
+            lineBoxes,
+            caretColor,
+            canvasSelection,
+          },
+          refs: {
+            contentEditableRef,
+            dockRef,
+            dockPointerDownRef,
+          },
+          actions: {
+            onInput,
+            syncSelection,
+            cancel,
+            save,
+            toggleRegionStyle,
+            setState,
+            beginComposition,
+            endComposition,
+            setSelection,
+          },
+        })
+        : null,
+    [
+      inlineEditor,
+      contentEditableStyle,
+      lineBoxes,
+      caretColor,
+      canvasSelection,
+      contentEditableRef,
+      dockRef,
+      dockPointerDownRef,
+      onInput,
+      syncSelection,
+      cancel,
+      save,
+      toggleRegionStyle,
+      setState,
+      beginComposition,
+      endComposition,
+      setSelection,
+    ],
+  );
+};

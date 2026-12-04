@@ -12,6 +12,7 @@ import {
   LOCAL_AIO_BATCH_CHUNK_SIZE,
   resolveBatchCapacity,
 } from '@/pages/dashboard/lib/local-aio-batch';
+import { throwIfAioAborted } from '@/pages/dashboard/lib/run-aio-batch';
 import type { AioStageKey } from '../types/aioModelPresets';
 import type { AioStageOption } from '../models/aioStageCatalog';
 import type {
@@ -49,6 +50,7 @@ interface UseAioExecutionPreparationArgs {
   openModelManagerForStage: (stage: AioStageKey, options?: Record<string, unknown>) => void;
   refreshSession: () => Promise<string | null>;
   getAuthToken: () => string | null;
+  getAbortSignal?: () => AbortSignal | null;
   invalidateAioPipelineHistory: () => void;
   setAioManualImageEditsByImage: (value: Record<string, never>) => void;
   setAioManualHealingBusyByImage: (value: Record<string, never>) => void;
@@ -80,6 +82,7 @@ export function useAioExecutionPreparation({
   openModelManagerForStage,
   refreshSession,
   getAuthToken,
+  getAbortSignal,
   invalidateAioPipelineHistory,
   setAioManualImageEditsByImage,
   setAioManualHealingBusyByImage,
@@ -206,8 +209,18 @@ export function useAioExecutionPreparation({
 
     const useLocalBatchPipeline = !(useCloudOcr || useCloudTranslation || cleanViaAi);
 
+    const checkAborted = (): void => {
+      const signal = getAbortSignal?.();
+      if (signal) {
+        throwIfAioAborted(signal);
+      }
+    };
+
+    checkAborted();
+
     if (useCloudOcr || useCloudTranslation) {
       const sessionToken = (await refreshSession()) ?? getAuthToken();
+      checkAborted();
       if (!sessionToken) {
         setStatusMessage(t('aioExec.sessionUnavailable'));
         return null;
@@ -218,8 +231,10 @@ export function useAioExecutionPreparation({
       ? await resolveBatchCapacity({
           localApiUrl,
           concurrency: effectiveBatchConcurrency,
+          signal: getAbortSignal?.() ?? undefined,
         })
       : null;
+    checkAborted();
     const runConcurrency = capacityOutcome
       ? capacityOutcome.capacity.effectiveConcurrency
       : effectiveBatchConcurrency;
@@ -301,6 +316,7 @@ export function useAioExecutionPreparation({
     effectiveBatchConcurrency,
     emitProcessStartWebhook,
     getAioStageOption,
+    getAbortSignal,
     getAuthToken,
     imagesCount,
     invalidateAioPipelineHistory,

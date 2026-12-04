@@ -2,7 +2,8 @@ import type { JSX, ReactNode } from 'react';
 import { m, AnimatePresence } from 'framer-motion';
 import { AlertTriangle, Bug, CheckCircle2, Paperclip, Send, X } from 'lucide-react';
 import { LegalInlineLinks } from '../legal/LegalInlineLinks';
-import { EASE, btnPrimary, btnGhost } from '../system/v2/kit';
+import { KomaDialog } from '@koma/ui/components/dialog';
+import { btnPrimary, btnGhost } from '../system/v2/kit';
 import {
   fmtBytes,
   MAX_ATTACH,
@@ -83,19 +84,13 @@ const BugReportModalNoir = ({ open, onClose, context }: BugReportModalProps): JS
   if (!open) return null;
 
   return (
-    <m.div
-      initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-      className="fixed inset-0 z-[150] flex items-center justify-center bg-ink/85 p-3 backdrop-blur-md sm:p-6"
-      onClick={loading ? undefined : onClose}
+    <KomaDialog
+      open
+      onClose={loading ? () => undefined : onClose}
+      layerClassName="fixed inset-0 z-[150] flex items-center justify-center bg-ink/85 p-3 backdrop-blur-md sm:p-6"
+      modalClassName="glass panel-cut halftone relative flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden"
+      labelledBy="bug-title"
     >
-      <m.div
-        role="dialog" aria-modal="true" aria-labelledby="bug-title"
-        initial={{ opacity: 0, y: 28, scale: 0.97 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0.4, ease: EASE }}
-        className="glass panel-cut halftone relative flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
         <span aria-hidden className="absolute left-0 top-0 z-10 h-[3px] w-full bg-gradient-to-r from-crimson via-crimson/40 to-transparent" />
         <span aria-hidden className="v-text pointer-events-none absolute bottom-6 right-2 select-none font-display text-lg font-black tracking-widest text-paper/[0.06]">
           事件報告書
@@ -305,8 +300,7 @@ const BugReportModalNoir = ({ open, onClose, context }: BugReportModalProps): JS
             </button>
           </div>
         </footer>
-      </m.div>
-    </m.div>
+    </KomaDialog>
   );
 };
 

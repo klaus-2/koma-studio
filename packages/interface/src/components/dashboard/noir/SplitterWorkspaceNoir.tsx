@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Eye, EyeOff, Layers3, Lock, Plus, RefreshCcw, Scissors, Trash2, Unlock, ZoomIn, ZoomOut } from 'lucide-react';
-import { buildProcessedCanvasForImage } from '../splitter/splitterUtils';
+import {
+  buildProcessedCanvasForImage,
+  canvasToPreviewBlobUrl,
+} from '../splitter/splitterUtils';
 import { useSplitterControllerContext } from '../splitter/SplitterControllerContext';
 import type { SplitterSegmentPreview } from '../splitter/types';
 import { useI18n } from '../../../i18n';
@@ -67,20 +70,31 @@ export const SplitterWorkspaceNoir = () => {
   const previewStageRef = useRef<HTMLDivElement | null>(null);
   const dragCutRef = useRef<string | null>(null);
   const processedCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
   const activeImageIdRef = useRef<string | null>(null);
 
   /* Stable refs for values used in event handlers to avoid re-attaching listeners */
   const controllerRef = useRef(controller);
   controllerRef.current = controller;
 
+  useEffect(() => {
+    return () => {
+      if (previewUrlRef.current && previewUrlRef.current.startsWith('blob:')) {
+        URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = null;
+      }
+    };
+  }, []);
+
   /* ── Build preview image (only when activeImage changes) ── */
   useEffect(() => {
     let cancelled = false;
     if (!activeImage) {
-      setPreviewSrc((current) => {
-        if (current && current.startsWith('blob:')) URL.revokeObjectURL(current);
-        return null;
-      });
+      if (previewUrlRef.current && previewUrlRef.current.startsWith('blob:')) {
+        URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = null;
+      }
+      setPreviewSrc(null);
       setPreviewSize(null);
       setSegmentThumbs([]);
       processedCanvasRef.current = null;
@@ -98,9 +112,21 @@ export const SplitterWorkspaceNoir = () => {
     const run = async () => {
       const canvas = await buildProcessedCanvasForImage(activeImage);
       if (cancelled) return;
+      const nextUrl = await canvasToPreviewBlobUrl(canvas);
+      if (cancelled) {
+        if (nextUrl && nextUrl.startsWith('blob:')) {
+          URL.revokeObjectURL(nextUrl);
+        }
+        return;
+      }
       processedCanvasRef.current = canvas;
+      const prevUrl = previewUrlRef.current;
+      previewUrlRef.current = nextUrl;
       setPreviewSize({ width: canvas.width, height: canvas.height });
-      setPreviewSrc(canvas.toDataURL('image/png'));
+      setPreviewSrc(nextUrl);
+      if (prevUrl && prevUrl !== nextUrl && prevUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(prevUrl);
+      }
     };
     void run();
 

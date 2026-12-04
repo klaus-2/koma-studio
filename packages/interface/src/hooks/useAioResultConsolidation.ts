@@ -8,6 +8,7 @@ import {
   cloneAioDetectionsMap,
   cloneAioDownloadEntries,
   cloneAioRegions,
+  cloneAioRegionsCoW,
   cloneRenderStyle,
 } from '../utils/dashboard.utils';
 import type {
@@ -77,42 +78,69 @@ export function useAioResultConsolidation({
     let totalRendered = 0;
     const cleanedOutputs: AioDownloadEntry[] = [];
 
+    type StageBucketKey = 'detect' | 'ocr' | 'translate' | 'segment' | 'clean' | 'render';
+    const finalStageKey: StageBucketKey = aioSteps.render
+      ? 'render'
+      : aioSteps.cleanImage
+        ? 'clean'
+        : aioSteps.segmentText
+          ? 'segment'
+          : aioSteps.getTranslations
+            ? 'translate'
+            : aioSteps.recognizeText
+              ? 'ocr'
+              : 'detect';
+
     imageResults.forEach((result) => {
       const skipped = skipImageIds?.has(result.imageId) ?? false;
       // Batch detect carries locked regions over from the previous snapshot
       // (fresh backend ids differ each run, so matching is spatial).
       const previousRegions =
         useRegionEditorStore.getState().aioDetectionsByImage[result.imageId] ?? [];
-      const preservedRegions = cloneAioRegions(previousRegions, cloneRenderStyle);
-      // The detect-stage timeline record represents DETECT output, with the
-      // locked regions carried over from the previous store snapshot.
-      detectStageDetections[result.imageId] = skipped
-        ? preservedRegions
-        : carryOverLockedRegions(
-            previousRegions,
-            cloneAioRegions(result.detectDetections, cloneRenderStyle),
-          );
-      ocrStageDetections[result.imageId] = skipped
-        ? preservedRegions
-        : cloneAioRegions(result.ocrDetections, cloneRenderStyle);
-      translationStageDetections[result.imageId] = skipped
-        ? preservedRegions
-        : cloneAioRegions(result.translationDetections, cloneRenderStyle);
-      segmentStageDetections[result.imageId] = skipped
-        ? preservedRegions
-        : cloneAioRegions(result.segmentDetections, cloneRenderStyle);
-      cleanStageDetections[result.imageId] = skipped
-        ? preservedRegions
-        : cloneAioRegions(result.cleanDetections, cloneRenderStyle);
-      renderStageDetections[result.imageId] = skipped
-        ? preservedRegions
-        : cloneAioRegions(result.renderDetections, cloneRenderStyle);
+      const preservedRegions = skipped
+        ? cloneAioRegionsCoW(previousRegions, previousRegions, cloneRenderStyle).regions
+        : [];
+      const needStage = (key: StageBucketKey): boolean =>
+        writeSnapshots || finalStageKey === key;
+
+      if (needStage('detect')) {
+        detectStageDetections[result.imageId] = skipped
+          ? preservedRegions
+          : carryOverLockedRegions(
+              previousRegions,
+              cloneAioRegions(result.detectDetections, cloneRenderStyle),
+            );
+      }
+      if (needStage('ocr')) {
+        ocrStageDetections[result.imageId] = skipped
+          ? preservedRegions
+          : cloneAioRegions(result.ocrDetections, cloneRenderStyle);
+      }
+      if (needStage('translate')) {
+        translationStageDetections[result.imageId] = skipped
+          ? preservedRegions
+          : cloneAioRegions(result.translationDetections, cloneRenderStyle);
+      }
+      if (needStage('segment')) {
+        segmentStageDetections[result.imageId] = skipped
+          ? preservedRegions
+          : cloneAioRegions(result.segmentDetections, cloneRenderStyle);
+      }
+      if (needStage('clean')) {
+        cleanStageDetections[result.imageId] = skipped
+          ? preservedRegions
+          : cloneAioRegions(result.cleanDetections, cloneRenderStyle);
+      }
+      const clonedRenderDetections =
+        !skipped && (needStage('render') || true)
+          ? cloneAioRegions(result.renderDetections, cloneRenderStyle)
+          : preservedRegions;
+      if (needStage('render')) {
+        renderStageDetections[result.imageId] = clonedRenderDetections;
+      }
       nextDetections[result.imageId] = skipped
         ? preservedRegions
-        : carryOverLockedRegions(
-            previousRegions,
-            cloneAioRegions(result.renderDetections, cloneRenderStyle),
-          );
+        : carryOverLockedRegions(previousRegions, clonedRenderDetections);
 
       if (aioSteps.recognizeText) {
         totalRecognized += result.ocrDetections.filter((region) => (region.recognizedText ?? '').trim().length > 0).length;
@@ -204,7 +232,10 @@ export function useAioResultConsolidation({
       });
     }
 
-    const timelineSnapshots: AioPipelineSnapshot[] = timelineDraft.map((stage) => {
+    const stagesToMaterialize = writeSnapshots
+      ? timelineDraft
+      : timelineDraft.slice(-1);
+    const timelineSnapshots: AioPipelineSnapshot[] = stagesToMaterialize.map((stage) => {
       const detectionsByImage = cloneAioDetectionsMap(stage.detections, cloneRenderStyle);
       return {
         key: stage.key,
@@ -227,11 +258,12 @@ export function useAioResultConsolidation({
       );
       const carriedByImage: Record<string, AioTextRegion[]> = {};
       for (const [imageId, incomingRegions] of Object.entries(incoming)) {
+        const previousForImage = previousByImage[imageId] ?? [];
         carriedByImage[imageId] =
           skipImageIds?.has(imageId) ?? false
-            ? cloneAioRegions(previousByImage[imageId] ?? [], cloneRenderStyle)
+            ? cloneAioRegionsCoW(previousForImage, previousForImage, cloneRenderStyle).regions
             : carryOverLockedRegions(
-                previousByImage[imageId] ?? [],
+                previousForImage,
                 incomingRegions,
               );
       }

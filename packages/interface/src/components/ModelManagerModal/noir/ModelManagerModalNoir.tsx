@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { m, AnimatePresence } from 'framer-motion';
+import { KomaDialog } from '@koma/ui/components/dialog';
+import { AnimatePresence, m } from 'framer-motion';
 import { Layers, X, CheckCircle2, AlertTriangle, Sparkles, Plus } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { useMiniBackendRuntimeStatus } from '../../../hooks/useMiniBackendRuntimeStatus';
@@ -319,23 +320,14 @@ export const ModelManagerModalNoir = ({
     'panel-cut-sm hard-hover border border-paper/20 px-3.5 py-2 font-mono text-[10px] uppercase tracking-[0.16em] text-paper/70 hover:text-paper disabled:opacity-40 disabled:cursor-not-allowed';
 
   return (
-    <AnimatePresence>
-      {open && (
-        <m.div
-          className="fixed inset-0 z-[120] flex items-center justify-center bg-ink/85 p-3 backdrop-blur-md sm:p-6"
-          initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-          transition={{ duration: 0.25 }}
-          onClick={onClose}
-        >
-          <m.div
-            role="dialog" aria-modal="true" aria-labelledby="mm-title"
-            className="glass panel-cut halftone relative flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden"
-            initial={{ opacity: 0, y: 32, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 24, scale: 0.98 }}
-            transition={{ duration: 0.45, ease: EASE }}
-            onClick={(e) => e.stopPropagation()}
-          >
+    <>
+      <KomaDialog
+        open={open}
+        onClose={onClose}
+        layerClassName="fixed inset-0 z-[120] flex items-center justify-center bg-ink/85 p-3 backdrop-blur-md sm:p-6"
+        modalClassName="glass panel-cut halftone relative flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden"
+        labelledBy="mm-title"
+      >
             <span aria-hidden className="absolute left-0 top-0 z-10 h-[3px] w-full bg-gradient-to-r from-crimson via-crimson/50 to-transparent" />
             <span aria-hidden className="v-text pointer-events-none absolute bottom-6 right-2 z-0 select-none font-display text-xl font-black tracking-widest text-paper/[0.06]">
               モデル管理 — KŌMA
@@ -562,22 +554,20 @@ export const ModelManagerModalNoir = ({
                 </div>
               </footer>
             )}
-          </m.div>
+      </KomaDialog>
 
-          {!hideFooter && (
-            <InstallAllConfirmation
-              open={showConfirm}
-              totalBytes={multiStageSummary.totalBytes}
-              diskSpace={diskSpace}
-              blockedReason={blockedReason}
-              stageLabels={eligibleStages.map(modelStageLabel)}
-              onCancel={() => setShowConfirm(false)}
-              onConfirm={() => { setShowConfirm(false); void onInstallAll(multiStageSummary.eligibleModelIds); }}
-            />
-          )}
-        </m.div>
+      {open && !hideFooter && (
+        <InstallAllConfirmation
+          open={showConfirm}
+          totalBytes={multiStageSummary.totalBytes}
+          diskSpace={diskSpace}
+          blockedReason={blockedReason}
+          stageLabels={eligibleStages.map(modelStageLabel)}
+          onCancel={() => setShowConfirm(false)}
+          onConfirm={() => { setShowConfirm(false); void onInstallAll(multiStageSummary.eligibleModelIds); }}
+        />
       )}
-    </AnimatePresence>
+    </>
   );
 };
 

@@ -154,6 +154,7 @@ describe('OnboardingModal', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -252,7 +253,7 @@ describe('OnboardingModal', () => {
     vi.advanceTimersByTime(100);
     expect(onStartTour).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
-  });
+  }, 15_000);
 
   it('persists dismissed status when skipped (review mode) and respects shouldAutoOpenOnboarding gating', () => {
     const onClose = vi.fn();

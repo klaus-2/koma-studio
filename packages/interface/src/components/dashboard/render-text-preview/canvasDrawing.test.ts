@@ -270,6 +270,47 @@ describe('layout signature font readiness', () => {
     resolve();
     expect(measureSpy.mock.calls.length).toBeGreaterThan(firstMeasure);
   });
+
+  it('keeps distinct cache entries for the same region.id across different images', () => {
+    const regionA = buildRegion('Page A text');
+    const regionB = buildRegion('Page B different text');
+    const ctx = createMockCtx();
+    const measureSpy = vi.spyOn(ctx, 'measureText');
+
+    const firstA = resolveRegionTextLayout(ctx, {
+      imageId: 'img-a',
+      region: regionA,
+      text: 'Page A text',
+      style: STYLE,
+      styleRanges: undefined,
+      renderStageActive: true,
+    });
+    const afterA = measureSpy.mock.calls.length;
+
+    const firstB = resolveRegionTextLayout(ctx, {
+      imageId: 'img-b',
+      region: regionB,
+      text: 'Page B different text',
+      style: STYLE,
+      styleRanges: undefined,
+      renderStageActive: true,
+    });
+    const afterB = measureSpy.mock.calls.length;
+    expect(afterB).toBeGreaterThan(afterA);
+    expect(firstA).not.toBe(firstB);
+
+    // Re-resolving img-a/det-0 must hit cache without re-measuring.
+    const secondA = resolveRegionTextLayout(ctx, {
+      imageId: 'img-a',
+      region: regionA,
+      text: 'Page A text',
+      style: STYLE,
+      styleRanges: undefined,
+      renderStageActive: true,
+    });
+    expect(secondA.layout).toStrictEqual(firstA.layout);
+    expect(measureSpy.mock.calls.length).toBe(afterB);
+  });
 });
 
 describe('ensureCanvasFontLoaded availability flag', () => {

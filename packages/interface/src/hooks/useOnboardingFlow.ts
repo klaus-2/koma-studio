@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 
 import {
   consumeOpenOnboardingRequest,
@@ -38,16 +38,19 @@ export const useOnboardingState = (userId: string | null): OnboardingState => {
     setIsOpen(false);
   }, []);
 
-  return {
-    isOpen,
-    isReviewing,
-    suppressAutoTour,
-    shouldAutoOpen,
-    open,
-    close,
-    sessionHandledRef,
-    autoCheckedUserRef,
-  };
+  return useMemo(
+    () => ({
+      isOpen,
+      isReviewing,
+      suppressAutoTour,
+      shouldAutoOpen,
+      open,
+      close,
+      sessionHandledRef,
+      autoCheckedUserRef,
+    }),
+    [isOpen, isReviewing, suppressAutoTour, shouldAutoOpen, open, close],
+  );
 };
 
 interface UseOnboardingSessionArgs {

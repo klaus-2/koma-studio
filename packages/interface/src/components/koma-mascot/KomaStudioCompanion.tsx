@@ -5,7 +5,7 @@ import { Eye, EyeOff, Heart } from 'lucide-react';
 import { useThemeStore } from '@koma/ui/stores/theme-store';
 import { getEffectiveCssRootZoom } from '@koma/ui/utils/applyUiScale';
 
-import { useModelManagerLiveState } from '../../hooks/useModelManager';
+import { useModelManagerDownloadingCount } from '../../hooks/useModelManager';
 import { useAioPipelineStore } from '../../pages/dashboard/stores/aio-pipeline-store';
 import { useStatusStore } from '../../pages/dashboard/stores/status-store';
 import { useUiShellStore } from '../../pages/dashboard/stores/ui-shell-store';
@@ -76,15 +76,7 @@ export const KomaStudioCompanion: React.FC = React.memo(() => {
   const processing = useUiShellStore((s) => s.processing);
   const aioActive = useAioPipelineStore((s) => s.aioExecutionStatus !== null);
   const statusTone = useStatusStore((s) => s.statusMessageTone);
-  const { entries } = useModelManagerLiveState();
-
-  const downloadingCount = useMemo(
-    () =>
-      Object.values(entries).filter(
-        (e) => e.status === 'downloading' || e.status === 'verifying' || e.status === 'queued',
-      ).length,
-    [entries],
-  );
+  const downloadingCount = useModelManagerDownloadingCount();
 
   const [hovered, setHovered] = useState(false);
   const [isSleeping, setIsSleeping] = useState(false);

@@ -327,12 +327,13 @@ export const clearRegionLayoutCache = (): void => {
 };
 
 const rememberRegionLayout = (
-  regionId: string,
+  cacheKey: string,
   entry: CachedRegionLayout,
 ): void => {
-  // Re-insert on every write so the map order doubles as LRU order.
-  regionLayoutCache.delete(regionId);
-  regionLayoutCache.set(regionId, entry);
+  // Re-insert on write/refresh so the map order doubles as LRU order without
+  // churning on pure cache hits.
+  regionLayoutCache.delete(cacheKey);
+  regionLayoutCache.set(cacheKey, entry);
   if (regionLayoutCache.size > REGION_LAYOUT_CACHE_LIMIT) {
     const oldest = regionLayoutCache.keys().next().value;
     if (oldest !== undefined) regionLayoutCache.delete(oldest);
@@ -340,6 +341,7 @@ const rememberRegionLayout = (
 };
 
 export interface RegionTextLayoutRequest {
+  readonly imageId?: string;
   readonly region: AioTextRegion;
   /** Raw region text; measured as the renderer paints it (trimmed). */
   readonly text: string;
@@ -356,6 +358,7 @@ export interface RegionTextLayoutRequest {
 export const resolveRegionTextLayout = (
   ctx: CanvasRenderingContext2D,
   {
+    imageId,
     region,
     text: rawText,
     style,
@@ -368,6 +371,7 @@ export const resolveRegionTextLayout = (
   const height = Math.max(1, y2 - y1);
   const text = renderStageActive ? rawText.trim() : "";
   if (!text) throw new RenderTextLayoutError();
+  const cacheKey = imageId ? `${imageId}::${region.id}` : region.id;
   const signature = buildLayoutSignature(
     region.id,
     text,
@@ -378,14 +382,13 @@ export const resolveRegionTextLayout = (
     styleRanges,
     buildShapeSignature(region),
   );
-  const cached = regionLayoutCache.get(region.id);
+  const cached = regionLayoutCache.get(cacheKey);
   if (cached && cached.signature === signature) {
     if (!styleValuesEqual(cached.baseStyle, style)) {
       const refreshed = refreshPlacementStyles(cached, style);
-      rememberRegionLayout(region.id, refreshed);
+      rememberRegionLayout(cacheKey, refreshed);
       return refreshed;
     }
-    rememberRegionLayout(region.id, cached);
     return cached;
   }
 
@@ -422,7 +425,7 @@ export const resolveRegionTextLayout = (
     shape,
     baseStyle: cloneRenderStyle(style),
   };
-  rememberRegionLayout(region.id, entry);
+  rememberRegionLayout(cacheKey, entry);
   return entry;
 };
 
@@ -535,6 +538,7 @@ export const drawRegionsToCanvas = (
   skipRegionId?: string | null,
   visibleIds?: ReadonlySet<string>,
   previewOverride?: PresetPreviewOverride | null,
+  imageId?: string,
 ): void => {
   const canvas = ctx.canvas;
   // Reassigning width/height reallocates the backing store — during a drag
@@ -554,6 +558,7 @@ export const drawRegionsToCanvas = (
     if (!text.trim()) continue;
     const style = cloneRenderStyleCached(region.renderStyle ?? fallbackStyle);
     const { layout, shape } = resolveRegionTextLayout(ctx, {
+      imageId,
       region,
       text,
       style,
@@ -565,6 +570,7 @@ export const drawRegionsToCanvas = (
 };
 
 export interface RegionCanvasRenderRequest {
+  readonly imageId?: string;
   readonly imageWidth: number;
   readonly imageHeight: number;
   readonly regions: readonly AioTextRegion[];
@@ -586,6 +592,7 @@ export interface RegionCanvasRenderRequest {
 export const renderRegionsToCanvas = async (
   ctx: CanvasRenderingContext2D,
   {
+    imageId,
     imageWidth,
     imageHeight,
     regions,
@@ -615,5 +622,6 @@ export const renderRegionsToCanvas = async (
     skipRegionId,
     viewportBand ? visibleIds : undefined,
     previewOverride,
+    imageId,
   );
 };

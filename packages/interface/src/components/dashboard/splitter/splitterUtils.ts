@@ -543,6 +543,15 @@ export const moveCut = (
   };
 };
 
+export const canvasToPreviewBlobUrl = (
+  canvas: HTMLCanvasElement,
+): Promise<string | null> =>
+  new Promise((resolve) => {
+    canvas.toBlob((blob) => {
+      resolve(blob ? URL.createObjectURL(blob) : null);
+    }, 'image/png');
+  });
+
 export const buildProcessedCanvasForImage = async (
   image: SplitterImageInput,
 ): Promise<HTMLCanvasElement> => {

@@ -838,8 +838,6 @@ export default memo(function DashboardMainLayout({
     (s) => s.setDownloadPsdIncludeMetadataJson,
   );
   const downloadPsdLoading = useExportStore((s) => s.downloadPsdLoading);
-  const statusMessage = useStatusStore((s) => s.statusMessage);
-  const statusMessageTone = useStatusStore((s) => s.statusMessageTone);
   const runtimeExecutionNotice = useStatusStore(
     (s) => s.runtimeExecutionNotice,
   );
@@ -1070,8 +1068,6 @@ export default memo(function DashboardMainLayout({
         {!onboarding.isOpen && <KomaStudioCompanion />}
 
         <DashboardFooter
-          statusMessage={statusMessage}
-          statusMessageTone={statusMessageTone}
           workspaceStatus={workspaceStatus}
           workspaceStatusDetail={workspaceStatusDetail}
           workspaceLastSavedAt={workspaceLastSavedAt}
@@ -1315,7 +1311,6 @@ export default memo(function DashboardMainLayout({
         bugReportModalOpen={bugReportModalOpen}
         setBugReportModalOpen={setBugReportModalOpen}
         mode={mode}
-        statusMessage={statusMessage}
         userEmail={authUser?.email ?? user.email}
         onboardingOpen={onboarding.isOpen}
         onboardingIsReviewing={onboarding.isReviewing}

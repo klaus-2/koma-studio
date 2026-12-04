@@ -207,6 +207,7 @@ export interface StartBatchProgressPollingInput {
 export interface ResolveBatchCapacityInput {
   localApiUrl: string;
   concurrency: number;
+  signal?: AbortSignal;
 }
 
 export interface ResolvedBatchCapacity {
@@ -319,9 +320,10 @@ export function buildFallbackBatchCapacity(
 export async function resolveBatchCapacity({
   localApiUrl,
   concurrency,
+  signal,
 }: ResolveBatchCapacityInput): Promise<ResolvedBatchCapacity> {
   try {
-    const capacity = await fetchBatchCapacity({ localApiUrl, concurrency });
+    const capacity = await fetchBatchCapacity({ localApiUrl, concurrency, signal });
     return { capacity, fallback: false };
   } catch {
     return {

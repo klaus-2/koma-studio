@@ -291,3 +291,83 @@ describe('useAioExecutionPreparation AI Clean mode', () => {
     expect(prepared).toBeNull();
   });
 });
+
+describe('useAioExecutionPreparation abort handling', () => {
+  it('does not wipe state or emit webhook when already aborted before preflight', async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    const invalidateAioPipelineHistory = vi.fn();
+    const setAioManualImageEditsByImage = vi.fn();
+    const setAioManualHealingBusyByImage = vi.fn();
+    const emitProcessStartWebhook = vi.fn();
+
+    const { result } = renderHook(
+      () =>
+        useAioExecutionPreparation(
+          makeArgs({
+            getAbortSignal: () => controller.signal,
+            invalidateAioPipelineHistory,
+            setAioManualImageEditsByImage,
+            setAioManualHealingBusyByImage,
+            emitProcessStartWebhook,
+          }),
+        ),
+      { wrapper: I18nProvider },
+    );
+
+    await expect(result.current()).rejects.toThrow();
+    expect(mockedFetch).not.toHaveBeenCalled();
+    expect(invalidateAioPipelineHistory).not.toHaveBeenCalled();
+    expect(setAioManualImageEditsByImage).not.toHaveBeenCalled();
+    expect(setAioManualHealingBusyByImage).not.toHaveBeenCalled();
+    expect(emitProcessStartWebhook).not.toHaveBeenCalled();
+  });
+
+  it('does not wipe state or emit webhook when aborted while capacity preflight is in flight', async () => {
+    const controller = new AbortController();
+    const pendingFetch: { resolve: ((value: Response) => void) | null } = {
+      resolve: null,
+    };
+    mockedFetch.mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          pendingFetch.resolve = resolve;
+        }),
+    );
+
+    const invalidateAioPipelineHistory = vi.fn();
+    const setAioManualImageEditsByImage = vi.fn();
+    const setAioManualHealingBusyByImage = vi.fn();
+    const emitProcessStartWebhook = vi.fn();
+
+    const { result } = renderHook(
+      () =>
+        useAioExecutionPreparation(
+          makeArgs({
+            getAbortSignal: () => controller.signal,
+            invalidateAioPipelineHistory,
+            setAioManualImageEditsByImage,
+            setAioManualHealingBusyByImage,
+            emitProcessStartWebhook,
+          }),
+        ),
+      { wrapper: I18nProvider },
+    );
+
+    const pending = result.current();
+    controller.abort();
+    pendingFetch.resolve?.(
+      new Response(capacityBody(), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    await expect(pending).rejects.toThrow();
+    expect(invalidateAioPipelineHistory).not.toHaveBeenCalled();
+    expect(setAioManualImageEditsByImage).not.toHaveBeenCalled();
+    expect(setAioManualHealingBusyByImage).not.toHaveBeenCalled();
+    expect(emitProcessStartWebhook).not.toHaveBeenCalled();
+  });
+});

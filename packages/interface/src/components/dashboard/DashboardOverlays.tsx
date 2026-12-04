@@ -7,6 +7,7 @@ import CommandPalette from '../CommandPalette';
 import type { SettingsTab } from '../../pages/settings/settings.types';
 import type { KeyboardShortcutConfigV2 } from '../../shortcuts/keyboardShortcuts';
 import type { ToolMode } from '../../types/dashboard.types';
+import { useStatusStore } from '../../pages/dashboard/stores/status-store';
 import { useUiShellStore } from '../../pages/dashboard/stores/ui-shell-store';
 
 const CompareReviewOverlay = lazy(() => import('./CompareReviewOverlay'));
@@ -20,7 +21,6 @@ interface DashboardOverlaysProps {
   bugReportModalOpen: boolean;
   setBugReportModalOpen: React.Dispatch<React.SetStateAction<boolean>>;
   mode: ToolMode;
-  statusMessage: string;
   userEmail: string;
   onboardingOpen: boolean;
   onboardingIsReviewing: boolean;
@@ -45,7 +45,6 @@ export default memo(function DashboardOverlays({
   bugReportModalOpen,
   setBugReportModalOpen,
   mode,
-  statusMessage,
   userEmail,
   onboardingOpen,
   onboardingIsReviewing,
@@ -61,6 +60,9 @@ export default memo(function DashboardOverlays({
   onCancelModel,
   onCancelAllModels,
 }: DashboardOverlaysProps) {
+  const statusMessage = useStatusStore((s) =>
+    bugReportModalOpen ? s.statusMessage : '',
+  );
   const commandPaletteOpen = useUiShellStore((s) => s.commandPaletteOpen);
   const setCommandPaletteOpen = useUiShellStore((s) => s.setCommandPaletteOpen);
   const compareReviewOpen = useUiShellStore((s) => s.compareReviewOpen);

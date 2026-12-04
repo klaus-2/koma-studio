@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { visibleRegionIds, type ViewportBand } from './canvasDrawing';
 
@@ -37,7 +37,11 @@ export const useViewportBand = ({
         top: Math.max(0, topInImage - viewportImageSpan),
         bottom: Math.min(imageHeight, bottomInImage + viewportImageSpan),
       };
-      setBand(nextBand);
+      setBand((prev) =>
+        prev && prev.top === nextBand.top && prev.bottom === nextBand.bottom
+          ? prev
+          : nextBand,
+      );
     };
 
     const coalesced = (): void => {
@@ -75,3 +79,9 @@ export const overlayVisibleSet = (
   regions: Parameters<typeof visibleRegionIds>[0],
   band: ViewportBand | null,
 ): ReadonlySet<string> | undefined => visibleRegionIds(regions, band);
+
+export const useOverlayVisibleSet = (
+  regions: readonly { id: string; bbox: readonly [number, number, number, number] }[],
+  band: ViewportBand | null,
+): ReadonlySet<string> | undefined =>
+  useMemo(() => overlayVisibleSet(regions, band), [regions, band]);

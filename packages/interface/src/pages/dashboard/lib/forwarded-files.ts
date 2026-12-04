@@ -1,7 +1,7 @@
 import { desktopBridge } from "@/lib/desktop-bridge";
 import type { IDesktopBridge } from "@shared/desktop-api";
 
-import { inferMimeTypeFromFileName } from "../../../utils/dashboard.utils";
+import { inferMimeTypeFromFileName } from "../../../utils/mime";
 import { registerPageSourcePath } from "../../../utils/page-source";
 
 export interface ForwardedFilesIngestionDeps {

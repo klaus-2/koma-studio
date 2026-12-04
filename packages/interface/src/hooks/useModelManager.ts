@@ -15,6 +15,7 @@ import {
   chooseModelStorageDir,
   computeInstalledSizeBytes,
   estimateModelRequiredDiskBytes,
+  formatBytes,
   getDiskSpace,
   getModelStorageConfig,
   listActiveDownloadModelIds,
@@ -53,6 +54,27 @@ const getStoreSnapshot = () => modelStore.getState();
 
 export const useModelManagerLiveState = (): ModelStoreState =>
   useSyncExternalStore(modelStore.subscribe, getStoreSnapshot, getStoreSnapshot);
+
+const getDownloadingCountSnapshot = (): number => {
+  let count = 0;
+  for (const entry of Object.values(modelStore.getState().entries)) {
+    if (
+      entry.status === "downloading" ||
+      entry.status === "verifying" ||
+      entry.status === "queued"
+    ) {
+      count += 1;
+    }
+  }
+  return count;
+};
+
+export const useModelManagerDownloadingCount = (): number =>
+  useSyncExternalStore(
+    modelStore.subscribe,
+    getDownloadingCountSnapshot,
+    getDownloadingCountSnapshot,
+  );
 
 const subscribeNoop = (): (() => void) => () => {};
 
@@ -576,13 +598,27 @@ export const useModelManager = ({ sourceLanguage, targetLanguage }: UseModelMana
   }, []);
 
   const ensureEnoughDiskSpace = useCallback(
-    async (requiredBytes: number): Promise<void> => {
-      const diskSpace = state.diskSpace ?? (await refreshDiskSpace());
+    async (
+      requiredBytes: number,
+      options?: { forceRefresh?: boolean },
+    ): Promise<void> => {
+      const diskSpace = options?.forceRefresh
+        ? await refreshDiskSpace()
+        : (state.diskSpace ?? (await refreshDiskSpace()));
       if (!diskSpace) {
-        throw new Error(t("modelManager.error.diskCheckFailed"));
+        const message = t("modelManager.error.diskCheckFailed");
+        useStatusStore.getState().setTonedStatus(message, "error");
+        throw new Error(message);
       }
 
-      void requiredBytes;
+      if (requiredBytes > 0 && diskSpace.freeBytes < requiredBytes) {
+        const message = t("modelManager.error.insufficientDiskSpace", {
+          required: formatBytes(requiredBytes),
+          available: formatBytes(diskSpace.freeBytes),
+        });
+        useStatusStore.getState().setTonedStatus(message, "error");
+        throw new Error(message);
+      }
     },
     [refreshDiskSpace, state.diskSpace, t],
   );
@@ -657,7 +693,7 @@ export const useModelManager = ({ sourceLanguage, targetLanguage }: UseModelMana
       return summary;
     }
 
-    await ensureEnoughDiskSpace(summary.requiredBytes);
+    await ensureEnoughDiskSpace(summary.requiredBytes, { forceRefresh: true });
 
     modelStore.setState((prev) => ({
       ...prev,

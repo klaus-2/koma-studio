@@ -45,10 +45,10 @@ import {
 import { useRenderTextPreviewSelection } from './render-text-preview/useRenderTextPreviewSelection';
 import { useRenderTextPreviewTypeDock } from './render-text-preview/useRenderTextPreviewTypeDock';
 import { useInlineEditorSpanSync } from './render-text-preview/useInlineEditorSpanSync';
-import { buildInlineEditorHandle } from './render-text-preview/inlineEditorHandle';
+import { useInlineEditorHandle } from './render-text-preview/inlineEditorHandle';
 import RenderRegionOverlayList from './render-text-preview/RenderRegionOverlayList';
 import { renderRegionsToCanvas, usePresetPreviewOverride } from './render-text-preview/canvasDrawing';
-import { overlayVisibleSet, useViewportCull } from './render-text-preview/useViewportBand';
+import { useOverlayVisibleSet, useViewportCull } from './render-text-preview/useViewportBand';
 import { useRenderTextPreviewCanvasRegions } from './render-text-preview/useRenderTextPreviewCanvasRegions';
 import { useRenderTextPreviewOverlayWheel } from './render-text-preview/useRenderTextPreviewOverlayWheel';
 import RenderRegionOverlayBox from './render-text-preview/RenderRegionOverlayBox';
@@ -536,6 +536,7 @@ const RenderTextPreviewClassic = ({
       if (!ctx) return;
 
       await renderRegionsToCanvas(ctx, {
+        imageId: image.id,
         imageWidth: image.width,
         imageHeight: image.height,
         regions: canvasDrawRegions,
@@ -610,33 +611,33 @@ const RenderTextPreviewClassic = ({
     updateRegionBox,
   });
 
-  const inlineEditorHandle = inlineEditor
-    ? buildInlineEditorHandle({
-      inlineEditor,
-      selection: {
-        contentEditableStyle: inlineEditorContentEditableStyle,
-        lineBoxes: inlineEditorLineBoxes,
-        caretColor: inlineEditorPaint.color,
-        canvasSelection: inlineEditorUsesCanvasSelection,
-      },
-      refs: {
-        contentEditableRef: inlineEditorContentEditableRef,
-        dockRef,
-        dockPointerDownRef,
-      },
-      actions: {
-        onInput: handleInlineEditorInput,
-        syncSelection: syncInlineEditorSelection,
-        cancel: cancelInlineEditor,
-        save: saveInlineEditor,
-        toggleRegionStyle: updateSelectedRegionStyle,
-        setState: setInlineEditor,
-        beginComposition,
-        endComposition,
-        setSelection: setInlineEditorSelection,
-      },
-    })
-    : null;
+  const inlineEditorHandle = useInlineEditorHandle({
+    inlineEditor,
+    selection: {
+      contentEditableStyle: inlineEditorContentEditableStyle,
+      lineBoxes: inlineEditorLineBoxes,
+      caretColor: inlineEditorPaint.color,
+      canvasSelection: inlineEditorUsesCanvasSelection,
+    },
+    refs: {
+      contentEditableRef: inlineEditorContentEditableRef,
+      dockRef,
+      dockPointerDownRef,
+    },
+    actions: {
+      onInput: handleInlineEditorInput,
+      syncSelection: syncInlineEditorSelection,
+      cancel: cancelInlineEditor,
+      save: saveInlineEditor,
+      toggleRegionStyle: updateSelectedRegionStyle,
+      setState: setInlineEditor,
+      beginComposition,
+      endComposition,
+      setSelection: setInlineEditorSelection,
+    },
+  });
+
+  const visibleRegionIdSet = useOverlayVisibleSet(displayRegionsWithDefaults, viewportBand);
 
   useRenderTextPreviewOverlayWheel({
     overlayRef,
@@ -766,7 +767,7 @@ const RenderTextPreviewClassic = ({
                 <RenderRegionOverlayList
                   BoxComponent={RenderRegionOverlayBox}
                   regions={displayRegionsWithDefaults}
-                  visibleRegionIdSet={overlayVisibleSet(displayRegionsWithDefaults, viewportBand)}
+                  visibleRegionIdSet={visibleRegionIdSet}
                   imageWidth={image.width}
                   imageHeight={image.height}
                   renderStageActive={renderStageActive}
