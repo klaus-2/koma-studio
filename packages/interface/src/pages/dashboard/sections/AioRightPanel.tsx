@@ -1,12 +1,9 @@
 import React, {
-  Activity,
   memo,
   startTransition,
   useCallback,
-  useEffect,
   useMemo,
   useRef,
-  useState,
 } from 'react';
 import { useThemeStore } from '@koma/ui/stores/theme-store';
 import { useShallowStableObject } from '../../../utils/shallowStable';
@@ -254,16 +251,10 @@ export default memo(function AioRightPanel({
   const processing = useUiShellStore((s) => s.processing);
   const activeStageTab = useUiShellStore((s) => s.activeStageTab);
   const setActiveStageTab = useUiShellStore((s) => s.setActiveStageTab);
-  const [visitedStageTabs, setVisitedStageTabs] = useState<StageTabKey[]>([
-    activeStageTab,
-  ]);
 
   const handleSelectStageTab = useCallback(
     (nextTab: StageTabKey) => {
       startTransition(() => {
-        setVisitedStageTabs((prev) =>
-          prev.includes(nextTab) ? prev : [...prev, nextTab],
-        );
         setActiveStageTab(nextTab);
       });
     },
@@ -288,9 +279,6 @@ export default memo(function AioRightPanel({
   const resolvedActiveStageTab: StageTabKey = visibleStageTabDefs.some((tab) => tab.key === activeStageTab)
     ? activeStageTab
     : (visibleStageTabDefs[0]?.key ?? activeStageTab);
-  useEffect(() => {
-    setVisitedStageTabs((prev) => (prev.includes(resolvedActiveStageTab) ? prev : [...prev, resolvedActiveStageTab]));
-  }, [resolvedActiveStageTab]);
   const handleToggleAioStep = useCallback(
     (stageKey: StageTabKey) => {
       if (aioAiActive) return;
@@ -541,15 +529,15 @@ export default memo(function AioRightPanel({
                       className="auth-spinner"
                       style={{ width: 13, height: 13 }}
                     />{' '}
-                    Executando...
+                    {t('dashboard.pipeline.runStep.running')}
                   </>
                 ) : (
                   <>
                     <Zap size={12} />
                     {activeManualStageStatus === 'done' ||
                       activeManualStageStatus === 'skipped'
-                      ? 'Reexecutar'
-                      : 'Executar'}
+                      ? t('dashboard.pipeline.runStep.rerun')
+                      : t('dashboard.pipeline.runStep.run')}
                   </>
                 )}
               </button>
@@ -793,51 +781,48 @@ export default memo(function AioRightPanel({
         />
 
         <div className="koma-aio-stage-content">
-          {visitedStageTabs
-            .filter((tabKey) => visibleStageTabDefs.some((tab) => tab.key === tabKey))
-            .map((tabKey) => (
-              <Activity key={tabKey} mode={resolvedActiveStageTab === tabKey ? 'visible' : 'hidden'}>
-              <AioStageConfigBody
-                activeStageTab={tabKey}
-                subMode={subMode}
-                availableDetectStageOptions={availableDetectStageOptions}
-                availableOcrStageOptions={availableOcrStageOptions}
-                availableTranslationStageOptions={availableTranslationStageOptions}
-                availableSegmentStageOptions={availableSegmentStageOptions}
-                availableCleanStageOptions={availableCleanStageOptions}
-                selectedDetectModel={selectedDetectModel}
-                selectedOcrModel={selectedOcrModel}
-                selectedSegmentModel={selectedSegmentModel}
-                selectedCleanModel={selectedCleanModel}
-                formatAioStageOptionLabel={formatAioStageOptionLabel}
-                resolveLocalModelFocusForStage={resolveLocalModelFocusForStage}
-                selectAioLocalStageModel={selectAioLocalStageModel}
-                selectAioRecognizeTextModel={selectAioRecognizeTextModel}
-                selectAioTranslationModel={selectAioTranslationModel}
-                selectedDetectStatusText={selectedDetectStatusText}
-                selectedOcrStatusText={selectedOcrStatusText}
-                selectedSegmentStatusText={selectedSegmentStatusText}
-                selectedCleanStatusText={selectedCleanStatusText}
-                openModelManagerForStage={openModelManagerForStage}
-                selectedTranslationModelState={selectedTranslationModelState}
-                selectedLegacyTranslationOption={selectedLegacyTranslationOption}
-                selectedCustomTranslationProfile={selectedCustomTranslationProfile}
+          {visibleStageTabDefs.some((tab) => tab.key === resolvedActiveStageTab) ? (
+            <AioStageConfigBody
+              key={resolvedActiveStageTab}
+              activeStageTab={resolvedActiveStageTab}
+              subMode={subMode}
+              availableDetectStageOptions={availableDetectStageOptions}
+              availableOcrStageOptions={availableOcrStageOptions}
+              availableTranslationStageOptions={availableTranslationStageOptions}
+              availableSegmentStageOptions={availableSegmentStageOptions}
+              availableCleanStageOptions={availableCleanStageOptions}
+              selectedDetectModel={selectedDetectModel}
+              selectedOcrModel={selectedOcrModel}
+              selectedSegmentModel={selectedSegmentModel}
+              selectedCleanModel={selectedCleanModel}
+              formatAioStageOptionLabel={formatAioStageOptionLabel}
+              resolveLocalModelFocusForStage={resolveLocalModelFocusForStage}
+              selectAioLocalStageModel={selectAioLocalStageModel}
+              selectAioRecognizeTextModel={selectAioRecognizeTextModel}
+              selectAioTranslationModel={selectAioTranslationModel}
+              selectedDetectStatusText={selectedDetectStatusText}
+              selectedOcrStatusText={selectedOcrStatusText}
+              selectedSegmentStatusText={selectedSegmentStatusText}
+              selectedCleanStatusText={selectedCleanStatusText}
+              openModelManagerForStage={openModelManagerForStage}
+              selectedTranslationModelState={selectedTranslationModelState}
+              selectedLegacyTranslationOption={selectedLegacyTranslationOption}
+              selectedCustomTranslationProfile={selectedCustomTranslationProfile}
 
-                showLlmSettingsPanel={showLlmSettingsPanel}
-                llmSettingsSupportSummary={llmSettingsSupportSummary}
-                updateActiveRenderMode={updateActiveRenderMode}
-                applyActiveRenderStyleToAllRegions={applyActiveRenderStyleToAllRegions}
-                activeImageRenderStageActive={activeImageRenderStageActive}
-                loadRenderFontCatalog={loadRenderFontCatalog}
-                fontCatalogLoading={fontCatalogLoading}
-                fontCatalogImporting={fontCatalogImporting}
-                fontCatalogError={fontCatalogError}
-                fontCatalogInputRef={fontCatalogInputRef}
-                handleRenderFontImport={handleRenderFontImport}
-                isDesktopRuntime={isDesktopRuntime}
-              />
-            </Activity>
-          ))}
+              showLlmSettingsPanel={showLlmSettingsPanel}
+              llmSettingsSupportSummary={llmSettingsSupportSummary}
+              updateActiveRenderMode={updateActiveRenderMode}
+              applyActiveRenderStyleToAllRegions={applyActiveRenderStyleToAllRegions}
+              activeImageRenderStageActive={activeImageRenderStageActive}
+              loadRenderFontCatalog={loadRenderFontCatalog}
+              fontCatalogLoading={fontCatalogLoading}
+              fontCatalogImporting={fontCatalogImporting}
+              fontCatalogError={fontCatalogError}
+              fontCatalogInputRef={fontCatalogInputRef}
+              handleRenderFontImport={handleRenderFontImport}
+              isDesktopRuntime={isDesktopRuntime}
+            />
+          ) : null}
         </div>
 
         <AioRightPanelGpuSection

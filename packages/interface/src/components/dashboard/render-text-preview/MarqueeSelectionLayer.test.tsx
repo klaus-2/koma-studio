@@ -216,4 +216,35 @@ describe('MarqueeSelectionLayer', () => {
     expect(multiSelection()).toEqual({ 'img-1': ['r-a', 'r-b', 'r-c'] });
     expect(layerNode(container).querySelector('[aria-hidden="true"]')).toBeNull();
   });
+
+  it('caches bounding rect on pointerdown and coalesces pointermove via rAF', () => {
+    const queuedFrames: FrameRequestCallback[] = [];
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb) => {
+        queuedFrames.push(cb);
+        return queuedFrames.length;
+      });
+    const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect');
+
+    try {
+      const container = renderLayer();
+      const node = layerNode(container);
+      rectSpy.mockClear();
+
+      pointer(node, 'pointerdown', { clientX: 10, clientY: 10 });
+      for (let i = 1; i <= 10; i += 1) {
+        pointer(node, 'pointermove', { clientX: 10 + i * 5, clientY: 10 + i * 5 });
+      }
+
+      expect(rectSpy).toHaveBeenCalledTimes(1);
+      expect(rafSpy).toHaveBeenCalledTimes(1);
+
+      pointer(node, 'pointerup', { clientX: 80, clientY: 80 });
+      expect(multiSelection()).toEqual({ 'img-1': ['r-a', 'r-b', 'r-c'] });
+    } finally {
+      rafSpy.mockRestore();
+      rectSpy.mockRestore();
+    }
+  });
 });

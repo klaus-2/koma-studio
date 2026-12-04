@@ -5,7 +5,7 @@
 // handlers never fire while the marquee tool is active. On release it writes
 // the intersecting regions — in region array order — to the per-image
 // multi-selection map; a marquee that intersects nothing clears the map.
-import { useCallback, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from 'react';
 
 import { useImageCollectionStore } from '../../../pages/dashboard/stores/image-collection-store';
 import { useTypographerStore } from '../../../pages/dashboard/stores/typographer-store';
@@ -55,14 +55,31 @@ export default function MarqueeSelectionLayer({
   });
 
   const layerRef = useRef<HTMLDivElement | null>(null);
+  const layerRectRef = useRef<DOMRect | null>(null);
   const dragStartRef = useRef<ImageSpacePoint | null>(null);
+  const pendingDragRectRef = useRef<MarqueeRect | null>(null);
+  const rafIdRef = useRef<number | null>(null);
   const [dragRect, setDragRect] = useState<MarqueeRect | null>(null);
 
+  const cancelPendingDragFrame = useCallback((): void => {
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    pendingDragRectRef.current = null;
+  }, []);
+
+  useEffect(() => cancelPendingDragFrame, [cancelPendingDragFrame]);
+
   const toImageSpace = useCallback(
-    (clientX: number, clientY: number): ImageSpacePoint | null => {
+    (
+      clientX: number,
+      clientY: number,
+      cachedRect?: DOMRect | null,
+    ): ImageSpacePoint | null => {
       const node = layerRef.current;
       if (!node) return null;
-      const rect = node.getBoundingClientRect();
+      const rect = cachedRect ?? node.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return null;
       const normalizedX = clamp((clientX - rect.left) / rect.width, 0, 1);
       const normalizedY = clamp((clientY - rect.top) / rect.height, 0, 1);
@@ -112,8 +129,14 @@ export default function MarqueeSelectionLayer({
     if (event.button !== 0) return;
     event.stopPropagation();
     event.preventDefault();
-    const point = toImageSpace(event.clientX, event.clientY);
-    if (!point) return;
+    cancelPendingDragFrame();
+    const rect = layerRef.current?.getBoundingClientRect() ?? null;
+    layerRectRef.current = rect;
+    const point = toImageSpace(event.clientX, event.clientY, rect);
+    if (!point) {
+      layerRectRef.current = null;
+      return;
+    }
     dragStartRef.current = point;
     setDragRect({ x1: point.x, y1: point.y, x2: point.x, y2: point.y });
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -123,17 +146,30 @@ export default function MarqueeSelectionLayer({
     const start = dragStartRef.current;
     if (!start) return;
     event.stopPropagation();
-    const point = toImageSpace(event.clientX, event.clientY);
+    const point = toImageSpace(event.clientX, event.clientY, layerRectRef.current);
     if (!point) return;
-    setDragRect({ x1: start.x, y1: start.y, x2: point.x, y2: point.y });
+    pendingDragRectRef.current = { x1: start.x, y1: start.y, x2: point.x, y2: point.y };
+    if (rafIdRef.current === null) {
+      rafIdRef.current = requestAnimationFrame(() => {
+        rafIdRef.current = null;
+        const nextRect = pendingDragRectRef.current;
+        pendingDragRectRef.current = null;
+        if (nextRect) {
+          setDragRect(nextRect);
+        }
+      });
+    }
   };
 
   const handlePointerUp = (event: ReactPointerEvent<HTMLDivElement>): void => {
     const start = dragStartRef.current;
     if (!start) return;
     event.stopPropagation();
+    cancelPendingDragFrame();
     dragStartRef.current = null;
-    const point = toImageSpace(event.clientX, event.clientY);
+    const cachedRect = layerRectRef.current;
+    layerRectRef.current = null;
+    const point = toImageSpace(event.clientX, event.clientY, cachedRect);
     const rect = point
       ? { x1: start.x, y1: start.y, x2: point.x, y2: point.y }
       : null;
@@ -145,7 +181,9 @@ export default function MarqueeSelectionLayer({
     if (!dragStartRef.current) return;
     event.stopPropagation();
     // Gesture aborted: discard the uncommitted rectangle without writing.
+    cancelPendingDragFrame();
     dragStartRef.current = null;
+    layerRectRef.current = null;
     setDragRect(null);
   };
 
