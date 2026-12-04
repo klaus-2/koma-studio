@@ -3790,8 +3790,7 @@ export const hiMessages: TranslationCatalog = {
     'Instal model OCR yang kompatibel sebelum menjalankan Penerjemah Visual.',
   'translator.selectValidOcrModel':
     'Pilih model OCR yang valid untuk Penerjemah Visual.',
-  'modelManager.error.diskCheckFailed':
-    'Tidak dapat memeriksa ruang disk yang tersedia.',
+  'modelManager.error.insufficientDiskSpace': 'पर्याप्त डिस्क स्थान नहीं है। आवश्यक: {required} · उपलब्ध: {available}',
   'updater.mandatoryUpdate':
     'Pembaruan ini wajib. Unduh dan instal untuk melanjutkan.',
   'translatorVisual.noImages':

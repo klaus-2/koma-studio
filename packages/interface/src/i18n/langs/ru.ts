@@ -3854,8 +3854,7 @@ export const ruMessages: TranslationCatalog = {
     'Установите совместимую модель OCR перед запуском визуального переводчика.',
   'translator.selectValidOcrModel':
     'Выберите допустимую модель OCR для визуального переводчика.',
-  'modelManager.error.diskCheckFailed':
-    'Не удалось проверить доступное место на диске.',
+  'modelManager.error.insufficientDiskSpace': 'Недостаточно места на диске. Требуется: {required} · Доступно: {available}',
   'updater.mandatoryUpdate':
     'Это обновление обязательно. Скачайте и установите его для продолжения.',
   'translatorVisual.noImages':

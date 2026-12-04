@@ -33,6 +33,10 @@ export const UNTESTED_MODEL_KEYS: ReadonlySet<string> = new Set<string>([
   "qwen_image_2_1_sdcpp",
   "qwen_controlnet_inpaint",
   "vntl_llama3_8b_v2",
+  "hunyuan_7b_mt_v1_0",
+  "translategemma_4b",
+  "hayai_ocr_v2_7",
+  "nllb-200-1.3b",
   "nllb-200-3.3b",
   "rorem_sdcpp",
 ]);

@@ -42,7 +42,7 @@ const STAGE_MIN_VRAM_GB: Readonly<Record<string, number>> = {
   glm_ocr_onnx: 8,
   paddleocr_vl_1_5: 8,
   paddleocr_vl_1_6: 8,
-  qwen3_vl_4b: 8,
+  qwen3_vl_4b: 12,
   paddleocr_vl_manga: 10,
   mangalmm: 14,
   rolmocr: 14,
@@ -103,14 +103,14 @@ describe("catalog consistency", () => {
     }
   });
 
-  test("nllb-200-3.3b stays aligned with the backend CPU device truth", () => {
+  test("nllb-200-3.3b stays aligned with the backend 16GB floor", () => {
     const model = TRANSLATION_MODELS_REGISTRY.find(
       (entry) => entry.id === "nllb-200-3.3b",
     );
     expect(model).toBeDefined();
-    expect(model?.requirements.gpu).toBe(false);
-    expect(model?.requirements.vramMin).toBe("0");
-    expect(model?.minVramGb).toBeUndefined();
+    expect(model?.requirements.gpu).toBe(true);
+    expect(model?.requirements.vramMin).toBe("16GB");
+    expect(model?.minVramGb).toBe(16);
   });
 
   test("recovery stages lead with the backend's documented default models", () => {

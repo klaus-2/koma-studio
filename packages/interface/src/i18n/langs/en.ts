@@ -3657,6 +3657,7 @@ export const enMessages = {
   'translator.selectValidOcrModel':
     'Select a valid OCR model for the Visual Translator.',
   'modelManager.error.diskCheckFailed': 'Could not check available disk space.',
+  'modelManager.error.insufficientDiskSpace': 'Not enough disk space. Required: {required} · Available: {available}',
   'modelManager.error.runtimeNotReady':
     "The model runtime isn't running. Open Settings → Runtime and start it, then try again.",
   'modelManager.error.runtimeStarting':

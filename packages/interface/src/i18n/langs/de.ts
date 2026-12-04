@@ -3899,8 +3899,7 @@ export const deMessages: TranslationCatalog = {
     'Installiere ein kompatibles OCR-Modell, bevor du den visuellen Übersetzer ausführst.',
   'translator.selectValidOcrModel':
     'Wähle ein gültiges OCR-Modell für den visuellen Übersetzer.',
-  'modelManager.error.diskCheckFailed':
-    'Verfügbarer Speicherplatz konnte nicht überprüft werden.',
+  'modelManager.error.insufficientDiskSpace': 'Nicht genügend Speicherplatz. Erforderlich: {required} · Verfügbar: {available}',
   'updater.mandatoryUpdate':
     'Dieses Update ist erforderlich. Lade es herunter und installiere es, um fortzufahren.',
   'translatorVisual.noImages':

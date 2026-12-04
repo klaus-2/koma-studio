@@ -39,11 +39,11 @@ describe("translation models registry", () => {
     expect(AIO_LOCAL_MODELS_BY_STAGE.imageEdit.length).toBe(18);
   });
 
-  test("aligns nllb-200-3.3b with the backend CPU device truth", () => {
+  test("aligns nllb-200-3.3b with the backend 16GB floor", () => {
     const model = TRANSLATION_MODELS_REGISTRY.find((entry) => entry.id === "nllb-200-3.3b");
     expect(model).toBeDefined();
-    expect(model?.requirements.gpu).toBe(false);
-    expect(model?.requirements.vramMin).toBe("0");
+    expect(model?.requirements.gpu).toBe(true);
+    expect(model?.requirements.vramMin).toBe("16GB");
   });
 
   test("keeps id lookups stable", () => {

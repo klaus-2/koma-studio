@@ -3833,8 +3833,7 @@ export const itMessages: TranslationCatalog = {
     'Installa un modello OCR compatibile prima di eseguire il Traduttore Visivo.',
   'translator.selectValidOcrModel':
     'Seleziona un modello OCR valido per il Traduttore Visivo.',
-  'modelManager.error.diskCheckFailed':
-    'Impossibile verificare lo spazio su disco disponibile.',
+  'modelManager.error.insufficientDiskSpace': 'Spazio su disco insufficiente. Richiesto: {required} · Disponibile: {available}',
   'translatorVisual.running.aiSfx':
     'Traduttore Visivo AI SFX: rilevamento, classificazione, riconoscimento, traduzione e pulizia...',
   'translatorVisual.running.standard':

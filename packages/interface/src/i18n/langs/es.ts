@@ -3848,8 +3848,7 @@ export const esMessages: TranslationCatalog = {
     'Instala un modelo de OCR compatible antes de ejecutar el Traductor Visual.',
   'translator.selectValidOcrModel':
     'Selecciona un modelo de OCR válido para el Traductor Visual.',
-  'modelManager.error.diskCheckFailed':
-    'No se pudo verificar el espacio disponible en disco.',
+  'modelManager.error.insufficientDiskSpace': 'No hay suficiente espacio en disco. Requerido: {required} · Disponible: {available}',
   'updater.mandatoryUpdate':
     'Esta actualización es obligatoria. Descárgala e instálala para continuar.',
   'translatorVisual.noImages':

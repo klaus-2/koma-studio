@@ -3513,7 +3513,7 @@ export const zhMessages: TranslationCatalog = {
   'translator.installCompatibleOcrModel':
     '运行可视化翻译器前请先安装兼容的 OCR 模型。',
   'translator.selectValidOcrModel': '请为可视化翻译器选择有效的 OCR 模型。',
-  'modelManager.error.diskCheckFailed': '无法检查可用磁盘空间。',
+  'modelManager.error.insufficientDiskSpace': '磁盘空间不足。需要：{required} · 可用：{available}',
   'updater.mandatoryUpdate': '此更新为强制更新。请下载并安装后继续。',
   'translatorVisual.noImages': '请至少加载一张图片以使用可视化翻译器。',
   'translatorVisual.running.aiSfx':

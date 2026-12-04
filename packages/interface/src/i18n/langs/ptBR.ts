@@ -4022,8 +4022,7 @@ export const ptBrMessages: TranslationCatalog = {
     'Instale um modelo OCR compatível antes de executar o Tradutor visual.',
   'translator.selectValidOcrModel':
     'Selecione um modelo válido de OCR para o Tradutor visual.',
-  'modelManager.error.diskCheckFailed':
-    'Não foi possível verificar o espaço em disco.',
+  'modelManager.error.insufficientDiskSpace': 'Espaço em disco insuficiente. Necessário: {required} · Disponível: {available}',
   'modelManager.error.runtimeNotReady':
     'O runtime de modelos não está em execução. Abra Configurações → Runtime, inicie-o e tente novamente.',
   'modelManager.error.runtimeStarting':

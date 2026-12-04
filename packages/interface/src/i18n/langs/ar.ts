@@ -3682,7 +3682,7 @@ export const arMessages: TranslationCatalog = {
   'translator.installCompatibleOcrModel':
     'ثبّت نموذج OCR متوافق قبل تشغيل المترجم المرئي.',
   'translator.selectValidOcrModel': 'حدد نموذج OCR صالحًا للمترجم المرئي.',
-  'modelManager.error.diskCheckFailed': 'تعذر التحقق من مساحة القرص المتاحة.',
+  'modelManager.error.insufficientDiskSpace': 'مساحة القرص غير كافية. المطلوب: {required} · المتاح: {available}',
   'updater.mandatoryUpdate': 'هذا التحديث إلزامي. نزّله وثبّته للمتابعة.',
   'translatorVisual.noImages':
     'حمّل صورة واحدة على الأقل لاستخدام المترجم المرئي.',

@@ -3822,8 +3822,7 @@ export const jaMessages: TranslationCatalog = {
     'ビジュアルトランスレーターを実行する前に互換性のあるOCRモデルをインストールしてください。',
   'translator.selectValidOcrModel':
     'ビジュアルトランスレーター用の有効なOCRモデルを選択してください。',
-  'modelManager.error.diskCheckFailed':
-    '利用可能なディスク容量を確認できませんでした。',
+  'modelManager.error.insufficientDiskSpace': 'ディスク容量が不足しています。必要: {required} · 空き: {available}',
   'updater.mandatoryUpdate':
     'このアップデートは必須です。続行するにはダウンロードしてインストールしてください。',
   'translatorVisual.noImages':

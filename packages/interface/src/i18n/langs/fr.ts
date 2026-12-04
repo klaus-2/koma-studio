@@ -3793,10 +3793,7 @@ export const frMessages: TranslationCatalog = {
     'Installez un modèle OCR compatible avant de lancer le traducteur visuel.',
   'translator.selectValidOcrModel':
     'Sélectionnez un modèle OCR valide pour le traducteur visuel.',
-  'modelManager.error.diskCheckFailed':
-    "Impossible de vérifier l'espace disque disponible.",
-  'freeProvider.catalogOnly':
-    'Le fournisseur « {name} » est disponible uniquement comme catalogue en v1.',
+  'modelManager.error.insufficientDiskSpace': 'Espace disque insuffisant. Requis : {required} · Disponible : {available}',
   'enhanceActions.connectError':
     "L'amélioration n'a pas pu se connecter au backend ({url}). Vérifiez que le mini-backend est actif.",
   'aioSingleProcessor.invalidCleanResponse':

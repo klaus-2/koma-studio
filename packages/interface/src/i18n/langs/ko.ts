@@ -3726,8 +3726,7 @@ export const koMessages: TranslationCatalog = {
     '비주얼 번역기를 실행하기 전에 호환되는 OCR 모델을 설치하세요.',
   'translator.selectValidOcrModel':
     '비주얼 번역기에 유효한 OCR 모델을 선택하세요.',
-  'modelManager.error.diskCheckFailed':
-    '사용 가능한 디스크 공간을 확인할 수 없습니다.',
+  'modelManager.error.insufficientDiskSpace': '디스크 공간이 부족합니다. 필요: {required} · 사용 가능: {available}',
   'updater.mandatoryUpdate':
     '이 업데이트는 필수입니다. 계속하려면 다운로드하고 설치하세요.',
   'translatorVisual.noImages':
