@@ -156,7 +156,8 @@ export const createScanlationFeedClient = (auth: AuthorizedRequestAuth) => {
   });
 
   return {
-    getProfile: (): Promise<FeedProfile> => authorizedRequest("/api/feed/profile"),
+    getProfile: (signal?: AbortSignal): Promise<FeedProfile> =>
+      authorizedRequest("/api/feed/profile", { signal }),
     saveProfile: (payload: {
       rulesAccepted?: boolean;
       authorNotificationWebhookEnabled?: boolean;
@@ -166,7 +167,10 @@ export const createScanlationFeedClient = (auth: AuthorizedRequestAuth) => {
         method: "PATCH",
         body: JSON.stringify(payload),
       }),
-    listPosts: (params: { type?: FeedPostType | "all"; mine?: boolean } = {}): Promise<{ posts: FeedPost[] }> => {
+    listPosts: (
+      params: { type?: FeedPostType | "all"; mine?: boolean } = {},
+      signal?: AbortSignal,
+    ): Promise<{ posts: FeedPost[] }> => {
       const query = new URLSearchParams();
       if (params.type) {
         query.set("type", params.type);
@@ -175,7 +179,7 @@ export const createScanlationFeedClient = (auth: AuthorizedRequestAuth) => {
         query.set("mine", "true");
       }
       const suffix = query.toString() ? `?${query.toString()}` : "";
-      return authorizedRequest(`/api/feed/posts${suffix}`);
+      return authorizedRequest(`/api/feed/posts${suffix}`, { signal });
     },
     getPost: (postId: string): Promise<FeedPost> =>
       authorizedRequest(`/api/feed/posts/${encodeURIComponent(postId)}`),
@@ -194,10 +198,10 @@ export const createScanlationFeedClient = (auth: AuthorizedRequestAuth) => {
         method: "POST",
         body: JSON.stringify(payload),
       }),
-    listSentApplications: (): Promise<{ applications: FeedApplication[] }> =>
-      authorizedRequest("/api/feed/applications/sent"),
-    listReceivedApplications: (): Promise<{ applications: FeedApplication[] }> =>
-      authorizedRequest("/api/feed/applications/received"),
+    listSentApplications: (signal?: AbortSignal): Promise<{ applications: FeedApplication[] }> =>
+      authorizedRequest("/api/feed/applications/sent", { signal }),
+    listReceivedApplications: (signal?: AbortSignal): Promise<{ applications: FeedApplication[] }> =>
+      authorizedRequest("/api/feed/applications/received", { signal }),
     updateApplication: (applicationId: string, payload: Record<string, unknown>): Promise<FeedApplication> =>
       authorizedRequest(`/api/feed/applications/${encodeURIComponent(applicationId)}`, {
         method: "PATCH",
@@ -208,27 +212,31 @@ export const createScanlationFeedClient = (auth: AuthorizedRequestAuth) => {
         method: "POST",
         body: JSON.stringify(payload),
       }),
-    listModerationReports: (): Promise<{ reports: FeedReport[] }> =>
-      authorizedRequest("/api/feed/mod/reports"),
+    listModerationReports: (signal?: AbortSignal): Promise<{ reports: FeedReport[] }> =>
+      authorizedRequest("/api/feed/mod/reports", { signal }),
     updateModerationReport: (payload: Record<string, unknown>): Promise<FeedReport> =>
       authorizedRequest("/api/feed/mod/reports", {
         method: "PATCH",
         body: JSON.stringify(payload),
       }),
-    listModerationPosts: (params: { type?: FeedPostType | "all" } = {}): Promise<{ posts: FeedPost[] }> => {
+    listModerationPosts: (
+      params: { type?: FeedPostType | "all" } = {},
+      signal?: AbortSignal,
+    ): Promise<{ posts: FeedPost[] }> => {
       const query = new URLSearchParams();
       if (params.type) {
         query.set("type", params.type);
       }
       const suffix = query.toString() ? `?${query.toString()}` : "";
-      return authorizedRequest(`/api/feed/mod/posts${suffix}`);
+      return authorizedRequest(`/api/feed/mod/posts${suffix}`, { signal });
     },
     updateModerationPost: (payload: Record<string, unknown>): Promise<FeedPost> =>
       authorizedRequest("/api/feed/mod/posts", {
         method: "PATCH",
         body: JSON.stringify(payload),
       }),
-    listBans: (): Promise<{ bans: FeedBan[] }> => authorizedRequest("/api/feed/mod/bans"),
+    listBans: (signal?: AbortSignal): Promise<{ bans: FeedBan[] }> =>
+      authorizedRequest("/api/feed/mod/bans", { signal }),
     createBan: (payload: Record<string, unknown>): Promise<FeedBan> =>
       authorizedRequest("/api/feed/mod/bans", {
         method: "POST",

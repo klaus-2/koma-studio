@@ -9,8 +9,16 @@ import type {
 } from "../services/modelReviews";
 
 interface ModelReviewsClientLike {
-  fetchLeaderboard: (filters: ModelLeaderboardFilters) => Promise<ModelLeaderboardResponse>;
-  fetchModelDetail: (modelId: string, page?: number, pageSize?: number) => Promise<ModelReviewDetailResponse>;
+  fetchLeaderboard: (
+    filters: ModelLeaderboardFilters,
+    signal?: AbortSignal,
+  ) => Promise<ModelLeaderboardResponse>;
+  fetchModelDetail: (
+    modelId: string,
+    page?: number,
+    pageSize?: number,
+    signal?: AbortSignal,
+  ) => Promise<ModelReviewDetailResponse>;
   upsertMyReview: (modelId: string, payload: ModelReviewFormPayload) => Promise<unknown>;
   deleteMyReview: (modelId: string) => Promise<unknown>;
 }
@@ -23,7 +31,7 @@ export const useModelReviewsLeaderboardQuery = (
 ) =>
   useQuery({
     queryKey: appQueryKeys.modelReviews.leaderboard(userId, filtersKey),
-    queryFn: () => client.fetchLeaderboard(filters),
+    queryFn: ({ signal }) => client.fetchLeaderboard(filters, signal),
   });
 
 export const useModelReviewDetailQuery = (
@@ -37,7 +45,7 @@ export const useModelReviewDetailQuery = (
     queryKey: modelId
       ? appQueryKeys.modelReviews.detail(userId, modelId, page, pageSize)
       : ["model-reviews", "detail", userId, "idle"],
-    queryFn: () => client.fetchModelDetail(modelId as string, page, pageSize),
+    queryFn: ({ signal }) => client.fetchModelDetail(modelId as string, page, pageSize, signal),
     enabled: Boolean(modelId),
   });
 

@@ -137,15 +137,23 @@ export const createModelReviewsClient = (auth: AuthorizedRequestAuth) => {
   const authorizedRequest = createAuthorizedRequest(auth);
 
   return {
-    fetchLeaderboard: (filters: ModelLeaderboardFilters): Promise<ModelLeaderboardResponse> =>
-      authorizedRequest<ModelLeaderboardResponse>(`/api/model-reviews/leaderboard?${toQueryString(filters)}`),
+    fetchLeaderboard: (
+      filters: ModelLeaderboardFilters,
+      signal?: AbortSignal,
+    ): Promise<ModelLeaderboardResponse> =>
+      authorizedRequest<ModelLeaderboardResponse>(
+        `/api/model-reviews/leaderboard?${toQueryString(filters)}`,
+        { signal },
+      ),
     fetchModelDetail: (
       modelId: string,
       page = 1,
       pageSize = 10,
+      signal?: AbortSignal,
     ): Promise<ModelReviewDetailResponse> =>
       authorizedRequest<ModelReviewDetailResponse>(
         `/api/model-reviews/models/${encodeURIComponent(modelId)}?page=${page}&pageSize=${pageSize}`,
+        { signal },
       ),
     upsertMyReview: (
       modelId: string,

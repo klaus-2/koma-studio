@@ -10,13 +10,19 @@ import type {
 } from "../services/scanlationFeed";
 
 interface ScanlationFeedClientLike {
-  getProfile: () => Promise<FeedProfile>;
-  listPosts: (params?: { type?: "recruitment" | "showcase" | "all"; mine?: boolean }) => Promise<{ posts: FeedPost[] }>;
-  listSentApplications: () => Promise<{ applications: FeedApplication[] }>;
-  listReceivedApplications: () => Promise<{ applications: FeedApplication[] }>;
-  listModerationReports: () => Promise<{ reports: FeedReport[] }>;
-  listModerationPosts: (params?: { type?: "recruitment" | "showcase" | "all" }) => Promise<{ posts: FeedPost[] }>;
-  listBans: () => Promise<{ bans: FeedBan[] }>;
+  getProfile: (signal?: AbortSignal) => Promise<FeedProfile>;
+  listPosts: (
+    params?: { type?: "recruitment" | "showcase" | "all"; mine?: boolean },
+    signal?: AbortSignal,
+  ) => Promise<{ posts: FeedPost[] }>;
+  listSentApplications: (signal?: AbortSignal) => Promise<{ applications: FeedApplication[] }>;
+  listReceivedApplications: (signal?: AbortSignal) => Promise<{ applications: FeedApplication[] }>;
+  listModerationReports: (signal?: AbortSignal) => Promise<{ reports: FeedReport[] }>;
+  listModerationPosts: (
+    params?: { type?: "recruitment" | "showcase" | "all" },
+    signal?: AbortSignal,
+  ) => Promise<{ posts: FeedPost[] }>;
+  listBans: (signal?: AbortSignal) => Promise<{ bans: FeedBan[] }>;
   saveProfile: (payload: {
     rulesAccepted?: boolean;
     authorNotificationWebhookEnabled?: boolean;
@@ -47,21 +53,24 @@ export const useScanlationFeedQuery = (
 ) =>
   useQuery({
     queryKey: appQueryKeys.scanlationFeed.data(userId, tab, canModerate),
-    queryFn: async (): Promise<ScanlationFeedQueryData> => {
+    queryFn: async ({ signal }): Promise<ScanlationFeedQueryData> => {
       const [prof, postsPl, sentPl, recvPl] = await Promise.all([
-        client.getProfile(),
-        client.listPosts({
-          type: tab === "showcase" ? "showcase" : "recruitment",
-        }),
-        client.listSentApplications(),
-        client.listReceivedApplications(),
+        client.getProfile(signal),
+        client.listPosts(
+          {
+            type: tab === "showcase" ? "showcase" : "recruitment",
+          },
+          signal,
+        ),
+        client.listSentApplications(signal),
+        client.listReceivedApplications(signal),
       ]);
 
       if (canModerate && tab === "moderation") {
         const [rptPl, modPl, bansPl] = await Promise.all([
-          client.listModerationReports(),
-          client.listModerationPosts(),
-          client.listBans(),
+          client.listModerationReports(signal),
+          client.listModerationPosts(undefined, signal),
+          client.listBans(signal),
         ]);
         return {
           profile: prof,
