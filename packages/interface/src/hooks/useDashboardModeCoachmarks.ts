@@ -1,11 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
-import {
-  driver,
-  type DriveStep,
-  type Driver,
-  type DriverHook,
-} from 'driver.js';
-import 'driver.js/dist/driver.css';
+import type { DriveStep, Driver, DriverHook } from 'driver.js';
 
 import { readOnboardingState } from '../components/onboarding/onboardingStorage';
 import { getModeLabels } from '../constants/dashboard.constants';
@@ -23,7 +17,7 @@ import {
   readDashboardTourState,
   type DashboardTourForcedDropdown,
 } from './useDashboardTour';
-import './DashboardTour.css';
+import { loadTourDriver } from './tour-assets';
 
 type ModeGuideStatus = 'completed' | 'dismissed';
 
@@ -516,6 +510,12 @@ export const useDashboardModeCoachmarks = ({
         onDoneClick: handleDoneClick,
       },
     }));
+
+    const loadToken = navSeqRef.current;
+    const { driver } = await loadTourDriver();
+    if (navSeqRef.current !== loadToken) {
+      return;
+    }
 
     const guideDriver = driver({
       animate: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,

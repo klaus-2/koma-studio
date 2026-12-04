@@ -1,11 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  driver,
-  type DriveStep,
-  type Driver,
-  type DriverHook,
-} from 'driver.js';
-import 'driver.js/dist/driver.css';
+import type { DriveStep, Driver, DriverHook } from 'driver.js';
 
 import { useI18n } from '../i18n';
 import type { SubMode, ToolMode } from '../types/dashboard.types';
@@ -18,7 +12,7 @@ import {
   type ResolvableTourStep,
   type TourSelectorSpec,
 } from './tourNavigation';
-import './DashboardTour.css';
+import { loadTourDriver } from './tour-assets';
 
 type TFunc = ReturnType<typeof useI18n>['t'];
 type DashboardTourToolMode = ToolMode;
@@ -693,6 +687,12 @@ export const useDashboardTour = ({
           onDoneClick: handleDoneClick,
         },
       }));
+
+      const loadToken = navSeqRef.current;
+      const { driver } = await loadTourDriver();
+      if (navSeqRef.current !== loadToken) {
+        return;
+      }
 
       const driverObj = driver({
         animate,
