@@ -46,6 +46,7 @@ import { useCleanerStore } from '../stores/cleaner-store';
 import { useExportStore } from '../stores/export-store';
 import { useImageCollectionStore } from '../stores/image-collection-store';
 import { useRegionEditorStore } from '../stores/region-editor-store';
+import { useStatusStore } from '../stores/status-store';
 import { useTranslatorStore } from '../stores/translator-store';
 import { useWorksStore } from '../stores/works-store';
 
@@ -190,14 +191,20 @@ export function triggerBlobDownload(blob: Blob, fileName: string) {
       try {
         const data = await blob.arrayBuffer();
         const result = await desktopFiles.saveBlob({ defaultFileName: fileName, data });
-        if (!result.cancelled) {
-          useExportStore.getState().setLastExportedFilePath(result.filePath);
+        if (result.cancelled) {
+          useExportStore.getState().setLastExportedFilePath(null);
           return;
         }
-      } catch {
+        useExportStore.getState().setLastExportedFilePath(result.filePath);
+      } catch (error: unknown) {
+        useExportStore.getState().setLastExportedFilePath(null);
+        useStatusStore
+          .getState()
+          .setTonedStatus(
+            error instanceof Error ? error.message : 'Failed to save file.',
+            'error',
+          );
       }
-      useExportStore.getState().setLastExportedFilePath(null);
-      anchorBlobDownload(blob, fileName);
     })();
     return;
   }
