@@ -66,7 +66,7 @@ const DashboardFooterNoir: React.FC<DashboardFooterProps> = ({
   runtimeExecutionNotice: runtimeExecutionNoticeProp,
   openSettingsOnRuntimeTab, memoryStats,
 }) => {
-  const { t } = useI18n();
+  const { t, localeTag } = useI18n();
   const [runtimeTooltipOpen, setRuntimeTooltipOpen] = useState(false);
 
   const statusMessageStore = useStatusStore((s) => s.statusMessage);
@@ -109,11 +109,11 @@ const DashboardFooterNoir: React.FC<DashboardFooterProps> = ({
 
   const footerMessage = processing && aioFooterProcessingLabel ? aioFooterProcessingLabel : normalizeMessage(statusMessage);
   const lastSavedLabel = workspaceLastSavedAt
-    ? new Date(workspaceLastSavedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    ? new Date(workspaceLastSavedAt).toLocaleTimeString(localeTag, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
     : t('dashboard.footer.lastSave.never');
 
   const runtimeSourceLabel = (source: DesktopMiniBackendRuntimeState['source']) => {
-    if (source === 'no-runtime-installed') return 'Not installed';
+    if (source === 'no-runtime-installed') return t('dashboard.footer.runtime.notInstalled');
     return source === 'downloaded-runtime'
       ? t('dashboard.footer.runtime.downloaded')
       : t('dashboard.footer.runtime.embedded');
@@ -166,17 +166,17 @@ const DashboardFooterNoir: React.FC<DashboardFooterProps> = ({
       return {
         label: `Runtime${progressLabel}`,
         tone: 'progress' as const,
-        title: 'Preparing local runtime',
+        title: t('dashboard.footer.runtime.preparingTitle'),
         detail: warmupWithoutBytes
-          ? 'Starting local runtime — the first start may take a few minutes.'
-          : normalizeMessage(miniBackendRuntimeState.statusMessage) ?? 'Preparing local runtime.',
+          ? t('dashboard.footer.runtime.warmupDetail')
+          : normalizeMessage(miniBackendRuntimeState.statusMessage) ?? t('dashboard.footer.runtime.preparingDetail'),
         icon: Rocket,
       };
     }
     if (s === 'error') {
       return {
-        label: 'Runtime error', tone: 'error' as const, title: 'Runtime startup failed',
-        detail: normalizeMessage(miniBackendRuntimeState.statusMessage) ?? miniBackendRuntimeState.lastError ?? 'The local runtime failed to start.', icon: AlertTriangle
+        label: t('dashboard.footer.runtime.errorLabel'), tone: 'error' as const, title: t('dashboard.footer.runtime.errorTitle'),
+        detail: normalizeMessage(miniBackendRuntimeState.statusMessage) ?? miniBackendRuntimeState.lastError ?? t('dashboard.footer.runtime.errorDetail'), icon: AlertTriangle
       };
     }
     if (hasFallback) {
@@ -191,10 +191,10 @@ const DashboardFooterNoir: React.FC<DashboardFooterProps> = ({
     }
     if (miniBackendRuntimeState.source === 'no-runtime-installed') {
       return {
-        label: 'Not installed', tone: 'fallback' as const,
-        title: 'Local runtime not installed',
+        label: t('dashboard.footer.runtime.notInstalled'), tone: 'fallback' as const,
+        title: t('dashboard.footer.runtime.notInstalledTitle'),
         detail: normalizeMessage(miniBackendRuntimeState.statusMessage)
-          ?? 'Install the local runtime from Settings → Runtime to enable AI/OCR features.',
+          ?? t('dashboard.footer.runtime.notInstalledDetail'),
         icon: AlertTriangle,
       };
     }

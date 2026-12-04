@@ -319,14 +319,24 @@ export function useAioResultConsolidation({
     setAioDownloadItems(latestSnapshot?.aioDownloads ?? []);
 
     const totalDetections = Object.values(nextDetections).reduce((sum, entries) => sum + entries.length, 0);
-    const finalParts = [`${totalDetections} region(s) detected`];
-    if (aioSteps.recognizeText) finalParts.push(`${totalRecognized} text(s) recognized`);
-    if (aioSteps.getTranslations) finalParts.push(`${totalTranslated} translation(s) generated`);
-    if (aioSteps.segmentText) finalParts.push(`${totalSegmented} region(s) segmented`);
-    if (aioSteps.cleanImage) finalParts.push(`${totalCleaned} image(s) cleaned`);
-    if (aioSteps.render) finalParts.push(`${totalRendered} block(s) ready to render`);
+    const finalParts = [t('aio.status.summary.detected', { count: totalDetections })];
+    if (aioSteps.recognizeText) {
+      finalParts.push(t('aio.status.summary.recognized', { count: totalRecognized }));
+    }
+    if (aioSteps.getTranslations) {
+      finalParts.push(t('aio.status.summary.translated', { count: totalTranslated }));
+    }
+    if (aioSteps.segmentText) {
+      finalParts.push(t('aio.status.summary.segmented', { count: totalSegmented }));
+    }
+    if (aioSteps.cleanImage) {
+      finalParts.push(t('aio.status.summary.cleaned', { count: totalCleaned }));
+    }
+    if (aioSteps.render) {
+      finalParts.push(t('aio.status.summary.rendered', { count: totalRendered }));
+    }
 
-    let finalMessage = `AIO finished. ${finalParts.join(', ')}.`;
+    let finalMessage = t('aio.status.finished', { summary: finalParts.join(', ') });
     if (executionNotices.length > 0) {
       finalMessage += ` ${executionNotices.join(' ')}`;
     }

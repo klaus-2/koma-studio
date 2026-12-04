@@ -183,7 +183,7 @@ export const ModelManagerModalClassic = ({
   onCancelAll,
   onCheckUpdatesNow,
 }: ModelManagerModalProps) => {
-  const { t } = useI18n();
+  const { t, localeTag } = useI18n();
   const { effectiveHardware } = useEffectiveHardware();
   const runtimeState = useMiniBackendRuntimeStatus();
   const runtimeOffline =
@@ -307,7 +307,7 @@ export const ModelManagerModalClassic = ({
                   <>
                     {' '}
                     · {t('modelManager.modal.verified')}{' '}
-                    {new Date(lastRemoteCheckAt).toLocaleTimeString('pt-BR', {
+                    {new Date(lastRemoteCheckAt).toLocaleTimeString(localeTag, {
                       hour: '2-digit',
                       minute: '2-digit',
                     })}

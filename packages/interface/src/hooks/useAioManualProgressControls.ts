@@ -1,4 +1,5 @@
 import { useCallback, useRef } from 'react';
+import { useI18n } from '../i18n';
 
 import {
   AIO_MANUAL_STAGE_ORDER,
@@ -30,6 +31,7 @@ export function useAioManualProgressControls({
 }: {
   activeId: string | null;
 }) {
+  const { t } = useI18n();
   const getAioRegionsFromSnapshot = useCallback((stageKey: AioPipelineSnapshotKey, imageId: string): AioTextRegion[] => {
     const snapshots = useAioPipelineStore.getState().aioPipelineSnapshots;
     const stageIndex = AIO_MANUAL_STAGE_ORDER.indexOf(stageKey);
@@ -57,8 +59,12 @@ export function useAioManualProgressControls({
         },
       };
     });
-    useStatusStore.getState().setStatusMessage(`Modo manual: etapa "${snapshot.label}" selecionada.`);
-  }, [activeId]);
+    useStatusStore
+      .getState()
+      .setStatusMessage(
+        t('aioManual.status.stageSelected', { stageLabel: snapshot.label }),
+      );
+  }, [activeId, t]);
 
   const completeManualStageForImage = useCallback((imageId: string, stageIndex: number, status: 'done' | 'skipped') => {
     const progress =

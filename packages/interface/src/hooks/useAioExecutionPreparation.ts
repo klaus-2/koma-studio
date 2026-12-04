@@ -243,13 +243,18 @@ export function useAioExecutionPreparation({
       : effectiveBatchConcurrency;
     const threadNote =
       runConcurrency < requestedConcurrency
-        ? `${runConcurrency} effective ${runConcurrency === 1 ? 'thread' : 'threads'}`
+        ? t(
+            runConcurrency === 1
+              ? 'aio.status.threadsEffective_one'
+              : 'aio.status.threadsEffective_other',
+            { count: runConcurrency },
+          )
         : runConcurrency > 1
-          ? `${runConcurrency} threads`
+          ? t('aio.status.threads_other', { count: runConcurrency })
           : '';
     const chunkNote =
       useLocalBatchPipeline && imagesCount > LOCAL_AIO_BATCH_CHUNK_SIZE
-        ? ' Neighbor-image context applies within each 20-image chunk.'
+        ? t('aio.status.chunkContextNote', { chunkSize: LOCAL_AIO_BATCH_CHUNK_SIZE })
         : '';
 
     invalidateAioPipelineHistory();
@@ -257,16 +262,21 @@ export function useAioExecutionPreparation({
     setAioManualHealingBusyByImage({});
     setProcessing(true);
     setProgress(0);
-    const runningStages = ['detecting text'];
-    if (aioSteps.recognizeText) runningStages.push('recognizing text');
-    if (aioSteps.getTranslations) runningStages.push('translating text');
-    if (aioSteps.segmentText && !cleanViaAi) runningStages.push('segmenting text');
-    if (aioSteps.cleanImage) runningStages.push(cleanViaAi ? 'ai cleaning image' : 'cleaning image');
-    if (aioSteps.render) runningStages.push('preparing render');
+    const runningStages = [t('aio.status.stage.detect')];
+    if (aioSteps.recognizeText) runningStages.push(t('aio.status.stage.ocr'));
+    if (aioSteps.getTranslations) runningStages.push(t('aio.status.stage.translate'));
+    if (aioSteps.segmentText && !cleanViaAi) runningStages.push(t('aio.status.stage.segment'));
+    if (aioSteps.cleanImage) {
+      runningStages.push(
+        t(cleanViaAi ? 'aio.status.stage.cleanAi' : 'aio.status.stage.clean'),
+      );
+    }
+    if (aioSteps.render) runningStages.push(t('aio.status.stage.render'));
+    const stages = runningStages.join(', ');
     setStatusMessage(
       threadNote
-        ? `AIO: ${runningStages.join(', ')} on the images with ${threadNote}...${chunkNote}`
-        : `AIO: ${runningStages.join(', ')} on the images...${chunkNote}`,
+        ? t('aio.status.runningStagesWithThreads', { stages, threadNote, chunkNote })
+        : t('aio.status.runningStages', { stages, chunkNote }),
     );
     emitProcessStartWebhook('AIO', imagesCount, {
       etapas: runningStages.join(', '),

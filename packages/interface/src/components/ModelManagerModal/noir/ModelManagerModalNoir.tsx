@@ -208,7 +208,7 @@ export const ModelManagerModalNoir = ({
   onCancelAll,
   onCheckUpdatesNow,
 }: ModelManagerModalProps) => {
-  const { t } = useI18n();
+  const { t, localeTag } = useI18n();
   const { effectiveHardware } = useEffectiveHardware();
   const [showConfirm, setShowConfirm] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<ModelFilterState['source']>(
@@ -348,17 +348,27 @@ export const ModelManagerModalNoir = ({
                 <div>
                   <p className="kicker">// MODEL VAULT</p>
                   <h2 id="mm-title" className="font-display text-xl font-black uppercase leading-tight tracking-tight text-paper sm:text-2xl">
-                    {t('modelManager.modal.title').split(' ').map((word, i, arr) =>
-                      i === arr.length - 1
-                        ? <em key={i} className="font-accent font-normal normal-case italic text-crimson"> {word}</em>
-                        : <span key={i}>{word} </span>
-                    )}
+                    {(() => {
+                      const title = t('modelManager.modal.title').trim();
+                      const words = title.split(/\s+/);
+                      if (words.length <= 1) {
+                        return title;
+                      }
+                      const lead = words.slice(0, -1).join(' ');
+                      const accent = words[words.length - 1];
+                      return (
+                        <>
+                          <span>{lead}</span>
+                          <em className="font-accent font-normal normal-case italic text-crimson"> {accent}</em>
+                        </>
+                      );
+                    })()}
                   </h2>
                   <p className="mt-0.5 font-mono text-[10px] uppercase tracking-wider text-paper/40">
                     {selectionStageLabel ?? 'AIO'}
                     {lastRemoteCheckAt && (
                       <> <span aria-hidden className="text-crimson/60">/</span> {t('modelManager.modal.verified')}{' '}
-                        {new Date(lastRemoteCheckAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                        {new Date(lastRemoteCheckAt).toLocaleTimeString(localeTag, { hour: '2-digit', minute: '2-digit' })}
                       </>
                     )}
                   </p>

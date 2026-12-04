@@ -263,7 +263,12 @@ export function useAioManualStageExecutor({
     setProcessing(true);
     setProgress(0);
     onStageStart(stageKey, activeImageData, 0);
-    setStatusMessage(`Modo manual: executando "${stageLabel}" em "${activeImageData.file.name}"...`);
+    setStatusMessage(
+      t('aioManual.status.runningStage', {
+        stageLabel,
+        fileName: activeImageData.file.name,
+      }),
+    );
 
     type ManualStageBodyResult =
       | { refused: true }
@@ -619,7 +624,7 @@ export function useAioManualStageExecutor({
         || (error instanceof Error && error.name === 'TimeoutError')
       ) {
         cleanupReason = 'timeout';
-        setStatusMessage(`Timed out during the "${stageLabel}" stage. The local backend took too long to respond.`);
+        setStatusMessage(t('aioManual.status.stageTimedOut', { stageLabel }));
       } else {
         cleanupReason = 'error';
         recordStageModelRefusal(error);
