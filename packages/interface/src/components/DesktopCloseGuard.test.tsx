@@ -5,6 +5,7 @@ import type { DesktopModelsApi } from '@shared/desktop-api';
 import { I18nProvider } from '../i18n';
 import { setDesktopBridgeProvider } from '../lib/desktop-bridge';
 import { installCloseGuardSubscription } from '../pages/dashboard/lib/desktop-close-guard';
+import { useWorkspacePersistenceStore } from '../pages/dashboard/stores/workspace-persistence-store';
 import { createDesktopBridgeStub } from '../testing/desktop-bridge-stub';
 import DesktopCloseGuard from './DesktopCloseGuard';
 import { CloseGuardModalClassic } from './CloseGuardModalClassic';
@@ -120,6 +121,33 @@ describe('DesktopCloseGuard (default family)', () => {
     emitCloseRequest({ hasUnsavedWork: true, batchRunning: false });
 
     expect(screen.getByText('Close KŌMA?')).toBeInTheDocument();
+  });
+
+  it('flushes dirty workspace before force-closing when workspace bridge is active', async () => {
+    const holder: { resolve?: (saved: boolean) => void } = {};
+    const saveImpl = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          holder.resolve = resolve;
+        }),
+    );
+    const store = useWorkspacePersistenceStore.getState();
+    store.workspaceAutosaveDirty = true;
+    store.workspaceAutosaveSaving = false;
+    store.saveWorkspaceAutosaveImpl = saveImpl;
+
+    renderGuard();
+    emitCloseRequest({ hasUnsavedWork: true, batchRunning: false });
+    fireEvent.click(screen.getByRole('button', { name: 'Close anyway' }));
+
+    expect(saveImpl).toHaveBeenCalledTimes(1);
+    expect(closeForce).not.toHaveBeenCalled();
+
+    holder.resolve?.(true);
+    await waitFor(() => {
+      expect(closeForce).toHaveBeenCalledTimes(1);
+    });
+    store.workspaceAutosaveDirty = false;
   });
 });
 

@@ -13,7 +13,13 @@ import type {
   ImageFilters,
   LoadedImage,
 } from '../types/dashboard.types';
-import type { WorkspaceManualImageEditDocument } from '../../../../packages/types/src/workspace';
+import {
+  WorkspaceDocumentValidationError,
+  parseWorkspaceDocument,
+  type WorkspaceDocumentV1,
+  type WorkspaceManualImageEditDocument,
+  type WorkspacePackagePayload,
+} from '../../../../packages/types/src/workspace';
 import type { TypographySession } from '../typography/types';
 import { createDirectPageFile, type PageFile } from '../utils/page-source';
 
@@ -157,10 +163,19 @@ const buildCaptureState = (): DashboardWorkspaceCaptureState => {
     selectedRegionByImage: { 'img-1': 'region-1' },
     pipelineSnapshots: [
       {
-        key: 'detectText',
+        key: 'detectText' as const,
         label: 'Detect text',
         detectionsByImage: {
-          'img-1': [{ id: 'det-1', bbox: [0, 0, 10, 10], score: 0.9, label: 'balloon' }],
+          'img-1': [
+            {
+              id: 'det-1',
+              bbox: [0, 0, 10, 10] as [number, number, number, number],
+              score: 0.9,
+              label: 'balloon',
+              source: 'model' as const,
+              modelKey: 'det-1',
+            },
+          ],
         },
         selectedRegionByImage: { 'img-1': 'region-1' },
         aioDownloads: [
@@ -479,7 +494,16 @@ describe('workspace document round trip', () => {
     expect(snapshot.key).toBe('detectText');
     expect(snapshot.label).toBe('Detect text');
     expect(snapshot.detectionsByImage).toEqual({
-      'img-1': [{ id: 'det-1', bbox: [0, 0, 10, 10], score: 0.9, label: 'balloon' }],
+      'img-1': [
+        {
+          id: 'det-1',
+          bbox: [0, 0, 10, 10],
+          score: 0.9,
+          label: 'balloon',
+          source: 'model',
+          modelKey: 'det-1',
+        },
+      ],
     });
     expect(snapshot.selectedRegionByImage).toEqual({ 'img-1': 'region-1' });
     expect(snapshot.aioDownloads).toHaveLength(1);
@@ -695,5 +719,43 @@ describe('workspace document round trip', () => {
     const merged = mergeRestoredCustomLlmProfiles(restored)([localProfile]);
     expect(merged).toHaveLength(1);
     expect(merged[0]?.apiKey).toBe('sk-local-secret');
+  });
+
+  it('validates persisted documents and rejects malformed payloads', async () => {
+    expect(() => parseWorkspaceDocument({})).toThrow(WorkspaceDocumentValidationError);
+    expect(() => parseWorkspaceDocument(null)).toThrow(WorkspaceDocumentValidationError);
+
+    const { payload } = await roundTrip();
+    const malformed: WorkspacePackagePayload = {
+      ...payload,
+      manifest: {
+        ...payload.manifest,
+        document: { version: 1 } as unknown as WorkspaceDocumentV1,
+      },
+    };
+    await expect(restoreWorkspaceDocument(malformed)).rejects.toThrow(
+      WorkspaceDocumentValidationError,
+    );
+  });
+
+  it('restores legacy translatorProcessedBaseByImage without asset refs', async () => {
+    const { payload } = await roundTrip();
+    const legacyDataUrl = 'data:image/png;base64,iVBORw0KGgo=';
+    const legacyPayload: WorkspacePackagePayload = {
+      ...payload,
+      manifest: {
+        ...payload.manifest,
+        document: {
+          ...payload.manifest.document,
+          translator: {
+            ...payload.manifest.document.translator,
+            translatorProcessedBaseAssetByImage: undefined,
+            translatorProcessedBaseByImage: { 'img-1': legacyDataUrl },
+          },
+        },
+      },
+    };
+    const restored = await restoreWorkspaceDocument(legacyPayload);
+    expect(restored.translator.translatorProcessedBaseByImage['img-1']).toBe(legacyDataUrl);
   });
 });

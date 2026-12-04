@@ -12,6 +12,7 @@ import type {
 } from "../../../../packages/types/src/workspace";
 import {
   WORKSPACE_DOCUMENT_VERSION,
+  parseWorkspaceDocument,
   WORKSPACE_FILE_EXTENSION,
 } from "../../../../packages/types/src/workspace";
 import type {
@@ -415,7 +416,7 @@ export const captureWorkspaceDocument = async (
     state.aio.pipelineSnapshots.map((snapshot) =>
       toAioPipelineSnapshotDocument(
         collector,
-        snapshot as unknown as AioPipelineSnapshot,
+        snapshot,
         aioDownloadPreviewUrlByKey,
       ),
     ),
@@ -426,7 +427,7 @@ export const captureWorkspaceDocument = async (
     cleanerProcessedBaseAssetByImage,
     translatorProcessedBaseAssetByImage,
   ] = await Promise.all([
-    toManualImageEditsMap(collector, state.aio.manualImageEditsByImage as unknown as Record<string, AioManualImageEditState>),
+    toManualImageEditsMap(collector, state.aio.manualImageEditsByImage),
     toManualImageEditsMap(collector, state.cleaner.manualImageEditsByImage),
     toProcessedBaseAssetMap(collector, state.cleaner.processedBaseByImage),
     toProcessedBaseAssetMap(collector, state.translator.translatorProcessedBaseByImage),
@@ -470,10 +471,13 @@ export const captureWorkspaceDocument = async (
       runMetaByImage: toJsonClone(state.cleaner.runMetaByImage),
       manualImageEditsByImage: cleanerManualImageEditsByImage,
     },
-    translator: {
-      ...toJsonClone(state.translator),
-      translatorProcessedBaseAssetByImage: translatorProcessedBaseAssetByImage,
-    },
+    translator: (() => {
+      const { translatorProcessedBaseByImage: _omit, ...translatorRest } = state.translator;
+      return {
+        ...toJsonClone(translatorRest),
+        translatorProcessedBaseAssetByImage: translatorProcessedBaseAssetByImage,
+      };
+    })(),
     typesetter: {
       selectionTool: state.typesetter.selectionTool,
       queueSelectedId: state.typesetter.queueSelectedId,
@@ -653,24 +657,16 @@ const restoreProcessedBaseMap = async (
   return Object.fromEntries(entries);
 };
 
-type LegacyTranslatorProcessedBaseDocument = {
-  translatorProcessedBaseByImage?: Record<string, string>;
-};
-
 const legacyTranslatorProcessedBaseByImage = (
   document: WorkspaceDocumentV1,
-): Record<string, string> => {
-  const translator =
-    document.translator as WorkspaceDocumentV1["translator"] &
-      LegacyTranslatorProcessedBaseDocument;
-  return translator.translatorProcessedBaseByImage ?? {};
-};
+): Record<string, string> =>
+  document.translator.translatorProcessedBaseByImage ?? {};
 
 export const restoreWorkspaceDocument = async (
   payload: WorkspacePackagePayload,
 ): Promise<DashboardWorkspaceRestoreState> => {
   const assetMap = buildAssetMap(payload);
-  const document = payload.manifest.document;
+  const document = parseWorkspaceDocument(payload.manifest.document);
 
   const images = document.images.map((item) => restoreLoadedImage(assetMap, item));
   const downloadItems = document.downloadItems.map((item) => restoreDownloadItem(assetMap, item));
@@ -703,13 +699,13 @@ export const restoreWorkspaceDocument = async (
     aio: {
       ...toJsonClone(document.aio),
       pipelineSnapshots: document.aio.pipelineSnapshots.map((snapshot) => ({
-        key: snapshot.key,
+        key: snapshot.key as AioPipelineSnapshot["key"],
         label: snapshot.label,
-        detectionsByImage: toJsonClone(snapshot.detectionsByImage),
+        detectionsByImage: toJsonClone(snapshot.detectionsByImage) as AioPipelineSnapshot["detectionsByImage"],
         selectedRegionByImage: toJsonClone(snapshot.selectedRegionByImage),
         aioDownloads: snapshot.aioDownloads.map((item) => restoreAioDownloadItem(assetMap, item)),
-      })) as unknown as WorkspaceDocumentV1["aio"]["pipelineSnapshots"],
-      manualImageEditsByImage: aioManualImageEditsByImage as unknown as WorkspaceDocumentV1["aio"]["manualImageEditsByImage"],
+      })),
+      manualImageEditsByImage: aioManualImageEditsByImage,
     },
     cleaner: {
       ...toJsonClone(document.cleaner),

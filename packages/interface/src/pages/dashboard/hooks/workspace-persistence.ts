@@ -7,6 +7,7 @@ import {
 import { useWorkspaceRestoreState } from './workspace-persistence.restore';
 import {
   WORKSPACE_PERSISTENCE_STORES,
+  buildWorkspaceCaptureState,
   resetWorkspaceStoresForClose,
 } from './workspace-persistence.registry';
 import type { AuthUser } from '../../../contexts/AuthContext';
@@ -16,9 +17,8 @@ import { invalidateStagedAssetCache } from '../../../lib/tauri/workspace-staged'
 import { setWindowDirty } from '../lib/desktop-batch-bus';
 import { useWorkspaceHistory } from '../../../hooks/useWorkspaceHistory';
 import {
-  buildWorkspaceExportPayload,
+  buildWorkspaceExportDefaultFileName,
   buildWorkspaceSignatures,
-  captureWorkspaceDocument,
   captureWorkspaceHistorySnapshot,
   releaseWorkspaceHistorySnapshot,
   restoreWorkspaceDocument,
@@ -404,10 +404,15 @@ export function useWorkspacePersistence({
         sendDirtyAutosave();
       }
     };
-    window.addEventListener('beforeunload', sendDirtyAutosave);
+    const useBeforeUnload = !desktopBridge.desktop?.windowState;
+    if (useBeforeUnload) {
+      window.addEventListener('beforeunload', sendDirtyAutosave);
+    }
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      window.removeEventListener('beforeunload', sendDirtyAutosave);
+      if (useBeforeUnload) {
+        window.removeEventListener('beforeunload', sendDirtyAutosave);
+      }
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [buildCurrentWorkspaceCaptureState, workspaceAutosaveSettings.enabled]);
@@ -416,10 +421,16 @@ export function useWorkspacePersistence({
     const desktopWorkspace = desktopBridge.desktop?.workspace;
     if (!desktopWorkspace) return;
     try {
-      const payload = await buildWorkspaceExportPayload(
-        buildCurrentWorkspaceCaptureState(),
+      const captureState = buildCurrentWorkspaceCaptureState();
+      const { payload } = await runWorkspaceSerialization(captureState);
+      const defaultFileName = buildWorkspaceExportDefaultFileName(
+        captureState.mode,
+        captureState.images.find((item) => item.id === captureState.activeImageId) ?? null,
       );
-      const result = await desktopWorkspace.exportCurrent(payload);
+      const result = await desktopWorkspace.exportCurrent({
+        defaultFileName,
+        payload,
+      });
       if (result.cancelled) {
         setTonedStatus(t('dashboard.status.exportCancelled'), 'warning');
         return;
@@ -463,7 +474,7 @@ export function useWorkspacePersistence({
       setTonedStatus(t('dashboard.status.importSuccess'), 'success');
       if (workspaceAutosaveSettings.enabled) {
         const payloadToSave = migrateRenderSizes
-          ? await captureWorkspaceDocument(buildCurrentWorkspaceCaptureState())
+          ? (await runWorkspaceSerialization(buildCurrentWorkspaceCaptureState())).payload
           : result.payload;
         await desktopWorkspace.saveAutosave({
           userId: authUser?.id ?? null,
@@ -810,4 +821,46 @@ export function runWorkspaceAutosaveTick(isRestoring: boolean): void {
       forwardWorkspaceDirtyToShell();
     }
   });
+}
+
+const DEFAULT_CLOSE_FLUSH_TIMEOUT_MS = 2000;
+
+/**
+ * Awaits any in-flight autosave or flushes a dirty workspace before closing
+ * the desktop window, bounded by `timeoutMs` so close can never deadlock.
+ */
+export async function flushWorkspaceBeforeClose(options?: {
+  readonly timeoutMs?: number;
+}): Promise<boolean> {
+  if (!desktopBridge.desktop?.workspace) {
+    return false;
+  }
+  const persistence = useWorkspacePersistenceStore.getState();
+  if (!persistence.workspaceAutosaveDirty && !persistence.workspaceAutosaveSaving) {
+    return false;
+  }
+
+  const savePromise =
+    persistence.workspaceAutosaveSaving && persistence.workspaceInFlightSavePromise
+      ? persistence.workspaceInFlightSavePromise
+      : persistence.saveWorkspaceAutosaveImpl(
+          persistence.latestWorkspaceCaptureState ?? buildWorkspaceCaptureState(null),
+        );
+
+  const timeoutMs = Math.max(0, options?.timeoutMs ?? DEFAULT_CLOSE_FLUSH_TIMEOUT_MS);
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<boolean>((resolve) => {
+    timerId = setTimeout(() => resolve(false), timeoutMs);
+  });
+
+  try {
+    return await Promise.race([
+      savePromise.catch(() => false),
+      timeoutPromise,
+    ]);
+  } finally {
+    if (timerId !== null) {
+      clearTimeout(timerId);
+    }
+  }
 }

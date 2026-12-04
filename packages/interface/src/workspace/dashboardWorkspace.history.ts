@@ -538,18 +538,23 @@ export const restoreWorkspaceHistorySnapshot = async (
     downloadItems: [],
     batchThreadsEnabled: snapshot.batchThreadsEnabled,
     batchThreads: snapshot.batchThreads,
-    aio: snapshot.aio as unknown as DashboardWorkspaceRestoreState["document"]["aio"],
+    aio: {
+      ...snapshot.aio,
+      pipelineSnapshots: [],
+      manualImageEditsByImage: {},
+    },
     cleaner: {
       detectionsByImage: snapshot.cleaner.detectionsByImage,
       selectedRegionByImage: snapshot.cleaner.selectedRegionByImage,
       processedBaseAssetByImage: {},
       runMetaByImage: snapshot.cleaner.runMetaByImage,
       manualImageEditsByImage: {},
-    } as unknown as DashboardWorkspaceRestoreState["document"]["cleaner"],
+    },
     translator: {
       ...snapshot.translator,
+      translatorProcessedBaseByImage: undefined,
       translatorProcessedBaseAssetByImage: {},
-    } as unknown as DashboardWorkspaceRestoreState["document"]["translator"],
+    },
     typesetter: {
       selectionTool: snapshot.typesetter.selectionTool,
       queueSelectedId: snapshot.typesetter.queueSelectedId,
@@ -607,13 +612,17 @@ export const restoreWorkspaceHistorySnapshot = async (
             ),
             baseImageDataUrl: resolveHistoryDataUrl(editState.baseImageDataUrl),
             wandMaskDataUrl: resolveHistoryDataUrl(editState.wandMaskDataUrl),
+            segmentBrushDataUrl: resolveHistoryDataUrl(
+              editState.segmentBrushDataUrl ?? null,
+            ),
           },
         ],
       ),
     ),
-  } as unknown as DashboardWorkspaceRestoreState["aio"],
+  },
   cleaner: {
     ...toJsonClone(snapshot.cleaner),
+    processedBaseAssetByImage: {},
     processedBaseByImage: Object.fromEntries(
       Object.entries(snapshot.cleaner.processedBaseByImage).map(
         ([imageId, handle]) => [imageId, resolveHistoryDataUrl(handle) ?? ""],
@@ -629,15 +638,18 @@ export const restoreWorkspaceHistorySnapshot = async (
             ),
             baseImageDataUrl: resolveHistoryDataUrl(editState.baseImageDataUrl),
             wandMaskDataUrl: resolveHistoryDataUrl(editState.wandMaskDataUrl),
+            segmentBrushDataUrl: resolveHistoryDataUrl(
+              editState.segmentBrushDataUrl ?? null,
+            ),
           },
         ],
       ),
     ),
-  } as unknown as DashboardWorkspaceRestoreState["cleaner"],
+  },
   translator: {
     ...toJsonClone(snapshot.translator),
     translatorProcessedBaseByImage: Object.fromEntries(
-      Object.entries(snapshot.translator.translatorProcessedBaseByImage as unknown as Record<string, HistoryDataUrlHandle>).map(
+      Object.entries(snapshot.translator.translatorProcessedBaseByImage).map(
         ([imageId, handle]) => [imageId, resolveHistoryDataUrl(handle) ?? ""],
       ),
     ),

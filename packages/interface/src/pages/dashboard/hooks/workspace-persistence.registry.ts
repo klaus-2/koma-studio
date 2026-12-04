@@ -6,7 +6,6 @@ import type {
 import type {
   AioManualImageEditState,
   AioManualImageProgress,
-  AioPipelineSnapshot,
   AioTextRegion,
   CleanerRunMeta,
   EnhanceProfile,
@@ -123,16 +122,14 @@ export const buildWorkspaceCaptureState = (
       hdCropTriggerSize: aioStore.aioHdCropTriggerSize,
       detectionsByImage: regionEditorStore.aioDetectionsByImage,
       selectedRegionByImage: regionEditorStore.aioSelectedRegionByImage,
-      pipelineSnapshots:
-        aioStore.aioPipelineSnapshots as unknown as DashboardWorkspaceCaptureState['aio']['pipelineSnapshots'],
+      pipelineSnapshots: aioStore.aioPipelineSnapshots,
       pipelineSnapshotIndex: aioStore.aioPipelineSnapshotIndex,
       imageSnapshotIndexById: aioStore.aioImageSnapshotIndexById,
       autoHistoryAvailable: aioStore.aioAutoHistoryAvailable,
       autoProcessedImageById: aioStore.aioAutoProcessedImageById,
       manualQuotaChargedByImage: {},
       manualProgressByImage: aioStore.aioManualProgressByImage,
-      manualImageEditsByImage:
-        manualToolsStore.aioManualImageEditsByImage as unknown as DashboardWorkspaceCaptureState['aio']['manualImageEditsByImage'],
+      manualImageEditsByImage: manualToolsStore.aioManualImageEditsByImage,
     },
     cleaner: {
       detectionsByImage: cleanerStore.cleanerDetectionsByImage,
@@ -311,9 +308,7 @@ export const WORKSPACE_RESTORE_STEPS: ReadonlyArray<WorkspaceRestoreStep> = [
       regionEditor.setAioSelectedRegionByImage(
         restored.document.aio.selectedRegionByImage,
       );
-      aio.setAioPipelineSnapshots(
-        toRuntimeOrderedRestoredSnapshots(restored) as unknown as AioPipelineSnapshot[],
-      );
+      aio.setAioPipelineSnapshots(toRuntimeOrderedRestoredSnapshots(restored));
       aio.setAioPipelineSnapshotIndex(restored.document.aio.pipelineSnapshotIndex);
       aio.setAioImageSnapshotIndexById(
         restored.document.aio.imageSnapshotIndexById,

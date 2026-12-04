@@ -384,12 +384,23 @@ describe('workspace signature builders', () => {
     expect(buildWorkspaceHistorySignature(base)).toBe(
       buildWorkspaceHistorySignature(statusChanged),
     );
-    expect(buildWorkspaceAutosaveSignature(base)).toBe(
+    expect(buildWorkspaceAutosaveSignature(base)).not.toBe(
       buildWorkspaceAutosaveSignature(statusChanged),
+    );
+
+    const zoomChanged: DashboardWorkspaceCaptureState = {
+      ...base,
+      zoom: 1.5,
+    };
+    expect(buildWorkspaceHistorySignature(base)).toBe(
+      buildWorkspaceHistorySignature(zoomChanged),
+    );
+    expect(buildWorkspaceAutosaveSignature(base)).not.toBe(
+      buildWorkspaceAutosaveSignature(zoomChanged),
     );
   });
 
-  it('collapses data urls by length and head/tail slices', () => {
+  it('distinguishes data urls that differ only in middle bytes', () => {
     const first = buildCaptureState();
     const second = buildCaptureState();
     // Same length, same first/last 48 chars, different middle bytes.
@@ -400,8 +411,11 @@ describe('workspace signature builders', () => {
       'img-1': `data:image/png;base64,${'A'.repeat(60)}N${'B'.repeat(59)}`,
     };
 
-    expect(buildWorkspaceHistorySignature(first)).toBe(
+    expect(buildWorkspaceHistorySignature(first)).not.toBe(
       buildWorkspaceHistorySignature(second),
+    );
+    expect(buildWorkspaceAutosaveSignature(first)).not.toBe(
+      buildWorkspaceAutosaveSignature(second),
     );
   });
 

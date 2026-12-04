@@ -1,14 +1,53 @@
 import type { DashboardWorkspaceCaptureState } from "./dashboardWorkspace.types";
 import { isPageFile } from "../utils/page-source";
 
+const FNV_PRIME_32 = 0x01000193;
+const FULL_HASH_THRESHOLD = 8192;
+const SAMPLE_WINDOW_CHARS = 256;
+const SAMPLE_WINDOW_COUNT = 32;
+
+const fingerprintDataUrl = (
+  value: string,
+): { readonly __type: "DataUrl"; readonly length: number; readonly digest: string } => {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  const feedSlice = (start: number, end: number): void => {
+    for (let i = start; i < end; i += 1) {
+      const code = value.charCodeAt(i);
+      h1 = Math.imul(h1 ^ code, FNV_PRIME_32);
+      h2 = Math.imul(h2 ^ ((code << 7) | (code >>> 1)) ^ i, FNV_PRIME_32);
+    }
+  };
+
+  if (value.length <= FULL_HASH_THRESHOLD) {
+    feedSlice(0, value.length);
+  } else {
+    feedSlice(0, SAMPLE_WINDOW_CHARS);
+    const interiorStart = SAMPLE_WINDOW_CHARS;
+    const interiorEnd = value.length - SAMPLE_WINDOW_CHARS;
+    const stride = Math.max(
+      1,
+      Math.floor((interiorEnd - interiorStart) / SAMPLE_WINDOW_COUNT),
+    );
+    for (let w = 0; w < SAMPLE_WINDOW_COUNT; w += 1) {
+      const start = interiorStart + w * stride;
+      const end = Math.min(interiorEnd, start + SAMPLE_WINDOW_CHARS);
+      feedSlice(start, end);
+    }
+    feedSlice(interiorEnd, value.length);
+  }
+
+  const digest = `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+  return {
+    __type: "DataUrl",
+    length: value.length,
+    digest,
+  };
+};
+
 const signatureReplacer = (_key: string, value: unknown): unknown => {
   if (typeof value === "string" && value.startsWith("data:")) {
-    return {
-      __type: "DataUrl",
-      length: value.length,
-      head: value.slice(0, 48),
-      tail: value.slice(-48),
-    };
+    return fingerprintDataUrl(value);
   }
   if (typeof value === "function") {
     return undefined;
@@ -183,19 +222,29 @@ export const buildWorkspaceHistorySignature = (
 ): string =>
   buildSignatureString(buildWorkspaceSignatureBase(state));
 
+const buildWorkspaceAutosaveHeader = (
+  state: DashboardWorkspaceCaptureState,
+) => ({
+  autosaveScope: state.autosaveScope,
+  autosaveUserId: state.autosaveUserId,
+  mode: state.mode,
+  subMode: state.subMode,
+  activeImageId: state.activeImageId,
+  viewMode: state.viewMode,
+  zoom: state.zoom,
+  translatorWorkspaceMode: state.translatorWorkspaceMode,
+  translatorVisualProcessingMode: state.translatorVisualProcessingMode,
+  statusMessage: state.statusMessage,
+  lastActionScope: state.lastActionScope,
+  batchThreadsEnabled: state.batchThreadsEnabled,
+  batchThreads: state.batchThreads,
+});
+
 export const buildWorkspaceAutosaveSignature = (
   state: DashboardWorkspaceCaptureState,
 ): string =>
   buildSignatureString({
-    autosaveScope: state.autosaveScope,
-    autosaveUserId: state.autosaveUserId,
-    mode: state.mode,
-    subMode: state.subMode,
-    activeImageId: state.activeImageId,
-    viewMode: state.viewMode,
-    translatorWorkspaceMode: state.translatorWorkspaceMode,
-    batchThreadsEnabled: state.batchThreadsEnabled,
-    batchThreads: state.batchThreads,
+    ...buildWorkspaceAutosaveHeader(state),
     ...buildWorkspaceSignatureBase(state),
   });
 
@@ -210,17 +259,7 @@ export const buildWorkspaceSignatures = (
   const historySignature = buildSignatureString(
     buildWorkspaceSignatureBase(state),
   );
-  const headerJson = buildSignatureString({
-    autosaveScope: state.autosaveScope,
-    autosaveUserId: state.autosaveUserId,
-    mode: state.mode,
-    subMode: state.subMode,
-    activeImageId: state.activeImageId,
-    viewMode: state.viewMode,
-    translatorWorkspaceMode: state.translatorWorkspaceMode,
-    batchThreadsEnabled: state.batchThreadsEnabled,
-    batchThreads: state.batchThreads,
-  });
+  const headerJson = buildSignatureString(buildWorkspaceAutosaveHeader(state));
   const autosaveSignature =
     headerJson.length > 2 && historySignature.length > 2
       ? `${headerJson.slice(0, -1)},${historySignature.slice(1)}`

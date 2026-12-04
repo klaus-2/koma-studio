@@ -5,6 +5,8 @@ import {
   setCloseGuardConsumer,
   type DesktopCloseGuardRequest,
 } from '@/pages/dashboard/lib/desktop-close-guard';
+import { flushWorkspaceBeforeClose } from '@/pages/dashboard/hooks/workspace-persistence';
+import { useWorkspacePersistenceStore } from '@/pages/dashboard/stores/workspace-persistence-store';
 import CloseGuardModal from './CloseGuardModal';
 
 export function DesktopCloseGuard(): JSX.Element {
@@ -16,20 +18,38 @@ export function DesktopCloseGuard(): JSX.Element {
   }, []);
 
   const closeAnyway = useCallback(() => {
+    const activeRequest = request;
     setRequest(null);
     const bridge = desktopBridge.desktop;
-    bridge
-      ?.windowState?.closeForce()
-      .catch((error: unknown) => {
-        bridge
-          .sessionLog({
-            level: 'warn',
-            source: 'renderer',
-            message: `close force failed: ${error instanceof Error ? error.message : String(error)}`,
-          })
-          .catch(() => undefined);
-      });
-  }, []);
+    const triggerForceClose = () => {
+      bridge
+        ?.windowState?.closeForce()
+        .catch((error: unknown) => {
+          bridge
+            .sessionLog({
+              level: 'warn',
+              source: 'renderer',
+              message: `close force failed: ${error instanceof Error ? error.message : String(error)}`,
+            })
+            .catch(() => undefined);
+        });
+    };
+
+    const persistence = useWorkspacePersistenceStore.getState();
+    const shouldFlush =
+      Boolean(activeRequest?.hasUnsavedWork) &&
+      Boolean(bridge?.workspace) &&
+      (persistence.workspaceAutosaveDirty || persistence.workspaceAutosaveSaving);
+
+    if (!shouldFlush) {
+      triggerForceClose();
+      return;
+    }
+
+    void flushWorkspaceBeforeClose({ timeoutMs: 2000 })
+      .catch(() => false)
+      .finally(triggerForceClose);
+  }, [request]);
 
   const cancel = useCallback(() => setRequest(null), []);
 

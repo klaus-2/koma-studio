@@ -25,6 +25,14 @@ export type {
   WatermarkWorkspaceRuntimeState,
 } from "./workspaceUtilityRuntimeStates";
 
+export type DashboardWorkspaceAioRuntimeState = Omit<
+  WorkspaceDocumentV1["aio"],
+  "pipelineSnapshots" | "manualImageEditsByImage"
+> & {
+  pipelineSnapshots: AioPipelineSnapshot[];
+  manualImageEditsByImage: Record<string, AioManualImageEditState>;
+};
+
 export interface DashboardWorkspaceCaptureState {
   autosaveScope: WorkspaceAutosaveScope;
   autosaveUserId: string | null;
@@ -41,7 +49,7 @@ export interface DashboardWorkspaceCaptureState {
   downloadItems: DownloadItem[];
   batchThreadsEnabled: boolean;
   batchThreads: number;
-  aio: WorkspaceDocumentV1["aio"];
+  aio: DashboardWorkspaceAioRuntimeState;
   cleaner: Omit<WorkspaceCleanerStateDocument, "processedBaseAssetByImage" | "manualImageEditsByImage"> & {
     processedBaseByImage: Record<string, string>;
     manualImageEditsByImage: Record<string, AioManualImageEditState>;
@@ -70,7 +78,7 @@ export interface DashboardWorkspaceRestoreState {
   document: WorkspaceDocumentV1;
   images: LoadedImage[];
   downloadItems: DownloadItem[];
-  aio: WorkspaceDocumentV1["aio"];
+  aio: DashboardWorkspaceAioRuntimeState;
   cleaner: WorkspaceCleanerStateDocument & {
     processedBaseByImage: Record<string, string>;
     manualImageEditsByImage: Record<string, AioManualImageEditState>;
@@ -115,6 +123,7 @@ export interface HistoryManualImageEditState {
   paintLayerDataUrl: HistoryDataUrlHandle | null;
   baseImageDataUrl: HistoryDataUrlHandle | null;
   wandMaskDataUrl: HistoryDataUrlHandle | null;
+  segmentBrushDataUrl?: HistoryDataUrlHandle | null;
 }
 
 export interface HistoryWatermarkResultEntry {
@@ -180,7 +189,12 @@ export interface DashboardWorkspaceHistorySnapshot {
     processedBaseByImage: Record<string, HistoryDataUrlHandle>;
     manualImageEditsByImage: Record<string, HistoryManualImageEditState>;
   };
-  translator: DashboardWorkspaceCaptureState["translator"];
+  translator: Omit<
+    DashboardWorkspaceCaptureState["translator"],
+    "translatorProcessedBaseByImage"
+  > & {
+    translatorProcessedBaseByImage: Record<string, HistoryDataUrlHandle>;
+  };
   typesetter: DashboardWorkspaceCaptureState["typesetter"];
   enhance: DashboardWorkspaceCaptureState["enhance"];
   utility: Omit<

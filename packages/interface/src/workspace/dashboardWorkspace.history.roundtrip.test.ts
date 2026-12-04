@@ -170,7 +170,7 @@ const buildCaptureState = (): DashboardWorkspaceCaptureState => {
     selectedRegionByImage: { 'img-1': 'region-1' },
     pipelineSnapshots: [
       {
-        key: 'detectText',
+        key: 'detectText' as const,
         label: 'Detect text',
         detectionsByImage: {},
         selectedRegionByImage: { 'img-1': 'region-1' },
@@ -468,6 +468,7 @@ describe('workspace history round trip', () => {
         paintLayerDataUrl: DATA_URL_PNG_HEADER,
         baseImageDataUrl: DATA_URL_TEXT,
         wandMaskDataUrl: null,
+        segmentBrushDataUrl: null,
       });
 
       expect(restored.cleaner.processedBaseByImage['img-1']).toBe(DATA_URL_PNG_HEADER);
