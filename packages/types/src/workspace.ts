@@ -166,6 +166,8 @@ export interface WorkspaceTranslatorStateDocument {
   translatorSelectedRegionByImage: Record<string, string | null>;
   translatorRunMetaByImage: Record<string, unknown>;
   translatorProcessedBaseAssetByImage?: Record<string, WorkspaceAssetRef>;
+  /** Legacy v1 field retained for backwards-compatible workspace restore. */
+  translatorProcessedBaseByImage?: Record<string, string>;
 }
 
 export interface WorkspaceCleanerStateDocument {
@@ -298,3 +300,81 @@ export interface WorkspaceImportResult {
   filePath?: string | null;
   payload?: WorkspacePackagePayload | null;
 }
+
+export class WorkspaceDocumentValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "WorkspaceDocumentValidationError";
+  }
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const requireRecordField = (
+  parent: Record<string, unknown>,
+  key: string,
+  path: string,
+): Record<string, unknown> => {
+  const field = parent[key];
+  if (!isRecord(field)) {
+    throw new WorkspaceDocumentValidationError(
+      `Invalid workspace document: expected "${path}.${key}" to be an object.`,
+    );
+  }
+  return field;
+};
+
+const requireArrayField = (
+  parent: Record<string, unknown>,
+  key: string,
+  path: string,
+): unknown[] => {
+  const field = parent[key];
+  if (!Array.isArray(field)) {
+    throw new WorkspaceDocumentValidationError(
+      `Invalid workspace document: expected "${path}.${key}" to be an array.`,
+    );
+  }
+  return field;
+};
+
+/**
+ * Validates the structural boundary of a persisted `WorkspaceDocumentV1`
+ * before restore logic accesses nested arrays or maps.
+ */
+export const parseWorkspaceDocument = (value: unknown): WorkspaceDocumentV1 => {
+  if (!isRecord(value)) {
+    throw new WorkspaceDocumentValidationError(
+      "Invalid workspace document: expected a JSON object.",
+    );
+  }
+  if (value.version !== WORKSPACE_DOCUMENT_VERSION) {
+    throw new WorkspaceDocumentValidationError(
+      `Invalid workspace document: expected "version" to be ${WORKSPACE_DOCUMENT_VERSION}.`,
+    );
+  }
+  requireRecordField(value, "view", "document");
+  requireRecordField(value, "footer", "document");
+  requireArrayField(value, "images", "document");
+  requireArrayField(value, "downloadItems", "document");
+
+  const aio = requireRecordField(value, "aio", "document");
+  requireArrayField(aio, "pipelineSnapshots", "document.aio");
+  requireRecordField(aio, "manualImageEditsByImage", "document.aio");
+
+  const cleaner = requireRecordField(value, "cleaner", "document");
+  requireRecordField(cleaner, "processedBaseAssetByImage", "document.cleaner");
+  requireRecordField(cleaner, "manualImageEditsByImage", "document.cleaner");
+
+  requireRecordField(value, "translator", "document");
+
+  const typesetter = requireRecordField(value, "typesetter", "document");
+  requireRecordField(typesetter, "sessionsByImage", "document.typesetter");
+
+  requireRecordField(value, "enhance", "document");
+  requireRecordField(value, "utility", "document");
+  requireRecordField(value, "llm", "document");
+
+  return value as unknown as WorkspaceDocumentV1;
+};
