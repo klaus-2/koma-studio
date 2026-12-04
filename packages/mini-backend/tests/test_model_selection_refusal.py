@@ -53,10 +53,29 @@ class ExplicitSelectionRefusalTests(unittest.TestCase):
                 self.assertIn("yolo_bubble", ctx.exception.alternatives)
 
     def test_explicit_unimplemented_segmentation_key_refuses(self) -> None:
-        with self.assertRaises(UnimplementedModelSelectionError) as ctx:
-            resolve_segmentation_model_key("sam2_text", has_gpu=True)
+        from types import MappingProxyType
+        from unittest.mock import patch
+
+        from models.segmentation import factory as seg_factory
+
+        stub_key = "stub_unimplemented_seg"
+        patched_models = MappingProxyType(
+            {
+                **seg_factory.SEGMENTATION_MODELS,
+                stub_key: seg_factory.SegmentationModelMeta(
+                    key=stub_key,
+                    name="Stub Unimplemented",
+                    device="cpu_gpu",
+                    use_case="Test stub",
+                    implemented=False,
+                ),
+            }
+        )
+        with patch.object(seg_factory, "SEGMENTATION_MODELS", patched_models):
+            with self.assertRaises(UnimplementedModelSelectionError) as ctx:
+                resolve_segmentation_model_key(stub_key, has_gpu=True)
         self.assertEqual(ctx.exception.code, MODEL_NOT_IMPLEMENTED_WIRE_CODE)
-        self.assertEqual(ctx.exception.model_key, "sam2_text")
+        self.assertEqual(ctx.exception.model_key, stub_key)
         self.assertEqual(ctx.exception.stage, "segment")
         self.assertIn(DEFAULT_SEGMENTATION_MODEL_KEY, ctx.exception.alternatives)
 

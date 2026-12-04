@@ -107,6 +107,36 @@ def test_provider_order_does_not_change_the_key(tmp_path: Path) -> None:
     assert key_a == key_b
 
 
+def test_build_graph_cache_key_memoizes_unchanged_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model_path = _model_file(tmp_path, "memo.onnx", b"weights-v1")
+    onnx_graph_cache._build_graph_cache_key_cached.cache_clear()
+    open_calls = 0
+    real_open = Path.open
+
+    def counting_open(self: Path, *args: object, **kwargs: object):
+        nonlocal open_calls
+        mode = str(args[0]) if args else str(kwargs.get("mode", "r"))
+        if self.resolve() == model_path.resolve() and "r" in mode:
+            open_calls += 1
+        return real_open(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "open", counting_open)
+
+    key_1 = onnx_graph_cache.build_graph_cache_key(model_path, [_CPU], "1.22.0", "level")
+    key_2 = onnx_graph_cache.build_graph_cache_key(model_path, [_CPU], "1.22.0", "level")
+
+    assert key_1 == key_2
+    assert open_calls == 1
+
+    model_path.write_bytes(b"weights-v2-changed-size")
+    key_3 = onnx_graph_cache.build_graph_cache_key(model_path, [_CPU], "1.22.0", "level")
+
+    assert key_3 != key_1
+    assert open_calls == 2
+
+
 def test_build_default_session_options_enables_full_graph_optimization() -> None:
     import onnxruntime as ort
 

@@ -676,8 +676,13 @@ class ManagedFamilyManifestPinTests(unittest.TestCase):
         ):
             model_dir = Path(directory)
             (model_dir / str(spec["target"])).write_bytes(b"weights")
-            with patch.object(
-                enhance_storage, "resolve_enhance_model_dir", return_value=model_dir
+            with (
+                patch.object(
+                    enhance_storage, "resolve_enhance_model_dir", return_value=model_dir
+                ),
+                patch.object(
+                    enhance_storage, "sha256_file", return_value=str(spec["sha256"])
+                ),
             ):
                 self.assertTrue(enhance_storage.enhance_runtime_ready("4xnomos2_hq_mosr"))
 

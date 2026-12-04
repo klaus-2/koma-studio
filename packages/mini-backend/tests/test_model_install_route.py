@@ -117,6 +117,11 @@ class DetectionManagedInstallDispatchTests(unittest.TestCase):
                         target_path.write_bytes(source.read_bytes()),
                     ),
                 ),
+                patch.object(
+                    model_install_router,
+                    "sha256_file",
+                    return_value=str(model_install_router.ENHANCE_MODEL_SPECS["4xspankendata"]["sha256"]),
+                ),
             ):
                 result = model_install_router._download_generic_model(
                     "4xspankendata",
@@ -161,6 +166,11 @@ class DetectionManagedInstallDispatchTests(unittest.TestCase):
                         target_path.parent.mkdir(parents=True, exist_ok=True),
                         target_path.write_bytes(source.read_bytes()),
                     ),
+                ),
+                patch.object(
+                    model_install_router,
+                    "sha256_file",
+                    return_value=str(model_install_router.ENHANCE_MODEL_SPECS["4xspankendata"]["sha256"]),
                 ),
             ):
                 result = model_install_router._download_generic_model(

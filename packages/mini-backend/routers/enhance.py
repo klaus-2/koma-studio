@@ -15,8 +15,14 @@ from pydantic import BaseModel
 from core.cancellation import run_cancellable_request
 from core.device import DeviceInfo, build_device_payload, get_device_info
 from models.enhance.factory import get_enhancer, list_enhancement_models
+from models.execution import InferenceBusyError
 from models.onnx_utils import reject_external_data_references
-from routers._boundary import execution_error_to_http, read_rgb_upload, read_upload_bytes
+from routers._boundary import (
+    execution_error_to_http,
+    inference_busy_to_http,
+    read_rgb_upload,
+    read_upload_bytes,
+)
 from services.device_fallback import (
     ExecutionError,
     ExecutionFailedError,
@@ -88,7 +94,12 @@ async def enhance(
     _, rgb_image = await read_rgb_upload(file)
 
     async def run(execution_device: DeviceInfo, has_gpu: bool) -> tuple[RGBImage, str, int]:
-        enhancer = get_enhancer(has_gpu=has_gpu, model_key=model_key, device_info=execution_device)
+        enhancer = await asyncio.to_thread(
+            get_enhancer,
+            has_gpu=has_gpu,
+            model_key=model_key,
+            device_info=execution_device,
+        )
         enhanced = await enhancer.enhance(rgb_image)
         return enhanced, enhancer.key, enhancer.scale
 
@@ -103,6 +114,8 @@ async def enhance(
         )
     except FileNotFoundError as exc:
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
+    except InferenceBusyError as exc:
+        raise inference_busy_to_http(exc, stage=STAGE, model_key=model_key) from exc
     except ExecutionError as exc:
         if isinstance(exc, ExecutionFailedError) and isinstance(exc.original, RuntimeError):
             raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc.original)) from exc

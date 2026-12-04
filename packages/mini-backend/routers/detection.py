@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Final, cast
 
@@ -53,7 +54,8 @@ async def detect_text(
     image = Image.fromarray(rgb_image)
 
     async def run(execution_device: DeviceInfo, has_gpu: bool) -> tuple[list[TextDetection], str, str]:
-        detector = get_detector(
+        detector = await asyncio.to_thread(
+            get_detector,
             task="text",
             has_gpu=has_gpu,
             model_key=model_key,

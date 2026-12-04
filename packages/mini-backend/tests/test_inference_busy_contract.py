@@ -56,36 +56,39 @@ def test_inference_busy_error_is_not_an_execution_error() -> None:
     assert not issubclass(InferenceBusyError, ExecutionError)
 
 
-async def test_saturated_admission_pool_refuses_the_next_request_immediately() -> None:
+async def test_saturated_admission_pool_refuses_the_next_request_immediately(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import models.execution as execution_mod
+
     capacity = get_inference_worker_capacity()
-    # Two concurrent calls alone never trip the error: the semaphore always has
-    # 2 x capacity >= 2 slots. Saturating it takes 2 x capacity blockers, one
-    # per admission slot.
     assert capacity >= 1
     blocker_count = 2 * capacity
+    monkeypatch.setattr(execution_mod, "_admission", threading.BoundedSemaphore(blocker_count))
+    monkeypatch.setattr(execution_mod, "_ADMISSION_WAIT_TIMEOUT_SECONDS", 0.05)
 
     releases = [threading.Event() for _ in range(blocker_count)]
     blockers = [
         asyncio.create_task(run_inference(_blocking_operation(release)))
         for release in releases
     ]
-    # Admission is acquired synchronously at each coroutine's first slice —
-    # before any executor thread must have started the operation — so a few
-    # event-loop passes deterministically leave every slot held.
-    for _ in range(_ADMISSION_YIELD_PASSES):
-        await asyncio.sleep(0)
+    try:
+        # Admission is acquired synchronously at each coroutine's first slice —
+        # before any executor thread must have started the operation — so a few
+        # event-loop passes deterministically leave every slot held.
+        for _ in range(_ADMISSION_YIELD_PASSES):
+            await asyncio.sleep(0)
 
-    async def probe() -> bool:
-        return await run_inference(lambda: True)
+        async def probe() -> bool:
+            return await run_inference(lambda: True)
 
-    # Non-blocking refusal: the wait_for budget only guards against a regression
-    # that would queue the probe behind the blockers (busy raises at once).
-    with pytest.raises(InferenceBusyError):
-        await asyncio.wait_for(probe(), timeout=_BUSY_REFUSAL_TIMEOUT_S)
+        with pytest.raises(InferenceBusyError):
+            await asyncio.wait_for(probe(), timeout=_BUSY_REFUSAL_TIMEOUT_S)
+    finally:
+        for release in releases:
+            release.set()
+        outcomes = await asyncio.gather(*blockers, return_exceptions=True)
 
-    for release in releases:
-        release.set()
-    outcomes = await asyncio.gather(*blockers)
     assert outcomes == [True] * blocker_count
 
     # The pool is fully restored for the rest of the suite.

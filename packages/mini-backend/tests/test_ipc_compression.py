@@ -100,6 +100,30 @@ async def test_large_json_is_gzipped_when_accepted() -> None:
     assert "accept-encoding" in response.headers.get("vary", "").lower()
 
 
+async def test_large_json_gzip_offloads_to_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    import gzip as gzip_mod
+
+    offloaded: list[object] = []
+    real_to_thread = asyncio.to_thread
+
+    async def tracking_to_thread(func: object, *args: object, **kwargs: object) -> object:
+        offloaded.append(func)
+        return await real_to_thread(func, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(asyncio, "to_thread", tracking_to_thread)
+
+    async with _client() as client:
+        response = await client.get(
+            "/large-json", headers={"accept-encoding": "gzip"}
+        )
+
+    assert response.status_code == 200
+    assert response.headers["content-encoding"] == "gzip"
+    assert response.content == _LARGE_BODY
+    assert gzip_mod.compress in offloaded
+
+
 async def test_large_json_without_gzip_accept_is_unchanged() -> None:
     async with _client() as client:
         response = await client.get(

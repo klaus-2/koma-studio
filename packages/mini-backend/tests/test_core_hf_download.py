@@ -39,6 +39,9 @@ class _FakeResponse:
     def __exit__(self, *_: object) -> None:
         return None
 
+    def close(self) -> None:
+        return None
+
 
 class RetryableTests(unittest.TestCase):
     def test_is_retryable_excludes_disk_full(self) -> None:

@@ -6,16 +6,27 @@ from io import BytesIO
 from typing import Any
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 
 from models.colorization import (
     COLORIZATION_MODEL_SPECS,
     ColorizationBackend,
     ColorizerService,
 )
+from routers._boundary import read_upload_bytes
 
 router = APIRouter(tags=["colorization"])
 _SERVICE = ColorizerService()
+
+
+def _decode_rgb(raw: bytes) -> Image.Image:
+    return Image.open(BytesIO(raw)).convert("RGB")
+
+
+def _encode_png_base64(image: Image.Image) -> str:
+    out_buf = BytesIO()
+    image.save(out_buf, format="PNG")
+    return base64.b64encode(out_buf.getvalue()).decode("ascii")
 
 
 @router.get("/colorize/models")
@@ -31,16 +42,22 @@ async def colorize_page(
     saturation: float = Form(1.0),
     use_history: bool = Form(True),
 ) -> dict[str, Any]:
-    raw = await file.read()
+    raw = await read_upload_bytes(file)
     if not raw:
         raise HTTPException(status_code=400, detail="Empty image upload")
-    img = Image.open(BytesIO(raw)).convert("RGB")
+    try:
+        img = await asyncio.to_thread(_decode_rgb, raw)
+    except UnidentifiedImageError as exc:
+        raise HTTPException(status_code=400, detail="Invalid image file") from exc
 
     ref_img: Image.Image | None = None
     if reference_file is not None:
-        ref_raw = await reference_file.read()
+        ref_raw = await read_upload_bytes(reference_file)
         if ref_raw:
-            ref_img = Image.open(BytesIO(ref_raw)).convert("RGB")
+            try:
+                ref_img = await asyncio.to_thread(_decode_rgb, ref_raw)
+            except UnidentifiedImageError as exc:
+                raise HTTPException(status_code=400, detail="Invalid reference image") from exc
 
     try:
         result = await asyncio.to_thread(
@@ -56,12 +73,11 @@ async def colorize_page(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    out_buf = BytesIO()
-    result.image.save(out_buf, format="PNG")
+    image_base64 = await asyncio.to_thread(_encode_png_base64, result.image)
     return {
         "backend": result.backend,
         "used_reference": result.used_reference,
         "width": result.image.width,
         "height": result.image.height,
-        "image_base64": base64.b64encode(out_buf.getvalue()).decode("ascii"),
+        "image_base64": image_base64,
     }

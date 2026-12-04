@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, ClassVar, Final, Literal
@@ -100,6 +101,7 @@ class Sam2TextSegmenter(BaseSegmenter):
 
     def __init__(self, *, providers: Sequence[OnnxProviderSpec] = ("CPUExecutionProvider",)) -> None:
         self._providers = tuple(providers)
+        self._session_lock = threading.Lock()
         self._encoder: Any = None
         self._decoder: Any = None
         self._embed_cache: LruEngineCache[str, tuple[Any, ...]] = LruEngineCache(2, exempt_mru=False)
@@ -107,16 +109,19 @@ class Sam2TextSegmenter(BaseSegmenter):
     def _ensure_sessions(self) -> tuple[Any, Any]:
         if self._encoder is not None and self._decoder is not None:
             return self._encoder, self._decoder
-        model_dir = resolve_segmentation_model_dir(self.key)
-        enc_path = None if model_dir is None else model_dir / "onnx" / "vision_encoder_fp16.onnx"
-        dec_path = None if model_dir is None else model_dir / "onnx" / "prompt_encoder_mask_decoder_fp16.onnx"
-        if enc_path is None or not enc_path.is_file() or dec_path is None or not dec_path.is_file():
-            raise ModelNotInstalledError(
-                f"Segmentation model '{self.key}' weights are not installed."
-            )
-        self._encoder = create_session_with_trt_fallback(str(enc_path), self._providers)
-        self._decoder = create_session_with_trt_fallback(str(dec_path), self._providers)
-        return self._encoder, self._decoder
+        with self._session_lock:
+            if self._encoder is not None and self._decoder is not None:
+                return self._encoder, self._decoder
+            model_dir = resolve_segmentation_model_dir(self.key)
+            enc_path = None if model_dir is None else model_dir / "onnx" / "vision_encoder_fp16.onnx"
+            dec_path = None if model_dir is None else model_dir / "onnx" / "prompt_encoder_mask_decoder_fp16.onnx"
+            if enc_path is None or not enc_path.is_file() or dec_path is None or not dec_path.is_file():
+                raise ModelNotInstalledError(
+                    f"Segmentation model '{self.key}' weights are not installed."
+                )
+            self._encoder = create_session_with_trt_fallback(str(enc_path), self._providers)
+            self._decoder = create_session_with_trt_fallback(str(dec_path), self._providers)
+            return self._encoder, self._decoder
 
     def _encode_image(self, image_rgb: RGBImage, digest: str) -> tuple[Any, ...]:
         encoder, _ = self._ensure_sessions()

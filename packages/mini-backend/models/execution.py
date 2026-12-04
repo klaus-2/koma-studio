@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 _MAX_WORKERS: Final[int] = min(4, os.cpu_count() or 1)
 _MAX_OUTSTANDING: Final[int] = max(32, _MAX_WORKERS * 8)
+_ADMISSION_WAIT_TIMEOUT_SECONDS: Final[float] = 120.0
 _COOPERATIVE_CANCEL_WAIT_SECONDS: Final[float] = 2.0
 
 
@@ -96,7 +97,7 @@ async def run_inference[T](operation: Callable[[], T]) -> T:
     cancel_event = get_current_cancel_event()
     acquired = _admission.acquire(blocking=False)
     if not acquired:
-        deadline = time.monotonic() + 120.0
+        deadline = time.monotonic() + _ADMISSION_WAIT_TIMEOUT_SECONDS
         while not acquired:
             if cancel_event is not None and cancel_event.is_set():
                 raise asyncio.CancelledError("Inference cancelled while waiting for capacity")

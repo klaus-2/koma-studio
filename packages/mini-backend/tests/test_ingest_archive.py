@@ -205,7 +205,10 @@ class PdfIngestTests(unittest.TestCase):
         items, warnings = ingest._extract_from_pdf_payload(_pdf_bytes([1, 2]), "chapter.pdf")
 
         self.assertEqual(warnings, [])
-        self.assertEqual([item["original_name"] for item in items], ["page-1.png", "page-2.png"])
+        self.assertEqual(
+            [item["original_name"] for item in items],
+            ["page-1-img-1.png", "page-2-img-1.png"],
+        )
         for item in items:
             with Image.open(BytesIO(item["payload"])) as image:
                 self.assertEqual(image.format, "PNG")

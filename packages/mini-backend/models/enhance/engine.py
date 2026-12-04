@@ -9,6 +9,7 @@ import numpy as np
 import onnxruntime as ort
 
 from core.cancellation import raise_if_cancelled
+from models.execution import run_inference
 from models.onnx_utils import (
     build_default_session_options,
     create_session_with_trt_fallback,
@@ -179,6 +180,6 @@ class OnnxImageEnhancer(BaseEnhancer):
             raise RuntimeError("Invalid RGB image for enhancer.")
 
         if max(image.shape[0], image.shape[1]) <= self.tile_config.tile_size:
-            return self._run_model(image)
+            return await run_inference(lambda: self._run_model(image))
 
-        return self._enhance_tiled(image)
+        return await run_inference(lambda: self._enhance_tiled(image))

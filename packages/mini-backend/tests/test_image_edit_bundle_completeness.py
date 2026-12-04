@@ -29,6 +29,10 @@ _REQUIRED_COMPONENT_DIRS = {
     "qwen_image_edit_2511_gguf_q4": {"processor", "scheduler", "text_encoder", "tokenizer", "transformer", "vae", "gguf"},
     "firered_image_edit_1_1": {"processor", "scheduler", "text_encoder", "tokenizer", "transformer", "vae"},
     "firered_image_edit_1_1_gguf_q3": {"processor", "scheduler", "text_encoder", "tokenizer", "transformer", "vae", "gguf"},
+    "rorem_sdcpp": {"gguf"},
+    "flux3_klein_sdcpp": {"gguf"},
+    "qwen_image_2_1_sdcpp": {"gguf"},
+    "qwen_controlnet_inpaint": set(),
 }
 
 

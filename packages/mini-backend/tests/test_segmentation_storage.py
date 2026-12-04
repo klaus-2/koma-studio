@@ -49,7 +49,7 @@ class SegmentationStorageTests(unittest.TestCase):
     def test_install_rejects_unknown_model(self) -> None:
         with _models_root():
             with self.assertRaises(InvalidModelSelectionError):
-                storage.ensure_segmentation_model_installed("sam2_text")
+                storage.ensure_segmentation_model_installed("not_a_real_segmenter")
 
     def test_install_requires_models_root(self) -> None:
         old = os.environ.pop("KOMA_MODELS_ROOT", None)

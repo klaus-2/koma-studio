@@ -109,22 +109,41 @@ class RefusalRouteSeamTests(unittest.TestCase):
         self.assertEqual(detail["model_key"], "not_a_registered_engine")
         self.assertIn("google_translate", detail["available_keys"])
 
-    def test_segment_route_refuses_sam2_text(self) -> None:
-        response = self._client().post(
-            "/segment",
-            headers=self._headers(),
-            data={
-                "model_key": "sam2_text",
-                "regions": json.dumps([{"id": "r1", "bbox": [0, 0, 10, 10]}]),
-            },
-            files={"file": ("page.png", self._png_bytes(), "image/png")},
+    def test_segment_route_refuses_unimplemented_model(self) -> None:
+        from types import MappingProxyType
+        from unittest.mock import patch
+
+        from models.segmentation import factory as seg_factory
+
+        stub_key = "stub_unimplemented_seg"
+        patched_models = MappingProxyType(
+            {
+                **seg_factory.SEGMENTATION_MODELS,
+                stub_key: seg_factory.SegmentationModelMeta(
+                    key=stub_key,
+                    name="Stub Unimplemented",
+                    device="cpu_gpu",
+                    use_case="Test stub",
+                    implemented=False,
+                ),
+            }
         )
+        with patch.object(seg_factory, "SEGMENTATION_MODELS", patched_models):
+            response = self._client().post(
+                "/segment",
+                headers=self._headers(),
+                data={
+                    "model_key": stub_key,
+                    "regions": json.dumps([{"id": "r1", "bbox": [0, 0, 10, 10]}]),
+                },
+                files={"file": ("page.png", self._png_bytes(), "image/png")},
+            )
 
         self.assertEqual(response.status_code, 400)
         detail = response.json()["detail"]
         self.assertEqual(detail["code"], "MODEL_NOT_IMPLEMENTED")
         self.assertEqual(detail["stage"], "segment")
-        self.assertEqual(detail["model_key"], "sam2_text")
+        self.assertEqual(detail["model_key"], stub_key)
         self.assertIn("baka_content_cc", detail["available_keys"])
 
     def test_segment_route_marks_unknown_keys(self) -> None:

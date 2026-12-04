@@ -7,6 +7,7 @@ the response schema; the batch orchestrator only maps OCR records to seeds.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import hashlib
 import json
@@ -273,7 +274,7 @@ def _store_bump_tm_hits(
         _warn_store_degraded(exc)
 
 
-def _consult_persistent_cache(
+async def _consult_persistent_cache(
     *,
     request: CachedTranslationRequest,
     settings: LLMRequestSettings,
@@ -307,7 +308,7 @@ def _consult_persistent_cache(
         )
         for seed in missing
     }
-    rows = _store_get_cached(store, list(keys_by_id.values()))
+    rows = await asyncio.to_thread(_store_get_cached, store, list(keys_by_id.values()))
     protected = tuple(term.source for term in settings.glossary if term.never_translate)
     hits: dict[str, TranslationRecord] = {}
     remaining: list[TranslationSeed] = []
@@ -344,7 +345,7 @@ def _consult_persistent_cache(
     return hits, remaining, keys_by_id
 
 
-def _consult_translation_memory(
+async def _consult_translation_memory(
     *,
     request: CachedTranslationRequest,
     settings: LLMRequestSettings,
@@ -371,7 +372,7 @@ def _consult_translation_memory(
         )
         for seed in missing
     ]
-    entries = _store_lookup_tm(store, wanted_keys)
+    entries = await asyncio.to_thread(_store_lookup_tm, store, wanted_keys)
     for seed, tm_key_value in zip(missing, wanted_keys, strict=True):
         entry = entries.get(tm_key_value)
         if entry is None or not entry.translation.strip():
@@ -404,30 +405,28 @@ def _consult_translation_memory(
         )
         bumped[tm_key_value] = None
     if bumped:
-        _store_bump_tm_hits(store, list(bumped))
+        await asyncio.to_thread(_store_bump_tm_hits, store, list(bumped))
     return hits, remaining
 
 
-def _persist_fresh_results(
+async def _persist_fresh_results(
     store: TranslationStore | None,
     records: Sequence[TranslationRecord],
     keys_by_id: Mapping[str, str],
     fallback_engine_key: str,
 ) -> int:
     """Write fresh engine answers into the persistent store; blank rows skipped."""
-    written = _store_put_cached(
-        store,
-        [
-            CacheRow(
-                key=keys_by_id[record["id"]],
-                translated_text=record["translated_text"],
-                notes=tuple(record["translation_notes"]),
-                engine_key=record["translator_model_key"] or fallback_engine_key,
-            )
-            for record in records
-            if record["id"] in keys_by_id and record["translated_text"].strip()
-        ]
-    )
+    rows = [
+        CacheRow(
+            key=keys_by_id[record["id"]],
+            translated_text=record["translated_text"],
+            notes=tuple(record["translation_notes"]),
+            engine_key=record["translator_model_key"] or fallback_engine_key,
+        )
+        for record in records
+        if record["id"] in keys_by_id and record["translated_text"].strip()
+    ]
+    written = await asyncio.to_thread(_store_put_cached, store, rows)
     if written:
         logger.info(
             "translation.cached_persistently",
@@ -616,7 +615,7 @@ async def run_cached_translation(
     persistent_by_id: dict[str, TranslationRecord] = {}
     persistent_keys_by_id: dict[str, str] = {}
     if missing:
-        persistent_by_id, missing, persistent_keys_by_id = _consult_persistent_cache(
+        persistent_by_id, missing, persistent_keys_by_id = await _consult_persistent_cache(
             request=request,
             settings=settings,
             missing=missing,
@@ -632,7 +631,7 @@ async def run_cached_translation(
 
     tm_by_id: dict[str, TranslationRecord] = {}
     if missing and settings.translation_memory_enabled:
-        tm_by_id, missing = _consult_translation_memory(
+        tm_by_id, missing = await _consult_translation_memory(
             request=request,
             settings=settings,
             missing=missing,
@@ -746,15 +745,20 @@ async def run_cached_translation(
         sfx_mode = request.translation_mode.strip().lower() == "sfx"
         fresh: list[TranslationRecord] = []
         tm_writes: list[TMWrite] = []
-        for item in translated:
+        qa_outcomes = await asyncio.to_thread(
+            lambda: [
+                run_translation_qa(
+                    item.source_text,
+                    item.translated_text,
+                    target_language=request.target_language,
+                    translation_mode=request.translation_mode,
+                )
+                for item in translated
+            ]
+        )
+        for item, outcome in zip(translated, qa_outcomes, strict=True):
             # QA runs once per unique engine answer; the verdict (and any
             # deterministic echo repair) is replicated to the group members.
-            outcome = run_translation_qa(
-                item.source_text,
-                item.translated_text,
-                target_language=request.target_language,
-                translation_mode=request.translation_mode,
-            )
             glossary_notes: tuple[str, ...] = ()
             if answered_local and not sfx_mode and settings.glossary:
                 glossary_notes = tuple(
@@ -799,7 +803,7 @@ async def run_cached_translation(
                         translation_source="engine",
                     )
                 )
-        _store_put_tm(translation_store, tm_writes)
+        await asyncio.to_thread(_store_put_tm, translation_store, tm_writes)
         if tm_writes:
             logger.info(
                 "translation.tm_written", extra={"blocks": len(tm_writes), "model": engine_key}
@@ -812,7 +816,7 @@ async def run_cached_translation(
         stored = pipeline_cache.cache_translation_results(cache_key, unique_fresh)
         logger.info("translation cached", extra={"blocks": stored, "model": engine_key})
         if persistent_keys_by_id:
-            _persist_fresh_results(
+            await _persist_fresh_results(
                 translation_store, unique_fresh, persistent_keys_by_id, engine_key
             )
     else:

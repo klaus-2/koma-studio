@@ -11,11 +11,15 @@ from pydantic import ValidationError
 from core.cancellation import run_cancellable_request
 from core.device import build_device_payload, get_device_info, release_gpu_memory
 from models.errors import UnimplementedModelSelectionError
-from models.execution import InferenceBusyError
+from models.execution import InferenceBusyError, run_inference
 from models.segmentation.base_segmenter import SegmentInputRegion
 from models.segmentation.factory import get_segmenter, list_segmentation_models
 from models.segmentation.sam2_interactive import InteractivePoint, Sam2TextSegmenter
-from routers._boundary import inference_busy_to_http, unimplemented_selection_to_http
+from routers._boundary import (
+    inference_busy_to_http,
+    read_upload_bytes,
+    unimplemented_selection_to_http,
+)
 from schemas.segmentation import (
     InteractivePointRequest,
     InteractiveSegmentResponse,
@@ -83,8 +87,10 @@ async def segment_text(
     )
 
     try:
-        payload = await file.read()
+        payload = await read_upload_bytes(file)
         image = await asyncio.to_thread(_decode_rgb_image, payload)
+    except HTTPException:
+        raise
     except UnidentifiedImageError as exc:
         raise HTTPException(
             status_code=400, detail="Invalid image file"
@@ -193,8 +199,10 @@ async def segment_interactive(
     )
 
     try:
-        payload = await file.read()
+        payload = await read_upload_bytes(file)
         image = await asyncio.to_thread(_decode_rgb_image, payload)
+    except HTTPException:
+        raise
     except UnidentifiedImageError as exc:
         raise HTTPException(status_code=400, detail="Invalid image file") from exc
     except Exception as exc:
@@ -235,8 +243,6 @@ async def segment_interactive(
 
     import numpy as np
 
-    rgb_array = np.asarray(image, dtype=np.uint8)
-
     async def _run() -> tuple[str, object]:
         seg = await asyncio.to_thread(
             get_segmenter,
@@ -245,12 +251,16 @@ async def segment_interactive(
         )
         if not isinstance(seg, Sam2TextSegmenter):
             raise RuntimeError(f"Model '{seg.key}' does not support interactive point prompts")
-        res = await asyncio.to_thread(
-            seg.segment_interactive,
-            rgb_array,
-            points=parsed_points,
-            bbox=parsed_bbox,
-        )
+
+        def _exec() -> object:
+            rgb_array = np.asarray(image, dtype=np.uint8)
+            return seg.segment_interactive(
+                rgb_array,
+                points=parsed_points,
+                bbox=parsed_bbox,
+            )
+
+        res = await run_inference(_exec)
         return seg.key, res
 
     try:

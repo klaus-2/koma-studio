@@ -6,6 +6,7 @@ import os
 import platform
 import time
 from collections.abc import Sequence
+from functools import lru_cache
 from pathlib import Path
 from typing import Final
 
@@ -61,6 +62,29 @@ def _provider_key_segment(spec: OnnxProviderSpec) -> str:
     return f"{name}[{flattened}]"
 
 
+@lru_cache(maxsize=128)
+def _build_graph_cache_key_cached(
+    resolved_path: str,
+    st_mtime_ns: int,
+    st_size: int,
+    sorted_providers: tuple[str, ...],
+    ort_version: str,
+    optimization_level: str,
+) -> str:
+    del st_mtime_ns, st_size
+    digest = hashlib.sha256()
+    with Path(resolved_path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(_CHUNK_BYTES), b""):
+            digest.update(chunk)
+    for provider_name in sorted_providers:
+        digest.update(provider_name.encode("utf-8"))
+        digest.update(b"\x00")
+    digest.update(ort_version.encode("utf-8"))
+    digest.update(b"\x00")
+    digest.update(optimization_level.encode("utf-8"))
+    return digest.hexdigest()
+
+
 def build_graph_cache_key(
     model_path: Path,
     provider_names: Sequence[str],
@@ -71,19 +95,19 @@ def build_graph_cache_key(
 
     The model is read in fixed-size chunks so memory stays O(1) regardless
     of model size; the string inputs are NUL-separated to avoid boundary
-    collisions between concatenated segments.
+    collisions between concatenated segments. Results are memoized by
+    resolved path + (mtime_ns, size) + runtime parameters so repeated
+    session builds do not re-hash unchanged multi-hundred-MB models.
     """
-    digest = hashlib.sha256()
-    with model_path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(_CHUNK_BYTES), b""):
-            digest.update(chunk)
-    for provider_name in sorted(provider_names):
-        digest.update(provider_name.encode("utf-8"))
-        digest.update(b"\x00")
-    digest.update(ort_version.encode("utf-8"))
-    digest.update(b"\x00")
-    digest.update(optimization_level.encode("utf-8"))
-    return digest.hexdigest()
+    stat = model_path.stat()
+    return _build_graph_cache_key_cached(
+        str(model_path.resolve()),
+        stat.st_mtime_ns,
+        stat.st_size,
+        tuple(sorted(provider_names)),
+        ort_version,
+        optimization_level,
+    )
 
 
 def _log_write_failed(cache_file: Path, error: str) -> None:

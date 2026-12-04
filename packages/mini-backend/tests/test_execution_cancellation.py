@@ -223,9 +223,11 @@ def test_enhancer_tiled_cancels_mid_tile_and_clears_session_cache(
         "models.enhance.engine.create_session_with_trt_fallback",
         lambda *a, **kw: fake_session,
     )
+    model_file = tmp_path / "model.onnx"
+    model_file.write_bytes(b"\x08\x07")
     enhancer = OnnxImageEnhancer(
         key="waifu2x_swin_unet_art_scan_2x",
-        model_path=tmp_path / "model.onnx",
+        model_path=model_file,
         scale=2,
         providers=["CPUExecutionProvider"],
     )

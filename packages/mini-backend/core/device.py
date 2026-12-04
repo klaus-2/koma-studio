@@ -1027,7 +1027,10 @@ def release_gpu_memory(*, force: bool = False) -> None:
         with _gpu_lease_lock:
             if _gpu_lease_count > 0:
                 return
-    gc.collect()
+    if force:
+        gc.collect()
+    else:
+        gc.collect(0)
     try:
         import torch  # noqa: PLC0415 - optional heavy dependency
     except (ImportError, OSError):
@@ -1035,7 +1038,8 @@ def release_gpu_memory(*, force: bool = False) -> None:
     try:
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
-            torch.cuda.ipc_collect()
+            if force:
+                torch.cuda.ipc_collect()
     except RuntimeError:
         LOGGER.debug("torch CUDA cache release failed", exc_info=True)
 

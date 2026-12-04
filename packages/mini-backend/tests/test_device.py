@@ -501,7 +501,7 @@ class GpuMemoryLeaseTests(unittest.TestCase):
     def test_zero_leases_release_still_clears(self) -> None:
         with patch.object(device_module, "gc") as mock_gc:
             device_module.release_gpu_memory()
-            mock_gc.collect.assert_called_once_with()
+            mock_gc.collect.assert_called_once_with(0)
 
     def test_final_lease_holder_release_performs_clear(self) -> None:
         device_module.acquire_gpu_memory_lease()
@@ -512,7 +512,25 @@ class GpuMemoryLeaseTests(unittest.TestCase):
             mock_gc.collect.assert_not_called()
             device_module.release_gpu_memory_lease()
             device_module.release_gpu_memory()
-            mock_gc.collect.assert_called_once_with()
+            mock_gc.collect.assert_called_once_with(0)
+
+    def test_ipc_collect_is_gated_behind_force(self) -> None:
+        empty_calls: list[int] = []
+        ipc_calls: list[int] = []
+        fake_torch = SimpleNamespace(
+            cuda=SimpleNamespace(
+                is_available=lambda: True,
+                empty_cache=lambda: empty_calls.append(1),
+                ipc_collect=lambda: ipc_calls.append(1),
+            )
+        )
+        with patch.dict(sys.modules, {"torch": fake_torch}):
+            device_module.release_gpu_memory(force=False)
+            self.assertEqual(len(empty_calls), 1)
+            self.assertEqual(len(ipc_calls), 0)
+            device_module.release_gpu_memory(force=True)
+            self.assertEqual(len(empty_calls), 2)
+            self.assertEqual(len(ipc_calls), 1)
 
     def test_force_release_ignores_outstanding_leases(self) -> None:
         device_module.acquire_gpu_memory_lease()

@@ -8,6 +8,7 @@ byte-for-byte.
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 from typing import Final
 
@@ -100,7 +101,7 @@ class _JsonGzipSender:
         self._completed = True
         body = b"".join(self._chunks)
         if len(body) >= _MINIMUM_BYTES:
-            body = gzip.compress(body, compresslevel=_COMPRESS_LEVEL)
+            body = await asyncio.to_thread(gzip.compress, body, compresslevel=_COMPRESS_LEVEL)
             headers = MutableHeaders(raw=start_message["headers"])
             headers["content-encoding"] = "gzip"
             headers["content-length"] = str(len(body))
