@@ -572,9 +572,6 @@ const tauriDesktopBridge: IDesktopBridge = {
   workspace: {
     loadAutosave: (userId?: string | null) => loadStagedAutosave(userId),
     saveAutosave: (payload) => saveStagedAutosave(payload),
-    sendAutosave: (payload) => {
-      void saveStagedAutosave(payload).catch(() => undefined);
-    },
     clearAutosave: (payload) =>
       invokeCommand(desktopCommandChannels.workspace.clearAutosave, {
         userId:

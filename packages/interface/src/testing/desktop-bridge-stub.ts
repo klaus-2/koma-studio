@@ -57,7 +57,6 @@ export const createDesktopBridgeStub = (
   workspace: {
     loadAutosave: async () => unavailable("workspace.loadAutosave"),
     saveAutosave: async () => unavailable("workspace.saveAutosave"),
-    sendAutosave: () => unavailable("workspace.sendAutosave"),
     clearAutosave: async () => unavailable("workspace.clearAutosave"),
     exportCurrent: async () => unavailable("workspace.exportCurrent"),
     importFile: async () => unavailable("workspace.importFile"),

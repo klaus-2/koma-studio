@@ -30,7 +30,6 @@ describe('flushWorkspaceBeforeClose', () => {
         workspace: {
           loadAutosave: vi.fn(async () => ({ found: false })),
           saveAutosave: vi.fn(async () => ({ saved: true, path: 'mock.koma' })),
-          sendAutosave: vi.fn(),
           clearAutosave: vi.fn(async () => ({ cleared: true })),
           exportCurrent: vi.fn(async () => ({ cancelled: true })),
           importFile: vi.fn(async () => ({ cancelled: true })),

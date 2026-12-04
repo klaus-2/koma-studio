@@ -103,12 +103,6 @@ const desktop: IDesktopBridge = {
         userId: payload.userId ?? null,
         payload: payload.payload,
       }),
-    sendAutosave: (payload) => {
-      void call(channels.workspace.saveAutosave, {
-        userId: payload.userId ?? null,
-        payload: payload.payload,
-      }).catch(() => undefined);
-    },
     clearAutosave: (payload) =>
       call(channels.workspace.clearAutosave, {
         userId:

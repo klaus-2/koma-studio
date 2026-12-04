@@ -5,222 +5,23 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, Runtime, State};
-use tauri_plugin_dialog::DialogExt;
+use tauri::{AppHandle, Manager, Runtime};
 use uuid::Uuid;
 
 use crate::{
     error::{AppError, AppResult},
-    models::workspace::{
-        InternalAssetRegistration, WorkspaceAssetId, WorkspaceAssetSelectionResult,
-        WorkspaceAssetSource, WorkspaceAutosaveClearResult, WorkspaceAutosaveLoadResult,
-        WorkspaceAutosaveSaveResult, WorkspaceExportResult, WorkspaceImportResult,
-        WorkspacePackagePayload,
-    },
+    models::workspace::{WorkspaceAssetId, WorkspaceAutosaveClearResult},
     services::workspace::{
-        PackageReplaceMode, WORKSPACE_BACKUP_DIR_NAME, WORKSPACE_FILE_EXTENSION, atomic_replace,
-        normalize_asset_path, parse_backup_live_name, read_workspace_package,
-        workspace_autosave_path, write_workspace_package, write_workspace_package_with_mode,
+        WORKSPACE_BACKUP_DIR_NAME, WORKSPACE_FILE_EXTENSION, atomic_replace,
+        parse_backup_live_name, workspace_autosave_path,
     },
-    state::{AuthorizedWorkspaceAsset, WorkspaceAssetStore},
+    state::AuthorizedWorkspaceAsset,
 };
 
-const MAX_ASSET_REGISTRATION_BATCH: usize = 256;
 const MAX_DISPLAY_FILE_NAME_BYTES: usize = 255;
 const MAX_EXPORT_FILE_NAME_BYTES: usize = 200;
 const MAX_MIME_BYTES: usize = 255;
 const MAX_BACKUP_FILE_NAME_BYTES: usize = 255;
-
-#[tauri::command(rename = "desktop-workspace:select-assets")]
-pub async fn select_asset_files(
-    app: AppHandle,
-    store: State<'_, WorkspaceAssetStore>,
-) -> AppResult<WorkspaceAssetSelectionResult> {
-    let dialog_app = app.clone();
-    let selected = tauri::async_runtime::spawn_blocking(move || {
-        dialog_app
-            .dialog()
-            .file()
-            .set_title("Select assets")
-            .blocking_pick_files()
-    })
-    .await?;
-
-    let Some(selected) = selected else {
-        return Ok(WorkspaceAssetSelectionResult {
-            cancelled: true,
-            assets: Vec::new(),
-        });
-    };
-
-    if selected.len() > MAX_ASSET_REGISTRATION_BATCH {
-        return Err(AppError::invalid_input(
-            "Selected asset batch exceeds the supported size.",
-        ));
-    }
-
-    let paths = selected
-        .into_iter()
-        .map(|path| {
-            path.into_path()
-                .map_err(|_| AppError::invalid_path("Invalid selected asset path."))
-        })
-        .collect::<AppResult<Vec<_>>>()?;
-
-    let prepared = tauri::async_runtime::spawn_blocking(move || {
-        paths
-            .into_iter()
-            .map(prepare_selected_asset)
-            .collect::<AppResult<Vec<_>>>()
-    })
-    .await??;
-
-    let assets = store.authorize_many(prepared).await?;
-
-    Ok(WorkspaceAssetSelectionResult {
-        cancelled: false,
-        assets,
-    })
-}
-
-#[tauri::command(rename = "desktop-workspace:register-internal-assets")]
-pub async fn register_internal_assets(
-    app: AppHandle,
-    store: State<'_, WorkspaceAssetStore>,
-    items: Vec<InternalAssetRegistration>,
-) -> AppResult<Vec<WorkspaceAssetSource>> {
-    if items.len() > MAX_ASSET_REGISTRATION_BATCH {
-        return Err(AppError::invalid_input(
-            "Internal asset batch exceeds the supported size.",
-        ));
-    }
-
-    let workspace_root = workspace_storage_dir(&app)?;
-    let cache_root = app.path().app_cache_dir()?;
-
-    let prepared = tauri::async_runtime::spawn_blocking(move || {
-        fs::create_dir_all(&workspace_root)?;
-        fs::create_dir_all(&cache_root)?;
-
-        let roots = [
-            fs::canonicalize(workspace_root)?,
-            fs::canonicalize(cache_root)?,
-        ];
-
-        items
-            .into_iter()
-            .map(|item| {
-                let source_path = fs::canonicalize(&item.source_path)?;
-
-                if !roots.iter().any(|root| source_path.starts_with(root)) {
-                    tracing::warn!(
-                        operation = "register_internal_workspace_asset",
-                        "internal asset is outside authorized roots"
-                    );
-
-                    return Err(AppError::not_allowed(
-                        "Internal asset is outside application storage.",
-                    ));
-                }
-
-                let metadata = fs::metadata(&source_path)?;
-
-                if !metadata.is_file() {
-                    return Err(AppError::invalid_path(
-                        "Internal asset is not a regular file.",
-                    ));
-                }
-
-                Ok(AuthorizedWorkspaceAsset {
-                    id: item.id,
-                    path: normalize_asset_path(&item.path)?,
-                    file_name: validate_display_file_name(&item.file_name)?,
-                    mime_type: validate_mime(&item.mime_type)?,
-                    byte_length: metadata.len(),
-                    source_path,
-                })
-            })
-            .collect::<AppResult<Vec<_>>>()
-    })
-    .await??;
-
-    let output = store.authorize_many(prepared).await?;
-
-    Ok(output)
-}
-
-#[tauri::command(rename = "desktop-workspace:load-autosave")]
-pub async fn load_autosave(
-    app: AppHandle,
-    user_id: Option<String>,
-) -> AppResult<WorkspaceAutosaveLoadResult> {
-    let root = workspace_storage_dir(&app)?;
-
-    tauri::async_runtime::spawn_blocking(move || {
-        let file_path = workspace_autosave_path(&root, user_id.as_deref());
-
-        let metadata = match fs::metadata(&file_path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(WorkspaceAutosaveLoadResult {
-                    found: false,
-                    path: Some(file_path.to_string_lossy().into_owned()),
-                    payload: None,
-                });
-            }
-            Err(error) => {
-                tracing::error!(
-                    operation = "load_workspace_autosave",
-                    error_kind = ?error.kind(),
-                    "failed to inspect autosave"
-                );
-
-                return Err(error.into());
-            }
-        };
-
-        if !metadata.is_file() {
-            return Err(AppError::invalid_path(
-                "Autosave path is not a regular file.",
-            ));
-        }
-
-        let loaded = read_workspace_package(&file_path)?;
-
-        Ok(WorkspaceAutosaveLoadResult {
-            found: true,
-            path: Some(file_path.to_string_lossy().into_owned()),
-            payload: Some(WorkspacePackagePayload {
-                manifest: loaded.manifest,
-                assets: loaded.assets,
-            }),
-        })
-    })
-    .await?
-}
-
-#[tauri::command(rename = "desktop-workspace:save-autosave")]
-pub async fn save_autosave(
-    app: AppHandle,
-    user_id: Option<String>,
-    payload: WorkspacePackagePayload,
-) -> AppResult<WorkspaceAutosaveSaveResult> {
-    let root = workspace_storage_dir(&app)?;
-
-    tauri::async_runtime::spawn_blocking(move || {
-        fs::create_dir_all(&root)?;
-
-        let file_path = workspace_autosave_path(&root, user_id.as_deref());
-
-        write_workspace_package(&file_path, &payload)?;
-
-        Ok(WorkspaceAutosaveSaveResult {
-            saved: true,
-            path: file_path.to_string_lossy().into_owned(),
-        })
-    })
-    .await?
-}
 
 #[tauri::command(rename = "desktop-workspace:clear-autosave")]
 pub async fn clear_autosave(
@@ -249,94 +50,6 @@ pub async fn clear_autosave(
         }
     })
     .await?
-}
-
-#[tauri::command(rename = "desktop-workspace:export-current")]
-pub async fn export_current(
-    app: AppHandle,
-    default_file_name: String,
-    payload: WorkspacePackagePayload,
-) -> AppResult<WorkspaceExportResult> {
-    let file_name = sanitized_export_file_name(&default_file_name);
-    let dialog_app = app.clone();
-
-    let selected = tauri::async_runtime::spawn_blocking(move || {
-        dialog_app
-            .dialog()
-            .file()
-            .set_title("Export workspace")
-            .set_file_name(file_name)
-            .add_filter("KŌMA Workspace", &[WORKSPACE_FILE_EXTENSION])
-            .blocking_save_file()
-    })
-    .await?;
-
-    let Some(selected) = selected else {
-        return Ok(WorkspaceExportResult {
-            cancelled: true,
-            file_path: None,
-        });
-    };
-
-    let mut final_path = selected
-        .into_path()
-        .map_err(|_| AppError::invalid_path("Invalid export path."))?;
-    if !final_path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case(WORKSPACE_FILE_EXTENSION))
-    {
-        final_path.set_extension(WORKSPACE_FILE_EXTENSION);
-    }
-
-    let output_path = final_path.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        write_workspace_package_with_mode(&output_path, &payload, PackageReplaceMode::AtomicNoBackup)
-    })
-    .await??;
-
-    Ok(WorkspaceExportResult {
-        cancelled: false,
-        file_path: Some(final_path.to_string_lossy().into_owned()),
-    })
-}
-
-#[tauri::command(rename = "desktop-workspace:import-file")]
-pub async fn import_file(app: AppHandle) -> AppResult<WorkspaceImportResult> {
-    let dialog_app = app.clone();
-    let selected = tauri::async_runtime::spawn_blocking(move || {
-        dialog_app
-            .dialog()
-            .file()
-            .set_title("Import workspace")
-            .add_filter("KŌMA Workspace", &[WORKSPACE_FILE_EXTENSION])
-            .blocking_pick_file()
-    })
-    .await?;
-
-    let Some(selected) = selected else {
-        return Ok(WorkspaceImportResult {
-            cancelled: true,
-            file_path: None,
-            payload: None,
-        });
-    };
-
-    let file_path = selected
-        .into_path()
-        .map_err(|_| AppError::invalid_path("Invalid import path."))?;
-    let input_path = file_path.clone();
-    let payload =
-        tauri::async_runtime::spawn_blocking(move || read_workspace_package(&input_path)).await??;
-
-    Ok(WorkspaceImportResult {
-        cancelled: false,
-        file_path: Some(file_path.to_string_lossy().into_owned()),
-        payload: Some(WorkspacePackagePayload {
-            manifest: payload.manifest,
-            assets: payload.assets,
-        }),
-    })
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -693,6 +406,8 @@ pub(crate) fn validate_mime(value: &str) -> AppResult<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::workspace::WorkspacePackagePayload;
+    use crate::services::workspace::{read_workspace_package, write_workspace_package};
     use serde_json::json;
 
     #[test]

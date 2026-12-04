@@ -515,7 +515,6 @@ export const desktopCommandChannels = {
   workspace: {
     loadAutosave: "desktop-workspace:load-autosave",
     saveAutosave: "desktop-workspace:save-autosave",
-    sendAutosave: "desktop-workspace:send-autosave",
     clearAutosave: "desktop-workspace:clear-autosave",
     exportCurrent: "desktop-workspace:export-current",
     importFile: "desktop-workspace:import-file",
@@ -685,7 +684,6 @@ export interface DesktopWorkspaceApi {
   saveAutosave(
     payload: WorkspaceAutosaveSavePayload,
   ): Promise<WorkspaceAutosaveSaveResult>;
-  sendAutosave(payload: WorkspaceAutosaveSavePayload): void;
   clearAutosave(
     payload?: WorkspaceAutosaveClearPayload,
   ): Promise<WorkspaceAutosaveClearResult>;
