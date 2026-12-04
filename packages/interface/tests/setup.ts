@@ -1,6 +1,11 @@
 import "@testing-library/jest-dom/vitest";
-import { afterEach, vi } from "vitest";
+import { afterEach, beforeAll, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
+import { loadTranslationCatalog } from "../src/i18n/messages";
+
+beforeAll(async () => {
+  await loadTranslationCatalog("en");
+});
 
 // jsdom lacks Blob.prototype.arrayBuffer / File.prototype.arrayBuffer (lib.dom
 // declares them; this runtime does not ship them). Code that reads page bytes

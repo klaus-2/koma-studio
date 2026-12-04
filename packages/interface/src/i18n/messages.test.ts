@@ -25,9 +25,10 @@ describe("translateMessage", () => {
     ).toBe("Fechar");
   });
 
-  it("falls back to the default catalog", () => {
+  it("falls back to the default catalog", async () => {
+    const enCatalog = await loadTranslationCatalog("en");
     expect(translateMessage("ja", "shortcutModal.close")).toBe(
-      defaultMessages["shortcutModal.close"],
+      enCatalog["shortcutModal.close"],
     );
   });
 
@@ -99,10 +100,12 @@ describe("translateMessage", () => {
     );
   });
 
-  it("returns the immutable default catalog", async () => {
-    const catalog = await loadTranslationCatalog("en");
+  it("returns the immutable cached English catalog", async () => {
+    const first = await loadTranslationCatalog("en");
+    const second = await loadTranslationCatalog("en");
 
-    expect(catalog).toBe(defaultMessages);
-    expect(Object.isFrozen(catalog)).toBe(true);
+    expect(first).toBe(second);
+    expect(Object.isFrozen(first)).toBe(true);
+    expect(first["shortcutModal.close"]).toBe("Close");
   });
 });

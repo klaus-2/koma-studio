@@ -4,7 +4,7 @@ import {
 } from "@/i18n/config";
 import type { AppLocale } from "@/i18n/config";
 import { fallbackDefaultMessages } from "@/i18n/fallbackKeys";
-import { enMessages } from "@/i18n/langs/en";
+import type { enMessages } from "@/i18n/langs/en";
 
 export type TranslationKey =
   | keyof typeof enMessages
@@ -22,12 +22,12 @@ export type TranslationCatalogMap = Readonly<
   Partial<Record<AppLocale, TranslationCatalog>>
 >;
 
-export const defaultMessages = Object.freeze({
+const mutableDefaultMessages: Record<string, string> = {
   ...fallbackDefaultMessages,
-  ...enMessages,
-});
+};
 
-type LazyLocale = Exclude<AppLocale, typeof DEFAULT_APP_LOCALE>;
+export const defaultMessages: TranslationCatalog = mutableDefaultMessages;
+
 type CatalogLoader = () => Promise<unknown>;
 
 const isTranslationCatalog = (value: unknown): value is TranslationCatalog => {
@@ -39,6 +39,11 @@ const isTranslationCatalog = (value: unknown): value is TranslationCatalog => {
 };
 
 const lazyCatalogLoaders = {
+  en: () =>
+    import("@/i18n/langs/en").then((module) => ({
+      ...fallbackDefaultMessages,
+      ...module.enMessages,
+    })),
   ar: () => import("@/i18n/langs/ar").then((module) => module.arMessages),
   de: () => import("@/i18n/langs/de").then((module) => module.deMessages),
   es: () => import("@/i18n/langs/es").then((module) => module.esMessages),
@@ -54,14 +59,12 @@ const lazyCatalogLoaders = {
   zh: () => import("@/i18n/langs/zh").then((module) => module.zhMessages),
   "zh-tw": () =>
     import("@/i18n/langs/zhTW").then((module) => module.zhMessages),
-} satisfies Record<LazyLocale, CatalogLoader>;
+} satisfies Record<AppLocale, CatalogLoader>;
 
-const loadedCatalogs: Partial<Record<AppLocale, TranslationCatalog>> = {
-  [DEFAULT_APP_LOCALE]: defaultMessages,
-};
+const loadedCatalogs: Partial<Record<AppLocale, TranslationCatalog>> = {};
 
 const pendingCatalogs = new Map<
-  LazyLocale,
+  AppLocale,
   Promise<TranslationCatalog>
 >();
 
@@ -118,7 +121,7 @@ const findMessage = (
   for (const candidate of getLocaleFallbackChain(locale)) {
     const catalog =
       candidate === DEFAULT_APP_LOCALE
-        ? defaultMessages
+        ? (catalogs[candidate] ?? loadedCatalogs[candidate] ?? defaultMessages)
         : catalogs[candidate];
 
     const message = readOwnString(catalog, key);
@@ -128,7 +131,7 @@ const findMessage = (
     }
   }
 
-  return undefined;
+  return readOwnString(defaultMessages, key);
 };
 
 export const translateMessage = (
@@ -171,8 +174,9 @@ export const translateOrFallback = (
 export const loadTranslationCatalog = (
   locale: AppLocale,
 ): Promise<TranslationCatalog> => {
-  if (locale === DEFAULT_APP_LOCALE) {
-    return Promise.resolve(defaultMessages);
+  const alreadyLoaded = loadedCatalogs[locale];
+  if (alreadyLoaded !== undefined) {
+    return Promise.resolve(alreadyLoaded);
   }
 
   const existing = pendingCatalogs.get(locale);
@@ -190,6 +194,9 @@ export const loadTranslationCatalog = (
 
       const frozen = Object.freeze(payload);
       loadedCatalogs[locale] = frozen;
+      if (locale === DEFAULT_APP_LOCALE) {
+        Object.assign(mutableDefaultMessages, frozen);
+      }
       return frozen;
     })
     .catch((): never => {

@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -48,6 +49,7 @@ interface I18nContextValue {
 
   translateDynamic: (key: string, vars?: TranslationVars) => string;
   setLocale: (locale: AppLocale) => void;
+  catalogLoadError: AppLocale | null;
 }
 
 export type TranslateFn = I18nContextValue["t"];
@@ -91,15 +93,12 @@ export const detectInitialLocale = (): AppLocale =>
 
 export const preloadInitialLocaleCatalog = async (): Promise<void> => {
   const initialLocale = detectInitialLocale();
-  const nonDefaultLocales = resolveLocaleChain(initialLocale).filter(
-    (entry) => entry !== DEFAULT_APP_LOCALE,
-  );
-  if (nonDefaultLocales.length === 0) {
-    return;
-  }
+  const localesToPreload = resolveLocaleChain(initialLocale);
   await Promise.all(
-    nonDefaultLocales.map((entry) =>
-      loadTranslationCatalog(entry).catch(() => undefined),
+    localesToPreload.map((entry) =>
+      loadTranslationCatalog(entry).catch((error: unknown) => {
+        console.warn(`[i18n] initial locale preload failed for "${entry}"`, error);
+      }),
     ),
   );
 };
@@ -109,6 +108,8 @@ export const I18nProvider = ({ children }: { children: ReactNode }) => {
   const [systemLocales, setSystemLocales] = useState<AppLocale[]>(readBrowserLocales);
   const [catalogs, setCatalogs] =
     useState<Partial<Record<AppLocale, TranslationCatalog>>>(getLoadedTranslationCatalogs);
+  const [catalogLoadError, setCatalogLoadError] = useState<AppLocale | null>(null);
+  const retriedLocalesRef = useRef<Set<AppLocale>>(new Set());
 
   useEffect(() => {
     let active = true;
@@ -143,7 +144,7 @@ export const I18nProvider = ({ children }: { children: ReactNode }) => {
   useEffect(() => {
     let active = true;
     const missingLocales = resolveLocaleChain(locale).filter(
-      (entry) => entry !== DEFAULT_APP_LOCALE && !catalogs[entry],
+      (entry) => !catalogs[entry],
     );
 
     if (missingLocales.length === 0) {
@@ -152,26 +153,57 @@ export const I18nProvider = ({ children }: { children: ReactNode }) => {
       };
     }
 
-    void Promise.all(
-      missingLocales.map(async (entry) => {
+    const loadWithSingleRetry = async (
+      entry: AppLocale,
+    ): Promise<readonly [AppLocale, TranslationCatalog] | null> => {
+      try {
         const catalog = await loadTranslationCatalog(entry);
         return [entry, catalog] as const;
-      }),
-    )
-      .then((loadedCatalogs) => {
-        if (!active) {
-          return;
+      } catch (firstError) {
+        if (!retriedLocalesRef.current.has(entry)) {
+          retriedLocalesRef.current.add(entry);
+          try {
+            const catalog = await loadTranslationCatalog(entry);
+            return [entry, catalog] as const;
+          } catch (retryError) {
+            console.warn(`[i18n] failed to load locale "${entry}" after retry`, retryError);
+            if (active) {
+              setCatalogLoadError(entry);
+            }
+            return null;
+          }
         }
+        console.warn(`[i18n] failed to load locale "${entry}"`, firstError);
+        if (active) {
+          setCatalogLoadError(entry);
+        }
+        return null;
+      }
+    };
 
-        setCatalogs((current) => {
-          const next = { ...current };
-          loadedCatalogs.forEach(([entry, catalog]) => {
-            next[entry] = catalog;
-          });
-          return next;
+    void Promise.all(missingLocales.map(loadWithSingleRetry)).then((results) => {
+      if (!active) {
+        return;
+      }
+
+      const loadedEntries = results.filter(
+        (item): item is readonly [AppLocale, TranslationCatalog] => item !== null,
+      );
+      if (loadedEntries.length === missingLocales.length) {
+        setCatalogLoadError(null);
+      }
+      if (loadedEntries.length === 0) {
+        return;
+      }
+
+      setCatalogs((current) => {
+        const next = { ...current };
+        loadedEntries.forEach(([entry, catalog]) => {
+          next[entry] = catalog;
         });
-      })
-      .catch(() => undefined);
+        return next;
+      });
+    });
 
     return () => {
       active = false;
@@ -223,8 +255,9 @@ export const I18nProvider = ({ children }: { children: ReactNode }) => {
       t,
       translateDynamic,
       setLocale,
+      catalogLoadError,
     }),
-    [locale, setLocale, systemLocales, t, translateDynamic],
+    [catalogLoadError, locale, setLocale, systemLocales, t, translateDynamic],
   );
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
