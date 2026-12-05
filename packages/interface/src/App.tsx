@@ -1,7 +1,6 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LazyMotion, MotionConfig } from "framer-motion";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { DesktopCloseGuard } from "./components/DesktopCloseGuard";
 import { flushSync } from "react-dom";
 
 import { AuthProvider, useAuthContext } from "./contexts/AuthContext";
@@ -20,9 +19,7 @@ import { useCustomCursor } from "./hooks/useCustomCursor";
 import { SessionTimeout } from "@koma/auth/SessionTimeout";
 import { PageTransition } from "./components/PageTransition";
 import { usePageTransition } from "./hooks/usePageTransition";
-import { useEconomicUiStore } from "./pages/dashboard/stores/economic-ui-store";
-import { useAioPipelineStore } from "./pages/dashboard/stores/aio-pipeline-store";
-import { useDiscordRPC } from "./hooks/useDiscordRPC";
+import { useReducedMotionStore } from "./stores/reduced-motion-store";
 import { useI18n } from "./i18n";
 import {
   type RoutePath,
@@ -44,9 +41,20 @@ import {
   ConfirmEmailPage,
   DevTextEffectsShowcasePage,
 } from "./app-router";
-import { resolveRoutePresence } from "./discord-route-presence";
 
 import { desktopBridge } from "@/lib/desktop-bridge";
+
+const DesktopCloseGuard = lazy(() =>
+  import("./components/DesktopCloseGuard").then((mod) => ({
+    default: mod.DesktopCloseGuard,
+  })),
+);
+
+const DiscordRoutePresenceBridge = lazy(() =>
+  import("./components/DiscordRoutePresenceBridge").then((mod) => ({
+    default: mod.DiscordRoutePresenceBridge,
+  })),
+);
 
 interface AppRouteContentProps {
   activeBan: ActiveBanInfo | null;
@@ -237,7 +245,6 @@ const AppShell = () => {
   const noirAccent = useThemeStore(
     (s: { noirAccent: string | null }) => s.noirAccent,
   );
-  const discord = useDiscordRPC(user);
 
   useEffect(() => {
     applyTheme(theme, themeFamily, noirAccent);
@@ -431,47 +438,6 @@ const AppShell = () => {
     }
   }, [activeBan, isAuthenticated, isLoading, navigateInstant, route]);
 
-  const {
-    setDashboard: setDiscordDashboard,
-    setIdle: setDiscordIdle,
-    setPreset: setDiscordPreset,
-  } = discord;
-
-  useEffect(() => {
-    if (isLoading || !discord.enabled || !discord.isAvailable) {
-      return;
-    }
-
-    const syncRoutePresence = async (): Promise<void> => {
-      if (route === "dashboard" && isAuthenticated) {
-        return;
-      }
-
-      const presence = resolveRoutePresence(route, isAuthenticated);
-
-      if (presence.kind === "preset") {
-        await setDiscordPreset(presence.preset);
-        return;
-      }
-      if (presence.kind === "dashboard") {
-        await setDiscordDashboard();
-        return;
-      }
-      await setDiscordIdle();
-    };
-
-    void syncRoutePresence();
-  }, [
-    discord.enabled,
-    discord.isAvailable,
-    isAuthenticated,
-    isLoading,
-    route,
-    setDiscordDashboard,
-    setDiscordIdle,
-    setDiscordPreset,
-  ]);
-
   if (isProductionEnvironment && !isDesktopRuntime) {
     if (isLegalRoutePath(route)) {
       return (
@@ -539,7 +505,21 @@ const AppShell = () => {
       {route === "dashboard" ? <RuntimeStartupToast /> : null}
       <UpdateToast />
       {route === "dashboard" ? <FirstRunSlowNotice /> : null}
-      <DesktopCloseGuard />
+      {isDesktopRuntime && !isLoading ? (
+        <Suspense fallback={null}>
+          <DiscordRoutePresenceBridge
+            user={user}
+            route={route}
+            isAuthenticated={isAuthenticated}
+            isLoading={isLoading}
+          />
+        </Suspense>
+      ) : null}
+      {isDesktopRuntime && isAuthenticated ? (
+        <Suspense fallback={null}>
+          <DesktopCloseGuard />
+        </Suspense>
+      ) : null}
     </>
   );
 };
@@ -549,8 +529,8 @@ const loadMotionFeatures = () =>
 
 const App = () => {
   const { enabled: customCursorEnabled } = useCustomCursor();
-  const economicHidden = useEconomicUiStore((state) => state.hidden);
-  const aioRunning = useAioPipelineStore((s) => s.aioExecutionStatus !== null);
+  const economicHidden = useReducedMotionStore((state) => state.economicHidden);
+  const aioRunning = useReducedMotionStore((state) => state.aioRunning);
 
   return (
     <LazyMotion features={loadMotionFeatures} strict>

@@ -22,9 +22,6 @@ import { isConstrainedConnection } from "@/lib/network";
 import { runWhenIdle } from "./utils/runWhenIdle";
 import { KOMA_FONT_STYLESHEET_URL } from "./constants/app-webfonts";
 import { installBundledFonts } from "./utils/bundled-fonts";
-import { installDesktopBatchBus } from "@/pages/dashboard/lib/desktop-batch-bus";
-import { installCloseGuardSubscription } from "@/pages/dashboard/lib/desktop-close-guard";
-import { installForwardedFilesSubscription } from "@/pages/dashboard/lib/forwarded-files";
 import brandLogoPreload from "@koma/ui/assets/logo-1.webp";
 
 const playwrightWebAccess =
@@ -92,9 +89,6 @@ const preloadCriticalBrandAsset = (): void => {
 
 const bootstrap = async (): Promise<void> => {
   installTauriRuntimeConfigSubscription();
-  installForwardedFilesSubscription();
-  installDesktopBatchBus();
-  installCloseGuardSubscription();
 
   preloadCriticalBrandAsset();
 
@@ -109,6 +103,21 @@ const bootstrap = async (): Promise<void> => {
   // installTauriRuntimeConfigSubscription() pushes updates when ready.
   if (desktopBridge.isDesktopRuntime()) {
     void hydrateRuntimeConfigWithRetry();
+    void import("@/pages/dashboard/lib/forwarded-files")
+      .then((mod) => mod.installForwardedFilesSubscription())
+      .catch((error: unknown) => {
+        console.warn("[bootstrap] failed to install forwarded files subscription:", error);
+      });
+    void import("@/pages/dashboard/lib/desktop-batch-bus")
+      .then((mod) => mod.installDesktopBatchBus())
+      .catch((error: unknown) => {
+        console.warn("[bootstrap] failed to install desktop batch bus:", error);
+      });
+    void import("@/pages/dashboard/lib/desktop-close-guard")
+      .then((mod) => mod.installCloseGuardSubscription())
+      .catch((error: unknown) => {
+        console.warn("[bootstrap] failed to install close guard subscription:", error);
+      });
   }
 
   const localeBudgetPromise = new Promise<void>((resolve) => {

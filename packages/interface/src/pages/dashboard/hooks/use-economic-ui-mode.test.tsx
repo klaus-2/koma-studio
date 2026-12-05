@@ -13,6 +13,7 @@ import { useEconomicUiMode } from './use-economic-ui-mode';
 vi.mock('@/i18n', () => ({
   useI18n: () => ({
     t: (key: string): string => key,
+    translateDynamic: (key: string): string => key,
   }),
 }));
 

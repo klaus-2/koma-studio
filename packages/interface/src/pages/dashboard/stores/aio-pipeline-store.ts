@@ -19,6 +19,7 @@ import type {
   AioPipelineStore,
   StateUpdate,
 } from '@/pages/dashboard/stores/aio-pipeline-store.types';
+import { useReducedMotionStore } from '@/stores/reduced-motion-store';
 import {
   BATCH_CHAPTER_PRESETS_STORAGE_KEY,
   BATCH_MODE_ENABLED_STORAGE_KEY,
@@ -496,4 +497,13 @@ export const useAioPipelineStore = create<AioPipelineStore>()((set, get) => {
 
     ...createAioExecutionActions(set, get),
   };
+});
+
+useAioPipelineStore.subscribe((state, prevState) => {
+  const nextRunning = state.aioExecutionStatus !== null;
+  const prevRunning = prevState.aioExecutionStatus !== null;
+
+  if (nextRunning !== prevRunning) {
+    useReducedMotionStore.getState().setAioRunning(nextRunning);
+  }
 });

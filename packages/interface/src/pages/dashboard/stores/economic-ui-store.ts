@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
 
 import type { AioBatchProgress } from '@/pages/dashboard/lib/aio-batch-progress';
+import { useReducedMotionStore } from '@/stores/reduced-motion-store';
 
 interface EconomicUiStore {
   hidden: boolean;
@@ -20,8 +21,14 @@ export const useEconomicUiStore = create<EconomicUiStore>()(
       hidden: false,
       pendingStatusMessage: null,
       pendingBatchProgress: null,
-      markHidden: () => set({ hidden: true }),
-      markVisible: () => set({ hidden: false }),
+      markHidden: () => {
+        set({ hidden: true });
+        useReducedMotionStore.getState().setEconomicHidden(true);
+      },
+      markVisible: () => {
+        set({ hidden: false });
+        useReducedMotionStore.getState().setEconomicHidden(false);
+      },
       stageStatusMessage: (message) => {
         if (!get().hidden) {
           return false;
