@@ -1,11 +1,9 @@
-import type { ComponentProps } from 'react';
-
 import type { AioTextRegion } from '../../types/dashboard.types';
 import { DEFAULT_RENDER_STYLE } from '../../constants/dashboard.constants';
 import type { LoadedImage } from '../../types/dashboard.types';
-import RenderTextPreviewClassic from './RenderTextPreviewClassic';
+import type { RenderTextPreviewInnerProps } from './RenderTextPreview';
 
-type RenderTextPreviewProps = ComponentProps<typeof RenderTextPreviewClassic>;
+type RenderTextPreviewProps = RenderTextPreviewInnerProps;
 
 const EMPTY_REGIONS: AioTextRegion[] = [];
 

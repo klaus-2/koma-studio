@@ -13,7 +13,7 @@ vi.mock('./render-text-preview/useRenderTextPreviewSelection', () => ({
   useRenderTextPreviewSelection: vi.fn(),
 }));
 
-import RenderTextPreviewClassic from './RenderTextPreviewClassic';
+import { RenderTextPreviewInner } from './RenderTextPreview';
 import { useRenderTextPreviewSelection } from './render-text-preview/useRenderTextPreviewSelection';
 
 setDesktopBridgeProvider({ desktop: null, isDesktopRuntime: () => false });
@@ -55,7 +55,7 @@ const renderSkin = (fontRefreshToken: number): React.ReactElement => {
   const props = buildRenderTextPreviewProps({ fontRefreshToken });
   return (
     <I18nProvider>
-      <RenderTextPreviewClassic {...props} />
+      <RenderTextPreviewInner {...props} skinOverride="classic" />
     </I18nProvider>
   );
 };

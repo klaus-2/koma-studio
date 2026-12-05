@@ -8,8 +8,7 @@ import {
 import { type PageFile } from '../../../types/page-source.types';
 import { type TypographyShapeKind } from '../../../typography/types';
 import { useOnbSkin } from '../onboardingSkin';
-import RenderTextPreviewClassic from '../../dashboard/RenderTextPreviewClassic';
-import RenderTextPreviewNoir from '../../dashboard/noir/RenderTextPreviewNoir';
+import { RenderTextPreviewInner } from '../../dashboard/RenderTextPreview';
 
 export interface LabImageSpec {
   readonly id: string;
@@ -92,10 +91,10 @@ export function OnboardingRenderPreview({
   onRequestRefineRegion,
 }: OnboardingRenderPreviewProps) {
   const skin = useOnbSkin();
-  const PreviewComponent = skin.noir ? RenderTextPreviewNoir : RenderTextPreviewClassic;
 
   return (
-    <PreviewComponent
+    <RenderTextPreviewInner
+      skinOverride={skin.noir ? 'noir' : 'classic'}
       label={label}
       image={image}
       previewSrc={previewSrc}
