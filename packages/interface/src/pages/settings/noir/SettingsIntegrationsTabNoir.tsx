@@ -125,10 +125,10 @@ export const renderSettingsIntegrationsTabNoir = (a: SettingsIntegrationsTabArgs
                   <label key={ev.key}
                     className={`panel-cut-sm flex cursor-pointer items-start gap-3 border p-3 transition-colors ${on ? "border-crimson/40 bg-crimson/5" : "border-paper/10 bg-ink/40"
                       }`}>
-                    <InkToggle checked={on} onChange={(v) => a.updateWebhookEvent(ev.key, v)} label={t(ev.label as any)} />
+                    <InkToggle checked={on} onChange={(v) => a.updateWebhookEvent(ev.key, v)} label={t(ev.label)} />
                     <span className="min-w-0">
-                      <span className="block font-display text-[11px] font-bold uppercase tracking-tight text-paper">{t(ev.label as any)}</span>
-                      <span className="mt-0.5 block font-mono text-[9px] text-paper/40">{t(ev.desc as any)}</span>
+                      <span className="block font-display text-[11px] font-bold uppercase tracking-tight text-paper">{t(ev.label)}</span>
+                      <span className="mt-0.5 block font-mono text-[9px] text-paper/40">{t(ev.desc)}</span>
                     </span>
                   </label>
                 );

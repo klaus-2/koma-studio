@@ -64,7 +64,7 @@ export const ModelCardClassic = ({
   onCancel,
   onSelect,
 }: ModelCardProps) => {
-  const { t } = useI18n();
+  const { t, translateDynamic } = useI18n();
   const { model } = entry;
   const { effectiveHardware } = useEffectiveHardware();
   const evaluation =
@@ -329,7 +329,7 @@ export const ModelCardClassic = ({
         </div>
       </header>
 
-      <p className={styles.modelCardDescription}>{t(model.description as any)}</p>
+      <p className={styles.modelCardDescription}>{translateDynamic(model.description)}</p>
 
       {entry.progress && isActive && (
         <ModelProgressBarClassic
@@ -368,7 +368,7 @@ export const ModelCardClassic = ({
             ? // Friendly message by taxonomy; translateMessage returns the
               // same key if it does not exist.
               t(`modelManager.downloadError.${entry.errorCode}`)
-            : t(entry.error as any)}
+            : translateDynamic(entry.error)}
         </p>
       )}
     </article>

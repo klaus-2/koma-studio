@@ -60,7 +60,7 @@ const TOOLS = [
 ];
 
 export const TypographerToolboxNoir = (props: TypographerToolboxProps) => {
-  const { t } = useI18n();
+  const { t, translateDynamic } = useI18n();
   const {
     activeImageName, activeRegion, regionsCount, session, selectedTool,
     snapshotName, selectedSnapshotId,
@@ -96,7 +96,7 @@ export const TypographerToolboxNoir = (props: TypographerToolboxProps) => {
             const active = selectedTool === key;
             return (
               <button key={key} type="button" aria-pressed={active}
-                aria-label={t(labelKey as any)}
+                aria-label={translateDynamic(labelKey)}
                 onClick={() => props.onSelectedToolChange(key)}
                 className={`relative flex-1 panel-cut-sm px-2 py-1.5 font-mono text-[9px] uppercase tracking-[0.14em] transition-colors ${active ? "text-ink" : "text-paper/45 hover:text-paper"
                   }`}>
@@ -106,7 +106,7 @@ export const TypographerToolboxNoir = (props: TypographerToolboxProps) => {
                     transition={{ type: "spring", stiffness: 520, damping: 38 }} />
                 )}
                 <span className="relative z-10 inline-flex items-center justify-center gap-1">
-                  <Icon size={12} /> {t(labelKey as any)}
+                  <Icon size={12} /> {translateDynamic(labelKey)}
                 </span>
               </button>
             );

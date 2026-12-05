@@ -164,8 +164,8 @@ export const renderSettingsIntegrationsTab = ({
             <label key={ev.key} className="koma-ig-event">
               <input type="checkbox" checked={webhook.events[ev.key]} onChange={(e) => updateWebhookEvent(ev.key, e.target.checked)} />
               <div className="koma-ig-event__info">
-                <span className="koma-ig-event__name">{t(ev.label as any)}</span>
-                <span className="koma-ig-event__desc">{t(ev.desc as any)}</span>
+                <span className="koma-ig-event__name">{t(ev.label)}</span>
+                <span className="koma-ig-event__desc">{t(ev.desc)}</span>
               </div>
             </label>
           ))}

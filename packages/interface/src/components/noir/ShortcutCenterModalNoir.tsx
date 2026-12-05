@@ -120,7 +120,7 @@ const ShortcutCenterModalNoir = (props: ShortcutCenterModalProps) => {
                   <span aria-hidden className="text-outline font-display text-2xl font-black">
                     {String(catIndex + 1).padStart(2, "0")}
                   </span>
-                  <span className="kicker">// {t(SHORTCUT_CATEGORY_LABELS[cat] as any)}</span>
+                  <span className="kicker">// {t(SHORTCUT_CATEGORY_LABELS[cat])}</span>
                   <span aria-hidden className="h-px flex-1 bg-paper/10" />
                   <span className="font-mono text-[9px] text-paper/35">{actions.length}</span>
                 </div>
@@ -139,10 +139,10 @@ const ShortcutCenterModalNoir = (props: ShortcutCenterModalProps) => {
                         >
                           <div className="min-w-0 flex-1">
                             <p className="truncate font-mono text-[11px] font-bold text-paper">
-                              {t(action.label as any)}
+                              {t(action.label)}
                             </p>
                             <p className="truncate font-mono text-[9px] text-paper/40">
-                              {t(action.description as any)}
+                              {t(action.description)}
                             </p>
                           </div>
                           <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -217,10 +217,10 @@ const ShortcutCenterModalNoir = (props: ShortcutCenterModalProps) => {
                   >
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-mono text-[11px] font-bold text-paper/80">
-                        {t(s.label as any)}
+                        {t(s.label)}
                       </p>
                       <p className="truncate font-mono text-[9px] text-paper/40">
-                        {t(s.description as any)}
+                        {t(s.description)}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center justify-end gap-1.5">

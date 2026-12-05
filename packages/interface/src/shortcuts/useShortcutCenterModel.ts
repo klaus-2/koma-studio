@@ -67,7 +67,7 @@ export function useShortcutCenterModel({
         if (conflict) {
           setError({
             id: recordingId,
-            msg: t('shortcutModal.conflict', { label: t(conflict.label as any), combo: getShortcutDisplayLabel(config.shortcuts[conflict.id] ?? [], t('shortcuts.noShortcut')) }),
+            msg: t('shortcutModal.conflict', { label: t(conflict.label), combo: getShortcutDisplayLabel(config.shortcuts[conflict.id] ?? [], t('shortcuts.noShortcut')) }),
           });
           return;
         }
@@ -101,9 +101,9 @@ export function useShortcutCenterModel({
           if (a.category !== c) return false;
           if (!normalizedSearchQuery) return true;
           const haystack = [
-            t(a.label as any),
-            t(a.description as any),
-            t(SHORTCUT_CATEGORY_LABELS[a.category] as any),
+            t(a.label),
+            t(a.description),
+            t(SHORTCUT_CATEGORY_LABELS[a.category]),
             getShortcutDisplayLabel(config.shortcuts[a.id] ?? [], t('shortcuts.noShortcut')),
           ]
             .join(' ')
@@ -120,8 +120,8 @@ export function useShortcutCenterModel({
       FIXED_CONTEXT_SHORTCUTS.filter((shortcut) => {
         if (!normalizedSearchQuery) return true;
         return [
-          t(shortcut.label as any),
-          t(shortcut.description as any),
+          t(shortcut.label),
+          t(shortcut.description),
           getShortcutDisplayLabel(shortcut.combo, t('shortcuts.noShortcut')),
         ]
           .join(' ')

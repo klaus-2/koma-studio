@@ -40,7 +40,7 @@ export const StitchWorkspaceNoir = ({
   processing, outQuality, ensureVerifiedEmailOrNotify, ensureQuotaBeforeProcessing,
   isDesktopRuntime, registerDownloads, triggerBlobDownload, setProcessing, setProgress, setStatusMessage, recordProcessedPages,
 }: StitchWorkspaceProps) => {
-  const { t } = useI18n();
+  const { t, translateDynamic } = useI18n();
 
   const {
     previewUrl, previewDimensions, previewZoom, setPreviewZoom, previewBusy,
@@ -172,7 +172,7 @@ export const StitchWorkspaceNoir = ({
                     })}
                   </div>
                   {batch.warnings.length > 0 && batch.warnings.map((w) => (
-                    <div key={w} className="flex items-center gap-1.5 font-mono text-[9px] text-gold"><AlertTriangle size={11} className="shrink-0" /><span>{t(w as any)}</span></div>
+                    <div key={w} className="flex items-center gap-1.5 font-mono text-[9px] text-gold"><AlertTriangle size={11} className="shrink-0" /><span>{translateDynamic(w)}</span></div>
                   ))}
                 </button>
               );

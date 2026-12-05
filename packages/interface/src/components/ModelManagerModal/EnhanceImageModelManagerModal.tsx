@@ -72,7 +72,7 @@ export const EnhanceImageModelManagerModal = ({
   onCancelModel,
   onImportModel,
 }: EnhanceImageModelManagerModalProps) => {
-  const { t } = useI18n();
+  const { t, translateDynamic } = useI18n();
   const storage = useModelStorageLocation();
   const { effectiveHardware } = useEffectiveHardware();
   const enhanceEntries = useMemo(
@@ -250,7 +250,7 @@ export const EnhanceImageModelManagerModal = ({
                         )}
                       </div>
                     </header>
-                    <p className={styles.modelCardDescription}>{t(entry.model.description as any)}</p>
+                    <p className={styles.modelCardDescription}>{translateDynamic(entry.model.description)}</p>
                     <p className={styles.modelCardMeta}>
                       {t("modelManager.enhance.statusLabel")}: {statusLabel(entry)} • {t("modelManager.enhance.estimatedDisk")}: {formatBytes(estimateModelRequiredDiskBytes(entry.model))}
                     </p>
@@ -341,7 +341,7 @@ export const EnhanceImageModelManagerModal = ({
                         </p>
                       </div>
                     </header>
-                    <p className={styles.modelCardDescription}>{t(entry.model.description as any)}</p>
+                    <p className={styles.modelCardDescription}>{translateDynamic(entry.model.description)}</p>
                     <p className={styles.modelCardMeta}>{t("modelManager.enhance.statusLabel")}: {statusLabel(entry)}</p>
                     {entry.model.notes ? <p className={styles.modelCardMeta}>{entry.model.notes}</p> : null}
                     <div className={styles.modelCardFooter}>

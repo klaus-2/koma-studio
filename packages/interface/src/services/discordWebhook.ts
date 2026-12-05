@@ -1,4 +1,5 @@
 import { desktopBridge } from "@/lib/desktop-bridge";
+import type { TranslationKey } from "../i18n/messages";
 import { fetchWithTimeoutAndRetry } from "@/utils/http";
 export type DiscordWebhookEventKey =
   | "processStart"
@@ -114,8 +115,8 @@ const WEBHOOK_EVENT_META: Record<DiscordWebhookEventKey, DiscordWebhookEventMeta
 
 export const WEBHOOK_EVENT_OPTIONS: Array<{
   key: DiscordWebhookEventKey;
-  label: string;
-  desc: string;
+  label: TranslationKey;
+  desc: TranslationKey;
 }> = [
   { key: "processStart", label: "webhook.event.processStart.label", desc: "webhook.event.processStart.desc" },
   { key: "processComplete", label: "webhook.event.processComplete.label", desc: "webhook.event.processComplete.desc" },

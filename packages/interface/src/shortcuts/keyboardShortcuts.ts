@@ -14,6 +14,7 @@ export {
 } from "./keyboardShortcutUtils";
 
 import type { SubMode, ToolMode } from "../types/dashboard.types";
+import type { TranslationKey } from "../i18n/messages";
 
 export type ShortcutToolMode = ToolMode;
 
@@ -117,8 +118,8 @@ export interface ShortcutContext {
 
 export interface ShortcutActionDefinition {
   id: ShortcutActionId;
-  label: string;
-  description: string;
+  label: TranslationKey;
+  description: TranslationKey;
   category: ShortcutCategory;
   modeGuard: ShortcutModeGuard;
   defaultCombo: string[];
@@ -127,8 +128,8 @@ export interface ShortcutActionDefinition {
 
 export interface FixedShortcutDefinition {
   id: string;
-  label: string;
-  description: string;
+  label: TranslationKey;
+  description: TranslationKey;
   combo: string[];
 }
 
@@ -142,8 +143,8 @@ const CURRENT_SAVE_SNAPSHOT_DEFAULT = normalizeShortcutCombo(["CTRL", "SHIFT", "
 
 const createModeShortcut = (
   id: ShortcutActionId,
-  label: string,
-  description: string,
+  label: TranslationKey,
+  description: TranslationKey,
   defaultCombo: string[],
 ): ShortcutActionDefinition => ({
   id,
@@ -155,7 +156,7 @@ const createModeShortcut = (
   isEnabled: () => true,
 });
 
-export const SHORTCUT_CATEGORY_LABELS: Record<ShortcutCategory, string> = {
+export const SHORTCUT_CATEGORY_LABELS: Record<ShortcutCategory, TranslationKey> = {
   global: "shortcuts.category.global",
   modes: "shortcuts.category.modes",
   typesetter: "shortcuts.category.typesetter",

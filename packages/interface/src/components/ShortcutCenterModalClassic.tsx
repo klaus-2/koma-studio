@@ -106,7 +106,7 @@ export function ShortcutCenterModalClassic(props: ShortcutCenterModalProps) {
               <section key={cat} className="koma-sc-section">
                 <div className="koma-sc-section__head">
                   <h3 className="koma-sc-section__title">
-                    {t(SHORTCUT_CATEGORY_LABELS[cat] as any)}
+                    {t(SHORTCUT_CATEGORY_LABELS[cat])}
                   </h3>
                   <span className="koma-sc-section__count">
                     {actions.length}
@@ -124,10 +124,10 @@ export function ShortcutCenterModalClassic(props: ShortcutCenterModalProps) {
                         >
                           <div className="koma-sc-item__info">
                             <span className="koma-sc-item__name">
-                              {t(action.label as any)}
+                              {t(action.label)}
                             </span>
                             <span className="koma-sc-item__desc">
-                              {t(action.description as any)}
+                              {t(action.description)}
                             </span>
                           </div>
                           <div className="koma-sc-combo">
@@ -195,8 +195,8 @@ export function ShortcutCenterModalClassic(props: ShortcutCenterModalProps) {
                     className="koma-sc-item koma-sc-item--fixed"
                   >
                     <div className="koma-sc-item__info">
-                      <span className="koma-sc-item__name">{t(s.label as any)}</span>
-                      <span className="koma-sc-item__desc">{t(s.description as any)}</span>
+                      <span className="koma-sc-item__name">{t(s.label)}</span>
+                      <span className="koma-sc-item__desc">{t(s.description)}</span>
                     </div>
                     <div className="koma-sc-combo">
                       {s.combo.map((t) => (

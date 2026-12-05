@@ -16,14 +16,14 @@ export interface ModelInfoTooltipProps {
 }
 
 export const ModelInfoTooltipClassic = ({ model }: ModelInfoTooltipProps) => {
-  const { t } = useI18n();
+  const { t, translateDynamic } = useI18n();
 
   const tooltipKey = model.tooltipKey;
-  const highlights = tooltipKey ? (t(`${tooltipKey}.highlights` as any) as string) : null;
-  const unique = tooltipKey ? (t(`${tooltipKey}.unique` as any) as string) : null;
-  const bestFor = tooltipKey ? (t(`${tooltipKey}.bestFor` as any) as string) : null;
-  const performance = tooltipKey ? (t(`${tooltipKey}.performance` as any) as string) : null;
-  const notes = tooltipKey ? (t(`${tooltipKey}.notes` as any) as string) : null;
+  const highlights = tooltipKey ? translateDynamic(`${tooltipKey}.highlights`) : null;
+  const unique = tooltipKey ? translateDynamic(`${tooltipKey}.unique`) : null;
+  const bestFor = tooltipKey ? translateDynamic(`${tooltipKey}.bestFor`) : null;
+  const performance = tooltipKey ? translateDynamic(`${tooltipKey}.performance`) : null;
+  const notes = tooltipKey ? translateDynamic(`${tooltipKey}.notes`) : null;
 
   const hasRichContent = highlights || unique || bestFor || performance || notes;
 
@@ -78,7 +78,7 @@ export const ModelInfoTooltipClassic = ({ model }: ModelInfoTooltipProps) => {
               )}
             </>
           ) : (
-            <p className={styles.infoLine}>{t(model.description as any)}</p>
+            <p className={styles.infoLine}>{translateDynamic(model.description)}</p>
           )}
 
           {model.docsUrl && (

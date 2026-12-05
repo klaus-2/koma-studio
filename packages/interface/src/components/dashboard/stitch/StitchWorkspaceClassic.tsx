@@ -36,7 +36,7 @@ export const StitchWorkspaceClassic = ({
   processing, outQuality, ensureVerifiedEmailOrNotify,
   isDesktopRuntime, registerDownloads, triggerBlobDownload, setProcessing, setProgress, setStatusMessage, recordProcessedPages,
 }: StitchWorkspaceProps) => {
-  const { t } = useI18n();
+  const { t, translateDynamic } = useI18n();
 
   const {
     previewUrl, previewDimensions, previewZoom, setPreviewZoom, previewBusy,
@@ -292,7 +292,7 @@ export const StitchWorkspaceClassic = ({
                     {batch.warnings.map((w) => (
                       <div key={w} className="koma-stitch-batch__warning">
                         <AlertTriangle size={11} className="koma-stitch-batch__warning-icon" />
-                        <span>{t(w as any)}</span>
+                        <span>{translateDynamic(w)}</span>
                       </div>
                     ))}
                   </div>

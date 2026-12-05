@@ -17,13 +17,13 @@ const Section = ({ title, children }: { title: string; children: React.ReactNode
 );
 
 export const ModelInfoTooltipNoir = ({ model }: { model: TranslationModel }) => {
-  const { t } = useI18n();
+  const { t, translateDynamic } = useI18n();
   const k = model.tooltipKey;
-  const highlights  = k ? (t(`${k}.highlights` as any) as string) : null;
-  const unique      = k ? (t(`${k}.unique` as any) as string) : null;
-  const bestFor     = k ? (t(`${k}.bestFor` as any) as string) : null;
-  const performance = k ? (t(`${k}.performance` as any) as string) : null;
-  const notes       = k ? (t(`${k}.notes` as any) as string) : null;
+  const highlights  = k ? translateDynamic(`${k}.highlights`) : null;
+  const unique      = k ? translateDynamic(`${k}.unique`) : null;
+  const bestFor     = k ? translateDynamic(`${k}.bestFor`) : null;
+  const performance = k ? translateDynamic(`${k}.performance`) : null;
+  const notes       = k ? translateDynamic(`${k}.notes`) : null;
   const hasRich = highlights || unique || bestFor || performance || notes;
 
   return (

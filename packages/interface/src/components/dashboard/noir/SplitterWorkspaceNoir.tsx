@@ -48,7 +48,7 @@ const generateSegmentThumbs = async (
 
 export const SplitterWorkspaceNoir = () => {
   const controller = useSplitterControllerContext();
-  const { t } = useI18n();
+  const { t, translateDynamic } = useI18n();
   const {
     activeImage,
     activeImageState,
@@ -390,7 +390,7 @@ export const SplitterWorkspaceNoir = () => {
             )}
 
             {(currentAnalysis?.warnings.length ?? 0) > 0 ? (
-              currentAnalysis?.warnings.map((w) => (<InfoNote key={w} icon={AlertTriangle} tone="gold" role="alert">{t(w as any)}</InfoNote>))
+              currentAnalysis?.warnings.map((w) => (<InfoNote key={w} icon={AlertTriangle} tone="gold" role="alert">{translateDynamic(w)}</InfoNote>))
             ) : (
               <InfoNote icon={Eye} tone="mint">{t('splitter.workspace.noWarnings')}</InfoNote>
             )}

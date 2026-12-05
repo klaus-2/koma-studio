@@ -47,7 +47,7 @@ const generateSegmentThumbs = async (
 };
 
 export const SplitterWorkspaceClassic = () => {
-  const { t } = useI18n();
+  const { t, translateDynamic } = useI18n();
   const controller = useSplitterControllerContext();
   const {
     activeImage,
@@ -435,7 +435,7 @@ export const SplitterWorkspaceClassic = () => {
               currentAnalysis?.warnings.map((w) => (
                 <div key={w} className="koma-split-diag__alert koma-split-diag__alert--warn">
                   <AlertTriangle size={11} className="koma-split-diag__alert-icon" />
-                  <span>{t(w as any)}</span>
+                  <span>{translateDynamic(w)}</span>
                 </div>
               ))
             ) : (
