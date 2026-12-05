@@ -665,3 +665,87 @@ fn millis_to_iso(value: i64) -> String {
         .unwrap_or_else(chrono::Utc::now)
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn positive_int_field_parses_positive_numbers_and_rejects_others() {
+        let payload = json!({
+            "posInt": 42,
+            "posFloat": 7.9,
+            "zero": 0,
+            "neg": -5,
+            "str": "10",
+            "nullVal": null
+        });
+        assert_eq!(positive_int_field(&payload, "posInt"), Some(42));
+        assert_eq!(positive_int_field(&payload, "posFloat"), Some(7));
+        assert_eq!(positive_int_field(&payload, "zero"), None);
+        assert_eq!(positive_int_field(&payload, "neg"), None);
+        assert_eq!(positive_int_field(&payload, "str"), None);
+        assert_eq!(positive_int_field(&payload, "nullVal"), None);
+        assert_eq!(positive_int_field(&payload, "missing"), None);
+    }
+
+    #[test]
+    fn generate_session_token_is_url_safe_and_unique() {
+        let first = generate_session_token();
+        let second = generate_session_token();
+        assert!(!first.is_empty());
+        assert_ne!(first, second);
+        assert!(!first.contains('='));
+        assert!(first
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_'));
+    }
+
+    #[test]
+    fn parse_iso_millis_and_millis_to_iso_round_trip() {
+        let ts_ms: i64 = 1_767_225_600_123; // 2026-01-01T00:00:00.123Z
+        let iso = millis_to_iso(ts_ms);
+        assert_eq!(iso, "2026-01-01T00:00:00.123Z");
+        assert_eq!(parse_iso_millis(&iso), Some(ts_ms));
+
+        assert_eq!(
+            parse_iso_millis("2026-01-01T02:00:00.123+02:00"),
+            Some(ts_ms)
+        );
+        assert_eq!(parse_iso_millis("not-a-date"), None);
+        assert_eq!(parse_iso_millis(""), None);
+    }
+
+    #[test]
+    fn build_session_headers_sets_expected_headers() {
+        let store = DesktopAuthStore::default();
+
+        // No session token, no access token
+        let headers = build_session_headers(&store, None).unwrap();
+        assert_eq!(
+            headers.get(DESKTOP_APP_VERSION_HEADER).unwrap(),
+            env!("CARGO_PKG_VERSION")
+        );
+        assert_eq!(
+            headers.get(DESKTOP_UPDATE_CHANNEL_HEADER).unwrap(),
+            "stable"
+        );
+        assert!(headers.get(AUTHORIZATION).is_none());
+        assert!(headers.get(DESKTOP_CLIENT_TOKEN_HEADER).is_none());
+
+        // Blank access token is ignored
+        let blank_auth = build_session_headers(&store, Some("   ")).unwrap();
+        assert!(blank_auth.get(AUTHORIZATION).is_none());
+
+        // Populate session token and pass access token
+        {
+            let mut state = store.state.lock().unwrap();
+            state.token = "tok-123".to_string();
+        }
+        let authed = build_session_headers(&store, Some("  jwt-abc  ")).unwrap();
+        assert_eq!(authed.get(AUTHORIZATION).unwrap(), "Bearer jwt-abc");
+        assert_eq!(authed.get(DESKTOP_CLIENT_TOKEN_HEADER).unwrap(), "tok-123");
+        assert!(authed.get(DESKTOP_SESSION_ID_HEADER).is_some());
+        assert!(authed.get(DESKTOP_DEVICE_ID_HEADER).is_some());
+    }
+}

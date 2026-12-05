@@ -938,43 +938,5 @@ pub(crate) fn list_layered_artifact_options(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn sample_part(sha256: &str, sha512: &str) -> LayeredArtifactPart {
-        LayeredArtifactPart {
-            file: "engine.part0.tar.zst".to_string(),
-            url: "https://example.com/engine.part0.tar.zst".to_string(),
-            size: 11,
-            sha256: sha256.to_string(),
-            sha512: sha512.to_string(),
-        }
-    }
-
-    #[test]
-    fn verify_part_checksum_validates_sha256_and_sha512_in_single_pass() {
-        let dir = tempfile::tempdir().unwrap();
-        let file_path = dir.path().join("part.bin");
-        let payload = b"hello world";
-        fs::write(&file_path, payload).unwrap();
-
-        let expected_sha256 = hex::encode(Sha256::digest(payload));
-        let expected_sha512 =
-            base64::engine::general_purpose::STANDARD.encode(Sha512::digest(payload));
-
-        let ok_part = sample_part(&expected_sha256, &expected_sha512);
-        assert!(verify_part_checksum(&file_path, &ok_part).is_ok());
-
-        let bad_sha512 = sample_part(&expected_sha256, "invalid-sha512");
-        assert!(matches!(
-            verify_part_checksum(&file_path, &bad_sha512),
-            Err(RuntimeError::Integrity(_))
-        ));
-
-        let bad_sha256 = sample_part("0000", &expected_sha512);
-        assert!(matches!(
-            verify_part_checksum(&file_path, &bad_sha256),
-            Err(RuntimeError::Integrity(_))
-        ));
-    }
-}
+#[path = "install_tests.rs"]
+mod tests;

@@ -617,3 +617,162 @@ fn valid_timestamp(value: &str) -> Option<String> {
         .ok()
         .map(|date| date.to_utc().to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn make_profile(id: &str, label: &str) -> LlmProfile {
+        LlmProfile {
+            id: LlmProfileId(id.to_string()),
+            stage: LlmStage::Translation,
+            label: label.to_string(),
+            api_base: "https://api.example.com".to_string(),
+            model: "gpt-4o".to_string(),
+            api_key: String::new(),
+            protocol: None,
+            has_api_key: false,
+            created_at: "2026-01-01T00:00:00.000Z".to_string(),
+            updated_at: "2026-01-01T00:00:00.000Z".to_string(),
+        }
+    }
+
+    #[test]
+    fn sanitize_protocol_accepts_known_and_rejects_unknown() {
+        assert_eq!(
+            sanitize_protocol(Some("openai_chat".to_string())),
+            Some("openai_chat".to_string())
+        );
+        assert_eq!(
+            sanitize_protocol(Some("gemini".to_string())),
+            Some("gemini".to_string())
+        );
+        assert_eq!(sanitize_protocol(Some("unknown".to_string())), None);
+        assert_eq!(sanitize_protocol(Some(String::new())), None);
+        assert_eq!(sanitize_protocol(None), None);
+    }
+
+    #[test]
+    fn validate_profile_id_enforces_charset_and_length() {
+        assert!(validate_profile_id(&LlmProfileId("my-profile_1.0".to_string())).is_ok());
+        assert!(validate_profile_id(&LlmProfileId(String::new())).is_err());
+        assert!(validate_profile_id(&LlmProfileId("a".repeat(129))).is_err());
+        assert!(validate_profile_id(&LlmProfileId("bad/id".to_string())).is_err());
+        assert!(validate_profile_id(&LlmProfileId("has space".to_string())).is_err());
+    }
+
+    #[test]
+    fn validate_api_base_enforces_https_or_loopback_and_strips_trailing_slash() {
+        assert_eq!(
+            validate_api_base("  https://api.openai.com/v1/  ").unwrap(),
+            "https://api.openai.com/v1"
+        );
+        assert_eq!(
+            validate_api_base("http://localhost:11434/v1/").unwrap(),
+            "http://localhost:11434/v1"
+        );
+        assert_eq!(
+            validate_api_base("http://127.0.0.1:8080/").unwrap(),
+            "http://127.0.0.1:8080"
+        );
+        assert!(validate_api_base("http://api.openai.com/v1").is_err());
+        assert!(validate_api_base("https://user:pass@api.openai.com/v1").is_err());
+        assert!(validate_api_base("https://api.openai.com/v1#frag").is_err());
+        assert!(validate_api_base("").is_err());
+        assert!(validate_api_base("not-a-url").is_err());
+    }
+
+    #[test]
+    fn sanitize_required_text_trims_strips_controls_and_truncates() {
+        assert_eq!(
+            sanitize_required_text("  Hello\x00World\n ", 128, "label").unwrap(),
+            "HelloWorld"
+        );
+        assert_eq!(sanitize_required_text("abcdef", 3, "label").unwrap(), "abc");
+        assert!(sanitize_required_text("   \x00\t  ", 128, "label").is_err());
+    }
+
+    #[test]
+    fn sort_profiles_orders_case_insensitively_by_label() {
+        let mut profiles = vec![
+            make_profile("1", "zeta"),
+            make_profile("2", "Alpha"),
+            make_profile("3", "beta"),
+        ];
+        sort_profiles(&mut profiles);
+        let labels: Vec<&str> = profiles.iter().map(|p| p.label.as_str()).collect();
+        assert_eq!(labels, vec!["Alpha", "beta", "zeta"]);
+    }
+
+    #[test]
+    fn valid_timestamp_normalizes_rfc3339_and_rejects_invalid() {
+        assert_eq!(
+            valid_timestamp("2026-01-01T02:00:00+02:00"),
+            Some("2026-01-01T00:00:00.000Z".to_string())
+        );
+        assert_eq!(valid_timestamp("invalid"), None);
+    }
+
+    #[test]
+    fn resolve_scope_and_key_account_are_deterministic_and_distinct() {
+        assert!(matches!(resolve_scope(None), ProfileScope::Guest));
+        assert!(matches!(
+            resolve_scope(Some(LlmUserId("  ".to_string()))),
+            ProfileScope::Guest
+        ));
+        assert!(matches!(
+            resolve_scope(Some(LlmUserId(GUEST_SCOPE.to_string()))),
+            ProfileScope::Guest
+        ));
+        assert!(matches!(
+            resolve_scope(Some(LlmUserId(SHARED_SCOPE.to_string()))),
+            ProfileScope::Shared
+        ));
+        match resolve_scope(Some(LlmUserId("u".repeat(300)))) {
+            ProfileScope::User(uid) => assert_eq!(uid.len(), 256),
+            other => panic!("expected User scope, got {other:?}"),
+        }
+
+        let id = LlmProfileId("prof-1".to_string());
+        let guest_key = key_account(&ProfileScope::Guest, &id);
+        let shared_key = key_account(&ProfileScope::Shared, &id);
+        let user_key = key_account(&ProfileScope::User("alice".to_string()), &id);
+        assert!(guest_key.starts_with("llm:"));
+        assert_ne!(guest_key, shared_key);
+        assert_ne!(shared_key, user_key);
+        assert_eq!(guest_key, key_account(&ProfileScope::Guest, &id));
+    }
+
+    #[test]
+    fn legacy_profile_parses_valid_and_rejects_invalid_entries() {
+        assert!(legacy_profile(&json!("not-an-object")).unwrap().is_none());
+        assert!(legacy_profile(&json!({ "id": "bad/id", "stage": "ocr" }))
+            .unwrap()
+            .is_none());
+        assert!(legacy_profile(&json!({ "id": "p1", "stage": "unknown" }))
+            .unwrap()
+            .is_none());
+
+        let parsed = legacy_profile(&json!({
+            "id": "p1",
+            "stage": "clean",
+            "label": "My Cleaner",
+            "apiBase": "https://api.example.com/v1/",
+            "model": "gpt-image-1",
+            "protocol": "openai_images_edits",
+            "apiKey": "sk-secret",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "updatedAt": "2026-01-02T00:00:00Z"
+        }))
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(parsed.id, LlmProfileId("p1".to_string()));
+        assert_eq!(parsed.stage, LlmStage::Clean);
+        assert_eq!(parsed.api_base, "https://api.example.com/v1");
+        assert_eq!(parsed.protocol.as_deref(), Some("openai_images_edits"));
+        assert!(parsed.has_api_key);
+        assert!(parsed.api_key.is_empty());
+    }
+}

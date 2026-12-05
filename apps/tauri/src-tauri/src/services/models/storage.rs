@@ -724,3 +724,147 @@ fn replace_file(source: &Path, destination: &Path) -> AppResult<()> {
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_manifest(model_id: &str, status: ModelInstallStatus) -> DesktopModelManifest {
+        DesktopModelManifest {
+            model_id: model_id.to_string(),
+            version: "1.0.0".to_string(),
+            installed_at: "2026-01-01T00:00:00Z".to_string(),
+            checksum_sha256: "abc123".to_string(),
+            status,
+            origin: Some("download".to_string()),
+            size_bytes: 42,
+        }
+    }
+
+    #[test]
+    fn ensure_root_creates_directory_and_model_dir_joins_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("nested").join("models");
+        assert!(!root.exists());
+
+        ensure_root(&root).unwrap();
+        assert!(root.is_dir());
+        assert_eq!(model_dir(&root, "manga_ocr"), root.join("manga_ocr"));
+    }
+
+    #[test]
+    fn atomic_write_json_and_read_manifest_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest_path = dir.path().join(MANIFEST_FILE_NAME);
+
+        assert!(read_manifest(&manifest_path).unwrap().is_none());
+
+        let expected = sample_manifest("manga_ocr", ModelInstallStatus::Installed);
+        atomic_write_json(&manifest_path, &expected).unwrap();
+
+        let loaded = read_manifest(&manifest_path).unwrap().unwrap();
+        assert_eq!(loaded.model_id, expected.model_id);
+        assert_eq!(loaded.version, expected.version);
+        assert_eq!(loaded.status, ModelInstallStatus::Installed);
+        assert_eq!(loaded.size_bytes, 42);
+
+        fs::write(&manifest_path, b"{not valid json").unwrap();
+        assert!(read_manifest(&manifest_path).is_err());
+    }
+
+    #[test]
+    fn compute_directory_size_handles_missing_and_nested_files() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(compute_directory_size(&dir.path().join("missing")).unwrap(), 0);
+
+        let sub = dir.path().join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(dir.path().join("a.bin"), vec![1_u8; 10]).unwrap();
+        fs::write(sub.join("b.bin"), vec![2_u8; 25]).unwrap();
+
+        assert_eq!(compute_directory_size(dir.path()).unwrap(), 35);
+    }
+
+    #[test]
+    fn cleanup_stale_work_directories_preserves_fresh_and_normal_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let fresh_staging = dir.path().join(".staging-model-1");
+        let normal_dir = dir.path().join("manga_ocr");
+        fs::create_dir_all(&fresh_staging).unwrap();
+        fs::create_dir_all(&normal_dir).unwrap();
+
+        cleanup_stale_work_directories(dir.path()).unwrap();
+
+        assert!(fresh_staging.is_dir());
+        assert!(normal_dir.is_dir());
+    }
+
+    #[test]
+    fn detect_easyocr_installed_languages_checks_craft_and_recognition_weights() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(detect_easyocr_installed_languages(dir.path()).is_empty());
+
+        let cache = dir.path().join("easyocr-cache");
+        // Missing craft_mlt_25k.pth in "en" bucket -> not ready
+        let en_bucket = cache.join("en");
+        fs::create_dir_all(&en_bucket).unwrap();
+        fs::write(en_bucket.join("english_g2.pth"), b"w").unwrap();
+        assert!(detect_easyocr_installed_languages(dir.path()).is_empty());
+
+        // Add craft_mlt_25k.pth to "en" bucket and legacy root for "ch_sim"
+        fs::write(en_bucket.join("craft_mlt_25k.pth"), b"w").unwrap();
+        fs::write(cache.join("craft_mlt_25k.pth"), b"w").unwrap();
+        fs::write(cache.join("chinese_sim.pth"), b"w").unwrap();
+
+        let langs = detect_easyocr_installed_languages(dir.path());
+        assert_eq!(langs, vec!["en", "zh", "zh-cn"]);
+    }
+
+    #[test]
+    fn uninstall_model_removes_existing_and_returns_false_when_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!uninstall_model(dir.path(), "missing_model").unwrap());
+
+        let target = model_dir(dir.path(), "manga_ocr");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("weights.onnx"), b"data").unwrap();
+
+        assert!(uninstall_model(dir.path(), "manga_ocr").unwrap());
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn list_installed_models_reports_installed_and_incomplete_and_skips_dotfiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+
+        // Dot directory should be ignored
+        fs::create_dir_all(root.join(".hidden")).unwrap();
+
+        // Installed model with manifest + payload
+        let ok_dir = model_dir(root, "alpha_model");
+        fs::create_dir_all(&ok_dir).unwrap();
+        fs::write(ok_dir.join(ENHANCE_MODEL_FILE_NAME), b"onnx-bytes").unwrap();
+        atomic_write_json(
+            &ok_dir.join(MANIFEST_FILE_NAME),
+            &sample_manifest("alpha_model", ModelInstallStatus::Installed),
+        )
+        .unwrap();
+
+        // Incomplete model (manifest present, no payload)
+        let inc_dir = model_dir(root, "beta_model");
+        fs::create_dir_all(&inc_dir).unwrap();
+        atomic_write_json(
+            &inc_dir.join(MANIFEST_FILE_NAME),
+            &sample_manifest("beta_model", ModelInstallStatus::Incomplete),
+        )
+        .unwrap();
+
+        let records = list_installed_models(root).unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].model_id, "alpha_model");
+        assert_eq!(records[0].status, "installed");
+        assert_eq!(records[1].model_id, "beta_model");
+        assert_eq!(records[1].status, "incomplete");
+    }
+}
