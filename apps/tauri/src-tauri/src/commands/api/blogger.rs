@@ -608,3 +608,7 @@ fn html_escape(value: &str) -> String {
 fn encode_component(value: &str) -> String {
     url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
 }
+
+#[cfg(test)]
+#[path = "blogger_tests.rs"]
+mod tests;

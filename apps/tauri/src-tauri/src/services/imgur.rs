@@ -821,3 +821,7 @@ fn config_path(app: &AppHandle) -> AppResult<PathBuf> {
 fn rate_path(app: &AppHandle) -> AppResult<PathBuf> {
     Ok(secure_store_dir(app)?.join("imgur-rate-state.json"))
 }
+
+#[cfg(test)]
+#[path = "imgur_tests.rs"]
+mod tests;

@@ -618,3 +618,7 @@ async fn read_runtime_manifest<R: Runtime>(
 
     Ok(None)
 }
+
+#[cfg(test)]
+#[path = "install_tests.rs"]
+mod tests;
