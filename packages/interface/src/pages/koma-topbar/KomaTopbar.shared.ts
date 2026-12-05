@@ -58,66 +58,81 @@ export function cn(...classes: (string | false | null | undefined)[]) {
 }
 
 
-export const createNavGroups = (t: TranslateFn): NavGroup[] => [
-  {
-    id: 'main',
-    label: t('dashboard.nav.group.main'),
-    groupIcon: Layers,
-    items: [
-      {
-        mode: 'aio',
-        icon: Zap,
-        label: t('dashboard.nav.short.aio'),
-        subtitle: t('dashboard.nav.subtitle.aio'),
-        tooltip: t('dashboard.nav.tooltip.aio'),
-        hasSubMode: true,
-      },
-    ],
-  },
-  {
-    id: 'production',
-    label: t('dashboard.nav.group.production'),
-    groupIcon: Wrench,
-    items: [
-      {
-        mode: 'cleaner',
-        icon: Eraser,
-        label: t('dashboard.nav.short.cleaner'),
-        subtitle: t('dashboard.nav.subtitle.cleaner'),
-        tooltip: t('dashboard.nav.tooltip.cleaner'),
-      },
-      {
-        mode: 'typesetter',
-        icon: Type,
-        label: t('dashboard.mode.typesetter'),
-        subtitle: t('dashboard.nav.subtitle.typesetter'),
-        tooltip: t('dashboard.nav.tooltip.typesetter'),
-        hasSubMode: true,
-      },
-      {
-        mode: 'translator',
-        icon: Languages,
-        label: t('dashboard.mode.translator'),
-        subtitle: t('dashboard.nav.subtitle.translator'),
-        tooltip: t('dashboard.nav.tooltip.translator'),
-      },
-      {
-        mode: 'raw',
-        icon: FileImage,
-        label: t('dashboard.mode.raw'),
-        subtitle: t('dashboard.nav.subtitle.raw'),
-        tooltip: t('dashboard.nav.tooltip.raw'),
-      },
-      {
-        mode: 'proofreader',
-        icon: ShieldCheck,
-        label: t('dashboard.mode.proofreader'),
-        subtitle: t('dashboard.nav.subtitle.proofreader'),
-        tooltip: t('dashboard.nav.tooltip.proofreader'),
-        hasSubMode: true,
-      },
-    ],
-  },
+export interface CreateNavGroupsOptions {
+  readonly includeUnderDevelopment?: boolean;
+}
+
+export const createNavGroups = (
+  t: TranslateFn,
+  options?: CreateNavGroupsOptions,
+): NavGroup[] => {
+  const includeUnderDevelopment = options?.includeUnderDevelopment ?? true;
+  const productionItems: NavItem[] = [
+    {
+      mode: 'cleaner',
+      icon: Eraser,
+      label: t('dashboard.nav.short.cleaner'),
+      subtitle: t('dashboard.nav.subtitle.cleaner'),
+      tooltip: t('dashboard.nav.tooltip.cleaner'),
+    },
+    {
+      mode: 'typesetter',
+      icon: Type,
+      label: t('dashboard.mode.typesetter'),
+      subtitle: t('dashboard.nav.subtitle.typesetter'),
+      tooltip: t('dashboard.nav.tooltip.typesetter'),
+      hasSubMode: true,
+    },
+    {
+      mode: 'translator',
+      icon: Languages,
+      label: t('dashboard.mode.translator'),
+      subtitle: t('dashboard.nav.subtitle.translator'),
+      tooltip: t('dashboard.nav.tooltip.translator'),
+    },
+    ...(includeUnderDevelopment
+      ? [
+          {
+            mode: 'raw' as const,
+            icon: FileImage,
+            label: t('dashboard.mode.raw'),
+            subtitle: t('dashboard.nav.subtitle.raw'),
+            tooltip: t('dashboard.nav.tooltip.raw'),
+          },
+          {
+            mode: 'proofreader' as const,
+            icon: ShieldCheck,
+            label: t('dashboard.mode.proofreader'),
+            subtitle: t('dashboard.nav.subtitle.proofreader'),
+            tooltip: t('dashboard.nav.tooltip.proofreader'),
+            hasSubMode: true,
+          },
+        ]
+      : []),
+  ];
+
+  return [
+    {
+      id: 'main',
+      label: t('dashboard.nav.group.main'),
+      groupIcon: Layers,
+      items: [
+        {
+          mode: 'aio',
+          icon: Zap,
+          label: t('dashboard.nav.short.aio'),
+          subtitle: t('dashboard.nav.subtitle.aio'),
+          tooltip: t('dashboard.nav.tooltip.aio'),
+          hasSubMode: true,
+        },
+      ],
+    },
+    {
+      id: 'production',
+      label: t('dashboard.nav.group.production'),
+      groupIcon: Wrench,
+      items: productionItems,
+    },
   {
     id: 'utils',
     label: t('dashboard.nav.group.utils'),
@@ -196,3 +211,4 @@ export const createNavGroups = (t: TranslateFn): NavGroup[] => [
     ],
   },
 ];
+};

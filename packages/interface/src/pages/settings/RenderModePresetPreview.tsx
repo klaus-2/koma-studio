@@ -42,7 +42,17 @@ export const RenderModePresetPreview = ({
   canvasClassName,
 }: RenderModePresetPreviewProps) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [sampleText, setSampleText] = useState(() => t("settings.modePresets.sampleTextDefault"));
+  const defaultSampleText = t("settings.modePresets.sampleTextDefault");
+  const [sampleText, setSampleText] = useState(() => defaultSampleText);
+
+  useEffect(() => {
+    if (
+      sampleText === "settings.modePresets.sampleTextDefault" &&
+      defaultSampleText !== "settings.modePresets.sampleTextDefault"
+    ) {
+      setSampleText(defaultSampleText);
+    }
+  }, [defaultSampleText, sampleText]);
 
   useEffect(() => {
     const canvas = canvasRef.current;

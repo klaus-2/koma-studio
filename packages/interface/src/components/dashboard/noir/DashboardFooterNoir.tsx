@@ -5,7 +5,6 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@koma/
 import type { DesktopMiniBackendRuntimeState } from '../../../types';
 import { useI18n } from '../../../i18n';
 import { FooterStatusMessage } from '../FooterStatusMessage';
-import type { TranslationKey } from '../../../i18n/messages';
 import type { RuntimeExecutionNotice, StatusMessageTone } from '../../../types/dashboard.types';
 import type { AioDeviceInfo } from '../../../models/aioStageCatalog';
 import { cn } from '../../../utils/dashboard.utils';
@@ -66,7 +65,7 @@ const DashboardFooterNoir: React.FC<DashboardFooterProps> = ({
   runtimeExecutionNotice: runtimeExecutionNoticeProp,
   openSettingsOnRuntimeTab, memoryStats,
 }) => {
-  const { t, localeTag } = useI18n();
+  const { t, translateDynamic, localeTag } = useI18n();
   const [runtimeTooltipOpen, setRuntimeTooltipOpen] = useState(false);
 
   const statusMessageStore = useStatusStore((s) => s.statusMessage);
@@ -101,7 +100,7 @@ const DashboardFooterNoir: React.FC<DashboardFooterProps> = ({
   const normalizeMessage = (message?: string | null) => {
     if (!message) return message ?? '';
     if (message.includes('.')) {
-      const translated = t(message as TranslationKey);
+      const translated = translateDynamic(message);
       if (translated !== message) return translated;
     }
     return message;
@@ -273,7 +272,7 @@ const DashboardFooterNoir: React.FC<DashboardFooterProps> = ({
             </TooltipTrigger>
             <TooltipContent side="top" align="end" className="glass panel-cut-sm border-crimson/30 max-w-xs">
               <div className="kicker mb-1">{t('dashboard.footer.workspace.title')}</div>
-              <p className="font-mono text-[11px] text-paper-dim">{workspaceStatusDetail}</p>
+              <p className="font-mono text-[11px] text-paper-dim">{normalizeMessage(workspaceStatusDetail)}</p>
               <p className="font-mono text-[11px] text-paper-dim">{t('dashboard.footer.lastSave.label', { time: lastSavedLabel })}</p>
             </TooltipContent>
           </Tooltip>

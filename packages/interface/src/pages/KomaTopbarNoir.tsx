@@ -229,7 +229,10 @@ const KomaTopbarNoir = memo(function KomaTopbarNoir(props: KomaTopbarProps) {
   } = props;
   const { t } = useI18n();
   const underDevelopmentTooltip = t(UNDER_DEVELOPMENT_TOOLTIP_KEY);
-  const navGroups = useMemo(() => createNavGroups(t), [t]);
+  const navGroups = useMemo(
+    () => createNavGroups(t, { includeUnderDevelopment: false }),
+    [t],
+  );
   const allNavItems = useMemo(() => navGroups.flatMap((group) => group.items), [navGroups]);
   const utilsGroup = navGroups[2];
   const infoGroup = navGroups[3];

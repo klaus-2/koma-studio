@@ -717,21 +717,31 @@ const WatermarkWorkspaceClassic = ({
 
   const applySmartSuggestion = useCallback(async () => {
     if (!activeImage) return;
-    const s = await analyzeSmartSuggestion(activeImage);
-    setDraft((c) => ({
-      ...c,
-      placementMode: 'smart',
-      anchor: s.anchor,
-      avoidTextRegions: true,
-      textLayer: { ...c.textLayer, color: s.textColor },
-    }));
-    setAutoSuggestion(s.reason);
-    setStatusMessage(s.reason);
-    // Auto-detect text zones for the active image if not cached
-    if (!useWatermarkStore.getState().textZoneCache[activeImage.id]) {
-      void detectTextZones(activeImage);
+    try {
+      const s = await analyzeSmartSuggestion(activeImage);
+      setDraft((c) => ({
+        ...c,
+        placementMode: 'smart',
+        anchor: s.anchor,
+        avoidTextRegions: true,
+        textLayer: { ...c.textLayer, color: s.textColor },
+      }));
+      setAutoSuggestion(s.reason);
+      setStatusMessage(s.reason);
+      // Auto-detect text zones for the active image if not cached
+      if (!useWatermarkStore.getState().textZoneCache[activeImage.id]) {
+        void detectTextZones(activeImage);
+      }
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error && error.message === 'watermark.smartSuggestion.loadFailed'
+          ? t('watermark.smartSuggestion.loadFailed')
+          : error instanceof Error
+            ? error.message
+            : t('watermark.smartSuggestion.loadFailed');
+      setStatusMessage(message);
     }
-  }, [activeImage, analyzeSmartSuggestion, detectTextZones, setAutoSuggestion, setDraft, setStatusMessage]);
+  }, [activeImage, analyzeSmartSuggestion, detectTextZones, setAutoSuggestion, setDraft, setStatusMessage, t]);
 
   const processBatch = useCallback(async () => {
     const { draft, watermarkImageFile } = useWatermarkStore.getState();

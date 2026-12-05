@@ -738,20 +738,30 @@ const WatermarkWorkspaceNoir = ({
 
   const applySmartSuggestion = useCallback(async () => {
     if (!activeImage) return;
-    const s = await analyzeSmartSuggestion(activeImage);
-    updateDraft((c) => ({
-      ...c,
-      placementMode: 'smart',
-      anchor: s.anchor,
-      avoidTextRegions: true,
-      textLayer: { ...c.textLayer, color: s.textColor },
-    }));
-    setAutoSuggestion(s.reason);
-    setStatusMessageRef.current(s.reason);
-    if (!textZoneCache[activeImage.id]) {
-      void detectTextZones(activeImage);
+    try {
+      const s = await analyzeSmartSuggestion(activeImage);
+      updateDraft((c) => ({
+        ...c,
+        placementMode: 'smart',
+        anchor: s.anchor,
+        avoidTextRegions: true,
+        textLayer: { ...c.textLayer, color: s.textColor },
+      }));
+      setAutoSuggestion(s.reason);
+      setStatusMessageRef.current(s.reason);
+      if (!textZoneCache[activeImage.id]) {
+        void detectTextZones(activeImage);
+      }
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error && error.message === 'watermark.smartSuggestion.loadFailed'
+          ? t('watermark.smartSuggestion.loadFailed')
+          : error instanceof Error
+            ? error.message
+            : t('watermark.smartSuggestion.loadFailed');
+      setStatusMessageRef.current(message);
     }
-  }, [activeImage, updateDraft, textZoneCache, detectTextZones]);
+  }, [activeImage, analyzeSmartSuggestion, updateDraft, textZoneCache, detectTextZones, t]);
 
   const processBatch = useCallback(async () => {
     if (

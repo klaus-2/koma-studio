@@ -112,7 +112,7 @@ const bootstrap = async (): Promise<void> => {
   }
 
   const localeBudgetPromise = new Promise<void>((resolve) => {
-    window.setTimeout(resolve, 150);
+    window.setTimeout(resolve, 1000);
   });
 
   await Promise.race([localePreloadPromise, localeBudgetPromise]);

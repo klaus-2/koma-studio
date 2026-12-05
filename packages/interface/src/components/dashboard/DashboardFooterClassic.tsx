@@ -9,7 +9,6 @@ import {
 import type { DesktopMiniBackendRuntimeState } from '../../types';
 import { useI18n } from '../../i18n';
 import { FooterStatusMessage } from './FooterStatusMessage';
-import type { TranslationKey } from '../../i18n/messages';
 import type { RuntimeExecutionNotice, StatusMessageTone } from '../../types/dashboard.types';
 import type { AioDeviceInfo } from '../../models/aioStageCatalog';
 import AioBatchProgressBadge from './AioBatchProgressBadge';
@@ -59,7 +58,7 @@ const DashboardFooterClassic: React.FC<DashboardFooterProps> = ({
   projectWebsiteUrl,
   runtimeExecutionNotice: runtimeExecutionNoticeProp, openSettingsOnRuntimeTab, memoryStats,
 }) => {
-  const { t, localeTag } = useI18n();
+  const { t, translateDynamic, localeTag } = useI18n();
   const statusMessageStore = useStatusStore((s) => s.statusMessage);
   const statusMessageToneStore = useStatusStore((s) => s.statusMessageTone);
   const setTonedStatus = useStatusStore((s) => s.setTonedStatus);
@@ -93,7 +92,7 @@ const DashboardFooterClassic: React.FC<DashboardFooterProps> = ({
   const normalizeMessage = (message?: string | null) => {
     if (!message) return message ?? '';
     if (message.includes('.')) {
-      const translated = t(message as TranslationKey);
+      const translated = translateDynamic(message);
       if (translated !== message) {
         return translated;
       }
@@ -365,7 +364,7 @@ const DashboardFooterClassic: React.FC<DashboardFooterProps> = ({
               <div className="koma-footerbar__tooltipTitle">
                 {t('dashboard.footer.workspace.title')}
               </div>
-              <p>{workspaceStatusDetail}</p>
+              <p>{normalizeMessage(workspaceStatusDetail)}</p>
               <p>{t('dashboard.footer.lastSave.label', { time: lastSavedLabel })}</p>
             </TooltipContent>
           </Tooltip>
