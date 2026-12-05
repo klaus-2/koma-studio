@@ -28,5 +28,17 @@ export const appQueryKeys = {
   scanlationFeed: {
     data: (userId: string, tab: string, canModerate: boolean) =>
       ["scanlation-feed", "data", userId, tab, canModerate] as const,
+    profile: (userId: string) =>
+      ["scanlation-feed", "profile", userId] as const,
+    posts: (userId: string, scope: "recruitment" | "showcase" | "moderation") =>
+      ["scanlation-feed", "posts", userId, scope] as const,
+    sentApplications: (userId: string) =>
+      ["scanlation-feed", "sent-applications", userId] as const,
+    receivedApplications: (userId: string) =>
+      ["scanlation-feed", "received-applications", userId] as const,
+    reports: (userId: string) =>
+      ["scanlation-feed", "reports", userId] as const,
+    bans: (userId: string) =>
+      ["scanlation-feed", "bans", userId] as const,
   },
 };

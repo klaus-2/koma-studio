@@ -1,3 +1,4 @@
+import { useCallback, useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { appQueryKeys } from "./client";
@@ -9,7 +10,7 @@ import type {
   FeedReport,
 } from "../services/scanlationFeed";
 
-interface ScanlationFeedClientLike {
+export interface ScanlationFeedClientLike {
   getProfile: (signal?: AbortSignal) => Promise<FeedProfile>;
   listPosts: (
     params?: { type?: "recruitment" | "showcase" | "all"; mine?: boolean },
@@ -45,53 +46,141 @@ export interface ScanlationFeedQueryData {
   bans: FeedBan[];
 }
 
+type FeedPostsScope = "recruitment" | "showcase" | "moderation";
+
+const resolvePostsScope = (tab: string, canModerate: boolean): FeedPostsScope =>
+  canModerate && tab === "moderation"
+    ? "moderation"
+    : tab === "showcase"
+      ? "showcase"
+      : "recruitment";
+
+const EMPTY_POSTS: FeedPost[] = [];
+const EMPTY_APPLICATIONS: FeedApplication[] = [];
+const EMPTY_REPORTS: FeedReport[] = [];
+const EMPTY_BANS: FeedBan[] = [];
+
 export const useScanlationFeedQuery = (
   client: ScanlationFeedClientLike,
   userId: string,
   tab: string,
   canModerate: boolean,
-) =>
-  useQuery({
-    queryKey: appQueryKeys.scanlationFeed.data(userId, tab, canModerate),
-    queryFn: async ({ signal }): Promise<ScanlationFeedQueryData> => {
-      const [prof, postsPl, sentPl, recvPl] = await Promise.all([
-        client.getProfile(signal),
-        client.listPosts(
-          {
-            type: tab === "showcase" ? "showcase" : "recruitment",
-          },
-          signal,
-        ),
-        client.listSentApplications(signal),
-        client.listReceivedApplications(signal),
-      ]);
+) => {
+  const postsScope = resolvePostsScope(tab, canModerate);
+  const moderationEnabled = canModerate && tab === "moderation";
 
-      if (canModerate && tab === "moderation") {
-        const [rptPl, modPl, bansPl] = await Promise.all([
-          client.listModerationReports(signal),
-          client.listModerationPosts(undefined, signal),
-          client.listBans(signal),
-        ]);
-        return {
-          profile: prof,
-          posts: modPl.posts,
-          sentApplications: sentPl.applications,
-          receivedApplications: recvPl.applications,
-          reports: rptPl.reports,
-          bans: bansPl.bans,
-        };
+  const profileQuery = useQuery({
+    queryKey: appQueryKeys.scanlationFeed.profile(userId),
+    queryFn: ({ signal }) => client.getProfile(signal),
+  });
+
+  const postsQuery = useQuery({
+    queryKey: appQueryKeys.scanlationFeed.posts(userId, postsScope),
+    queryFn: async ({ signal }) => {
+      if (postsScope === "moderation") {
+        const result = await client.listModerationPosts(undefined, signal);
+        return result.posts;
       }
-
-      return {
-        profile: prof,
-        posts: postsPl.posts,
-        sentApplications: sentPl.applications,
-        receivedApplications: recvPl.applications,
-        reports: [],
-        bans: [],
-      };
+      const result = await client.listPosts({ type: postsScope }, signal);
+      return result.posts;
     },
   });
+
+  const sentAppsQuery = useQuery({
+    queryKey: appQueryKeys.scanlationFeed.sentApplications(userId),
+    queryFn: async ({ signal }) => (await client.listSentApplications(signal)).applications,
+  });
+
+  const receivedAppsQuery = useQuery({
+    queryKey: appQueryKeys.scanlationFeed.receivedApplications(userId),
+    queryFn: async ({ signal }) => (await client.listReceivedApplications(signal)).applications,
+  });
+
+  const reportsQuery = useQuery({
+    queryKey: appQueryKeys.scanlationFeed.reports(userId),
+    queryFn: async ({ signal }) => (await client.listModerationReports(signal)).reports,
+    enabled: moderationEnabled,
+  });
+
+  const bansQuery = useQuery({
+    queryKey: appQueryKeys.scanlationFeed.bans(userId),
+    queryFn: async ({ signal }) => (await client.listBans(signal)).bans,
+    enabled: moderationEnabled,
+  });
+
+  const data = useMemo<ScanlationFeedQueryData | undefined>(() => {
+    if (!profileQuery.data) {
+      return undefined;
+    }
+    return {
+      profile: profileQuery.data,
+      posts: postsQuery.data ?? EMPTY_POSTS,
+      sentApplications: sentAppsQuery.data ?? EMPTY_APPLICATIONS,
+      receivedApplications: receivedAppsQuery.data ?? EMPTY_APPLICATIONS,
+      reports: moderationEnabled ? (reportsQuery.data ?? EMPTY_REPORTS) : EMPTY_REPORTS,
+      bans: moderationEnabled ? (bansQuery.data ?? EMPTY_BANS) : EMPTY_BANS,
+    };
+  }, [
+    bansQuery.data,
+    moderationEnabled,
+    postsQuery.data,
+    profileQuery.data,
+    receivedAppsQuery.data,
+    reportsQuery.data,
+    sentAppsQuery.data,
+  ]);
+
+  const isLoading =
+    profileQuery.isLoading ||
+    postsQuery.isLoading ||
+    sentAppsQuery.isLoading ||
+    receivedAppsQuery.isLoading ||
+    (moderationEnabled && (reportsQuery.isLoading || bansQuery.isLoading));
+
+  const isFetching =
+    profileQuery.isFetching ||
+    postsQuery.isFetching ||
+    sentAppsQuery.isFetching ||
+    receivedAppsQuery.isFetching ||
+    (moderationEnabled && (reportsQuery.isFetching || bansQuery.isFetching));
+
+  const error =
+    profileQuery.error ??
+    postsQuery.error ??
+    sentAppsQuery.error ??
+    receivedAppsQuery.error ??
+    (moderationEnabled ? (reportsQuery.error ?? bansQuery.error) : null);
+
+  const refetch = useCallback(async () => {
+    const tasks: Array<Promise<unknown>> = [
+      profileQuery.refetch(),
+      postsQuery.refetch(),
+      sentAppsQuery.refetch(),
+      receivedAppsQuery.refetch(),
+    ];
+    if (moderationEnabled) {
+      tasks.push(reportsQuery.refetch(), bansQuery.refetch());
+    }
+    await Promise.all(tasks);
+  }, [
+    bansQuery,
+    moderationEnabled,
+    postsQuery,
+    profileQuery,
+    receivedAppsQuery,
+    reportsQuery,
+    sentAppsQuery,
+  ]);
+
+  return {
+    data,
+    isLoading,
+    isFetching,
+    isError: error !== null,
+    error,
+    refetch,
+  };
+};
 
 const optimisticFeedPost = (payload: Record<string, unknown>, currentUser: {
   id?: string;
@@ -128,65 +217,73 @@ export const useScanlationFeedMutations = (
   currentUser: { id?: string; name?: string; email?: string },
 ) => {
   const queryClient = useQueryClient();
-  const queryKey = appQueryKeys.scanlationFeed.data(
-    currentUser.id ?? "anonymous",
-    tab,
-    canModerate,
-  );
+  const userId = currentUser.id ?? "anonymous";
+  const postsScope = resolvePostsScope(tab, canModerate);
+
+  const profileKey = appQueryKeys.scanlationFeed.profile(userId);
+  const postsKey = appQueryKeys.scanlationFeed.posts(userId, postsScope);
+  const sentAppsKey = appQueryKeys.scanlationFeed.sentApplications(userId);
+  const reportsKey = appQueryKeys.scanlationFeed.reports(userId);
+  const bansKey = appQueryKeys.scanlationFeed.bans(userId);
 
   const saveProfileMutation = useMutation({
     mutationFn: (payload: Parameters<ScanlationFeedClientLike["saveProfile"]>[0]) =>
       client.saveProfile(payload),
     onMutate: async (payload) => {
-      await queryClient.cancelQueries({ queryKey });
-      const previous = queryClient.getQueryData<ScanlationFeedQueryData>(queryKey);
+      await queryClient.cancelQueries({ queryKey: profileKey });
+      const previous = queryClient.getQueryData<FeedProfile>(profileKey);
       if (previous) {
-        queryClient.setQueryData<ScanlationFeedQueryData>(queryKey, {
+        queryClient.setQueryData<FeedProfile>(profileKey, {
           ...previous,
-          profile: {
-            ...previous.profile,
-            rulesAcceptedAt: payload.rulesAccepted ? previous.profile.rulesAcceptedAt ?? new Date().toISOString() : previous.profile.rulesAcceptedAt,
-            authorNotificationWebhookEnabled:
-              payload.authorNotificationWebhookEnabled ?? previous.profile.authorNotificationWebhookEnabled,
-            authorNotificationWebhookConfigured:
-              typeof payload.authorNotificationWebhookUrl === "string"
-                ? payload.authorNotificationWebhookUrl.trim().length > 0
-                : previous.profile.authorNotificationWebhookConfigured,
-          },
+          rulesAcceptedAt: payload.rulesAccepted
+            ? previous.rulesAcceptedAt ?? new Date().toISOString()
+            : previous.rulesAcceptedAt,
+          authorNotificationWebhookEnabled:
+            payload.authorNotificationWebhookEnabled ?? previous.authorNotificationWebhookEnabled,
+          authorNotificationWebhookConfigured:
+            typeof payload.authorNotificationWebhookUrl === "string"
+              ? payload.authorNotificationWebhookUrl.trim().length > 0
+              : previous.authorNotificationWebhookConfigured,
         });
       }
       return { previous };
     },
+    onSuccess: (updatedProfile) => {
+      queryClient.setQueryData<FeedProfile>(profileKey, updatedProfile);
+    },
     onError: (_error, _payload, context) => {
       if (context?.previous) {
-        queryClient.setQueryData(queryKey, context.previous);
+        queryClient.setQueryData(profileKey, context.previous);
       }
-    },
-    onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey });
+      void queryClient.invalidateQueries({ queryKey: profileKey });
     },
   });
 
   const createPostMutation = useMutation({
     mutationFn: (payload: Record<string, unknown>) => client.createPost(payload),
     onMutate: async (payload) => {
-      await queryClient.cancelQueries({ queryKey });
-      const previous = queryClient.getQueryData<ScanlationFeedQueryData>(queryKey);
+      await queryClient.cancelQueries({ queryKey: postsKey });
+      const previous = queryClient.getQueryData<FeedPost[]>(postsKey);
+      const optimistic = optimisticFeedPost(payload, currentUser);
       if (previous) {
-        queryClient.setQueryData<ScanlationFeedQueryData>(queryKey, {
-          ...previous,
-          posts: [optimisticFeedPost(payload, currentUser), ...previous.posts],
-        });
+        queryClient.setQueryData<FeedPost[]>(postsKey, [optimistic, ...previous]);
       }
-      return { previous };
+      return { previous, optimisticId: optimistic.id };
+    },
+    onSuccess: (createdPost, _payload, context) => {
+      queryClient.setQueryData<FeedPost[]>(postsKey, (current) => {
+        if (!current) return [createdPost];
+        const filtered = context?.optimisticId
+          ? current.filter((post) => post.id !== context.optimisticId)
+          : current;
+        return [createdPost, ...filtered.filter((post) => post.id !== createdPost.id)];
+      });
     },
     onError: (_error, _payload, context) => {
       if (context?.previous) {
-        queryClient.setQueryData(queryKey, context.previous);
+        queryClient.setQueryData(postsKey, context.previous);
       }
-    },
-    onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey });
+      void queryClient.invalidateQueries({ queryKey: postsKey });
     },
   });
 
@@ -194,153 +291,183 @@ export const useScanlationFeedMutations = (
     mutationFn: ({ postId, payload }: { postId: string; payload: Record<string, unknown> }) =>
       client.applyToPost(postId, payload),
     onMutate: async ({ postId, payload }) => {
-      await queryClient.cancelQueries({ queryKey });
-      const previous = queryClient.getQueryData<ScanlationFeedQueryData>(queryKey);
+      await queryClient.cancelQueries({ queryKey: sentAppsKey });
+      const previous = queryClient.getQueryData<FeedApplication[]>(sentAppsKey);
+      const currentPosts = queryClient.getQueryData<FeedPost[]>(postsKey) ?? EMPTY_POSTS;
+      const optimistic: FeedApplication = {
+        id: `temp-application-${Date.now()}`,
+        postId,
+        postTitle: currentPosts.find((post) => post.id === postId)?.title ?? "Post",
+        applicantUserId: currentUser.id ?? "me",
+        applicantName: currentUser.name ?? "",
+        applicantEmail: currentUser.email ?? "",
+        status: "submitted",
+        message: String(payload.message ?? ""),
+        experience: typeof payload.experience === "string" ? payload.experience : null,
+        availabilityHoursPerWeek:
+          typeof payload.availabilityHoursPerWeek === "number"
+            ? payload.availabilityHoursPerWeek
+            : null,
+        availabilityDays: Array.isArray(payload.availabilityDays)
+          ? (payload.availabilityDays as string[])
+          : [],
+        preferredContact:
+          (payload.preferredContact as FeedApplication["preferredContact"]) ?? null,
+        portfolioLinks: Array.isArray(payload.portfolioLinks)
+          ? (payload.portfolioLinks as string[])
+          : [],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
       if (previous) {
-        const optimistic: FeedApplication = {
-          id: `temp-application-${Date.now()}`,
-          postId,
-          postTitle: previous.posts.find((post) => post.id === postId)?.title ?? "Post",
-          applicantUserId: currentUser.id ?? "me",
-          applicantName: currentUser.name ?? "",
-          applicantEmail: currentUser.email ?? "",
-          status: "submitted",
-          message: String(payload.message ?? ""),
-          experience: typeof payload.experience === "string" ? payload.experience : null,
-          availabilityHoursPerWeek: typeof payload.availabilityHoursPerWeek === "number" ? payload.availabilityHoursPerWeek : null,
-          availabilityDays: Array.isArray(payload.availabilityDays) ? (payload.availabilityDays as string[]) : [],
-          preferredContact: (payload.preferredContact as FeedApplication["preferredContact"]) ?? null,
-          portfolioLinks: Array.isArray(payload.portfolioLinks) ? (payload.portfolioLinks as string[]) : [],
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        };
-        queryClient.setQueryData<ScanlationFeedQueryData>(queryKey, {
-          ...previous,
-          sentApplications: [optimistic, ...previous.sentApplications],
-        });
+        queryClient.setQueryData<FeedApplication[]>(sentAppsKey, [optimistic, ...previous]);
       }
-      return { previous };
+      return { previous, optimisticId: optimistic.id };
+    },
+    onSuccess: (createdApp, _variables, context) => {
+      queryClient.setQueryData<FeedApplication[]>(sentAppsKey, (current) => {
+        if (!current) return [createdApp];
+        const filtered = context?.optimisticId
+          ? current.filter((app) => app.id !== context.optimisticId)
+          : current;
+        return [createdApp, ...filtered.filter((app) => app.id !== createdApp.id)];
+      });
     },
     onError: (_error, _payload, context) => {
       if (context?.previous) {
-        queryClient.setQueryData(queryKey, context.previous);
+        queryClient.setQueryData(sentAppsKey, context.previous);
       }
-    },
-    onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey });
+      void queryClient.invalidateQueries({ queryKey: sentAppsKey });
     },
   });
 
   const createReportMutation = useMutation({
-    mutationFn: (payload: { postId: string; reasonCode: string; details?: string }) => client.createReport(payload),
+    mutationFn: (payload: { postId: string; reasonCode: string; details?: string }) =>
+      client.createReport(payload),
     onMutate: async (payload) => {
-      await queryClient.cancelQueries({ queryKey });
-      const previous = queryClient.getQueryData<ScanlationFeedQueryData>(queryKey);
-      if (previous) {
-        const nextPosts = previous.posts.map((post) =>
-          post.id === payload.postId && post.moderationStatus === "clean"
-            ? { ...post, moderationStatus: "flagged" as const }
-            : post,
+      await queryClient.cancelQueries({ queryKey: postsKey });
+      const previousPosts = queryClient.getQueryData<FeedPost[]>(postsKey);
+      if (previousPosts) {
+        queryClient.setQueryData<FeedPost[]>(
+          postsKey,
+          previousPosts.map((post) =>
+            post.id === payload.postId && post.moderationStatus === "clean"
+              ? { ...post, moderationStatus: "flagged" as const }
+              : post,
+          ),
         );
-        queryClient.setQueryData<ScanlationFeedQueryData>(queryKey, {
-          ...previous,
-          posts: nextPosts,
-        });
       }
-      return { previous };
+      return { previousPosts };
+    },
+    onSuccess: (createdReport) => {
+      queryClient.setQueryData<FeedReport[]>(reportsKey, (current) =>
+        current ? [createdReport, ...current.filter((r) => r.id !== createdReport.id)] : current,
+      );
     },
     onError: (_error, _payload, context) => {
-      if (context?.previous) {
-        queryClient.setQueryData(queryKey, context.previous);
+      if (context?.previousPosts) {
+        queryClient.setQueryData(postsKey, context.previousPosts);
       }
-    },
-    onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey });
+      void queryClient.invalidateQueries({ queryKey: postsKey });
     },
   });
 
   const updateModerationPostMutation = useMutation({
     mutationFn: (payload: Record<string, unknown>) => client.updateModerationPost(payload),
     onMutate: async (payload) => {
-      await queryClient.cancelQueries({ queryKey });
-      const previous = queryClient.getQueryData<ScanlationFeedQueryData>(queryKey);
+      await queryClient.cancelQueries({ queryKey: postsKey });
+      const previous = queryClient.getQueryData<FeedPost[]>(postsKey);
       if (previous && typeof payload.id === "string") {
-        queryClient.setQueryData<ScanlationFeedQueryData>(queryKey, {
-          ...previous,
-          posts: previous.posts.map((post) =>
-            post.id === payload.id ? { ...post, ...payload } as FeedPost : post,
+        queryClient.setQueryData<FeedPost[]>(
+          postsKey,
+          previous.map((post) =>
+            post.id === payload.id ? ({ ...post, ...payload } as FeedPost) : post,
           ),
-        });
+        );
       }
       return { previous };
     },
+    onSuccess: (updatedPost) => {
+      queryClient.setQueryData<FeedPost[]>(postsKey, (current) =>
+        current
+          ? current.map((post) => (post.id === updatedPost.id ? updatedPost : post))
+          : current,
+      );
+    },
     onError: (_error, _payload, context) => {
       if (context?.previous) {
-        queryClient.setQueryData(queryKey, context.previous);
+        queryClient.setQueryData(postsKey, context.previous);
       }
-    },
-    onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey });
+      void queryClient.invalidateQueries({ queryKey: postsKey });
     },
   });
 
   const updateModerationReportMutation = useMutation({
     mutationFn: (payload: Record<string, unknown>) => client.updateModerationReport(payload),
     onMutate: async (payload) => {
-      await queryClient.cancelQueries({ queryKey });
-      const previous = queryClient.getQueryData<ScanlationFeedQueryData>(queryKey);
+      await queryClient.cancelQueries({ queryKey: reportsKey });
+      const previous = queryClient.getQueryData<FeedReport[]>(reportsKey);
       if (previous && typeof payload.id === "string") {
-        queryClient.setQueryData<ScanlationFeedQueryData>(queryKey, {
-          ...previous,
-          reports: previous.reports.map((report) =>
-            report.id === payload.id ? { ...report, ...payload } as FeedReport : report,
+        queryClient.setQueryData<FeedReport[]>(
+          reportsKey,
+          previous.map((report) =>
+            report.id === payload.id ? ({ ...report, ...payload } as FeedReport) : report,
           ),
-        });
+        );
       }
       return { previous };
     },
+    onSuccess: (updatedReport) => {
+      queryClient.setQueryData<FeedReport[]>(reportsKey, (current) =>
+        current
+          ? current.map((report) => (report.id === updatedReport.id ? updatedReport : report))
+          : current,
+      );
+    },
     onError: (_error, _payload, context) => {
       if (context?.previous) {
-        queryClient.setQueryData(queryKey, context.previous);
+        queryClient.setQueryData(reportsKey, context.previous);
       }
-    },
-    onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey });
+      void queryClient.invalidateQueries({ queryKey: reportsKey });
     },
   });
 
   const createBanMutation = useMutation({
     mutationFn: (payload: Record<string, unknown>) => client.createBan(payload),
     onMutate: async (payload) => {
-      await queryClient.cancelQueries({ queryKey });
-      const previous = queryClient.getQueryData<ScanlationFeedQueryData>(queryKey);
+      await queryClient.cancelQueries({ queryKey: bansKey });
+      const previous = queryClient.getQueryData<FeedBan[]>(bansKey);
+      const optimistic: FeedBan = {
+        banId: `temp-ban-${Date.now()}`,
+        activeBan: {
+          title: "Acesso bloqueado",
+          detail: `${String(payload.reason ?? "")} Escopo: ${String(payload.scope ?? "account_only")}.`,
+          temporary: false,
+          reason: String(payload.reason ?? ""),
+          scope: String(payload.scope ?? "account_only") as FeedBan["activeBan"]["scope"],
+          expiresAt: null,
+        },
+        matchedTargets: [],
+      };
       if (previous) {
-        const optimistic: FeedBan = {
-          banId: `temp-ban-${Date.now()}`,
-          activeBan: {
-            title: "Acesso bloqueado",
-            detail: `${String(payload.reason ?? "")} Escopo: ${String(payload.scope ?? "account_only")}.`,
-            temporary: false,
-            reason: String(payload.reason ?? ""),
-            scope: String(payload.scope ?? "account_only") as FeedBan["activeBan"]["scope"],
-            expiresAt: null,
-          },
-          matchedTargets: [],
-        };
-        queryClient.setQueryData<ScanlationFeedQueryData>(queryKey, {
-          ...previous,
-          bans: [optimistic, ...previous.bans],
-        });
+        queryClient.setQueryData<FeedBan[]>(bansKey, [optimistic, ...previous]);
       }
-      return { previous };
+      return { previous, optimisticId: optimistic.banId };
+    },
+    onSuccess: (createdBan, _payload, context) => {
+      queryClient.setQueryData<FeedBan[]>(bansKey, (current) => {
+        if (!current) return [createdBan];
+        const filtered = context?.optimisticId
+          ? current.filter((ban) => ban.banId !== context.optimisticId)
+          : current;
+        return [createdBan, ...filtered.filter((ban) => ban.banId !== createdBan.banId)];
+      });
     },
     onError: (_error, _payload, context) => {
       if (context?.previous) {
-        queryClient.setQueryData(queryKey, context.previous);
+        queryClient.setQueryData(bansKey, context.previous);
       }
-    },
-    onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey });
+      void queryClient.invalidateQueries({ queryKey: bansKey });
     },
   });
 
