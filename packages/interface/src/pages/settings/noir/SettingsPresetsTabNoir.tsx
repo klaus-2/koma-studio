@@ -101,7 +101,7 @@ const StyleToggles = ({ t, bold, italic, uppercase, onToggle }: {
 const SwatchChip = ({ value, onPick, onRemove, label }: {
   value: string; onPick: () => void; onRemove: () => void; label: string;
 }) => (
-  <span className="panel-cut-sm group inline-flex items-center gap-1.5 border border-paper/12 bg-ink/60 py-1 pl-1.5 pr-1 transition-colors hover:border-gold/50">
+  <span className="panel-cut-sm group inline-flex items-center gap-1.5 border border-paper/12 bg-ink/60 py-1 ps-1.5 pe-1 transition-colors hover:border-gold/50">
     <button type="button" onClick={onPick} title={value} className="inline-flex items-center gap-1.5">
       <span aria-hidden className="h-4 w-4 border border-paper/20" style={{ background: value }} />
       <span className="max-w-[110px] truncate font-mono text-[9px] text-paper/55 group-hover:text-paper">{value}</span>

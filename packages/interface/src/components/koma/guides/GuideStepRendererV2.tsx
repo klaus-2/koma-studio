@@ -486,7 +486,7 @@ function CodeBlock({
                 <span
                   key={lineNumber}
                   className={[
-                    'grid min-w-max grid-cols-[3.5rem_minmax(0,1fr)] border-l-[3px] pr-5',
+                    'grid min-w-max grid-cols-[3.5rem_minmax(0,1fr)] border-l-[3px] pe-5',
                     highlighted
                       ? 'border-gold bg-gold/[0.075] text-paper'
                       : 'border-transparent text-paper/64',
@@ -494,7 +494,7 @@ function CodeBlock({
                 >
                   <span
                     className={[
-                      'select-none pr-4 text-right font-mono',
+                      'select-none pe-4 text-right font-mono',
                       highlighted
                         ? 'text-gold'
                         : 'text-paper/18',
@@ -564,7 +564,7 @@ function Checklist({
               key={item.id}
               type="button"
               className={[
-                'panel-cut-sm flex w-full items-center gap-3 px-4 py-3 text-left transition',
+                'panel-cut-sm flex w-full items-center gap-3 px-4 py-3 text-start transition',
                 checked
                   ? 'bg-mint/[0.045]'
                   : 'bg-paper/[0.012] hover:bg-paper/[0.035]',

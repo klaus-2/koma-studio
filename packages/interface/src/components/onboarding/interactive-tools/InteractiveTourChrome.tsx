@@ -62,7 +62,7 @@ export function MissionProgressStrip({
             data-onb-mission-tab={missionId}
             onClick={() => onSelectMission(missionId)}
             className={cx(
-              'flex items-center justify-between gap-2 px-3 py-2 text-left transition-colors',
+              'flex items-center justify-between gap-2 px-3 py-2 text-start transition-colors',
               skin.item,
               skin.press,
               active ? skin.itemOn : skin.itemOff,

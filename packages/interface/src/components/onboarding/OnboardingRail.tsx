@@ -94,7 +94,7 @@ export function OnboardingRail({ ctrl }: { ctrl: OnboardingController }) {
                   disabled={lockedForward}
                   onClick={() => ctrl.setStepIndex(index)}
                   className={cx(
-                    'flex w-full items-center gap-3 px-3 py-2.5 text-left disabled:cursor-not-allowed disabled:opacity-45',
+                    'flex w-full items-center gap-3 px-3 py-2.5 text-start disabled:cursor-not-allowed disabled:opacity-45',
                     skin.railItem,
                     active ? skin.railItemOn : skin.railItemOff,
                   )}

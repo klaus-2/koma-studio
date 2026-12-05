@@ -272,7 +272,7 @@ const TextDetectionPreviewView = ({
           >
             {stageBadgeLabel}
           </span>
-          <div className="relative ml-auto flex items-center gap-0.5">
+          <div className="relative ms-auto flex items-center gap-0.5">
             <button
               type="button"
               onClick={(event) => {

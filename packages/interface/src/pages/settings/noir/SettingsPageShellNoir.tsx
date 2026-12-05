@@ -132,7 +132,7 @@ export const SettingsPageShellNoir = ({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`group relative shrink-0 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-crimson ${active ? 'text-paper' : 'text-paper/40 hover:text-paper/80'
+                  className={`group relative shrink-0 text-start transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-crimson ${active ? 'text-paper' : 'text-paper/40 hover:text-paper/80'
                     }`}
                 >
                   {active && (

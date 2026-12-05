@@ -59,7 +59,7 @@ function CtxItem({ icon: Icon, label, onClick, disabled, danger, title }: {
     <button
       type="button" role="menuitem" onClick={disabled ? undefined : onClick} disabled={disabled} title={title}
       className={cn(
-        'panel-cut-sm relative flex w-full items-center gap-2 px-2 py-1.5 text-left transition-colors',
+        'panel-cut-sm relative flex w-full items-center gap-2 px-2 py-1.5 text-start transition-colors',
         disabled ? 'cursor-not-allowed opacity-30'
           : danger ? 'text-crimson hover:bg-crimson hover:text-ink'
             : 'text-paper hover:bg-crimson hover:text-ink',
@@ -206,7 +206,7 @@ const RenderTextPreviewContextMenuNoir = ({
             <button
               type="button"
               className={cn(
-                'panel-cut-sm flex w-full items-center gap-2 px-2 py-1.5 text-left transition-colors',
+                'panel-cut-sm flex w-full items-center gap-2 px-2 py-1.5 text-start transition-colors',
                 contextSubmenu === 'presets' ? 'bg-crimson text-ink' : 'text-paper hover:bg-ink-3',
                 (!editable || !canApplyPreset) && 'cursor-not-allowed opacity-40',
               )}
@@ -260,7 +260,7 @@ const RenderTextPreviewContextMenuNoir = ({
                         {presets.map((preset) => (
                           <button
                             key={preset.id} type="button" role="menuitem"
-                            className="panel-cut-sm flex w-full items-center gap-2 px-2 py-1.5 text-left text-paper transition-colors hover:bg-crimson hover:text-ink"
+                            className="panel-cut-sm flex w-full items-center gap-2 px-2 py-1.5 text-start text-paper transition-colors hover:bg-crimson hover:text-ink"
                             onClick={() => onApplyPresetById(preset.id)}
                           >
                             <Type size={10} className="shrink-0" />

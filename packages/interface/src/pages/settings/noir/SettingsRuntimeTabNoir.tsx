@@ -123,7 +123,7 @@ export const renderSettingsRuntimeTabNoir = (a: SettingsRuntimeTabArgs): React.R
             return (
               <button key={ch} type="button" disabled={a.busy || (ch === "beta" && a.betaChannelDisabled)} onClick={() => void a.handleChannel(ch)}
                 aria-pressed={active}
-                className={`panel-cut-sm hard-hover flex items-start gap-3 border p-4 text-left transition-colors disabled:opacity-40 ${active
+                className={`panel-cut-sm hard-hover flex items-start gap-3 border p-4 text-start transition-colors disabled:opacity-40 ${active
                   ? tone === "gold" ? "border-gold/60 bg-gold/8" : "border-mint/60 bg-mint/8"
                   : "border-paper/12 bg-ink/50"
                   }`}>

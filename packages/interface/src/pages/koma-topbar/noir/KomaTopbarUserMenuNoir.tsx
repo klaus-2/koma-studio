@@ -79,7 +79,7 @@ export default function KomaTopbarUserMenuNoir({
         aria-haspopup="menu"
         aria-expanded={isOpen}
         className={cn(
-          'panel-cut-sm flex h-8 items-center gap-2 pl-1 pr-2 transition-all duration-200',
+          'panel-cut-sm flex h-8 items-center gap-2 ps-1 pe-2 transition-all duration-200',
           isOpen ? 'bg-crimson text-ink shadow-hard-paper' : 'bg-ink-3/70 text-paper hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-hard-crimson',
         )}
       >
@@ -156,7 +156,7 @@ export default function KomaTopbarUserMenuNoir({
                         setLangPickerOpen(false);
                       }}
                       className={cn(
-                        'panel-cut-sm flex items-center gap-2 px-2.5 py-1.5 text-left transition-colors',
+                        'panel-cut-sm flex items-center gap-2 px-2.5 py-1.5 text-start transition-colors',
                         locale === loc ? 'bg-crimson text-ink' : 'text-paper hover:bg-ink-3',
                       )}
                     >
@@ -251,7 +251,7 @@ function MenuItem({ icon: Icon, label, danger, dataTour, onClick }: {
       data-tour={dataTour}
       onClick={onClick}
       className={cn(
-        'panel-cut-sm group flex items-center gap-2.5 px-2.5 py-2 text-left transition-all duration-150',
+        'panel-cut-sm group flex items-center gap-2.5 px-2.5 py-2 text-start transition-all duration-150',
         danger
           ? 'text-crimson hover:-translate-x-0.5 hover:bg-crimson hover:text-ink'
           : 'text-paper hover:-translate-x-0.5 hover:bg-ink-3 hover:text-crimson',

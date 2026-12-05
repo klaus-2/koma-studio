@@ -82,7 +82,7 @@ function BrutalSelect({
         onChange={onChange}
         disabled={disabled}
         className={cn(
-          "appearance-none w-full bg-ink-2 text-paper px-3 py-2.5 pr-9",
+          "appearance-none w-full bg-ink-2 text-paper px-3 py-2.5 pe-9",
           "font-mono text-[11px] uppercase tracking-[0.12em]",
           "border border-paper/15 panel-cut-sm",
           "transition-all duration-200 ease-out",
@@ -538,7 +538,7 @@ export default function EnhanceToolsPanel({
             <>
               <Wand2 size={14} aria-hidden />
               {t("dashboard.enhance.action.run")}
-              <span className="ml-2 font-mono text-[10px] text-ink/60 normal-case tracking-wider">
+              <span className="ms-2 font-mono text-[10px] text-ink/60 normal-case tracking-wider">
                 {imagesCount > 0 ? `// ${imagesCount} img` : "// idle"}
               </span>
             </>

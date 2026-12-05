@@ -341,7 +341,7 @@ export default function GuidesCategoryViewV2({
                       }
                   }
                   className={[
-                    'glass panel-cut-sm relative grid w-full gap-4 overflow-hidden p-4 text-left',
+                    'glass panel-cut-sm relative grid w-full gap-4 overflow-hidden p-4 text-start',
                     'sm:grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:items-center',
                     styles.shadow,
                   ].join(' ')}
@@ -373,7 +373,7 @@ export default function GuidesCategoryViewV2({
                     <Icon size={17} />
                   </span>
 
-                  <span className="relative z-10 min-w-0 pr-12 sm:pr-0">
+                  <span className="relative z-10 min-w-0 pe-12 sm:pe-0">
                     <span className="flex flex-wrap items-center gap-2">
                       <strong className="font-display text-base font-black uppercase tracking-[-0.03em] text-paper">
                         {guide.title}

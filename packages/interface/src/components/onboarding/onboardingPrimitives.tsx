@@ -41,7 +41,7 @@ export function OnbSection({
           </div>
           {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
         </div>
-        {desc ? <p className={cx(skin.sectionDesc, icon ? 'sm:pl-11' : false)}>{desc}</p> : null}
+        {desc ? <p className={cx(skin.sectionDesc, icon ? 'sm:ps-11' : false)}>{desc}</p> : null}
       </header>
       {children}
     </section>
@@ -118,7 +118,7 @@ export function OnbSelect({
   const skin = useOnbSkin();
   return (
     <div className="relative">
-      <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className={cx(skin.select, 'pr-8')}>
+      <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className={cx(skin.select, 'pe-8')}>
         {options.map((opt) => (
           <option key={opt.value} value={opt.value}>{opt.label}</option>
         ))}

@@ -271,7 +271,7 @@ export default function SfxSectionV2({
                       <header className="relative z-10 flex items-start justify-between gap-3 p-4">
                         <button
                           type="button"
-                          className="panel-cut-sm group text-left"
+                          className="panel-cut-sm group text-start"
                           aria-label={t(
                             'resources.sfx.copyAria',
                             {

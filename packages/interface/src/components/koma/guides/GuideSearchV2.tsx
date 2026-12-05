@@ -655,7 +655,7 @@ export default function GuideSearchV2({
                         selected
                       }
                       className={[
-                        'panel-cut-sm grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 border p-3 text-left transition',
+                        'panel-cut-sm grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 border p-3 text-start transition',
                         selected
                           ? `${styles.border} ${styles.background} translate-x-1 ${styles.shadow}`
                           : 'border-transparent bg-paper/[0.018] hover:border-paper/12 hover:bg-paper/[0.035]',
@@ -738,7 +738,7 @@ export default function GuideSearchV2({
             )}
           </span>
 
-          <span className="ml-auto hidden items-center gap-1.5 sm:flex">
+          <span className="ms-auto hidden items-center gap-1.5 sm:flex">
             <FileText size={11} />
             KŌMA Archive Index
           </span>

@@ -286,7 +286,7 @@ export const ModelManagerModalNoir = ({
               </div>
 
               <button type="button" onClick={onClose} aria-label={t('modelManager.modal.closeAria')}
-                className="panel-cut-sm hard-hover mr-3 border border-paper/15 p-2 text-paper/50 hover:border-crimson/50 hover:text-crimson focus-visible:outline focus-visible:outline-2 focus-visible:outline-crimson">
+                className="panel-cut-sm hard-hover me-3 border border-paper/15 p-2 text-paper/50 hover:border-crimson/50 hover:text-crimson focus-visible:outline focus-visible:outline-2 focus-visible:outline-crimson">
                 <X size={15} />
               </button>
             </header>

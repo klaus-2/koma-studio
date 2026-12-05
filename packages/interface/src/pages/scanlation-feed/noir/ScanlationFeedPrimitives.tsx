@@ -36,7 +36,7 @@ export function FeedField({
     <label className="flex min-w-0 flex-1 flex-col gap-1.5">
       <span className="font-mono text-[9px] uppercase tracking-[0.22em] text-paper/45">
         {label}
-        {hint && <span className="ml-1.5 normal-case tracking-normal text-paper/30">{hint}</span>}
+        {hint && <span className="ms-1.5 normal-case tracking-normal text-paper/30">{hint}</span>}
       </span>
       {children}
     </label>
@@ -268,7 +268,7 @@ export const ToggleSwitch = memo(function ToggleSwitch({
       role="switch"
       aria-checked={checked}
       onClick={() => onChange(!checked)}
-      className={`panel-cut-sm flex w-full items-center gap-3 border p-3 text-left transition-all duration-150 ${checked
+      className={`panel-cut-sm flex w-full items-center gap-3 border p-3 text-start transition-all duration-150 ${checked
         ? 'border-crimson/50 bg-crimson/8 -translate-x-px -translate-y-px drop-shadow-[3px_3px_0_rgba(255,200,87,0.5)]'
         : 'border-paper/12 hover:border-paper/30'
         }`}

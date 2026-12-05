@@ -125,7 +125,7 @@ export const UpdateToastNoir = () => {
               <X size={12} />
             </button>
 
-            <div className="flex items-start gap-3 pr-5">
+            <div className="flex items-start gap-3 pe-5">
               <m.span aria-hidden
                 initial={{ rotate: -10, scale: 0.7 }} animate={{ rotate: 0, scale: 1 }}
                 transition={{ type: "spring", stiffness: 320, damping: 16, delay: 0.1 }}

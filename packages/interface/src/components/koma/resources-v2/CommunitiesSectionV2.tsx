@@ -187,7 +187,7 @@ export default function CommunitiesSectionV2({
                         </span>
                       </div>
 
-                      <h3 className="relative z-10 mt-5 pr-12 font-display text-xl font-black uppercase leading-none tracking-[-0.04em] text-paper">
+                      <h3 className="relative z-10 mt-5 pe-12 font-display text-xl font-black uppercase leading-none tracking-[-0.04em] text-paper">
                         {community.name}
                       </h3>
 

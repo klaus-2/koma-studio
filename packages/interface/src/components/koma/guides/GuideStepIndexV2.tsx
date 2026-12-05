@@ -148,7 +148,7 @@ export default function GuideStepIndexV2({
                             : undefined
                         }
                         className={[
-                          'panel-cut-sm flex w-full items-center gap-3 border px-3 py-2.5 text-left transition',
+                          'panel-cut-sm flex w-full items-center gap-3 border px-3 py-2.5 text-start transition',
                           active
                             ? `${toneStyles.border} ${toneStyles.background} ${toneStyles.shadow}`
                             : done
@@ -220,7 +220,7 @@ export default function GuideStepIndexV2({
                 <button
                   key={recent.id}
                   type="button"
-                  className="panel-cut-sm flex w-full items-center gap-2 px-2 py-2 text-left text-xs text-paper/35 transition hover:bg-paper/[0.035] hover:text-paper"
+                  className="panel-cut-sm flex w-full items-center gap-2 px-2 py-2 text-start text-xs text-paper/35 transition hover:bg-paper/[0.035] hover:text-paper"
                   onClick={() =>
                     onNavigateEntry(
                       recent.category,

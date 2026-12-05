@@ -365,7 +365,7 @@ export default function FontsSectionV2({
                       </span>
 
                       <header className="relative z-10 flex items-start justify-between gap-4 p-4">
-                        <div className="flex min-w-0 items-start gap-3 pr-10">
+                        <div className="flex min-w-0 items-start gap-3 pe-10">
                           <ResourceThumbV2
                             image={font.image}
                             fallback={Type}

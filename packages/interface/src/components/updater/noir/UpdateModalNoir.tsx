@@ -110,7 +110,7 @@ export const UpdateModalNoir = ({
 
       {/* Header */}
       <header className="flex items-start justify-between gap-3 px-6 pb-4 pt-6">
-        <div className="flex min-w-0 items-start gap-3.5 pr-4">
+        <div className="flex min-w-0 items-start gap-3.5 pe-4">
           <m.span
             aria-hidden
             initial={{ rotate: -8, scale: 0.8 }}

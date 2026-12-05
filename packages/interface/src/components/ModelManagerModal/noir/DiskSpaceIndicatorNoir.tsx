@@ -34,7 +34,7 @@ export const DiskSpaceIndicatorNoir = ({
           <span aria-hidden className="mx-1.5 text-crimson/60">/</span>
           {t("modelManager.disk.models", { installed: installedCount, total: totalCount, size: formatBytes(installedSizeBytes) })}
         </span>
-        {diskSpace && <span className={`ml-auto font-bold ${pctColor}`}>{usagePercent.toFixed(0)}%</span>}
+        {diskSpace && <span className={`ms-auto font-bold ${pctColor}`}>{usagePercent.toFixed(0)}%</span>}
       </div>
 
       {diskSpace ? (
@@ -68,7 +68,7 @@ export const DiskSpaceIndicatorNoir = ({
                 {t("modelManager.storage.customBadge")}
               </span>
             )}
-            <div className="ml-auto flex items-center gap-1.5">
+            <div className="ms-auto flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => void storage.chooseFolder()}

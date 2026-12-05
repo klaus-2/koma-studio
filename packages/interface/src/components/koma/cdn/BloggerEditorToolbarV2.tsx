@@ -263,7 +263,7 @@ export function BloggerEditorToolbarV2({
 
       <button
         type="button"
-        className="btn-primary ml-auto !min-h-9 !px-3 !py-2"
+        className="btn-primary ms-auto !min-h-9 !px-3 !py-2"
         disabled={
           !configReady ||
           insertBusy

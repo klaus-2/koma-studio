@@ -385,7 +385,7 @@ export default function GlossarySectionV2({
                             >
                               <button
                                 type="button"
-                                className="panel-cut-sm grid w-full gap-3 p-4 text-left sm:grid-cols-[minmax(150px,0.35fr)_auto_minmax(0,1fr)_auto] sm:items-center"
+                                className="panel-cut-sm grid w-full gap-3 p-4 text-start sm:grid-cols-[minmax(150px,0.35fr)_auto_minmax(0,1fr)_auto] sm:items-center"
                                 aria-expanded={
                                   expanded
                                 }

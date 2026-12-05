@@ -138,7 +138,7 @@ export function OnboardingToolsHealingStep({
           data-testid="tools-reference-toggle"
           aria-expanded={referenceOpen}
           onClick={() => setReferenceOpen((prev) => !prev)}
-          className="flex w-full items-center justify-between gap-2 text-left"
+          className="flex w-full items-center justify-between gap-2 text-start"
         >
           <span className={skin.itemTitle}>{t('onboarding.tools.referenceToggle')}</span>
           <ChevronDown

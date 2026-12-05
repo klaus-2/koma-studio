@@ -209,7 +209,7 @@ export const renderSettingsGeneralTabNoir = ({
           return (
             <button key={family.id} type="button" onClick={() => setCurrentFamily(family.id)}
               aria-pressed={active}
-              className={`panel-cut-sm hard-hover relative flex items-center gap-3 border p-4 text-left transition-colors ${active ? "border-crimson/60 bg-crimson/8" : "border-paper/12 bg-ink/50"
+              className={`panel-cut-sm hard-hover relative flex items-center gap-3 border p-4 text-start transition-colors ${active ? "border-crimson/60 bg-crimson/8" : "border-paper/12 bg-ink/50"
                 }`}>
               <span aria-hidden className={`font-display text-3xl font-black ${active ? "text-crimson" : "text-paper/15"}`}>
                 {family.glyph}
@@ -235,7 +235,7 @@ export const renderSettingsGeneralTabNoir = ({
           return (
             <button key={opt.id} type="button" onClick={() => setCurrentTheme(opt.id)}
               aria-pressed={active}
-              className={`panel-cut-sm hard-hover relative flex items-center gap-3 border p-4 text-left transition-colors ${active ? "border-crimson/60 bg-crimson/8" : "border-paper/12 bg-ink/50"
+              className={`panel-cut-sm hard-hover relative flex items-center gap-3 border p-4 text-start transition-colors ${active ? "border-crimson/60 bg-crimson/8" : "border-paper/12 bg-ink/50"
                 }`}>
               <span aria-hidden className={`font-display text-3xl font-black ${active ? "text-crimson" : "text-paper/15"}`}>{opt.jp}</span>
               <span className="min-w-0">

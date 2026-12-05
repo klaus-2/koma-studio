@@ -34,7 +34,7 @@ export const AioSectionNoir = ({
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="group flex w-full items-center gap-2.5 px-3.5 py-3 text-left"
+        className="group flex w-full items-center gap-2.5 px-3.5 py-3 text-start"
       >
         <span className="flex h-7 w-7 shrink-0 items-center justify-center bg-crimson/12 text-crimson panel-cut-sm">
           <Icon size={14} strokeWidth={2.4} />

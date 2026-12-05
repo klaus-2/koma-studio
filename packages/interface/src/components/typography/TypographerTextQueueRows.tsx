@@ -78,7 +78,7 @@ export const TypographerQueueRowNoir = memo(function TypographerQueueRowNoir({
       aria-pressed={selected}
       {...ROW_MOTION}
       onClick={() => onSelect(item.id)}
-      className={`panel-cut-sm relative flex w-full items-center gap-2 border px-2.5 py-2 text-left transition-colors ${selected ? 'border-crimson/50 bg-crimson/[0.06]'
+      className={`panel-cut-sm relative flex w-full items-center gap-2 border px-2.5 py-2 text-start transition-colors ${selected ? 'border-crimson/50 bg-crimson/[0.06]'
         : item.status === 'applied' ? 'border-paper/8 bg-ink/40 opacity-60'
           : 'border-paper/10 bg-ink/60 hover:border-paper/25'
         }`}
@@ -92,7 +92,7 @@ export const TypographerQueueRowNoir = memo(function TypographerQueueRowNoir({
         {item.text}
       </span>
       <span className={`shrink-0 border px-1.5 py-0.5 font-mono text-[8px] uppercase tracking-[0.14em] ${STATUS_CHIP[item.status]}`}>
-        {item.status === 'pending' && <span className="blink mr-0.5">●</span>}
+        {item.status === 'pending' && <span className="blink me-0.5">●</span>}
         {statusLabel}
       </span>
     </m.button>

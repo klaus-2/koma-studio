@@ -63,7 +63,7 @@ interface SettingsIntegrationsTabArgs {
 }
 
 const LiveDot = ({ on }: { on: boolean }) => (
-  <span aria-hidden className={`ml-2 inline-block h-2 w-2 ${on ? "blink bg-mint" : "bg-paper/20"}`} />
+  <span aria-hidden className={`ms-2 inline-block h-2 w-2 ${on ? "blink bg-mint" : "bg-paper/20"}`} />
 );
 
 const CardFooter = ({ secure, secureLabel, fallbackLabel, persistLabel, children }: {
@@ -153,7 +153,7 @@ export const renderSettingsIntegrationsTabNoir = (a: SettingsIntegrationsTabArgs
 
         <div className="mt-4">
           <IntegGuide title={t("settings.integrations.discord.howToSetup")}>
-            <ol className="list-decimal space-y-1 pl-4 font-mono text-[11px] text-paper/60">
+            <ol className="list-decimal space-y-1 ps-4 font-mono text-[11px] text-paper/60">
               <li>{t("settings.integrations.discord.step1")} <strong className="text-paper">{t("settings.integrations.discord.step1Strong")}</strong>.</li>
               <li>{t("settings.integrations.discord.step2")}</li>
             </ol>
@@ -310,7 +310,7 @@ export const renderSettingsIntegrationsTabNoir = (a: SettingsIntegrationsTabArgs
 
         <div className="mt-4 space-y-2">
           <IntegGuide title={t("settings.integrations.blogger.credentialsGuideTitle")}>
-            <ol className="list-decimal space-y-1 pl-4 font-mono text-[11px] text-paper/60">
+            <ol className="list-decimal space-y-1 ps-4 font-mono text-[11px] text-paper/60">
               <li>{t("settings.integrations.blogger.step1")} <strong className="text-paper">{t("settings.integrations.blogger.term.googleCloudConsole")}</strong>, {t("settings.integrations.blogger.step1Suffix")}</li>
               <li>{t("settings.integrations.blogger.step2")} <strong className="text-paper">{t("settings.integrations.blogger.term.bloggerApiV3")}</strong> {t("settings.integrations.blogger.step2And")} <strong className="text-paper">{t("settings.integrations.blogger.term.googleDriveApi")}</strong>.</li>
               <li>{t("settings.integrations.blogger.step3")} <strong className="text-paper">{t("settings.integrations.blogger.term.oauthClientId")}</strong> ({t("settings.integrations.blogger.webApplication")}).</li>
@@ -428,7 +428,7 @@ export const renderSettingsIntegrationsTabNoir = (a: SettingsIntegrationsTabArgs
 
         <div className="mt-4">
           <IntegGuide title={t("settings.integrations.imgur.quickGuideTitle")}>
-            <ol className="list-decimal space-y-1 pl-4 font-mono text-[11px] text-paper/60">
+            <ol className="list-decimal space-y-1 ps-4 font-mono text-[11px] text-paper/60">
               <li>{t("settings.integrations.imgur.step1")} <strong className="text-paper">{t("settings.integrations.imgur.term.clientId")}</strong>.</li>
               <li>{t("settings.integrations.imgur.step2")}</li>
               <li>{t("settings.integrations.imgur.step3")} <code className="text-azure">{t("settings.integrations.imgur.authorizationHeaderExample")}</code>. {t("settings.integrations.imgur.step3Suffix")}</li>

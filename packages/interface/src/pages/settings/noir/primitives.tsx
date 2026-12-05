@@ -57,7 +57,7 @@ export const Field = ({ label, optional, children, className = "" }: {
   <label className={`flex flex-col gap-1.5 ${className}`}>
     <span className="font-mono text-[9px] uppercase tracking-[0.24em] text-paper/40">
       <span aria-hidden className="text-crimson">//</span> {label}
-      {optional && <span className="ml-1 text-paper/25">(opt)</span>}
+      {optional && <span className="ms-1 text-paper/25">(opt)</span>}
     </span>
     {children}
   </label>

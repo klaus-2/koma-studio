@@ -150,7 +150,7 @@ export const TextEffectPopoverNoir = ({
             <button
               type="button"
               data-effect-id="none"
-              className={`flex items-center gap-2.5 border px-2.5 py-2 text-left transition-colors ${
+              className={`flex items-center gap-2.5 border px-2.5 py-2 text-start transition-colors ${
                 value === 'none'
                   ? 'border-crimson bg-crimson/15'
                   : 'border-paper/12 bg-ink/50 hover:border-paper/25 hover:bg-paper/5'
@@ -177,7 +177,7 @@ export const TextEffectPopoverNoir = ({
 
           <div
             ref={gridRef}
-            className="noir-scroll grid max-h-64 grid-cols-2 gap-1.5 overflow-y-auto pr-0.5"
+            className="noir-scroll grid max-h-64 grid-cols-2 gap-1.5 overflow-y-auto pe-0.5"
             role="listbox"
             aria-label={t('dashboard.typography.effect.panelTitle')}
             onKeyDown={handleGridKeyDown}
@@ -192,7 +192,7 @@ export const TextEffectPopoverNoir = ({
                   aria-selected={selected}
                   data-effect-id={preset.id}
                   title={t(preset.description)}
-                  className={`flex flex-col overflow-hidden border text-left transition-colors ${
+                  className={`flex flex-col overflow-hidden border text-start transition-colors ${
                     selected
                       ? 'border-crimson bg-crimson/15'
                       : 'border-paper/12 bg-ink/60 hover:border-paper/30'

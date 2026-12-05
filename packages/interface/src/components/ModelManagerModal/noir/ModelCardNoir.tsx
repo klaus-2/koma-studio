@@ -157,7 +157,7 @@ export const ModelCardNoir = ({
       {selected && <span aria-hidden className="absolute left-0 top-0 h-full w-[3px] bg-crimson" />}
 
       {/* Header */}
-      <header className="flex items-start justify-between gap-2 pr-3">
+      <header className="flex items-start justify-between gap-2 pe-3">
         <div className="min-w-0">
           <h4 className="flex flex-wrap items-center gap-2 font-display text-sm font-extrabold uppercase tracking-tight text-paper">
             {model.name}

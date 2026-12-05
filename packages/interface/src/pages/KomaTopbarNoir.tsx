@@ -475,7 +475,7 @@ const KomaTopbarNoir = memo(function KomaTopbarNoir(props: KomaTopbarProps) {
               !isCompactViewport && '@min-[860px]/topbar:hidden',
             )}
           >
-            <span className="flex items-center gap-1.5 py-1.5 pl-3 pr-2.5 font-mono text-[11px] font-bold uppercase tracking-wider">
+            <span className="flex items-center gap-1.5 py-1.5 ps-3 pe-2.5 font-mono text-[11px] font-bold uppercase tracking-wider">
               {currentNavItem && <currentNavItem.icon size={13} aria-hidden="true" />}
               <span>{currentNavItem?.label ?? mode}</span>
             </span>
@@ -487,7 +487,7 @@ const KomaTopbarNoir = memo(function KomaTopbarNoir(props: KomaTopbarProps) {
               aria-haspopup="dialog"
               aria-expanded={mobileNavOpen}
               className={cn(
-                'grid place-items-center pl-1.5 pr-3 transition-colors focus-visible:bg-ink/20 focus-visible:outline-none',
+                'grid place-items-center ps-1.5 pe-3 transition-colors focus-visible:bg-ink/20 focus-visible:outline-none',
                 mobileNavOpen ? 'bg-ink/20' : 'hover:bg-ink/15',
               )}
             >
@@ -500,7 +500,7 @@ const KomaTopbarNoir = memo(function KomaTopbarNoir(props: KomaTopbarProps) {
             </button>
           </div>
 
-        <div className="relative z-10 ml-auto flex flex-shrink-0 items-center gap-1.5">
+        <div className="relative z-10 ms-auto flex flex-shrink-0 items-center gap-1.5">
           <KomaZoomControls />
 
           <div

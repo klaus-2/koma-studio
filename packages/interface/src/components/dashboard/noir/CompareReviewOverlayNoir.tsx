@@ -191,7 +191,7 @@ export default function CompareReviewOverlayNoir({
         <div
           role="group"
           aria-label={t('dashboard.compareReview.title')}
-          className="ml-auto flex items-center border border-paper/10 bg-ink/60 panel-cut-sm"
+          className="ms-auto flex items-center border border-paper/10 bg-ink/60 panel-cut-sm"
         >
           {VIEW_TOGGLE_ORDER.map((view) => (
             <button

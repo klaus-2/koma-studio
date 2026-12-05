@@ -37,7 +37,7 @@ export default function FirstRunSlowNoticeNoir({
         <X size={12} aria-hidden />
       </button>
 
-      <div className="flex items-start gap-3 pr-5">
+      <div className="flex items-start gap-3 pe-5">
         <span
           aria-hidden
           className="panel-cut-sm flex h-9 w-9 shrink-0 items-center justify-center border border-gold bg-gold/10 text-gold"

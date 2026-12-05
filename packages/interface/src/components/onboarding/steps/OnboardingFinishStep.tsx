@@ -90,7 +90,7 @@ export function OnboardingFinishStep({
                   <dd className={cx('mt-1 truncate', skin.itemTitle)}>
                     {row.value}
                     {row.tone === 'warn' ? (
-                      <span className="ml-2 align-middle"><OnbBadge tone="warn">{t('onboarding.finish.modelsNone')}</OnbBadge></span>
+                      <span className="ms-2 align-middle"><OnbBadge tone="warn">{t('onboarding.finish.modelsNone')}</OnbBadge></span>
                     ) : null}
                   </dd>
                 </div>

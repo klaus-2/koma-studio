@@ -104,7 +104,7 @@ export const LegalHubPage = ({ documentId }: LegalHubPageProps) => {
                     type="button"
                     aria-current={active ? 'page' : undefined}
                     onClick={() => navigateToLegalDocument(item.id)}
-                    className={`panel-cut-sm flex flex-col gap-0.5 border px-3 py-2.5 text-left transition-all duration-150 ${active
+                    className={`panel-cut-sm flex flex-col gap-0.5 border px-3 py-2.5 text-start transition-all duration-150 ${active
                         ? 'border-crimson bg-crimson/10 -translate-x-0.5 -translate-y-0.5 drop-shadow-[3px_3px_0_rgba(255,200,87,0.85)]'
                         : 'border-paper/10 hover:border-paper/30'
                       }`}
@@ -120,7 +120,7 @@ export const LegalHubPage = ({ documentId }: LegalHubPageProps) => {
                         {item.title}
                       </strong>
                     </span>
-                    <span className="pl-6 font-mono text-[8.5px] uppercase tracking-[0.18em] text-paper/40">
+                    <span className="ps-6 font-mono text-[8.5px] uppercase tracking-[0.18em] text-paper/40">
                       {item.eyebrow}
                     </span>
                   </button>

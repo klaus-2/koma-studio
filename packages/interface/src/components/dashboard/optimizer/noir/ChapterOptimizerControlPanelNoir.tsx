@@ -148,7 +148,7 @@ export default function ChapterOptimizerControlPanelNoir({
                 type="button"
                 aria-pressed={active}
                 className={[
-                  'offset-card panel-cut-sm min-h-24 border p-3 text-left',
+                  'offset-card panel-cut-sm min-h-24 border p-3 text-start',
                   active
                     ? 'border-crimson/65 bg-crimson/10 drop-shadow-[4px_4px_0_color-mix(in_srgb,var(--noir-crimson)_30%,transparent)]'
                     : 'border-paper/10 bg-ink/50 hover:border-crimson/35',

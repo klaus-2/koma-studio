@@ -61,7 +61,7 @@ export function BloggerUploadQueueItemV2({
         </div>
 
         <div className="relative z-10 min-w-0 space-y-3 p-4">
-          <div className="flex flex-wrap items-start justify-between gap-3 pr-12">
+          <div className="flex flex-wrap items-start justify-between gap-3 pe-12">
             <div className="min-w-0">
               <span className="kicker block text-[0.55rem]">
                 CDN asset

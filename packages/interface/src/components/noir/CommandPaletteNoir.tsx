@@ -5,7 +5,7 @@ import { KomaDialog } from '@koma/ui/components/dialog';
 import type { CommandPaletteProps } from '../CommandPaletteClassic';
 
 const inputCls =
-  "panel-cut-sm w-full border border-paper/12 bg-ink py-2 pl-8 pr-3 font-mono text-[11px] text-paper placeholder:text-paper/25 focus-visible:outline focus-visible:outline-2 focus-visible:outline-crimson";
+  "panel-cut-sm w-full border border-paper/12 bg-ink py-2 ps-8 pe-3 font-mono text-[11px] text-paper placeholder:text-paper/25 focus-visible:outline focus-visible:outline-2 focus-visible:outline-crimson";
 const keycapCls =
   "panel-cut-sm inline-flex min-h-[24px] items-center border border-paper/15 bg-ink px-2 font-mono text-[10px] font-bold tracking-[0.04em] text-paper";
 

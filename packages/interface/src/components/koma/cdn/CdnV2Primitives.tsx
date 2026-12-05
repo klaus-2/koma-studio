@@ -183,7 +183,7 @@ export function EditorialCdnHero({
         aria-hidden="true"
       />
 
-      <div className="relative z-10 flex flex-col gap-7 pr-8 xl:flex-row xl:items-end xl:justify-between">
+      <div className="relative z-10 flex flex-col gap-7 pe-8 xl:flex-row xl:items-end xl:justify-between">
         <div className="max-w-3xl">
           <div className="mb-4 flex flex-wrap items-center gap-2">
             <span

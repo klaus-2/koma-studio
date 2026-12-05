@@ -99,7 +99,7 @@ export function BloggerWorkspaceNavV2({
 
       <button
         type="button"
-        className="btn-ghost sm:ml-auto"
+        className="btn-ghost sm:ms-auto"
         onClick={() =>
           openSettingsOnIntegrationsTab?.()
         }

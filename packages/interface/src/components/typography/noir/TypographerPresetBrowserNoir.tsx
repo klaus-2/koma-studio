@@ -191,7 +191,7 @@ export const TypographerPresetBrowserNoir = ({
             <ChevronRight size={10} />
           </m.span>
           {isExpanded ? <FolderOpen size={10} className="text-gold" /> : <Folder size={10} />}
-          <span className="min-w-0 flex-1 truncate text-left">{node.folder.name}</span>
+          <span className="min-w-0 flex-1 truncate text-start">{node.folder.name}</span>
           <span className="border border-paper/15 px-1 text-[8px] text-paper/35">{presetCount}</span>
         </button>
         <div
@@ -204,7 +204,7 @@ export const TypographerPresetBrowserNoir = ({
           aria-hidden={!isExpanded}
         >
           <div className="min-h-0 overflow-hidden">
-            <div className="space-y-1 border-l border-paper/8 pl-2">
+            <div className="space-y-1 border-l border-paper/8 ps-2">
               {node.presets.map(renderPresetItem)}
               {node.children.map((child) => renderFolderNode(child, depth + 1))}
             </div>
@@ -373,7 +373,7 @@ const PresetQuickEdit = React.forwardRef<HTMLDivElement, PresetQuickEditProps>(
           <Type size={11} className="text-crimson" />
           <span className="kicker !text-[9px]">// QUICK EDIT</span>
           <button type="button" onClick={onClose}
-            className="ml-auto p-0.5 text-paper/35 hover:text-crimson">
+            className="ms-auto p-0.5 text-paper/35 hover:text-crimson">
             <X size={11} />
           </button>
         </div>

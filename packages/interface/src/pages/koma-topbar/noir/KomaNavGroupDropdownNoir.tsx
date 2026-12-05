@@ -111,7 +111,7 @@ export default function KomaNavGroupDropdownNoir({
                         aria-disabled={isDisabled}
                         onClick={() => onModeSelect(item.mode)}
                         className={cn(
-                          'panel-cut-sm group/item flex items-center gap-3 px-2.5 py-2 text-left transition-all duration-150',
+                          'panel-cut-sm group/item flex items-center gap-3 px-2.5 py-2 text-start transition-all duration-150',
                           isActive
                             ? 'bg-crimson text-ink'
                             : 'text-paper hover:-translate-x-0.5 hover:bg-ink-3 hover:shadow-hard-crimson',
@@ -133,7 +133,7 @@ export default function KomaNavGroupDropdownNoir({
                         {item.hasSubMode && (
                           <span
                             className={cn(
-                              'ml-auto shrink-0 font-mono text-[8px] font-bold uppercase tracking-widest',
+                              'ms-auto shrink-0 font-mono text-[8px] font-bold uppercase tracking-widest',
                               isActive ? 'text-ink/80' : 'text-azure',
                             )}
                           >

@@ -164,7 +164,7 @@ export default memo(function AioStageTimingPanel({
           role="dialog"
           aria-label={title}
           className={cn(
-            'absolute bottom-full right-0 z-[230] mb-2 flex max-h-[60vh] w-72 flex-col gap-2 overflow-y-auto whitespace-normal p-3 text-left font-mono text-[11px] font-normal normal-case tracking-normal',
+            'absolute bottom-full right-0 z-[230] mb-2 flex max-h-[60vh] w-72 flex-col gap-2 overflow-y-auto whitespace-normal p-3 text-start font-mono text-[11px] font-normal normal-case tracking-normal',
             skin.panel,
           )}
         >

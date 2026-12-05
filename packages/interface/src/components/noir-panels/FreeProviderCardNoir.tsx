@@ -253,7 +253,7 @@ export const FreeProviderCard = ({
                     type="button"
                     aria-expanded={modelPickerOpen}
                     aria-controls={modelInputListId}
-                    className="panel-cut-sm flex w-full items-center justify-between gap-3 border border-paper/15 bg-ink/70 px-3 py-2.5 text-left transition-colors hover:border-crimson/50"
+                    className="panel-cut-sm flex w-full items-center justify-between gap-3 border border-paper/15 bg-ink/70 px-3 py-2.5 text-start transition-colors hover:border-crimson/50"
                   >
                     <span className="min-w-0">
                       <span className="block truncate font-display text-[11.5px] font-bold text-paper">
@@ -303,7 +303,7 @@ export const FreeProviderCard = ({
                             onChange({ model: model.apiModel });
                             setModelPickerOpen(false);
                           }}
-                          className={`flex items-start gap-2 border-l-2 px-2.5 py-2 text-left transition-colors ${isSelected
+                          className={`flex items-start gap-2 border-l-2 px-2.5 py-2 text-start transition-colors ${isSelected
                               ? 'border-l-crimson bg-crimson/10'
                               : 'border-l-transparent hover:bg-paper/5'
                             }`}

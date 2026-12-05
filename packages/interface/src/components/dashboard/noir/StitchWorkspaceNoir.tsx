@@ -150,7 +150,7 @@ export const StitchWorkspaceNoir = ({
               const active = selectedBatchIndex === idx;
               return (
                 <button key={batch.id} type="button" onClick={() => onSelectBatchIndex(idx)}
-                  className={`panel-cut-sm block w-full space-y-2 border p-3 text-left transition-all duration-200 ${active ? 'border-crimson/60 bg-crimson/8 -translate-x-0.5 -translate-y-0.5 shadow-[4px_4px_0_color-mix(in_srgb,var(--noir-crimson)_25%,transparent)]' : 'border-paper/10 bg-ink hover:border-paper/25'
+                  className={`panel-cut-sm block w-full space-y-2 border p-3 text-start transition-all duration-200 ${active ? 'border-crimson/60 bg-crimson/8 -translate-x-0.5 -translate-y-0.5 shadow-[4px_4px_0_color-mix(in_srgb,var(--noir-crimson)_25%,transparent)]' : 'border-paper/10 bg-ink hover:border-paper/25'
                     }`}>
                   <div className="flex items-start justify-between gap-2">
                     <div>

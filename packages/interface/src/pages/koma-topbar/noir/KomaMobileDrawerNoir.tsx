@@ -100,7 +100,7 @@ export default function KomaMobileDrawerNoir({
                       aria-disabled={isDisabled}
                       onClick={() => onModeChange(item.mode)}
                       className={cn(
-                        'panel-cut-sm group flex items-center gap-3 px-3 py-2.5 text-left transition-all duration-150',
+                        'panel-cut-sm group flex items-center gap-3 px-3 py-2.5 text-start transition-all duration-150',
                         isActive ? 'bg-crimson text-ink shadow-hard-gold' : 'bg-ink-3/60 text-paper hover:-translate-x-0.5 hover:bg-ink-3 hover:shadow-hard-crimson',
                         isDisabled && 'cursor-not-allowed opacity-40',
                       )}

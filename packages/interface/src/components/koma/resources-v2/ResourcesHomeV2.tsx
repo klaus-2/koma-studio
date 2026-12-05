@@ -171,7 +171,7 @@ export default function ResourcesHomeV2() {
                         }
                   }
                   className={[
-                    'glass panel-cut-sm relative min-h-64 overflow-hidden border p-5 text-left',
+                    'glass panel-cut-sm relative min-h-64 overflow-hidden border p-5 text-start',
                     styles.border,
                     styles.shadow,
                   ].join(' ')}
@@ -213,7 +213,7 @@ export default function ResourcesHomeV2() {
                     <Icon size={20} />
                   </span>
 
-                  <h2 className="relative z-10 mt-7 max-w-xs pr-10 font-display text-xl font-black uppercase leading-none tracking-[-0.045em] text-paper">
+                  <h2 className="relative z-10 mt-7 max-w-xs pe-10 font-display text-xl font-black uppercase leading-none tracking-[-0.045em] text-paper">
                     {label}
                   </h2>
 

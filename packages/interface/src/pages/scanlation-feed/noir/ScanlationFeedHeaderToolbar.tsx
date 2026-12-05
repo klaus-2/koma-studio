@@ -103,7 +103,7 @@ export default function ScanlationFeedHeaderToolbar({
           })}
         </nav>
         {tab !== 'moderation' && (
-          <button type="button" className={`${feedBtn.primary} ml-auto`} onClick={onOpenComposer}>
+          <button type="button" className={`${feedBtn.primary} ms-auto`} onClick={onOpenComposer}>
             <Plus size={14} />
             {t('feed.actions.createPost', { type: composerTypeLabel.toLowerCase() })}
           </button>

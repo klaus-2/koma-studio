@@ -62,7 +62,7 @@ export default memo(function RegionIssuesPanel({
     ? 'panel-cut-sm inline-flex shrink-0 items-center border border-crimson/40 bg-crimson/10 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.16em] text-crimson'
     : 'koma-aio-section__badge';
   const rowClass = noir
-    ? 'panel-cut-sm hard-hover flex w-full items-center gap-2 border border-paper/12 bg-transparent px-2 py-1.5 text-left font-mono text-[10px] text-paper focus-visible:outline focus-visible:outline-2 focus-visible:outline-crimson'
+    ? 'panel-cut-sm hard-hover flex w-full items-center gap-2 border border-paper/12 bg-transparent px-2 py-1.5 text-start font-mono text-[10px] text-paper focus-visible:outline focus-visible:outline-2 focus-visible:outline-crimson'
     : 'koma-btn koma-btn--ghost koma-btn--full';
   const adjustClass = noir
     ? 'panel-cut-sm grid h-6 w-6 shrink-0 place-items-center border border-paper/20 bg-transparent text-paper hover:border-crimson hover:text-crimson'

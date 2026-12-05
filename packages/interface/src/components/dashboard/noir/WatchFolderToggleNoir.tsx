@@ -22,7 +22,7 @@ export const WatchFolderToggleNoir = (): ReactElement | null => {
           {t("dashboard.watchFolder.title")}
         </span>
         <span
-          className={`ml-auto font-mono text-[9px] uppercase tracking-[0.16em] ${watch.active ? "text-crimson" : "text-paper/40"}`}
+          className={`ms-auto font-mono text-[9px] uppercase tracking-[0.16em] ${watch.active ? "text-crimson" : "text-paper/40"}`}
         >
           {watch.active ? t("dashboard.watchFolder.watching") : t("dashboard.watchFolder.idle")}
         </span>

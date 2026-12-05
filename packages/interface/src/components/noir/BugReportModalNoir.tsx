@@ -17,7 +17,7 @@ const inputCls =
 const FieldLbl = ({ children, required }: { children: ReactNode; required?: boolean }) => (
   <span className="mb-1.5 block font-mono text-[9px] uppercase tracking-[0.24em] text-paper/40">
     <span aria-hidden className="text-crimson">//</span> {children}
-    {required && <span className="ml-1 text-crimson">*</span>}
+    {required && <span className="ms-1 text-crimson">*</span>}
   </span>
 );
 const MiniAlert = ({ tone, children }: { tone: 'info' | 'warn' | 'error' | 'success'; children: ReactNode }) => {

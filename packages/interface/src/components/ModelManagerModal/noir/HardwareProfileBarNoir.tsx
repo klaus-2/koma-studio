@@ -305,7 +305,7 @@ export const HardwareProfileBarNoir = ({ className }: HardwareProfileBarProps) =
                     <button
                       type="button"
                       onClick={() => handleSelectDevice('auto')}
-                      className={`block w-full px-3 py-1.5 text-left font-mono text-[11px] transition-colors hover:bg-paper/10 ${
+                      className={`block w-full px-3 py-1.5 text-start font-mono text-[11px] transition-colors hover:bg-paper/10 ${
                         !overrides.device ? 'bg-crimson/15 text-crimson' : 'text-paper/80'
                       }`}
                     >
@@ -314,7 +314,7 @@ export const HardwareProfileBarNoir = ({ className }: HardwareProfileBarProps) =
                     <button
                       type="button"
                       onClick={() => handleSelectDevice(CPU_ONLY_DEVICE_KEY)}
-                      className={`block w-full px-3 py-1.5 text-left font-mono text-[11px] transition-colors hover:bg-paper/10 ${
+                      className={`block w-full px-3 py-1.5 text-start font-mono text-[11px] transition-colors hover:bg-paper/10 ${
                         overrides.device === CPU_ONLY_DEVICE_KEY
                           ? 'bg-crimson/15 text-crimson'
                           : 'text-paper/80'
@@ -339,7 +339,7 @@ export const HardwareProfileBarNoir = ({ className }: HardwareProfileBarProps) =
                           key={item.value}
                           type="button"
                           onClick={() => handleSelectDevice(item.value)}
-                          className={`block w-full px-3 py-1 text-left font-mono text-[11px] transition-colors hover:bg-paper/10 ${
+                          className={`block w-full px-3 py-1 text-start font-mono text-[11px] transition-colors hover:bg-paper/10 ${
                             overrides.device === item.value
                               ? 'bg-crimson/15 text-crimson'
                               : 'text-paper/75'

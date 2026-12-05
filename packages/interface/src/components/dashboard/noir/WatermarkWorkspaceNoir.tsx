@@ -911,7 +911,7 @@ const WatermarkWorkspaceNoir = ({
             const active = selectedPresetId === p.id;
             return (
               <button key={p.id} type="button" onClick={() => applyPreset(p)}
-                className={`panel-cut-sm flex flex-col gap-0.5 border p-2 text-left transition-all duration-150 ${active ? 'border-crimson/60 bg-crimson/10 -translate-x-0.5 -translate-y-0.5 shadow-[3px_3px_0_color-mix(in_srgb,var(--noir-crimson)_30%,transparent)]' : 'border-paper/10 bg-ink hover:border-paper/25'
+                className={`panel-cut-sm flex flex-col gap-0.5 border p-2 text-start transition-all duration-150 ${active ? 'border-crimson/60 bg-crimson/10 -translate-x-0.5 -translate-y-0.5 shadow-[3px_3px_0_color-mix(in_srgb,var(--noir-crimson)_30%,transparent)]' : 'border-paper/10 bg-ink hover:border-paper/25'
                   }`}>
                 <span className="truncate font-display text-[11px] font-bold uppercase tracking-tight">{p.name}</span>
                 <span className={`font-mono text-[8px] uppercase tracking-wider ${p.kind === 'builtin' ? 'text-azure' : 'text-mint'}`}>

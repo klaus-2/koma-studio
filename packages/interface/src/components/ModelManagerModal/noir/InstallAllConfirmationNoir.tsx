@@ -60,7 +60,7 @@ export const InstallAllConfirmationNoir = ({
 
             <p className="mb-3 text-sm text-paper/70">{t("modelManager.installAll.warning")}</p>
 
-            <ul className="mb-4 space-y-1.5 border-l-2 border-crimson/40 pl-3 font-mono text-[11px] text-paper/60">
+            <ul className="mb-4 space-y-1.5 border-l-2 border-crimson/40 ps-3 font-mono text-[11px] text-paper/60">
               <li><span aria-hidden className="text-crimson">▸</span> {t("modelManager.installAll.totalSize", { size: formatBytes(totalBytes) })}</li>
               {stageLabels && stageLabels.length > 1 && (
                 <li><span aria-hidden className="text-crimson">▸</span> {t("modelManager.installAll.multiStage.stagesList", { stages: stageLabels.join(", ") })}</li>

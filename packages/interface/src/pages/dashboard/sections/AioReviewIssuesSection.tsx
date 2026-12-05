@@ -343,7 +343,7 @@ export default function AioReviewIssuesSection(props: {
             <button
               key={`${row.imageId}-${row.regionId}`}
               type="button"
-              className="grid w-full grid-cols-2 gap-2 border-b border-current/10 py-1 text-left hover:bg-current/5"
+              className="grid w-full grid-cols-2 gap-2 border-b border-current/10 py-1 text-start hover:bg-current/5"
               onClick={() => {
                 setActiveId(row.imageId);
                 setAioSelectedRegionByImage((prev) => ({

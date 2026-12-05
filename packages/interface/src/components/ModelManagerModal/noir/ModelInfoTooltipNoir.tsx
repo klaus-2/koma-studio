@@ -38,7 +38,7 @@ export const ModelInfoTooltipNoir = ({ model }: { model: TranslationModel }) => 
         </TooltipTrigger>
         <TooltipContent side="left" className="glass panel-cut-sm z-[140] max-w-sm p-3.5 text-paper">
           <div className="font-display text-xs font-black uppercase tracking-tight text-paper">
-            <span aria-hidden className="mr-1.5 text-crimson">▣</span>{model.name}
+            <span aria-hidden className="me-1.5 text-crimson">▣</span>{model.name}
           </div>
           <div aria-hidden className="mt-2 h-px bg-gradient-to-r from-crimson/60 to-transparent" />
 
@@ -48,7 +48,7 @@ export const ModelInfoTooltipNoir = ({ model }: { model: TranslationModel }) => 
                 <Section title={`// ${t("modelManager.tooltip.rich.highlights")}`}>
                   <ul className="space-y-0.5">
                     {highlights.split("\n").filter(Boolean).map((line, i) => (
-                      <li key={i}><span aria-hidden className="mr-1 text-crimson">▸</span>{line.trim().replace(/^[•-]\s*/, "")}</li>
+                      <li key={i}><span aria-hidden className="me-1 text-crimson">▸</span>{line.trim().replace(/^[•-]\s*/, "")}</li>
                     ))}
                   </ul>
                 </Section>

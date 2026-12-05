@@ -174,7 +174,7 @@ export const RuntimeStartupToastNoir = () => {
         role="status" aria-live="polite"
       >
         <span aria-hidden className="absolute left-0 top-0 h-full w-[3px] bg-azure" />
-        <div className="mb-2 flex items-baseline justify-between gap-2 pr-1">
+        <div className="mb-2 flex items-baseline justify-between gap-2 pe-1">
           <p className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-paper">
             <span className="blink text-azure">●</span> {progressToast.title}
           </p>
@@ -262,7 +262,7 @@ export const RuntimeStartupToastNoir = () => {
             <X size={12} />
           </button>
 
-          <div className="flex items-start gap-3 pr-5">
+          <div className="flex items-start gap-3 pe-5">
             <m.span aria-hidden
               initial={{ rotate: -10, scale: 0.7 }} animate={{ rotate: 0, scale: 1 }}
               transition={{ type: "spring", stiffness: 320, damping: 16 }}
@@ -331,7 +331,7 @@ export const RuntimeStartupToastNoir = () => {
           <X size={12} />
         </button>
 
-        <div className="flex items-start gap-3 pr-5">
+        <div className="flex items-start gap-3 pe-5">
           <m.span aria-hidden
             initial={{ rotate: -10, scale: 0.7 }} animate={{ rotate: 0, scale: 1 }}
             transition={{ type: "spring", stiffness: 320, damping: 16 }}

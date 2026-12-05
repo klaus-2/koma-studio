@@ -116,14 +116,14 @@ export function NoirSection({
         </span>
       )}
       {no && (
-        <span aria-hidden className="text-outline ml-auto select-none font-display text-xl font-black leading-none">
+        <span aria-hidden className="text-outline ms-auto select-none font-display text-xl font-black leading-none">
           {no}
         </span>
       )}
       {collapsible && (
         <ChevronDown
           size={13}
-          className={`${no ? '' : 'ml-auto'} text-paper/40 transition-transform duration-300 ${isOpen ? 'rotate-180' : ''}`}
+          className={`${no ? '' : 'ms-auto'} text-paper/40 transition-transform duration-300 ${isOpen ? 'rotate-180' : ''}`}
           aria-hidden
         />
       )}
@@ -137,7 +137,7 @@ export function NoirSection({
           type="button"
           onClick={onToggle ?? (() => setInternalOpen((p) => !p))}
           aria-expanded={isOpen}
-          className="flex w-full items-center gap-2.5 text-left"
+          className="flex w-full items-center gap-2.5 text-start"
         >
           {head}
         </button>

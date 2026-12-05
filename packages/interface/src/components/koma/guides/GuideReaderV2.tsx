@@ -457,7 +457,7 @@ export default function GuideReaderV2({
                 <button
                   type="button"
                   className={[
-                    'panel-cut-sm ml-auto inline-flex min-h-9 items-center gap-2 border px-3',
+                    'panel-cut-sm ms-auto inline-flex min-h-9 items-center gap-2 border px-3',
                     'font-mono text-[0.6rem] font-bold uppercase tracking-[0.08em] transition',
                     bookmarked
                       ? 'border-crimson/50 bg-crimson/10 text-crimson'
@@ -729,7 +729,7 @@ export default function GuideReaderV2({
                         : undefined
                     }
                     className={[
-                      'panel-cut-sm flex w-full items-start gap-2 border px-2.5 py-2 text-left transition',
+                      'panel-cut-sm flex w-full items-start gap-2 border px-2.5 py-2 text-start transition',
                       active
                         ? `${toneStyles.border} ${toneStyles.background}`
                         : 'border-transparent hover:bg-paper/[0.025]',

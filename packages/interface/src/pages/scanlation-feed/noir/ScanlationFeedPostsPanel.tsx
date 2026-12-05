@@ -45,7 +45,7 @@ export default function ScanlationFeedPostsPanel({
         <span className="font-mono text-[10px] uppercase tracking-[0.25em] text-paper/75">
           {headTitle}
         </span>
-        <span className="ml-auto font-mono text-[10px] text-crimson">
+        <span className="ms-auto font-mono text-[10px] text-crimson">
           [{String(visiblePosts.length).padStart(2, '0')}]
         </span>
       </div>
@@ -93,7 +93,7 @@ export default function ScanlationFeedPostsPanel({
                   className={`absolute inset-y-0 left-0 w-1 ${isRecruit ? 'bg-crimson' : 'bg-azure'}`}
                 />
 
-                <div className="flex flex-col gap-3 p-4 pl-5">
+                <div className="flex flex-col gap-3 p-4 ps-5">
                   {/* Header */}
                   <div className="flex items-center gap-3">
                     <span

@@ -18,7 +18,7 @@ export const PopoverChip = forwardRef<HTMLButtonElement, {
       type="button"
       disabled={disabled}
       {...rest}
-      className="panel-cut-sm group flex w-full items-center gap-2.5 border border-paper/12 bg-ink/60 px-2.5 py-2 text-left transition-all duration-150 hover:-translate-x-px hover:-translate-y-px hover:border-crimson/45 hover:drop-shadow-[3px_3px_0_rgba(255,200,87,0.6)] disabled:cursor-not-allowed disabled:opacity-40"
+      className="panel-cut-sm group flex w-full items-center gap-2.5 border border-paper/12 bg-ink/60 px-2.5 py-2 text-start transition-all duration-150 hover:-translate-x-px hover:-translate-y-px hover:border-crimson/45 hover:drop-shadow-[3px_3px_0_rgba(255,200,87,0.6)] disabled:cursor-not-allowed disabled:opacity-40"
     >
       <span
         aria-hidden

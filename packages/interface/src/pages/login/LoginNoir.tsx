@@ -197,7 +197,7 @@ export const LoginNoir = ({
                 <h2 className="mt-2 font-display text-lg font-black uppercase tracking-tight text-paper">
                   {t("login.travel.title")}
                 </h2>
-                <ol className="mt-3 list-decimal space-y-1 pl-4 font-mono text-[11px] leading-relaxed text-paper/60">
+                <ol className="mt-3 list-decimal space-y-1 ps-4 font-mono text-[11px] leading-relaxed text-paper/60">
                   <li>{t("login.travel.step1")}</li>
                   <li>{t("login.travel.step2")}</li>
                   <li>{t("login.travel.step3")}</li>

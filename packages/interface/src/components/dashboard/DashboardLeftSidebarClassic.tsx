@@ -194,7 +194,7 @@ const SidebarImageItem = React.memo(function SidebarImageItem({
           {formatImageDimensions(rotated.width, rotated.height)}
           {overflowCount > 0 && (
             <span
-              className="ml-1.5 inline-block rounded-full bg-[var(--auth-purple)] px-1.5 text-[9px] font-semibold leading-4 text-white"
+              className="ms-1.5 inline-block rounded-full bg-[var(--auth-purple)] px-1.5 text-[9px] font-semibold leading-4 text-white"
               title={t('dashboard.aio.review.overflow.badgeTooltip', {
                 count: overflowCount,
               })}

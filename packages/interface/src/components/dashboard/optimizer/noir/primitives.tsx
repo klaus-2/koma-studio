@@ -40,7 +40,7 @@ export function ControlSection({
         <Icon size={13} />
       </span>
 
-      <span className="relative min-w-0 flex-1 text-left">
+      <span className="relative min-w-0 flex-1 text-start">
         <span className="kicker block text-[0.58rem]">
           // {index}
         </span>

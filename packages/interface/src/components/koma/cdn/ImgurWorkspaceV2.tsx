@@ -955,7 +955,7 @@ export function ImgurWorkspaceV2({
                       </div>
 
                       {/* Meta */}
-                      <div className="min-w-0 flex-1 space-y-2 py-3 pr-3">
+                      <div className="min-w-0 flex-1 space-y-2 py-3 pe-3">
                         <div className="flex items-center justify-between gap-2">
                           <strong className="min-w-0 truncate font-mono text-[11px] text-paper">
                             {item.file.name}
@@ -1094,7 +1094,7 @@ export function ImgurWorkspaceV2({
 
                           <button
                             type="button"
-                            className="panel-cut-sm ml-auto inline-flex min-h-9 items-center justify-center gap-2 border border-crimson/25 bg-crimson/[0.045] px-3 font-mono text-[0.6rem] font-bold uppercase text-crimson transition hover:border-crimson hover:bg-crimson hover:text-ink"
+                            className="panel-cut-sm ms-auto inline-flex min-h-9 items-center justify-center gap-2 border border-crimson/25 bg-crimson/[0.045] px-3 font-mono text-[0.6rem] font-bold uppercase text-crimson transition hover:border-crimson hover:bg-crimson hover:text-ink"
                             onClick={() =>
                               handleRemoveDraft(
                                 item.id,

@@ -32,7 +32,7 @@ export default memo(function SidebarChapterSelectionBar({
       )}
       data-tour="dashboard-chapter-selection"
     >
-      <span className="mr-auto">
+      <span className="me-auto">
         {t('dashboard.sidebar.selection.selected', { count })}
       </span>
       <button
