@@ -1,3 +1,4 @@
+import { KomaDialog } from "@koma/ui/components/dialog";
 import { Archive, History } from "lucide-react";
 import type { ReactElement } from "react";
 
@@ -62,35 +63,36 @@ export const SettingsBackupsSectionNoir = ({
         </div>
       )}
 
-      {state.confirmingFileName !== null && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-80 flex items-center justify-center bg-black/70 p-4"
+      <KomaDialog
+        open={state.confirmingFileName !== null}
+        onClose={state.cancelRestore}
+        layerClassName="fixed inset-0 z-80 flex items-center justify-center bg-black/70 p-4"
+        modalClassName="glass panel-cut-sm w-full max-w-md border border-paper/10 p-5"
+        labelledBy="backups-restore-confirm-title"
+      >
+        <h3
+          id="backups-restore-confirm-title"
+          className="font-display text-sm font-black uppercase tracking-tight text-paper"
         >
-          <div className="glass panel-cut-sm w-full max-w-md border border-paper/10 p-5">
-            <h3 className="font-display text-sm font-black uppercase tracking-tight text-paper">
-              {t("desktop.backups.restoreConfirmTitle")}
-            </h3>
-            <p className="mt-2 break-all font-mono text-[10px] uppercase tracking-wider text-paper/50">
-              {t("desktop.backups.restoreConfirmBody", { value: state.confirmingFileName })}
-            </p>
-            <div className="mt-4 flex gap-2">
-              <button type="button" className={btnGhost} onClick={state.cancelRestore}>
-                {t("desktop.backups.restoreConfirmCancel")}
-              </button>
-              <button
-                type="button"
-                className={btnPrimary}
-                disabled={state.busyFileName !== null}
-                onClick={state.confirmRestore}
-              >
-                {t("desktop.backups.restoreConfirmAccept")}
-              </button>
-            </div>
-          </div>
+          {t("desktop.backups.restoreConfirmTitle")}
+        </h3>
+        <p className="mt-2 break-all font-mono text-[10px] uppercase tracking-wider text-paper/50">
+          {t("desktop.backups.restoreConfirmBody", { value: state.confirmingFileName ?? "" })}
+        </p>
+        <div className="mt-4 flex gap-2">
+          <button type="button" className={btnGhost} onClick={state.cancelRestore}>
+            {t("desktop.backups.restoreConfirmCancel")}
+          </button>
+          <button
+            type="button"
+            className={btnPrimary}
+            disabled={state.busyFileName !== null}
+            onClick={state.confirmRestore}
+          >
+            {t("desktop.backups.restoreConfirmAccept")}
+          </button>
         </div>
-      )}
+      </KomaDialog>
     </Sec>
   );
 };
