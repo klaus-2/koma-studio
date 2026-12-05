@@ -20,10 +20,9 @@ import {
 } from '@/models/hardware-compatibility';
 
 import styles from './styles.module.css';
+import type { HardwareProfileBarProps } from './ModelManagerModal.types';
 
-export interface HardwareProfileBarProps {
-  className?: string;
-}
+export type { HardwareProfileBarProps };
 
 const CUSTOM_OPTION_VALUE = '__custom__';
 

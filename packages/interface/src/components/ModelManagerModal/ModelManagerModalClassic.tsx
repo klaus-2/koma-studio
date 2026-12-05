@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState } from 'react';
 import { Layers, X, CheckCircle2, AlertTriangle, Sparkles, Plus } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { useMiniBackendRuntimeStatus } from '../../hooks/useMiniBackendRuntimeStatus';
@@ -12,17 +12,11 @@ import {
 } from '../../models/model-storage';
 import { listRegistryLanguages, modelStageLabel } from '../../models/translation-models-registry';
 import { isLocalModelOptionKey } from '../../models/aioStageCatalog.data';
-import type {
-  AioLocalModelStage,
-  DiskSpaceInfo,
-  ModelFilterState,
-  ModelInstallState,
-} from '../../models/types';
+import type { ModelFilterState } from '../../models/types';
 import { useEffectiveHardware } from '../../hooks/useEffectiveHardware';
 import {
   evaluateAndRankStageModels,
   type CompatibilityFilter,
-  type ModelEvaluation,
   type ModelSortOrder,
 } from '../../models/hardware-compatibility';
 import { DiskSpaceIndicator } from './DiskSpaceIndicator';
@@ -33,116 +27,15 @@ import { ModelFilters } from './ModelFilters';
 import { ALL_AIO_LOCAL_STAGES, buildMultiStageInstallSummary } from './recommendedInstall';
 import StageModelGuideCard, { isGuideStage } from '../dashboard/StageModelGuideCard';
 import styles from './styles.module.css';
+import type { ModelManagerModalProps } from './ModelManagerModal.types';
+import {
+  compatibilityMatchesFilter,
+  languageMatchesFilter,
+  sortEntriesByOrder,
+  statusMatchesFilter,
+} from './modelFilterHelpers';
 
-export interface ModelManagerModalProps {
-  open: boolean;
-  entries: Record<string, ModelInstallState>;
-  diskSpace: DiskSpaceInfo | null;
-  installedCount: number;
-  totalCount: number;
-  updatesCount: number;
-  installedSizeBytes: number;
-  checkingRemoteUpdates: boolean;
-  lastRemoteCheckAt: number | null;
-  defaultLanguageFilter: string;
-  defaultTargetLanguage?: string;
-  focusedModelId: string | null;
-  selectedModelId: string;
-  selectionStage: AioLocalModelStage;
-  selectionStageLabel?: string;
-  localStageFilter?: AioLocalModelStage | null;
-  enableCloudCatalog?: boolean;
-  initialSourceFilter?: ModelFilterState['source'];
-  hideSourceToggle?: boolean;
-  hideLanguageFilter?: boolean;
-  hideStatusFilter?: boolean;
-  hideFooter?: boolean;
-  hideHeaderMeta?: boolean;
-  freeProviderSection?: ReactNode;
-  customProfilesSection?: ReactNode;
-  batch: {
-    active: boolean;
-    total: number;
-    completed: number;
-    cancelled: boolean;
-  };
-  onClose: () => void;
-  onSetLanguageFilter: (language: string) => void;
-  onInstallModel: (modelId: string) => Promise<void>;
-  onUpdateModel: (modelId: string) => Promise<void>;
-  onUninstallModel: (modelId: string) => Promise<void>;
-  onRetryModel: (modelId: string) => Promise<void>;
-  onCancelModel: (modelId: string) => Promise<void>;
-  onSelectModel: (modelKey: string) => void;
-  onInstallAll: (modelIds?: string[]) => Promise<unknown>;
-  onCancelAll: () => Promise<void>;
-  onCheckUpdatesNow: () => Promise<void>;
-}
-
-const statusMatchesFilter = (
-  entry: ModelInstallState,
-  status: ModelFilterState['status'],
-) => {
-  if (status === 'all') return true;
-  if (status === 'installed')
-    return entry.status === 'installed' || entry.status === 'update_available';
-  if (status === 'update_available') return entry.status === 'update_available';
-  return (
-    entry.status === 'not_installed' ||
-    entry.status === 'failed' ||
-    entry.status === 'incomplete'
-  );
-};
-
-const languageMatchesFilter = (entry: ModelInstallState, lang: string) => {
-  if (lang === 'all') return true;
-  return (
-    entry.model.sourceLanguages.includes('*') ||
-    entry.model.sourceLanguages
-      .map((l) => l.toLowerCase())
-      .includes(lang.toLowerCase())
-  );
-};
-
-const compatibilityMatchesFilter = (
-  ev: ModelEvaluation | undefined,
-  filter: CompatibilityFilter,
-): boolean => {
-  if (filter === 'all' || !ev) return true;
-  if (filter === 'recommended') return ev.recommendedForHardware && !ev.aboveHardware;
-  return (
-    ev.status === 'can-run' ||
-    ev.status === 'tight' ||
-    ev.status === 'can-run-slow' ||
-    ev.status === 'unknown'
-  );
-};
-
-const sortEntriesByOrder = (
-  list: ModelInstallState[],
-  evaluations: Map<string, ModelEvaluation>,
-  order: ModelSortOrder,
-): ModelInstallState[] => {
-  return [...list].sort((a, b) => {
-    const evA = evaluations.get(a.model.id);
-    const evB = evaluations.get(b.model.id);
-    if (order === 'name') return a.model.name.localeCompare(b.model.name);
-    if (order === 'vram_asc') {
-      const diff = (evA?.vramNeededGB ?? 0) - (evB?.vramNeededGB ?? 0);
-      return diff !== 0 ? diff : a.model.name.localeCompare(b.model.name);
-    }
-    if (order === 'grade') {
-      const diff = (evB?.score ?? 0) - (evA?.score ?? 0);
-      return diff !== 0 ? diff : (evB?.rank ?? 0) - (evA?.rank ?? 0);
-    }
-    const recDiff =
-      Number(Boolean(evB?.recommendedForHardware && !evB.aboveHardware)) -
-      Number(Boolean(evA?.recommendedForHardware && !evA.aboveHardware));
-    if (recDiff !== 0) return recDiff;
-    const rankDiff = (evB?.rank ?? 0) - (evA?.rank ?? 0);
-    return rankDiff !== 0 ? rankDiff : a.model.name.localeCompare(b.model.name);
-  });
-};
+export type { ModelManagerModalProps };
 
 export const ModelManagerModalClassic = ({
   open,
@@ -183,7 +76,7 @@ export const ModelManagerModalClassic = ({
   onCancelAll,
   onCheckUpdatesNow,
 }: ModelManagerModalProps) => {
-  const { t, localeTag } = useI18n();
+  const { t, tPlural, localeTag } = useI18n();
   const { effectiveHardware } = useEffectiveHardware();
   const runtimeState = useMiniBackendRuntimeStatus();
   const runtimeOffline =
@@ -321,7 +214,7 @@ export const ModelManagerModalClassic = ({
                   </span>
                   {updatesCount > 0 ? (
                     <span className={styles.headerChipUpdates}>
-                      <AlertTriangle size={9} /> {t('toolbar.modelSelect.updates_other', { count: updatesCount })}
+                      <AlertTriangle size={9} /> {tPlural('toolbar.modelSelect.updates', updatesCount)}
                     </span>
                   ) : (
                     <span className={styles.headerChipOk}>{t('modelManager.modal.upToDate')}</span>

@@ -19,7 +19,7 @@ import {
   type DeviceOption,
 } from '@/models/hardware-compatibility';
 
-import type { HardwareProfileBarProps } from '../HardwareProfileBarClassic';
+import type { HardwareProfileBarProps } from '../ModelManagerModal.types';
 
 const CUSTOM_OPTION_VALUE = '__custom__';
 
