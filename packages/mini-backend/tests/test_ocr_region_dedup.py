@@ -160,7 +160,7 @@ class OcrRegionDedupCacheTests(unittest.TestCase):
         cache = OcrRegionDedupCache(ttl_seconds=30, max_entries=8)
         key = _key("ab" * 32)
         cache.store(key, [_record("r0")])
-        with patch("pipelines.cache_manager.time") as fake_time:
+        with patch("pipelines.cache_primitives.time") as fake_time:
             fake_time.monotonic.return_value = time.monotonic() + 31
             self.assertIsNone(cache.lookup(key))
         self.assertEqual(cache.stats()["misses"], 1)

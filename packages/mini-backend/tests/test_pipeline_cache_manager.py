@@ -4,13 +4,16 @@ from pathlib import Path
 import sys
 import time
 import unittest
+from unittest.mock import patch
 
 
 MINI_BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(MINI_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(MINI_BACKEND_DIR))
 
+import pipelines.cache_manager as cache_manager
 from pipelines.cache_manager import CacheManager
+from pipelines.cache_primitives import json_bytes
 
 
 class PipelineCacheManagerTests(unittest.TestCase):
@@ -269,6 +272,166 @@ class PipelineCacheManagerTests(unittest.TestCase):
         self.assertEqual(len(manager._cache), 1)  # noqa: SLF001
         self.assertIn(f"ocr:{key_b}", manager._cache._entries)  # noqa: SLF001
         self.assertNotIn(f"ocr:{key_a}", manager._cache._entries)  # noqa: SLF001
+
+    def test_incremental_writes_only_serialize_new_records(self) -> None:
+        manager = CacheManager(ttl_seconds=1800, max_entries=16, bbox_tolerance_px=5)
+        ocr_key = manager.build_ocr_cache_key(
+            image_bytes=b"image-inc",
+            language="ja",
+            model_key="easyocr",
+            working_mp=24.0,
+            ocr_clean_enabled=False,
+        )
+        initial_records = [
+            {
+                "id": f"det-{idx}",
+                "bbox": [idx * 10, 0, idx * 10 + 5, 10],
+                "text": f"text-{idx}",
+                "score": 0.95,
+                "source": "model",
+                "detector_model_key": "det-a",
+                "ocr_model_key": "easyocr",
+            }
+            for idx in range(5)
+        ]
+        self.assertEqual(manager.cache_ocr_results(ocr_key, initial_records), 5)
+
+        seen_payloads: list[object] = []
+
+        def spy_json_bytes(payload: object) -> bytes:
+            seen_payloads.append(payload)
+            return json_bytes(payload)
+
+        new_record = {
+            "id": "det-5",
+            "bbox": [50, 0, 55, 10],
+            "text": "text-5",
+            "score": 0.99,
+            "source": "model",
+            "detector_model_key": "det-a",
+            "ocr_model_key": "easyocr",
+        }
+        with patch.object(cache_manager, "json_bytes", side_effect=spy_json_bytes):
+            self.assertEqual(manager.cache_ocr_results(ocr_key, [new_record]), 1)
+
+        self.assertEqual(len(seen_payloads), 1)
+        self.assertIsInstance(seen_payloads[0], dict)
+        self.assertEqual(len(seen_payloads[0]), 1)
+
+        tr_key = manager.build_translation_cache_key(
+            model_key="gpt_4_1_mini",
+            source_language="ja",
+            target_language="en",
+            extra_context="",
+        )
+        initial_tr = [
+            {
+                "id": f"r{idx}",
+                "source_text": f"src-{idx}",
+                "translated_text": f"dst-{idx}",
+                "translation_notes": [],
+                "source": "model",
+                "detector_model_key": "",
+                "ocr_model_key": "easyocr",
+                "translator_model_key": "gpt_4_1_mini",
+            }
+            for idx in range(4)
+        ]
+        self.assertEqual(manager.cache_translation_results(tr_key, initial_tr), 4)
+
+        seen_payloads.clear()
+        new_tr = {
+            "id": "r4",
+            "source_text": "src-4",
+            "translated_text": "dst-4",
+            "translation_notes": ["note"],
+            "source": "model",
+            "detector_model_key": "",
+            "ocr_model_key": "easyocr",
+            "translator_model_key": "gpt_4_1_mini",
+        }
+        with patch.object(cache_manager, "json_bytes", side_effect=spy_json_bytes):
+            self.assertEqual(manager.cache_translation_results(tr_key, [new_tr]), 1)
+
+        self.assertEqual(len(seen_payloads), 1)
+        self.assertIsInstance(seen_payloads[0], dict)
+        self.assertEqual(len(seen_payloads[0]), 1)
+
+    def test_overwrite_and_trim_update_tracked_size_bytes_and_enforce_max_bytes(self) -> None:
+        rec_a = {
+            "id": "r1",
+            "bbox": [1, 2, 3, 4],
+            "text": "short",
+            "score": 0.9,
+            "source": "model",
+            "detector_model_key": "",
+            "ocr_model_key": "easyocr",
+        }
+        rec_a_updated = {**rec_a, "text": "much longer replacement text"}
+        rec_b = {
+            "id": "r2",
+            "bbox": [5, 6, 7, 8],
+            "text": "second",
+            "score": 0.9,
+            "source": "model",
+            "detector_model_key": "",
+            "ocr_model_key": "easyocr",
+        }
+        rec_c = {
+            "id": "r3",
+            "bbox": [9, 10, 11, 12],
+            "text": "third",
+            "score": 0.9,
+            "source": "model",
+            "detector_model_key": "",
+            "ocr_model_key": "easyocr",
+        }
+
+        size_a = len(json_bytes({"1_2_3_4": rec_a}))
+        size_a_updated = len(json_bytes({"1_2_3_4": rec_a_updated}))
+        size_b = len(json_bytes({"5_6_7_8": rec_b}))
+        size_c = len(json_bytes({"9_10_11_12": rec_c}))
+
+        manager = CacheManager(
+            ttl_seconds=1800,
+            max_entries=16,
+            max_blocks_per_entry=2,
+            max_bytes=size_a_updated + size_b + 50,
+        )
+        key = manager.build_ocr_cache_key(
+            image_bytes=b"image-size",
+            language="ja",
+            model_key="easyocr",
+            working_mp=24.0,
+            ocr_clean_enabled=False,
+        )
+        storage_key = f"ocr:{key}"
+
+        self.assertEqual(manager.cache_ocr_results(key, [rec_a]), 1)
+        self.assertEqual(manager._cache._entries[storage_key].size_bytes, size_a)  # noqa: SLF001
+
+        # Overwrite same bbox key: size must reflect only the new record.
+        self.assertEqual(manager.cache_ocr_results(key, [rec_a_updated]), 1)
+        self.assertEqual(manager._cache._entries[storage_key].size_bytes, size_a_updated)  # noqa: SLF001
+
+        # Add second block: total is sum of both.
+        self.assertEqual(manager.cache_ocr_results(key, [rec_b]), 1)
+        self.assertEqual(
+            manager._cache._entries[storage_key].size_bytes,  # noqa: SLF001
+            size_a_updated + size_b,
+        )
+
+        # Add third block with max_blocks_per_entry=2: oldest (rec_a_updated) is trimmed.
+        self.assertEqual(manager.cache_ocr_results(key, [rec_c]), 1)
+        entry = manager._cache._entries[storage_key]  # noqa: SLF001
+        self.assertEqual(entry.size_bytes, size_b + size_c)
+        self.assertEqual(entry.value.total_bytes, size_b + size_c)
+        self.assertEqual(set(entry.value.blocks.keys()), {"5_6_7_8", "9_10_11_12"})
+
+        # Oversized record exceeding max_bytes must be rejected.
+        oversized = {**rec_c, "bbox": [20, 20, 30, 30], "text": "x" * 2000}
+        self.assertEqual(manager.cache_ocr_results(key, [oversized]), 0)
+        self.assertEqual(manager._cache._entries[storage_key].size_bytes, size_b + size_c)  # noqa: SLF001
 
 
 if __name__ == "__main__":

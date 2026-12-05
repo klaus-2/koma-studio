@@ -10,20 +10,14 @@ Namespaces must identify the application's authenticated cache-sharing scope.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import logging
 import math
 import threading
-import time
-from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import cache
 from typing import TypedDict
-
-from pydantic import JsonValue, TypeAdapter
 
 from core.config import get_config
 from pipelines.batch.records import (
@@ -34,15 +28,26 @@ from pipelines.batch.records import (
     TranslationSeed,
     normalize_bbox,
 )
+from pipelines.cache_primitives import (
+    DEFAULT_MAX_BYTES,
+    TtlLruCache,
+    hash_image_bytes,
+    json_bytes,
+    json_ready,
+    stable_hash,
+)
 
 logger = logging.getLogger(__name__)
 
 _MIN_TTL_SECONDS = 30
-_DEFAULT_MAX_BYTES = 64 * 1024 * 1024
+_DEFAULT_MAX_BYTES = DEFAULT_MAX_BYTES
 _DEFAULT_MAX_BLOCKS = 4096
 _CUSTOM_LLM_ENDPOINT_KEYS = ("api_base", "apiBase", "base_url", "baseUrl")
 
-_JSON_ADAPTER: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
+_TtlLruCache = TtlLruCache
+_json_bytes = json_bytes
+_json_ready = json_ready
+_stable_hash = stable_hash
 
 type _OcrBlocks = dict[str, OCRRecord]
 type _TranslationBlocks = dict[str, TranslationRecord]
@@ -57,139 +62,21 @@ class CacheManagerStats(TypedDict):
 @dataclass(frozen=True, slots=True)
 class _OcrPayload:
     blocks: _OcrBlocks
+    block_sizes: dict[str, int]
+    total_bytes: int
 
 
 @dataclass(frozen=True, slots=True)
 class _TranslationPayload:
     blocks: _TranslationBlocks
+    block_sizes: dict[str, int]
+    total_bytes: int
 
 
 type _Payload = _OcrPayload | _TranslationPayload
 
 
-@dataclass(frozen=True, slots=True)
-class _Entry[V]:
-    expires_at: float
-    value: V
-    size_bytes: int
-
-
-class _TtlLruCache[V]:
-    """Fixed-TTL LRU; access is serialized by its owner."""
-
-    __slots__ = (
-        "_entries",
-        "_expiry_order",
-        "_max_bytes",
-        "_max_entries",
-        "_size_bytes",
-        "_ttl_seconds",
-    )
-
-    def __init__(
-        self,
-        *,
-        ttl_seconds: int,
-        max_entries: int,
-        max_bytes: int,
-    ) -> None:
-        if ttl_seconds < 1 or max_entries < 1 or max_bytes < 1:
-            raise ValueError("Cache limits must be positive")
-
-        self._ttl_seconds = ttl_seconds
-        self._max_entries = max_entries
-        self._max_bytes = max_bytes
-        self._size_bytes = 0
-        self._entries: OrderedDict[str, _Entry[V]] = OrderedDict()
-        self._expiry_order: OrderedDict[str, float] = OrderedDict()
-
-    def __len__(self) -> int:
-        self._purge_expired(time.monotonic())
-        return len(self._entries)
-
-    def _remove(self, key: str) -> None:
-        entry = self._entries.pop(key, None)
-        self._expiry_order.pop(key, None)
-        if entry is not None:
-            self._size_bytes -= entry.size_bytes
-
-    def _purge_expired(self, now: float) -> None:
-        while self._expiry_order:
-            key = next(iter(self._expiry_order))
-            if self._expiry_order[key] > now:
-                break
-            self._remove(key)
-
-    def get(self, key: str) -> V | None:
-        self._purge_expired(time.monotonic())
-        entry = self._entries.get(key)
-        if entry is None:
-            return None
-        self._entries.move_to_end(key)
-        return entry.value
-
-    def put(self, key: str, value: V, *, size_bytes: int) -> bool:
-        if size_bytes < 0:
-            raise ValueError("size_bytes must be non-negative")
-        if size_bytes > self._max_bytes:
-            return False
-
-        now = time.monotonic()
-        self._purge_expired(now)
-        self._remove(key)
-
-        expires_at = now + self._ttl_seconds
-        self._entries[key] = _Entry(expires_at, value, size_bytes)
-        self._expiry_order[key] = expires_at
-        self._size_bytes += size_bytes
-
-        while (
-            len(self._entries) > self._max_entries
-            or self._size_bytes > self._max_bytes
-        ):
-            self._remove(next(iter(self._entries)))
-
-        return True
-
-    def clear(self) -> None:
-        self._entries.clear()
-        self._expiry_order.clear()
-        self._size_bytes = 0
-
-
-def _hash_image_bytes(image_bytes: bytes) -> str:
-    return hashlib.blake2b(image_bytes, digest_size=32).hexdigest()
-
-
-def _json_ready(value: object) -> object:
-    """Turn tuple-valued payload entries (frozen dataclasses) into JSON lists.
-
-    Callers hash `dataclasses.asdict(...)` results directly; a tuple in such a
-    payload is rejected by the strict JSON adapter below, so it is normalized
-    here instead of at every call site.
-    """
-    if isinstance(value, tuple):
-        return [_json_ready(item) for item in value]
-    if isinstance(value, list):
-        return [_json_ready(item) for item in value]
-    if isinstance(value, dict):
-        return {str(key): _json_ready(item) for key, item in value.items()}
-    return value
-
-
-def _json_bytes(payload: object) -> bytes:
-    validated = _JSON_ADAPTER.validate_python(_json_ready(payload), strict=True)
-    return json.dumps(
-        validated,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode("utf-8")
-
-
-def _stable_hash(payload: Mapping[str, object]) -> str:
-    return hashlib.sha256(_json_bytes(payload)).hexdigest()
+_hash_image_bytes = hash_image_bytes
 
 
 def _non_sensitive_custom_llm(
@@ -295,9 +182,17 @@ def match_ocr_blocks[V: (OCRRecord, dict[str, object])](
     return hits, misses
 
 
-def _trim_blocks[V](blocks: dict[str, V], limit: int) -> None:
+def _trim_blocks[V](
+    blocks: dict[str, V],
+    block_sizes: dict[str, int],
+    total_bytes: int,
+    limit: int,
+) -> int:
     while len(blocks) > limit:
-        del blocks[next(iter(blocks))]
+        oldest_key = next(iter(blocks))
+        del blocks[oldest_key]
+        total_bytes -= block_sizes.pop(oldest_key, 0)
+    return total_bytes
 
 
 class CacheManager:
@@ -330,7 +225,7 @@ class CacheManager:
         self.max_entries = max_entries
         self.bbox_tolerance_px = bbox_tolerance_px
         self._max_blocks = max_blocks_per_entry
-        self._cache: _TtlLruCache[_Payload] = _TtlLruCache(
+        self._cache: TtlLruCache[_Payload] = TtlLruCache(
             ttl_seconds=self.ttl_seconds,
             max_entries=self.max_entries,
             max_bytes=max_bytes,
@@ -415,11 +310,14 @@ class CacheManager:
 
         with self._lock:
             existing = self._cache.get(storage_key)
-            blocks = (
-                deepcopy(existing.blocks)
-                if isinstance(existing, _OcrPayload)
-                else {}
-            )
+            if isinstance(existing, _OcrPayload):
+                blocks = dict(existing.blocks)
+                block_sizes = dict(existing.block_sizes)
+                total_bytes = existing.total_bytes
+            else:
+                blocks = {}
+                block_sizes = {}
+                total_bytes = 0
 
             for record in records:
                 bbox = normalize_bbox(record["bbox"])
@@ -428,20 +326,26 @@ class CacheManager:
                     continue
 
                 key = _bbox_id(bbox)
+                stored_record = deepcopy(record)
+                block_size = len(json_bytes({key: stored_record}))
                 blocks.pop(key, None)
-                blocks[key] = deepcopy(record)
+                total_bytes -= block_sizes.pop(key, 0)
+                blocks[key] = stored_record
+                block_sizes[key] = block_size
+                total_bytes += block_size
                 updated_keys.add(key)
-                _trim_blocks(blocks, self._max_blocks)
+                total_bytes = _trim_blocks(
+                    blocks, block_sizes, total_bytes, self._max_blocks
+                )
 
             if not updated_keys:
                 return 0
 
             stored = len(updated_keys.intersection(blocks))
-            size_bytes = len(_json_bytes(blocks))
             accepted = self._cache.put(
                 storage_key,
-                _OcrPayload(blocks),
-                size_bytes=size_bytes,
+                _OcrPayload(blocks, block_sizes, total_bytes),
+                size_bytes=total_bytes,
             )
 
         logger.info(
@@ -492,11 +396,14 @@ class CacheManager:
 
         with self._lock:
             existing = self._cache.get(storage_key)
-            blocks = (
-                deepcopy(existing.blocks)
-                if isinstance(existing, _TranslationPayload)
-                else {}
-            )
+            if isinstance(existing, _TranslationPayload):
+                blocks = dict(existing.blocks)
+                block_sizes = dict(existing.block_sizes)
+                total_bytes = existing.total_bytes
+            else:
+                blocks = {}
+                block_sizes = {}
+                total_bytes = 0
 
             for record in records:
                 region_id = record["id"]
@@ -510,20 +417,25 @@ class CacheManager:
                     if note.strip()
                 ]
 
+                block_size = len(json_bytes({region_id: normalized}))
                 blocks.pop(region_id, None)
+                total_bytes -= block_sizes.pop(region_id, 0)
                 blocks[region_id] = normalized
+                block_sizes[region_id] = block_size
+                total_bytes += block_size
                 updated_keys.add(region_id)
-                _trim_blocks(blocks, self._max_blocks)
+                total_bytes = _trim_blocks(
+                    blocks, block_sizes, total_bytes, self._max_blocks
+                )
 
             if not updated_keys:
                 return 0
 
             stored = len(updated_keys.intersection(blocks))
-            size_bytes = len(_json_bytes(blocks))
             accepted = self._cache.put(
                 storage_key,
-                _TranslationPayload(blocks),
-                size_bytes=size_bytes,
+                _TranslationPayload(blocks, block_sizes, total_bytes),
+                size_bytes=total_bytes,
             )
 
         logger.info(

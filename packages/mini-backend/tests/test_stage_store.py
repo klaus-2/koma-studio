@@ -19,7 +19,7 @@ if str(MINI_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(MINI_BACKEND_DIR))
 
 from pipelines import stage_store as stage_store_module  # noqa: E402
-from pipelines.cache_manager import _hash_image_bytes  # noqa: E402
+from pipelines.cache_primitives import hash_image_bytes as _hash_image_bytes  # noqa: E402
 from pipelines.stage_payload_codec import decode_payload, encode_payload  # noqa: E402
 from pipelines.stage_store import (  # noqa: E402
     CleanCacheHit,

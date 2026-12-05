@@ -20,7 +20,7 @@ from PIL import Image
 from core.config import get_config
 from models.ocr.base_ocr import RgbArray
 from pipelines.batch.records import OCRRecord
-from pipelines.cache_manager import _DEFAULT_MAX_BYTES, _TtlLruCache, _json_bytes
+from pipelines.cache_primitives import DEFAULT_MAX_BYTES, TtlLruCache, json_bytes
 
 _DEDUP_SIDE_PX: Final = 64
 _KEY_VERSION: Final = 2
@@ -90,11 +90,11 @@ class OcrRegionDedupCache:
         *,
         ttl_seconds: int,
         max_entries: int = _MAX_ENTRIES,
-        max_bytes: int = _DEFAULT_MAX_BYTES,
+        max_bytes: int = DEFAULT_MAX_BYTES,
     ) -> None:
         self._ttl_seconds = ttl_seconds
         self._max_entries = max_entries
-        self._cache: _TtlLruCache[list[OCRRecord]] = _TtlLruCache(
+        self._cache: TtlLruCache[list[OCRRecord]] = TtlLruCache(
             ttl_seconds=ttl_seconds,
             max_entries=max_entries,
             max_bytes=max_bytes,
@@ -117,7 +117,7 @@ class OcrRegionDedupCache:
             return
         with self._lock:
             stored = deepcopy(records)
-            self._cache.put(key, stored, size_bytes=len(_json_bytes(stored)))
+            self._cache.put(key, stored, size_bytes=len(json_bytes(stored)))
 
     def clear(self) -> None:
         with self._lock:
