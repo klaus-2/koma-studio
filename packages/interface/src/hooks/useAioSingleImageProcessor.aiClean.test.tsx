@@ -9,6 +9,7 @@ import { DEFAULT_LLM_REQUEST_SETTINGS } from '../utils/customLlm';
 import { useAioSingleImageProcessor } from './useAioSingleImageProcessor';
 
 vi.mock('../aio-stages', () => ({
+  DEFAULT_DETECT_MAX_AREA_RATIO: 0.75,
   getAioStageReadiness: vi.fn(() => ({ runnable: true })),
   resolveUpstreamRegions: vi.fn((_stage: string, regions: unknown) => regions),
   runDetectTextStage: vi.fn(async () => ({ value: [], notice: null })),
@@ -121,8 +122,6 @@ const renderProcessor = () =>
         minRegionSize: 64,
         renderDefaultStyle: {} as RenderTextStyle,
         applyDetectedGradientToStyle: vi.fn(),
-        isDesktopRuntime: false,
-        refreshSession: async () => null,
         parseApiError: async () => 'provider error',
         getAbortSignal: () => null,
         onStageStart: vi.fn(),

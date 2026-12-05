@@ -5,6 +5,8 @@ import { createStageForm } from './formPrep';
 import { STAGE_TIMEOUT_MS, runStageForm, type StageRunOptions } from './transport';
 import type { FinishedStageRun, StageRuntime } from './types';
 
+export const DEFAULT_DETECT_MAX_AREA_RATIO = 0.75;
+
 export interface DetectTextStageArgs {
   image: ImageSize & { file: File };
   modelKey: string;
@@ -35,7 +37,7 @@ export function runDetectTextStage(
       const payload = (await response.json()) as DetectApiResponse;
       return regionsFromDetectPayload(payload, args.image, {
         minRegionSize: args.minRegionSize,
-        maxAreaRatio: args.maxAreaRatio,
+        maxAreaRatio: args.maxAreaRatio ?? DEFAULT_DETECT_MAX_AREA_RATIO,
       });
     },
   });

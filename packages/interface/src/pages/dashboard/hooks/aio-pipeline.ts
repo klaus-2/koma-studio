@@ -234,8 +234,6 @@ export function useAioPipelineExecution(
     minRegionSize: MIN_REGION_SIZE,
     renderDefaultStyle: args.renderDefaultStyle,
     applyDetectedGradientToStyle,
-    isDesktopRuntime: args.isDesktopRuntime,
-    refreshSession: args.refreshSession,
     parseApiError,
     getAbortSignal: () => activeRef.current?.controller.signal ?? null,
     onStageStart: (stageKey, image, index) => {

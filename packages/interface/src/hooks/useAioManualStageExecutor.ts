@@ -10,6 +10,7 @@ import {
   getAioPipelineStageLabels,
 } from '../constants/dashboard.constants';
 import {
+  DEFAULT_DETECT_MAX_AREA_RATIO,
   ensureStageModelReadiness,
   getAioStageReadiness,
   resolveAioCleanAiReadiness,
@@ -332,6 +333,7 @@ export function useAioManualStageExecutor({
               sourceLanguage: aioSrcLang,
               useGpu: gpuStages?.detectText,
               minRegionSize,
+              maxAreaRatio: DEFAULT_DETECT_MAX_AREA_RATIO,
             },
             stageRuntime,
             { stageLabel, failurePrefix: 'Failed to detect text', parseApiError },

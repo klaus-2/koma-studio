@@ -3,6 +3,7 @@ import { useCallback } from 'react';
 import { useI18n } from '../i18n';
 import { AIO_STAGE_LABEL_KEYS } from '../constants/dashboard.constants';
 import {
+  DEFAULT_DETECT_MAX_AREA_RATIO,
   runAioAiStage,
   runDetectTextStage,
   runGetTranslationsStage,
@@ -168,7 +169,7 @@ export function useAioAiImageProcessor({
               sourceLanguage: config.sourceLanguage,
               useGpu: config.gpuStages?.detectText,
               minRegionSize,
-              maxAreaRatio: 0.75,
+              maxAreaRatio: DEFAULT_DETECT_MAX_AREA_RATIO,
             },
             stageRuntime,
             {

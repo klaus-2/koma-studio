@@ -29,7 +29,7 @@ export interface UseAioPipelineExecutionArgs
     >,
     Pick<
       ProcessorArgs,
-      'renderDefaultStyle' | 'isDesktopRuntime' | 'localApiUrl'
+      'renderDefaultStyle' | 'localApiUrl'
     >,
     Pick<
       ConsolidationArgs,
@@ -38,6 +38,7 @@ export interface UseAioPipelineExecutionArgs
       | 'setAioDownloadItems'
       | 'buildAioImageSnapshotIndexMap'
     > {
+  readonly isDesktopRuntime?: boolean;
   readonly aioPipelineStageProgressLabels: Readonly<
     Record<AioPipelineSnapshotKey, string>
   >;

@@ -6,6 +6,7 @@ import {
   AIO_STAGE_LABEL_KEYS,
 } from '../constants/dashboard.constants';
 import {
+  DEFAULT_DETECT_MAX_AREA_RATIO,
   getAioStageReadiness,
   resolveUpstreamRegions,
   runCleanImageAiStage,
@@ -46,8 +47,6 @@ interface UseAioSingleImageProcessorArgs {
   minRegionSize: number;
   renderDefaultStyle: RenderTextStyle;
   applyDetectedGradientToStyle: (...args: any[]) => any;
-  isDesktopRuntime: boolean;
-  refreshSession: () => Promise<string | null>;
   parseApiError: (response: Response) => Promise<string>;
   getAbortSignal: () => AbortSignal | null;
   onStageStart: (stageKey: AioPipelineSnapshotKey, image: LoadedImage, index: number) => void;
@@ -106,8 +105,6 @@ export function useAioSingleImageProcessor({
   minRegionSize,
   renderDefaultStyle,
   applyDetectedGradientToStyle,
-  isDesktopRuntime,
-  refreshSession,
   parseApiError,
   getAbortSignal,
   onStageStart,
@@ -167,7 +164,7 @@ export function useAioSingleImageProcessor({
           sourceLanguage,
           useGpu: gpuStages?.detectText,
           minRegionSize,
-          maxAreaRatio: 0.75,
+          maxAreaRatio: DEFAULT_DETECT_MAX_AREA_RATIO,
         },
         stageRuntime,
         {
@@ -410,13 +407,11 @@ export function useAioSingleImageProcessor({
     }
   }, [
     applyDetectedGradientToStyle,
-    isDesktopRuntime,
     localApiUrl,
     minRegionSize,
     getAbortSignal,
     onStageStart,
     parseApiError,
-    refreshSession,
     renderDefaultStyle,
     setRuntimeExecutionNotice,
     t,
