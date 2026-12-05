@@ -26,6 +26,7 @@ import {
   loadTranslationCatalog,
   translateDynamicMessage,
   translateMessage,
+  translatePluralMessage,
   type TranslationCatalog,
   type TranslationKey,
 } from "./messages";
@@ -47,6 +48,7 @@ interface I18nContextValue {
   localeLabels: Record<AppLocale, string>;
   t: (key: TranslationKey, vars?: TranslationVars) => string;
 
+  tPlural: (base: string, count: number, vars?: TranslationVars) => string;
   translateDynamic: (key: string, vars?: TranslationVars) => string;
   setLocale: (locale: AppLocale) => void;
   catalogLoadError: AppLocale | null;
@@ -240,6 +242,12 @@ export const I18nProvider = ({ children }: { children: ReactNode }) => {
     [catalogs, locale],
   );
 
+  const tPlural = useCallback(
+    (base: string, count: number, vars?: TranslationVars) =>
+      translatePluralMessage(locale, base, count, vars, catalogs),
+    [catalogs, locale],
+  );
+
   const translateDynamic = useCallback(
     (key: string, vars?: TranslationVars) => translateDynamicMessage(locale, key, vars, catalogs),
     [catalogs, locale],
@@ -254,11 +262,12 @@ export const I18nProvider = ({ children }: { children: ReactNode }) => {
       supportedLocales: SUPPORTED_LOCALES,
       localeLabels: LOCALE_LABELS,
       t,
+      tPlural,
       translateDynamic,
       setLocale,
       catalogLoadError,
     }),
-    [catalogLoadError, locale, setLocale, systemLocales, t, translateDynamic],
+    [catalogLoadError, locale, setLocale, systemLocales, t, tPlural, translateDynamic],
   );
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;

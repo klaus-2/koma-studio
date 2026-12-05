@@ -1,6 +1,7 @@
 import {
   DEFAULT_APP_LOCALE,
   getLocaleFallbackChain,
+  toHtmlLang,
 } from "@/i18n/config";
 import type { AppLocale } from "@/i18n/config";
 import { fallbackDefaultMessages } from "@/i18n/fallbackKeys";
@@ -154,6 +155,48 @@ export const translateDynamicMessage = (
   const template = findMessage(locale, key, catalogs);
 
   return template === undefined ? key : interpolate(template, vars);
+};
+
+const pluralRulesCache = new Map<string, Intl.PluralRules>();
+
+const getPluralRules = (localeTag: string): Intl.PluralRules => {
+  let rules = pluralRulesCache.get(localeTag);
+  if (!rules) {
+    rules = new Intl.PluralRules(localeTag);
+    pluralRulesCache.set(localeTag, rules);
+  }
+  return rules;
+};
+
+export const selectPluralKey = (
+  locale: AppLocale,
+  base: string,
+  count: number,
+  catalogs: TranslationCatalogMap = defaultTranslationCatalogs,
+): string => {
+  const category = getPluralRules(toHtmlLang(locale)).select(count);
+  const categoryKey = `${base}_${category}`;
+  if (findMessage(locale, categoryKey, catalogs) !== undefined) {
+    return categoryKey;
+  }
+  if (count === 1) {
+    const oneKey = `${base}_one`;
+    if (findMessage(locale, oneKey, catalogs) !== undefined) {
+      return oneKey;
+    }
+  }
+  return `${base}_other`;
+};
+
+export const translatePluralMessage = (
+  locale: AppLocale,
+  base: string,
+  count: number,
+  vars?: TranslationVars,
+  catalogs: TranslationCatalogMap = defaultTranslationCatalogs,
+): string => {
+  const resolvedKey = selectPluralKey(locale, base, count, catalogs);
+  return translateDynamicMessage(locale, resolvedKey, { count, ...vars }, catalogs);
 };
 
 /**
