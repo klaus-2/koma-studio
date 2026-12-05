@@ -56,7 +56,7 @@ describe('triggerBlobDownload filePath propagation', () => {
     expect(createObjectURL).not.toHaveBeenCalled();
   });
 
-  it('clears the path and falls back to the anchor download on cancel', async () => {
+  it('clears the path and does not fall back to the anchor download on cancel', async () => {
     const saveBlob = vi.fn(async () => ({ cancelled: true, filePath: null }));
     const { createObjectURL } = stubAnchorDownload();
     setDesktopBridgeProvider({
@@ -64,12 +64,13 @@ describe('triggerBlobDownload filePath propagation', () => {
     });
 
     triggerBlobDownload(new Blob(['data']), 'a.zip');
-    await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(saveBlob).toHaveBeenCalledTimes(1));
 
     expect(useExportStore.getState().lastExportedFilePath).toBe(null);
+    expect(createObjectURL).not.toHaveBeenCalled();
   });
 
-  it('clears the path when the shell save command fails', async () => {
+  it('clears the path without anchor fallback when the shell save command fails', async () => {
     const saveBlob = vi.fn(async () => {
       throw new Error('save failed');
     });
@@ -79,9 +80,10 @@ describe('triggerBlobDownload filePath propagation', () => {
     });
 
     triggerBlobDownload(new Blob(['data']), 'a.zip');
-    await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(saveBlob).toHaveBeenCalledTimes(1));
 
     expect(useExportStore.getState().lastExportedFilePath).toBe(null);
+    expect(createObjectURL).not.toHaveBeenCalled();
   });
 
   it('keeps the path null for the browser download path', async () => {

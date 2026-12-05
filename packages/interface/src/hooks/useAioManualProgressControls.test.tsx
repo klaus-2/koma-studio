@@ -1,5 +1,12 @@
 import { act, renderHook } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/i18n', () => ({
+  useI18n: () => ({
+    t: (key: string): string => key,
+    translateDynamic: (key: string): string => key,
+  }),
+}));
 
 import { AIO_MANUAL_STAGE_ORDER } from '@/constants/dashboard.constants';
 import { useAioManualProgressControls } from '@/hooks/useAioManualProgressControls';

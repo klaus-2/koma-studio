@@ -9,8 +9,9 @@ import { setDesktopBridgeProvider } from '@/lib/desktop-bridge';
 import { useUiShellStore } from '@/pages/dashboard/stores/ui-shell-store';
 
 vi.mock('@/i18n', () => ({
-  useI18n: (): { t: (key: string) => string } => ({
+  useI18n: (): { t: (key: string) => string; translateDynamic: (key: string) => string } => ({
     t: (key: string): string => key,
+    translateDynamic: (key: string): string => key,
   }),
 }));
 

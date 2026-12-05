@@ -49,3 +49,7 @@ export const useEconomicUiStore = create<EconomicUiStore>()(
     { name: 'economic-ui-store', enabled: import.meta.env.DEV },
   ),
 );
+
+useEconomicUiStore.subscribe((state) => {
+  useReducedMotionStore.getState().setEconomicHidden(state.hidden);
+});

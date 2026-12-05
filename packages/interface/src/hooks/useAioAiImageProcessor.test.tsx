@@ -30,6 +30,7 @@ const sampleRegion = (overrides: Partial<AioTextRegion> = {}): AioTextRegion =>
   }) as AioTextRegion;
 
 vi.mock('../aio-stages', () => ({
+  DEFAULT_DETECT_MAX_AREA_RATIO: 0.75,
   runDetectTextStage: vi.fn(async () => ({
     value: [sampleRegion()],
     notice: null,
