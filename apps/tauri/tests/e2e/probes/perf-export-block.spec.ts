@@ -11,7 +11,7 @@ import {
   setPerfShellMode,
   setPerfThemeFamilyClassic,
   writeProbeJson,
-} from "./perf-probe-helpers";
+} from "../perf-probe-helpers";
 
 test.skip(
   ({ browserName }) => browserName !== "chromium",

@@ -19,7 +19,7 @@ import {
   probeLaunchOptions,
   setProbeManualStageAtRender,
   setShellMode,
-} from "./probe-helpers";
+} from "../probe-helpers";
 
 test.use({
   viewport: { width: 1760, height: 1320 },

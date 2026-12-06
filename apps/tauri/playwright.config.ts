@@ -32,6 +32,7 @@ const webServer = process.env.PLAYWRIGHT_REUSE_SERVER
 
 export default defineConfig({
   testDir: "./tests/e2e",
+  testIgnore: process.env.PLAYWRIGHT_INCLUDE_PROBES === "1" ? undefined : "**/probes/**",
   // Keep Playwright's wipe-out directory away from the probe outputs tracked
   // under .artifacts/ (react-scan census): cleaning the run dir used to delete
   // those files on every e2e invocation.

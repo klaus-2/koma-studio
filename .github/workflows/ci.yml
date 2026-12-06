@@ -22,7 +22,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      electron: ${{ steps.filter.outputs.electron }}
       tauri: ${{ steps.filter.outputs.tauri }}
       auth: ${{ steps.filter.outputs.auth }}
       landing: ${{ steps.filter.outputs.landing }}
@@ -42,11 +41,6 @@ jobs:
               - 'packages/types/**'
               - 'packages/auth/**'
               - 'packages/ui/**'
-            electron:
-              - 'apps/electron/electron/**'
-              - 'apps/electron/scripts/**'
-              - 'apps/electron/main.tsx'
-              - 'apps/electron/package.json'
             tauri:
               - 'apps/tauri/src-tauri/**'
               - 'apps/tauri/scripts/**'
@@ -96,6 +90,10 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Lint (oxlint)
         run: bunx oxlint
+      - name: Check i18n parity
+        run: bun run i18n:check
+      - name: Check i18n duplicate keys
+        run: bun run i18n:check -- --duplicates
       - name: Typecheck & lint (Turborepo)
         run: bunx turbo run typecheck lint --filter=@koma/interface --filter=@koma/ui --filter=@koma/tauri
       - name: Unit tests (shared packages)
@@ -109,12 +107,12 @@ jobs:
       - name: Validate E2E scenario matrix
         run: bun run --filter @koma/tauri qa:e2e-plan
 
-  electron:
-    name: Electron shell (typecheck · test)
-    needs: changes
-    if: ${{ needs.changes.outputs.electron == 'true' || needs.changes.outputs.interface == 'true' }}
+  e2e-smoke:
+    name: E2E Smoke (Playwright Chromium)
+    needs: [changes, interface]
+    if: ${{ needs.changes.outputs.interface == 'true' || needs.changes.outputs.tauri == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -123,12 +121,16 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
       - name: Install dependencies (workspace root)
         run: bun install --frozen-lockfile
-      - name: Typecheck
-        run: bun run --filter @koma/electron typecheck
-      - name: Tests
-        run: bun run --filter @koma/electron test
+      - name: Install Playwright Chromium
+        run: bunx playwright install --with-deps chromium
+      - name: Run Playwright smoke suite
+        run: bun run --filter @koma/tauri test:e2e:smoke
 
   tauri-rust:
     name: Tauri Rust (clippy · test)

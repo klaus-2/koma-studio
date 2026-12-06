@@ -38,7 +38,7 @@ import {
   markLongTasks,
   probeLaunchOptions,
   worstOf,
-} from "./probe-helpers";
+} from "../probe-helpers";
 
 test.use({
   viewport: { width: 1760, height: 1320 },

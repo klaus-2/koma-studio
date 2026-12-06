@@ -12,7 +12,7 @@ import {
   markPerfClock,
   setPerfShellMode,
   setPerfThemeFamilyClassic,
-} from "./perf-probe-helpers";
+} from "../perf-probe-helpers";
 
 declare global {
   interface Window {

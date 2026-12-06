@@ -25,7 +25,7 @@ import {
   setProbeManualStageAtRender,
   setShellMode,
   worstOf,
-} from "./probe-helpers";
+} from "../probe-helpers";
 
 // Three NON-OVERLAPPING y-bands so per-region pixel windows can be asserted
 // independently (the sweep fixture's regions overlap horizontally).

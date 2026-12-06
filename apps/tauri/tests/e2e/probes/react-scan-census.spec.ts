@@ -29,7 +29,7 @@ import {
   setProbeManualStageAtRender,
   setShellMode,
   worstOf,
-} from "./probe-helpers";
+} from "../probe-helpers";
 
 const STORES = "/@fs/C:/Github/koma/packages/interface/src/pages/dashboard/stores";
 

@@ -13,7 +13,7 @@ import {
   setPerfShellMode,
   setPerfThemeFamilyClassic,
   writeProbeJson,
-} from "./perf-probe-helpers";
+} from "../perf-probe-helpers";
 
 test.use({
   viewport: { width: 1760, height: 1320 },

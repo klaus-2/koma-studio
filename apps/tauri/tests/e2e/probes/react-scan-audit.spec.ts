@@ -19,7 +19,7 @@ import {
   selectProbeRegion,
   setProbeManualStageAtRender,
   setShellMode,
-} from "./probe-helpers";
+} from "../probe-helpers";
 
 const MODES = ["aio", "typesetter", "cleaner", "watermark", "aio"] as const;
 

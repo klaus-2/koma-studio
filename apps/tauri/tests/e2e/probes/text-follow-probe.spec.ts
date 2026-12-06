@@ -29,7 +29,7 @@ import {
   setProbeManualStageAtRender,
   setShellMode,
   worstOf,
-} from "./probe-helpers";
+} from "../probe-helpers";
 
 const ORIGIN_WINDOW = { x: 380, y: 280, width: 560, height: 160 };
 const DEST_WINDOW = { x: 680, y: 430, width: 620, height: 180 };

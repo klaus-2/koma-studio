@@ -10,7 +10,7 @@ import {
   readLongTaskWindow,
   setPerfShellMode,
   setPerfThemeFamilyClassic,
-} from "./perf-probe-helpers";
+} from "../perf-probe-helpers";
 
 test.skip(
   ({ browserName }) => browserName !== "chromium",

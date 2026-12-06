@@ -2,7 +2,7 @@
   "name": "koma",
   "version": "1.0.0",
   "private": true,
-  "description": "KŌMA Studio — monorepo: Electron (v1) + Tauri (v2) + landing + auth-server + tools",
+  "description": "KŌMA Studio — monorepo: Tauri (v2) + landing + auth-server + tools",
   "license": "MIT",
   "homepage": "https://koma-studio.site",
   "packageManager": "bun@1.4.0",
@@ -11,13 +11,14 @@
     "node": ">=22.18"
   },
   "workspaces": [
-    "apps/*",
+    "apps/tauri",
+    "apps/auth-server",
+    "apps/browser-extension",
+    "apps/landing",
     "packages/*"
   ],
   "trustedDependencies": [
     "@tauri-apps/cli",
-    "electron",
-    "electron-winstaller",
     "esbuild",
     "msw",
     "playwright"
@@ -27,7 +28,7 @@
     "lint": "turbo run lint && oxlint",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "dev:electron": "bun run --elide-lines=0 --filter @koma/electron dev",
+    "i18n:check": "node scripts/i18n-check.mjs",
     "dev:tauri": "bun run --elide-lines=0 --filter @koma/tauri dev",
     "dev:web": "bun run --filter @koma/tauri dev:web",
     "dev:desktop": "bun run --filter @koma/tauri dev:desktop",

@@ -5,7 +5,20 @@ import { fileURLToPath } from "node:url";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, "..");
-const scenariosPath = path.join(rootDir, "tests", "e2e", "e2e-scenarios.json");
+
+function parseScenariosPath(argv) {
+  const idx = argv.indexOf("--scenarios");
+  if (idx !== -1) {
+    const value = argv[idx + 1];
+    if (!value || value.startsWith("-")) {
+      throw new Error("Missing value for --scenarios flag.");
+    }
+    return path.resolve(value);
+  }
+  return path.join(rootDir, "tests", "e2e", "e2e-scenarios.json");
+}
+
+const scenariosPath = parseScenariosPath(process.argv.slice(2));
 const scenarios = JSON.parse(fs.readFileSync(scenariosPath, "utf8"));
 
 const requiredAreas = [
@@ -58,5 +71,22 @@ if (visualCount < scenarios.length) {
   );
 }
 
+const smokeSpecPath = path.join(rootDir, "tests", "e2e", "smoke.spec.ts");
+if (!fs.existsSync(smokeSpecPath)) {
+  throw new Error(`Missing Playwright smoke spec: ${smokeSpecPath}`);
+}
+
+const e2eSpecsDir = path.join(rootDir, "e2e", "specs");
+if (!fs.existsSync(e2eSpecsDir)) {
+  throw new Error(`Missing E2E specs directory: ${e2eSpecsDir}`);
+}
+const e2eSpecFiles = fs
+  .readdirSync(e2eSpecsDir)
+  .filter((name) => name.endsWith(".spec.ts"));
+if (e2eSpecFiles.length === 0) {
+  throw new Error(`E2E specs directory has no .spec.ts files: ${e2eSpecsDir}`);
+}
+
 console.log(`E2E plan ok: ${scenarios.length} scenarios across ${areas.size} areas.`);
 console.log(`Visual regression coverage: ${visualCount}/${scenarios.length} scenarios.`);
+console.log(`E2E spec tree ok: smoke.spec.ts + ${e2eSpecFiles.length} specs in e2e/specs/.`);

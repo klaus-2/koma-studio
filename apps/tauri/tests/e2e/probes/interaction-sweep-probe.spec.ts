@@ -20,7 +20,7 @@ import {
   selectProbeRegion,
   setShellMode,
   worstOf,
-} from "./probe-helpers";
+} from "../probe-helpers";
 
 const MODES = [
   "aio",

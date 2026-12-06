@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const lintedApps = ["apps/tauri", "apps/electron", "packages/interface", "packages/ui"];
+const lintedApps = ["apps/tauri", "packages/interface", "packages/ui"];
 const files = process.argv
   .slice(2)
   .map((file) => path.resolve(repoRoot, file))
