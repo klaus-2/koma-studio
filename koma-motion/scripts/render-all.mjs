@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url';
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const STUDIO_DIR = path.resolve(scriptDir, '..');
 const OUT_ROOT = path.resolve(STUDIO_DIR, '..', 'packages', 'interface', 'src', 'assets', 'koma-motion');
-const HF_CLI = 'C:\\Users\\Administrator\\.agents\\skills\\hyperframes\\scripts\\plugin-cli.mjs';
 
 const MASCOT_POSES = [
   'idle',
@@ -55,6 +54,15 @@ function run(cmd, args, label) {
   return res.stdout;
 }
 
+function runHyperframes(args, label) {
+  const cliPath = process.env.HYPERFRAMES_CLI?.trim();
+  if (cliPath) {
+    return run(process.execPath, [cliPath, ...args], label);
+  }
+  const npxCmd = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+  return run(npxCmd, ['--yes', 'hyperframes@0.9.100', ...args], label);
+}
+
 function findFramePattern(framesDir) {
   const files = fs.readdirSync(framesDir).filter((f) => f.endsWith('.png')).toSorted();
   if (files.length === 0) {
@@ -84,10 +92,8 @@ function renderMascot() {
     const outPoster = path.join(dir, `koma-${pose}.webp`);
     try {
       console.log(`[mascot] rendering ${pose} (60fps RGBA)`);
-      run(
-        process.execPath,
+      runHyperframes(
         [
-          HF_CLI,
           'render',
           '-c',
           'compositions/koma-neko.html',
@@ -165,10 +171,8 @@ function renderTools(theme) {
     const outPoster = path.join(dir, `${kind}.webp`);
     try {
       console.log(`[tools:${theme}] rendering ${kind} (30fps)`);
-      run(
-        process.execPath,
+      runHyperframes(
         [
-          HF_CLI,
           'render',
           '-c',
           'compositions/tool-demo.html',

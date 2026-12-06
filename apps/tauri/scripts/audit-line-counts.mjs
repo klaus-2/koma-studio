@@ -41,6 +41,7 @@ const ROOT = resolve(SCRIPT_DIR, "..");
 const REPO_ROOT = resolve(ROOT, "..", "..");
 
 const HARD_FILE_LIMIT = 1000;
+const ABSOLUTE_HARD_CEILING = 2000;
 const COMPONENT_LIMIT = 300;
 const BASELINE_PATH = resolve(SCRIPT_DIR, "line-count-baseline.json");
 
@@ -178,16 +179,9 @@ function countLines(filePath) {
   return lines;
 }
 
-function loadBaseline() {
-  let raw;
-  try { raw = readFileSync(BASELINE_PATH, "utf8"); } catch { return new Map(); }
-  let parsed;
-  try { parsed = JSON.parse(raw); } catch (err) {
-    process.stderr.write(`audit-line-counts: ignoring malformed ${relative(ROOT, BASELINE_PATH)}: ${err.message}\n`);
-    return new Map();
-  }
-  const entries = parsed && typeof parsed.files === "object" && parsed.files ? parsed.files : {};
+function parseLimitMap(entries) {
   const map = new Map();
+  if (!entries || typeof entries !== "object") return map;
   for (const [path, entry] of Object.entries(entries)) {
     const maxLines = typeof entry === "number" ? entry : entry?.maxLines;
     if (Number.isInteger(maxLines) && maxLines > 0) map.set(path, maxLines);
@@ -195,8 +189,34 @@ function loadBaseline() {
   return map;
 }
 
-function writeBaseline(hardFiles) {
-  let existing = { hardLimit: HARD_FILE_LIMIT, files: {} };
+function loadBaseline() {
+  let raw;
+  try { raw = readFileSync(BASELINE_PATH, "utf8"); } catch { return { files: new Map(), componentFiles: new Map() }; }
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch (err) {
+    process.stderr.write(`audit-line-counts: ignoring malformed ${relative(ROOT, BASELINE_PATH)}: ${err.message}\n`);
+    return { files: new Map(), componentFiles: new Map() };
+  }
+  return {
+    files: parseLimitMap(parsed?.files),
+    componentFiles: parseLimitMap(parsed?.componentFiles),
+  };
+}
+
+function defaultOwnerForPath(relPath) {
+  return relPath.startsWith("../../packages/interface/")
+    ? "@koma/interface-maintainers"
+    : "@koma/desktop-maintainers";
+}
+
+function writeBaseline(hardFiles, componentFilesList) {
+  let existing = {
+    hardLimit: HARD_FILE_LIMIT,
+    componentLimit: COMPONENT_LIMIT,
+    absoluteCeiling: ABSOLUTE_HARD_CEILING,
+    files: {},
+    componentFiles: {},
+  };
   try { existing = JSON.parse(readFileSync(BASELINE_PATH, "utf8")); } catch { /* start from scratch */ }
   const files = {};
   for (const { path, lines } of hardFiles) {
@@ -205,17 +225,34 @@ function writeBaseline(hardFiles) {
       maxLines: lines,
       reason: (typeof previous === "object" && previous?.reason) ||
         "God-file inherited from V1. Split tracked as tech debt.",
+      owner: (typeof previous === "object" && previous?.owner) || defaultOwnerForPath(path),
+      dueBy: (typeof previous === "object" && previous?.dueBy) || "2027-Q1",
     };
   }
-  writeFileSync(BASELINE_PATH, `${JSON.stringify({ ...existing, hardLimit: HARD_FILE_LIMIT, files }, null, 2)}\n`, "utf8");
-  process.stdout.write(`audit-line-counts: baseline updated with ${hardFiles.length} file(s)\n`);
+  const componentFiles = {};
+  for (const { path, lines } of componentFilesList) {
+    componentFiles[path] = lines;
+  }
+  const payload = {
+    ...existing,
+    hardLimit: HARD_FILE_LIMIT,
+    componentLimit: COMPONENT_LIMIT,
+    absoluteCeiling: ABSOLUTE_HARD_CEILING,
+    files,
+    componentFiles,
+  };
+  writeFileSync(BASELINE_PATH, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+  process.stdout.write(
+    `audit-line-counts: baseline updated with ${hardFiles.length} hard file(s) and ${componentFilesList.length} component file(s)\n`,
+  );
 }
 
 function main() {
   const files = collectFiles();
   const baseline = loadBaseline();
-  const violations = { hard: [], component: [], regressed: [] };
+  const violations = { hard: [], component: [], regressed: [], componentRegressed: [] };
   const grandfathered = [];
+  const grandfatheredComponents = [];
 
   for (const filePath of files) {
     let lines;
@@ -228,8 +265,10 @@ function main() {
       continue;
     }
     const rel = relative(ROOT, filePath).replace(/\\/g, "/");
-    if (lines > HARD_FILE_LIMIT) {
-      const allowance = baseline.get(rel);
+    if (lines > ABSOLUTE_HARD_CEILING) {
+      violations.hard.push({ path: rel, lines, limit: ABSOLUTE_HARD_CEILING });
+    } else if (lines > HARD_FILE_LIMIT) {
+      const allowance = baseline.files.get(rel);
       if (allowance === undefined) {
         violations.hard.push({ path: rel, lines, limit: HARD_FILE_LIMIT });
       } else if (lines > allowance) {
@@ -239,15 +278,27 @@ function main() {
         grandfathered.push({ path: rel, lines, limit: allowance });
       }
     } else if (rel.startsWith("../../packages/interface/src/") && isComponentPath(filePath) && lines > COMPONENT_LIMIT) {
-      violations.component.push({ path: rel, lines, limit: COMPONENT_LIMIT });
+      const allowance = baseline.componentFiles.get(rel);
+      if (allowance === undefined) {
+        violations.component.push({ path: rel, lines, limit: COMPONENT_LIMIT });
+      } else if (lines > allowance) {
+        violations.componentRegressed.push({ path: rel, lines, limit: allowance });
+      } else {
+        grandfatheredComponents.push({ path: rel, lines, limit: allowance });
+      }
     }
   }
 
   if (mode.updateBaseline) {
-    const all = [...violations.hard, ...violations.regressed, ...grandfathered].sort((a, b) =>
+    const allHard = [...violations.hard, ...violations.regressed, ...grandfathered].sort((a, b) =>
       a.path.localeCompare(b.path),
     );
-    writeBaseline(all);
+    const allComponents = [
+      ...violations.component,
+      ...violations.componentRegressed,
+      ...grandfatheredComponents,
+    ].sort((a, b) => a.path.localeCompare(b.path));
+    writeBaseline(allHard, allComponents);
     process.exit(0);
   }
 
@@ -257,9 +308,11 @@ function main() {
         {
           scanned: files.length,
           hardLimit: HARD_FILE_LIMIT,
+          absoluteCeiling: ABSOLUTE_HARD_CEILING,
           componentLimit: COMPONENT_LIMIT,
           enforceComponentLimit: mode.enforceComponentLimit,
           grandfathered,
+          grandfatheredComponents,
           violations,
         },
         null,
@@ -268,13 +321,14 @@ function main() {
     );
   } else {
     process.stdout.write(
-      `audit-line-counts: scanned ${files.length} files (hard=${HARD_FILE_LIMIT}, component=${COMPONENT_LIMIT}${mode.enforceComponentLimit ? " enforced" : " warn-only"})\n`,
+      `audit-line-counts: scanned ${files.length} files (hard=${HARD_FILE_LIMIT}, ceiling=${ABSOLUTE_HARD_CEILING}, component=${COMPONENT_LIMIT}${mode.enforceComponentLimit ? " enforced" : " warn-only"})\n`,
     );
 
     if (
       violations.hard.length === 0 &&
       violations.regressed.length === 0 &&
-      violations.component.length === 0
+      violations.component.length === 0 &&
+      violations.componentRegressed.length === 0
     ) {
       process.stdout.write("audit-line-counts: PASS — no violations\n");
     }
@@ -290,10 +344,16 @@ function main() {
       }
     }
 
+    if (grandfatheredComponents.length > 0) {
+      process.stdout.write(
+        `\n[BASELINE] ${grandfatheredComponents.length} grandfathered component(s) over ${COMPONENT_LIMIT} lines (not growing).\n`,
+      );
+    }
+
     if (violations.hard.length > 0) {
-      process.stderr.write(`\n[HARD] ${violations.hard.length} file(s) exceed ${HARD_FILE_LIMIT} lines:\n`);
+      process.stderr.write(`\n[HARD] ${violations.hard.length} file(s) exceed limit:\n`);
       for (const v of violations.hard) {
-        process.stderr.write(`  ${v.lines.toString().padStart(6, " ")}  ${v.path}\n`);
+        process.stderr.write(`  ${v.lines.toString().padStart(6, " ")}/${v.limit}  ${v.path}\n`);
       }
     }
 
@@ -321,14 +381,27 @@ function main() {
         stream.write(`  ${v.lines.toString().padStart(6, " ")}  ${v.path}\n`);
       }
     }
+
+    if (violations.componentRegressed.length > 0) {
+      const stream = mode.enforceComponentLimit ? process.stderr : process.stdout;
+      const label = mode.enforceComponentLimit ? "[REGRESSION]" : "[WARN]";
+      stream.write(
+        `\n${label} ${violations.componentRegressed.length} grandfathered component(s) GREW past their baseline:\n`,
+      );
+      for (const v of violations.componentRegressed) {
+        stream.write(
+          `  ${v.lines.toString().padStart(6, " ")}/${v.limit}  ${v.path}  (+${v.lines - v.limit})\n`,
+        );
+      }
+    }
   }
 
-  // Blocking conditions: a brand-new file over the hard limit, or a
-  // grandfathered file that grew past its baseline. These always fail.
+  // Blocking conditions: a brand-new file over the hard limit, any file over the
+  // absolute ceiling, or a grandfathered file that grew past its baseline.
   if (violations.hard.length > 0 || violations.regressed.length > 0) {
     process.exit(1);
   }
-  if (violations.component.length > 0) {
+  if (violations.component.length > 0 || violations.componentRegressed.length > 0) {
     if (mode.enforceComponentLimit) process.exit(1);
     // Component warnings are advisory. Under --staged the caller is lint-staged,
     // which treats ANY non-zero exit as a hard failure and aborts the commit, so
