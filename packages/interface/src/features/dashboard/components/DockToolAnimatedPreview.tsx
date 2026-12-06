@@ -1,7 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useReducedMotion } from 'framer-motion';
 
-import { KOMA_TOOL_MEDIA, type DockToolPreviewKind } from '../../../assets/koma-motion';
+import {
+  loadToolMedia,
+  type DockToolPreviewKind,
+  type KomaMediaPair,
+} from '../../../assets/koma-motion/tools';
 
 export type { DockToolPreviewKind };
 
@@ -46,9 +50,27 @@ export const DockToolAnimatedPreview: React.FC<DockToolAnimatedPreviewProps> = R
   ({ kind, variant = 'noir', size = 'tooltip', playMode = 'always', className, label }) => {
     const prefersReducedMotion = useReducedMotion() === true;
     const [hovered, setHovered] = useState(false);
-    const asset = KOMA_TOOL_MEDIA[variant][kind];
+    const [loaded, setLoaded] = useState<{
+      key: string;
+      media: KomaMediaPair;
+    } | null>(null);
+    const cacheKey = `${variant}:${kind}`;
     const shouldPlayVideo =
       !prefersReducedMotion && !isJsdomEnv() && (playMode === 'always' || hovered);
+
+    useEffect(() => {
+      let cancelled = false;
+      void loadToolMedia(variant, kind).then((media) => {
+        if (!cancelled) {
+          setLoaded({ key: cacheKey, media });
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }, [cacheKey, kind, variant]);
+
+    const asset = loaded !== null && loaded.key === cacheKey ? loaded.media : null;
     const cornerStroke = variant === 'noir' ? 'var(--noir-crimson, #ff2e63)' : '#a855f7';
     const frameStroke =
       variant === 'noir' ? 'rgba(242, 237, 227, 0.16)' : 'rgba(168, 85, 247, 0.24)';
@@ -69,15 +91,17 @@ export const DockToolAnimatedPreview: React.FC<DockToolAnimatedPreviewProps> = R
         onMouseEnter={playMode === 'hover' ? () => setHovered(true) : undefined}
         onMouseLeave={playMode === 'hover' ? () => setHovered(false) : undefined}
       >
-        <img
-          src={asset.poster}
-          alt=""
-          aria-hidden="true"
-          decoding="async"
-          className="pointer-events-none absolute inset-0 block h-full w-full object-cover"
-        />
+        {asset !== null && (
+          <img
+            src={asset.poster}
+            alt=""
+            aria-hidden="true"
+            decoding="async"
+            className="pointer-events-none absolute inset-0 block h-full w-full object-cover"
+          />
+        )}
 
-        {shouldPlayVideo && <ToolVideoLayer key={asset.webm} src={asset.webm} />}
+        {shouldPlayVideo && asset !== null && <ToolVideoLayer key={asset.webm} src={asset.webm} />}
 
         <svg
           viewBox="0 0 220 116"

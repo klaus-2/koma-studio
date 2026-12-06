@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useReducedMotion } from 'framer-motion';
 
 import {
-  KOMA_STAGE_MEDIA,
+  loadStageMedia,
   type AioStageDemoKind,
-} from '../../../assets/koma-motion';
+  type KomaMediaPair,
+} from '../../../assets/koma-motion/stages';
 
 export interface AioStageAnimatedPreviewProps {
   stage: AioStageDemoKind;
@@ -43,8 +44,26 @@ function StageVideoLayer({ src }: { src: string }) {
 export const AioStageAnimatedPreview: React.FC<AioStageAnimatedPreviewProps> = React.memo(
   ({ stage, variant = 'noir', label, className = '' }) => {
     const prefersReducedMotion = useReducedMotion() === true;
-    const asset = KOMA_STAGE_MEDIA[variant][stage];
+    const [loaded, setLoaded] = useState<{
+      key: string;
+      media: KomaMediaPair;
+    } | null>(null);
+    const cacheKey = `${variant}:${stage}`;
     const allowVideo = !prefersReducedMotion && !isJsdomEnv();
+
+    useEffect(() => {
+      let cancelled = false;
+      void loadStageMedia(variant, stage).then((media) => {
+        if (!cancelled) {
+          setLoaded({ key: cacheKey, media });
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }, [cacheKey, stage, variant]);
+
+    const asset = loaded !== null && loaded.key === cacheKey ? loaded.media : null;
 
     return (
       <div
@@ -57,14 +76,16 @@ export const AioStageAnimatedPreview: React.FC<AioStageAnimatedPreviewProps> = R
         role={label ? 'img' : undefined}
         aria-label={label}
       >
-        <img
-          src={asset.poster}
-          alt=""
-          aria-hidden="true"
-          decoding="async"
-          className="pointer-events-none absolute inset-0 block h-full w-full object-cover"
-        />
-        {allowVideo && <StageVideoLayer key={asset.webm} src={asset.webm} />}
+        {asset !== null && (
+          <img
+            src={asset.poster}
+            alt=""
+            aria-hidden="true"
+            decoding="async"
+            className="pointer-events-none absolute inset-0 block h-full w-full object-cover"
+          />
+        )}
+        {allowVideo && asset !== null && <StageVideoLayer key={asset.webm} src={asset.webm} />}
       </div>
     );
   },

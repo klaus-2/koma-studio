@@ -52,7 +52,7 @@ export default function DashboardBackdrop() {
             loop
             muted
             playsInline
-            preload="none"
+            preload="metadata"
           />
         ) : null}
         <div className="halftone koma-dash-backdrop__halftone" />

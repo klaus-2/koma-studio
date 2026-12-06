@@ -1,4 +1,4 @@
-import { ReactNode } from "react";
+import { ReactNode, useEffect, useRef } from "react";
 import { m, useReducedMotion } from "framer-motion";
 import loginBackgroundVideo from "@koma/ui/assets/login-background.mp4";
 import loginBackgroundPoster from "@koma/ui/assets/login-background-poster.webp";
@@ -29,10 +29,50 @@ const stagger = {
   show: { transition: { staggerChildren: 0.09, delayChildren: 0.2 } },
 };
 
+interface NetworkInformationLike {
+  readonly saveData?: boolean;
+}
+
+const isSaveDataEnabled = (): boolean => {
+  if (typeof navigator === "undefined" || !("connection" in navigator)) {
+    return false;
+  }
+  const connection = (navigator as Navigator & { readonly connection?: NetworkInformationLike }).connection;
+  return connection?.saveData === true;
+};
+
 export const AuthShellNoir = ({ activeTab, onSelectLogin, onSelectRegister, subtitle, children }: AuthShellProps) => {
   const reduced = useReducedMotion();
   const { t } = useI18n();
   const showMotionBackground = useDecorativeMediaDelay();
+  const videoRef = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    if (!showMotionBackground || reduced || isSaveDataEnabled()) return;
+    const video = videoRef.current;
+    if (!video) return;
+
+    const startPlayback = () => {
+      void video.play().catch(() => undefined);
+    };
+
+    if (typeof IntersectionObserver === "undefined") {
+      startPlayback();
+      return;
+    }
+
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        startPlayback();
+        observer.disconnect();
+      }
+    });
+    observer.observe(video);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [showMotionBackground, reduced]);
 
   return (
     <div className="koma-noir relative flex min-h-dvh overflow-hidden">
@@ -112,10 +152,10 @@ export const AuthShellNoir = ({ activeTab, onSelectLogin, onSelectRegister, subt
       <aside aria-hidden className="relative hidden min-h-dvh flex-1 overflow-hidden border-l border-paper/10 lg:block">
         {showMotionBackground ? (
           <video
+            ref={videoRef}
             className="koma-bg-video"
             src={loginBackgroundVideo}
             poster={loginBackgroundPoster}
-            autoPlay
             loop
             muted
             playsInline

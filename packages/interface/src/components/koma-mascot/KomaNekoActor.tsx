@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useReducedMotion } from 'framer-motion';
 
 import {
-  KOMA_MASCOT_MEDIA,
   isMascotClipPose,
-} from '../../assets/koma-motion';
+  loadMascotMedia,
+  type KomaMediaPair,
+  type MascotClipPose,
+} from '../../assets/koma-motion/mascot';
 import type { KomaPose } from '../../stores/koma-mascot-store';
 import { KomaNekoRig } from './KomaNekoRig';
 
@@ -75,21 +77,42 @@ export const KomaNekoActor: React.FC<KomaNekoActorProps> = React.memo(
   }) => {
     const prefersReducedMotion = useReducedMotion() === true;
     const [videoReadyPose, setVideoReadyPose] = useState<string | null>(null);
+    const [loadedMedia, setLoadedMedia] = useState<{
+      pose: MascotClipPose;
+      media: KomaMediaPair;
+    } | null>(null);
 
+    const clipPose = isMascotClipPose(pose) ? pose : null;
     const useVideo =
       !prefersReducedMotion &&
       !isJsdomEnv() &&
-      isMascotClipPose(pose) &&
+      clipPose !== null &&
       (mode === 'video' || (mode === 'auto' && gazeX === 0 && gazeY === 0));
 
-    if (useVideo && isMascotClipPose(pose)) {
-      const asset = KOMA_MASCOT_MEDIA[pose];
-      const videoVisible = videoReadyPose === pose;
+    useEffect(() => {
+      if (!useVideo || clipPose === null) return;
+      let cancelled = false;
+      void loadMascotMedia(clipPose).then((media) => {
+        if (!cancelled) {
+          setLoadedMedia({ pose: clipPose, media });
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }, [clipPose, useVideo]);
+
+    const asset = useVideo && loadedMedia !== null && loadedMedia.pose === clipPose
+      ? loadedMedia.media
+      : null;
+
+    if (useVideo && clipPose !== null && asset !== null) {
+      const videoVisible = videoReadyPose === clipPose;
       return (
         <span
           className={`relative inline-flex items-center justify-center select-none ${className}`.trim()}
           style={{ width: size, height: size }}
-          data-koma-pose={pose}
+          data-koma-pose={clipPose}
           data-koma-mode="video"
         >
           <img
@@ -104,7 +127,7 @@ export const KomaNekoActor: React.FC<KomaNekoActorProps> = React.memo(
             key={asset.webm}
             src={asset.webm}
             label={label}
-            onReady={(ready) => setVideoReadyPose(ready ? pose : null)}
+            onReady={(ready) => setVideoReadyPose(ready ? clipPose : null)}
           />
         </span>
       );

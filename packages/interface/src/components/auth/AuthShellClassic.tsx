@@ -1,4 +1,4 @@
-import { ReactNode } from "react";
+import { ReactNode, useEffect, useRef } from "react";
 import loginBackgroundVideo from "@koma/ui/assets/login-background.mp4";
 import loginBackgroundPoster from "@koma/ui/assets/login-background-poster.webp";
 import brandLogo from "@koma/ui/assets/logo-1.webp";
@@ -42,17 +42,62 @@ export const BrandMark = ({ animated = false }: BrandMarkProps) => (
 </div>
 );
 
+interface NetworkInformationLike {
+  readonly saveData?: boolean;
+}
+
+const isSaveDataEnabled = (): boolean => {
+  if (typeof navigator === "undefined" || !("connection" in navigator)) {
+    return false;
+  }
+  const connection = (navigator as Navigator & { readonly connection?: NetworkInformationLike }).connection;
+  return connection?.saveData === true;
+};
+
+const isReducedMotionEnabled = (): boolean =>
+  typeof window !== "undefined" &&
+  typeof window.matchMedia === "function" &&
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 /* ── shell ────────────────────────────────────── */
 
 export const AuthShellClassic = ({ activeTab, onSelectLogin, onSelectRegister, subtitle, children }: AuthShellProps) => {
   const { locale, localeLabels, setLocale, supportedLocales, t } = useI18n();
   const showMotionBackground = useDecorativeMediaDelay();
+  const videoRef = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    if (!showMotionBackground) return;
+    const video = videoRef.current;
+    if (!video || isReducedMotionEnabled() || isSaveDataEnabled()) return;
+
+    const startPlayback = () => {
+      void video.play().catch(() => undefined);
+    };
+
+    if (typeof IntersectionObserver === "undefined") {
+      startPlayback();
+      return;
+    }
+
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        startPlayback();
+        observer.disconnect();
+      }
+    });
+    observer.observe(video);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [showMotionBackground]);
 
   return (
     <div className="auth-shell">
     <ThemeFamilySwitch variant="classic" />
     {showMotionBackground ? (
-      <video className="auth-shell__video" autoPlay loop muted playsInline preload="none" poster={loginBackgroundPoster} aria-hidden="true">
+      <video ref={videoRef} className="auth-shell__video" loop muted playsInline preload="none" poster={loginBackgroundPoster} aria-hidden="true">
         <source src={loginBackgroundVideo} type="video/mp4" />
       </video>
     ) : null}
