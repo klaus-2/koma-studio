@@ -95,6 +95,53 @@ export default defineConfig(async ({ mode }) => {
         output: {
           codeSplitting: {
             minSize: 20_000,
+            groups: [
+              {
+                name: "vendor-react",
+                test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
+                priority: 40,
+              },
+              {
+                name: "vendor-tiptap",
+                test: /node_modules[\\/]@tiptap[\\/]/,
+                priority: 30,
+              },
+              {
+                name: "vendor-markdown",
+                test: /node_modules[\\/](?:react-markdown|remark-gfm)[\\/]/,
+                priority: 30,
+              },
+              {
+                name: "vendor-query",
+                test: /node_modules[\\/]@tanstack[\\/]react-query[\\/]/,
+                priority: 30,
+              },
+              {
+                name: "vendor-driver",
+                test: /node_modules[\\/]driver\.js[\\/]/,
+                priority: 30,
+              },
+              {
+                name: "vendor-motion",
+                test: /node_modules[\\/](?:framer-motion|motion-dom)[\\/]/,
+                priority: 30,
+              },
+              {
+                name: "vendor-ui",
+                test: /node_modules[\\/](?:lucide-react|@radix-ui|radix-ui)[\\/]/,
+                priority: 30,
+              },
+              {
+                name: "app-model-catalog",
+                test: /packages[\\/]interface[\\/]src[\\/](?:models[\\/](?:freeAiProviderCatalog|officialModelCatalog|translation-models-registry|aioStageCatalog)|utils[\\/]premiumAi)/,
+                priority: 20,
+              },
+              {
+                name: "app-tooltips",
+                test: /packages[\\/]interface[\\/]src[\\/]hooks[\\/]useToolTips/,
+                priority: 20,
+              },
+            ],
           },
         },
       },

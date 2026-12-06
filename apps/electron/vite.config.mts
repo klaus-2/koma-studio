@@ -151,6 +151,15 @@ export default defineConfig({
             return 'vendor-ui';
           }
 
+          if (
+            id.includes('/pdf-lib/') ||
+            id.includes('/write-excel-file/') ||
+            id.includes('/read-excel-file/') ||
+            id.includes('/fflate/')
+          ) {
+            return undefined;
+          }
+
           return 'vendor';
         },
       },
