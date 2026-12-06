@@ -22,6 +22,8 @@ import { isConstrainedConnection } from "@/lib/network";
 import { runWhenIdle } from "./utils/runWhenIdle";
 import { KOMA_FONT_STYLESHEET_URL } from "./constants/app-webfonts";
 import { installBundledFonts } from "./utils/bundled-fonts";
+import { useThemeStore } from "@koma/ui/stores/theme-store";
+import { ensureThemeFamilyCss } from "./themes/loadThemeFamilyCss";
 import brandLogoPreload from "@koma/ui/assets/logo-1.webp";
 
 const playwrightWebAccess =
@@ -97,6 +99,7 @@ const bootstrap = async (): Promise<void> => {
   const initialRoute = parseHashRoute();
   void preloadRoute(resolveInitialPreloadRoute(initialRoute)).catch(() => undefined);
   const localePreloadPromise = preloadInitialLocaleCatalog();
+  const themeCssPromise = ensureThemeFamilyCss(useThemeStore.getState().family);
 
   // Hydrate desktop runtime config in the background so slow first-launch IPC
   // never blocks first paint; getApiConfig() reads the cache lazily and
@@ -124,7 +127,10 @@ const bootstrap = async (): Promise<void> => {
     window.setTimeout(resolve, 1000);
   });
 
-  await Promise.race([localePreloadPromise, localeBudgetPromise]);
+  await Promise.race([
+    Promise.all([localePreloadPromise, themeCssPromise]),
+    localeBudgetPromise,
+  ]);
 
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement, {
     onUncaughtError: (error, errorInfo) => {

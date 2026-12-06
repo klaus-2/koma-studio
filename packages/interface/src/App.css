@@ -8,7 +8,6 @@
 @import './themes/noir/settings-noir.css';
 @import './themes/noir/a7b4-noir.css';
 @import './themes/noir/type-dock-noir.css';
-@import './themes/noir/noir-app.css';
 
 @custom-variant dark (&:is(.dark *));
 

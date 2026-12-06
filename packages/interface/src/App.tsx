@@ -7,6 +7,7 @@ import { AuthProvider, useAuthContext } from "./contexts/AuthContext";
 import type { ActiveBanInfo } from "./contexts/AuthContext";
 import { UpdaterProvider } from "./hooks/useUpdater";
 import { applyTheme, useThemeStore } from "@koma/ui/stores/theme-store";
+import { ensureThemeFamilyCss } from "./themes/loadThemeFamilyCss";
 import { useUiScaleEffect } from "@koma/ui/utils/applyUiScale";
 import "@koma/ui/styles/ui-scale.css";
 import { LegalInlineLinks } from "./components/legal/LegalInlineLinks";
@@ -248,6 +249,7 @@ const AppShell = () => {
 
   useEffect(() => {
     applyTheme(theme, themeFamily, noirAccent);
+    void ensureThemeFamilyCss(themeFamily);
   }, [theme, themeFamily, noirAccent]);
   useUiScaleEffect();
   const {
