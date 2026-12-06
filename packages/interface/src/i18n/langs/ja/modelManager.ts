@@ -267,4 +267,7 @@ export const modelManagerMessages: Readonly<Record<string, string>> = {
   "resources.toolbox.stage.upscaling": "アップスケール",
   "resources.toolbox.stage.utilities": "ユーティリティ",
   "resources.toolbox.title": "パイプラインツールボックス",
+  "modelManager.sections.extensionsTitle": "自動拡張機能",
+  "modelManager.sections.extensionsSubtitle": "インストール後、選択した検出モデルと連携して自動的に動作する補助拡張です（手動選択は不要です）。",
+  "modelManager.sections.primaryModelsTitle": "メインモデル",
 };

@@ -22,10 +22,49 @@ from models.translation.errors import LocalModelError
 logger = logging.getLogger(__name__)
 
 _GITHUB_RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases"
+_GITHUB_RELEASES_DOWNLOAD_BASE = "https://github.com/ggml-org/llama.cpp/releases/download"
 _FALLBACK_RELEASE_TAG = "b12651"
 _PROVISION_LOCK = threading.Lock()
 _DOWNLOAD_TIMEOUT_SECONDS = 300.0
 _VERIFY_TIMEOUT_SECONDS = 15.0
+
+
+def _platform_asset_suffixes(*, prefer_gpu: bool) -> list[str]:
+    machine = platform.machine().lower()
+    is_arm64 = machine in {"arm64", "aarch64"}
+
+    if sys.platform == "win32":
+        if is_arm64:
+            return ["bin-win-cpu-arm64.zip", "bin-win-arm64.zip"]
+        if prefer_gpu:
+            return ["bin-win-vulkan-x64.zip", "bin-win-cpu-x64.zip", "bin-win-avx2-x64.zip"]
+        return ["bin-win-cpu-x64.zip", "bin-win-vulkan-x64.zip", "bin-win-avx2-x64.zip"]
+    if sys.platform == "darwin":
+        return ["bin-macos-arm64.tar.gz"] if is_arm64 else ["bin-macos-x64.tar.gz"]
+    if is_arm64:
+        return ["bin-ubuntu-arm64.tar.gz"]
+    if prefer_gpu:
+        return ["bin-ubuntu-vulkan-x64.tar.gz", "bin-ubuntu-x64.tar.gz"]
+    return ["bin-ubuntu-x64.tar.gz"]
+
+
+def _direct_release_candidates(tag: str, *, prefer_gpu: bool) -> list[dict[str, Any]]:
+    """Build deterministic GitHub Releases CDN URLs without touching api.github.com."""
+    return [
+        {
+            "name": f"llama-{tag}-{suffix}",
+            "browser_download_url": f"{_GITHUB_RELEASES_DOWNLOAD_BASE}/{tag}/llama-{tag}-{suffix}",
+        }
+        for suffix in _platform_asset_suffixes(prefer_gpu=prefer_gpu)
+    ]
+
+
+def _github_api_headers() -> dict[str, str]:
+    headers = {"Accept": "application/vnd.github+json"}
+    token = (os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") or "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
 
 
 def _binary_filename() -> str:
@@ -196,8 +235,23 @@ def ensure_llama_server_binary(*, allow_download: bool = True) -> Path:
 
         raise_if_cancelled()
         prefer_gpu = get_device_info().has_gpu
+        target_dir = managed_llama_server_dir()
+        last_error: Exception | None = None
+
+        # 1. Try deterministic direct GitHub Releases CDN URLs first (zero api.github.com quota).
+        for asset in _direct_release_candidates(_FALLBACK_RELEASE_TAG, prefer_gpu=prefer_gpu):
+            try:
+                return _download_and_extract(asset, target_dir)
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+                logger.warning(
+                    "llama_server.provision.direct_candidate_failed",
+                    extra={"asset": asset.get("name"), "error": str(exc)},
+                )
+
+        # 2. Fallback: query GitHub API only if all direct CDN downloads failed.
         candidates: list[dict[str, Any]] = []
-        headers = {"Accept": "application/vnd.github+json"}
+        headers = _github_api_headers()
         try:
             with httpx.Client(timeout=20.0, follow_redirects=True) as client:
                 resp = client.get(f"{_GITHUB_RELEASES_API}?per_page=25", headers=headers)
@@ -231,6 +285,10 @@ def ensure_llama_server_binary(*, allow_download: bool = True) -> Path:
                                 prefer_gpu=prefer_gpu,
                             )
         except Exception as exc:  # noqa: BLE001
+            if last_error is not None:
+                raise LocalModelError(
+                    f"Could not provision llama-server (direct CDN failed: {last_error}; GitHub API fallback failed: {exc})"
+                ) from exc
             raise LocalModelError(
                 f"Failed to query llama.cpp releases to install llama-server: {exc}"
             ) from exc
@@ -240,8 +298,6 @@ def ensure_llama_server_binary(*, allow_download: bool = True) -> Path:
                 f"No compatible llama-server release asset found for {sys.platform}/{platform.machine()}."
             )
 
-        target_dir = managed_llama_server_dir()
-        last_error: Exception | None = None
         for asset in candidates:
             try:
                 return _download_and_extract(asset, target_dir)

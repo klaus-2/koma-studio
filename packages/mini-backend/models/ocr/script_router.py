@@ -157,6 +157,14 @@ def clear_script_router_cache() -> None:
 register_idle_cache("ocr_script_router", _ROUTER_CACHE)
 
 
+def get_cached_script_router(model_dir: str | Path) -> OsdScriptRouter:
+    resolved = str(Path(model_dir).expanduser().resolve())
+    return _ROUTER_CACHE.get_or_build(resolved, lambda: OsdScriptRouter(resolved))
+
+
+_PPOCR_V6_MEDIUM_COMPATIBLE_LANGS = frozenset({"", "auto", "zh", "zh-cn", "zh-tw", "en"})
+
+
 def recommend_ocr_model_for_region(
     *,
     detected_language: str,
@@ -170,10 +178,15 @@ def recommend_ocr_model_for_region(
     page_w, page_h = page_size
     bw = max(1, bbox[2] - bbox[0])
     bh = max(1, bbox[3] - bbox[1])
-    if (bh > 0.30 * max(1, page_h) or bw > 0.50 * max(1, page_w)) and check_installed("ppocr_v6_medium"):
+    lang = detected_language.strip().lower()
+
+    if (
+        lang in _PPOCR_V6_MEDIUM_COMPATIBLE_LANGS
+        and (bh > 0.30 * max(1, page_h) or bw > 0.50 * max(1, page_w))
+        and check_installed("ppocr_v6_medium")
+    ):
         return "ppocr_v6_medium"
 
-    lang = detected_language.lower()
     if lang == "ja":
         if has_gpu and not low_vram and check_installed("hayai_ocr_v2_7"):
             return "hayai_ocr_v2_7"

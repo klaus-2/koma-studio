@@ -69,6 +69,7 @@ class CachedOcrRequest:
     device_info: DeviceInfo | None = None
     # Batch AIO cancellation; HTTP leaves it empty.
     cancellation_event: asyncio.Event | None = None
+    bypass_cache: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,24 +241,27 @@ async def run_cached_ocr(
             ocr_clean_enabled=config.working_resolution_ocr_clean_enabled,
         )
     )
-    cached_by_id, missing = pipeline_cache.get_cached_ocr_for_regions(cache_key, request.seeds)
-    if missing:
-        # Disk miss-path consult: outside CacheManager._lock (already
-        # released), sqlite read via a worker thread. Blocks are keyed by
-        # bbox id, so re-matching reassigns this pass's seed ids.
-        disk_blocks = await asyncio.to_thread(store.get_ocr, cache_key)
-        if disk_blocks is not None:
-            disk_hits, still_missing = match_ocr_blocks(
-                disk_blocks,
-                missing,
-                bbox_tolerance_px=pipeline_cache.bbox_tolerance_px,
-            )
-            cached_by_id.update(disk_hits)
-            missing = still_missing
+    if request.bypass_cache:
+        cached_by_id, missing = {}, list(request.seeds)
+    else:
+        cached_by_id, missing = pipeline_cache.get_cached_ocr_for_regions(cache_key, request.seeds)
+        if missing:
+            # Disk miss-path consult: outside CacheManager._lock (already
+            # released), sqlite read via a worker thread. Blocks are keyed by
+            # bbox id, so re-matching reassigns this pass's seed ids.
+            disk_blocks = await asyncio.to_thread(store.get_ocr, cache_key)
+            if disk_blocks is not None:
+                disk_hits, still_missing = match_ocr_blocks(
+                    disk_blocks,
+                    missing,
+                    bbox_tolerance_px=pipeline_cache.bbox_tolerance_px,
+                )
+                cached_by_id.update(disk_hits)
+                missing = still_missing
 
     dedup_pending: list[tuple[str, OCRSeed, list[OCRSeed]]] = []
     dedup_hit_raw: list[OCRRecord] = []
-    if missing and isinstance(request.image, Image.Image):
+    if missing and not request.bypass_cache and isinstance(request.image, Image.Image):
         dedup = get_ocr_region_dedup_cache()
         groups = await asyncio.to_thread(
             _group_dedup_seeds,
@@ -327,13 +331,16 @@ async def run_cached_ocr(
                     if should_trigger_confidence_fallback(res.text, res.score)
                 ]
                 if low_conf_regions and osd_router_runtime_ready():
+                    from core.device import is_low_vram_gpu
                     from core.models_store import resolve_model_dir
+                    from models.ocr.script_router import get_cached_script_router
 
                     router_dir = resolve_model_dir(OSD_ROUTER_MODEL_ID)
                     if router_dir is not None:
                         rgb_arr = to_rgb_array(active_image)
-                        router = OsdScriptRouter(router_dir)
-                        routed_groups: dict[str, list[OCRInputRegion]] = {}
+                        router = get_cached_script_router(router_dir)
+                        low_vram = is_low_vram_gpu(request.device_info)
+                        routed_groups: dict[tuple[str, str], list[OCRInputRegion]] = {}
                         for region in low_conf_regions:
                             x1, y1, x2, y2 = region.bbox
                             crop_arr = rgb_arr[max(0, y1) : max(1, y2), max(0, x1) : max(1, x2)]
@@ -343,16 +350,17 @@ async def run_cached_ocr(
                                 bbox=region.bbox,
                                 page_size=active_image.size,
                                 has_gpu=request.has_gpu,
+                                low_vram=low_vram,
                             )
                             if rec_key != engine.key:
-                                routed_groups.setdefault(rec_key, []).append(region)
+                                routed_groups.setdefault((rec_key, det_lang), []).append(region)
                         if routed_groups:
                             by_id = {r.id: r for r in results}
-                            for rec_key, grp in routed_groups.items():
+                            for (rec_key, det_lang), grp in routed_groups.items():
                                 try:
                                     alt_engine = await asyncio.to_thread(
-                                        lambda k=rec_key: resolve(
-                                            language=request.language,
+                                        lambda k=rec_key, lang=det_lang: resolve(
+                                            language=lang,
                                             has_gpu=request.has_gpu,
                                             model_key=k,
                                             device_info=request.device_info,
@@ -362,7 +370,7 @@ async def run_cached_ocr(
                                         engine=alt_engine,
                                         image=active_image,
                                         regions=grp,
-                                        language=request.language,
+                                        language=det_lang,
                                         cancellation_event=request.cancellation_event,
                                     )
                                     for item in alt_res:

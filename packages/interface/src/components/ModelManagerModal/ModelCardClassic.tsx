@@ -195,9 +195,10 @@ export const ModelCardClassic = ({
     );
   })();
 
-  const canSelect =
-    selectable &&
-    (entry.status === 'installed' || entry.status === 'update_available');
+  const isExtension = model.modelRole === 'extension';
+  const isInstalledStatus =
+    entry.status === 'installed' || entry.status === 'update_available';
+  const canSelect = selectable && !isExtension && isInstalledStatus;
 
   const speedLabel = speedCfg.label === 'fast' ? t('modelManager.tooltip.speed.fast') :
                      speedCfg.label === 'excellent' ? t('modelManager.tooltip.speed.excellent') :
@@ -235,6 +236,14 @@ export const ModelCardClassic = ({
               </span>
             )}
           </h4>
+          {isExtension && (
+            <span
+              className={styles.downloadOnlyBadge}
+              title={t('modelManager.sections.extensionsSubtitle')}
+            >
+              {t('modelCard.badge.autoExtension')}
+            </span>
+          )}
           {isDownloadOnlyModel(model) && (
             <span
               className={styles.downloadOnlyBadge}
@@ -341,6 +350,11 @@ export const ModelCardClassic = ({
       <div className={styles.modelCardFooter}>
         <div className={styles.statusSlot}>{statusBadge}</div>
         <div className={styles.actionsSlot}>
+          {isExtension && isInstalledStatus && (
+            <span className={styles.headerChipInstalled}>
+              <CheckCircle2 size={10} /> {t('modelCard.status.activeAutomatically')}
+            </span>
+          )}
           {canSelect && (
             <button
               type="button"

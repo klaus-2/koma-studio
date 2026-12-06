@@ -190,6 +190,7 @@ async def run_detect_stage(
     model_key: str | None,
     default_detection_model: str,
     store: StageStore | None = None,
+    bypass_cache: bool = False,
 ) -> StageOutput[DetectionRecord]:
     resolved_model = model_key or default_detection_model
     resolved_store = store if store is not None else get_stage_store()
@@ -204,7 +205,11 @@ async def run_detect_stage(
             working_megapixels=cfg.working_resolution_megapixels,
         ),
     )
-    cached = await asyncio.to_thread(resolved_store.get_detect, cache_key)
+    cached = (
+        None
+        if bypass_cache
+        else await asyncio.to_thread(resolved_store.get_detect, cache_key)
+    )
     if cached is not None:
         records = [
             record
@@ -255,6 +260,7 @@ async def run_ocr_stage(
     seeds: Sequence[OCRSeed] | None = None,
     cancellation_event: asyncio.Event | None = None,
     device_info: DeviceInfo | None = None,
+    bypass_cache: bool = False,
 ) -> StageOutput[OCRRecord]:
     """Thin adapter over the Recognize Text stage module (``pipelines.ocr_stage``).
     Detects regions when none are supplied; the stage module owns the cache,
@@ -277,6 +283,7 @@ async def run_ocr_stage(
             seeds=tuple(resolved_seeds),
             device_info=device_info,
             cancellation_event=cancellation_event,
+            bypass_cache=bypass_cache,
         )
     )
     return StageOutput(
@@ -296,6 +303,7 @@ async def run_translation_stage(
     ocr_regions: Sequence[OCRRecord],
     custom_llm: Mapping[str, object] | None,
     neighbor_context: str,
+    bypass_cache: bool = False,
 ) -> StageOutput[TranslationRecord]:
     """Batch adapter over the Get Translations stage module."""
     if not ocr_regions:
@@ -314,6 +322,7 @@ async def run_translation_stage(
             settings=settings,
             custom_llm=dict(custom_llm) if custom_llm is not None else None,
             neighbor_context=neighbor_context,
+            bypass_cache=bypass_cache,
         )
     )
     return StageOutput(model_used=result.model_used, regions=list(result.records))
@@ -365,16 +374,21 @@ async def run_segment_stage(
     model_key: str | None,
     seeds: Sequence[SegmentSeed],
     store: StageStore | None = None,
+    bypass_cache: bool = False,
 ) -> StageOutput[SegmentRecord]:
     if not seeds:
         return StageOutput(model_used=model_key or "", regions=[])
     resolved_store = store if store is not None else get_stage_store()
     cache_key = build_segment_cache_key(
         image_hash=await asyncio.to_thread(hash_image_bytes, image_bytes),
-        model_key=model_key or "",
+        model_key=f"{model_key or ''}|gpu={int(bool(has_gpu))}",
         seeds_fingerprint=fingerprint_seeds(list(seeds)),
     )
-    cached = await asyncio.to_thread(resolved_store.get_segment, cache_key)
+    cached = (
+        None
+        if bypass_cache
+        else await asyncio.to_thread(resolved_store.get_segment, cache_key)
+    )
     if cached is not None:
         records = [
             record
@@ -542,6 +556,7 @@ async def run_clean_stage(
     regions_for_mask: Sequence[Mapping[str, object]],
     default_detection_model: str,
     store: StageStore | None = None,
+    bypass_cache: bool = False,
 ) -> CleanStageResult:
     rgb = cast(RGBArray, np.asarray(image, dtype=np.uint8))
     if rgb.ndim != 3 or rgb.shape[2] != 3:
@@ -576,7 +591,11 @@ async def run_clean_stage(
         ),
         default_detection_model=default_detection_model,
     )
-    cached = await asyncio.to_thread(resolved_store.get_clean, cache_key)
+    cached = (
+        None
+        if bypass_cache
+        else await asyncio.to_thread(resolved_store.get_clean, cache_key)
+    )
     if cached is not None:
         return CleanStageResult(cached.model_used, cached.png, cached.hd_strategy)
 

@@ -25,6 +25,7 @@ export interface RecognizeTextStageArgs {
   useCloudOcr?: boolean;
   llmSettings?: LlmRequestSettings | null;
   customProfile?: CustomLlmRequestProfile | null;
+  bypassCache?: boolean;
 }
 
 export function runRecognizeTextStage(
@@ -48,6 +49,9 @@ export function runRecognizeTextStage(
   }
   if (args.useGpu !== undefined && !args.useCloudOcr) {
     form.append('use_gpu', String(args.useGpu));
+  }
+  if (args.bypassCache) {
+    form.append('bypass_cache', 'true');
   }
 
   return runStageForm(runtime, options, {

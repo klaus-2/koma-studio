@@ -477,7 +477,7 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "model.tooltip.split_detector_cpu": "12,9 MB Apache-2.0 detector CPU dividido com recorte justo.",
   "model.ysgyolo_obb.description": "Detector YOLO26 OBB com caixas rotacionadas para texto inclinado e CG colorida.",
   "model.tooltip.ysgyolo_obb": "10,5 MB MIT detector OBB para texto inclinado e artes coloridas.",
-  "model.style_classifier_8head.description": "Classificador CPU EdgeNeXt-Small de 8 cabeças para estilo, tipo de fundo, cores e ângulo de gradiente.",
+  "model.style_classifier_8head.description": "Extensão automática em CPU (EdgeNeXt-Small) que detecta negrito, itálico, contorno, sombra, brilho, tipo de fundo (sólido/gradiente/arte) e cores do texto.",
   "model.tooltip.style_classifier_8head": "24,7 MB Apache-2.0 classificador instantâneo de estilo e fundo em CPU.",
   "model.koharu_text_sam_ts_l.description": "Mapa global de glifos Hi-SAM em alta resolução (PageGlyphMap) compartilhado entre estágios.",
   "model.tooltip.koharu_text_sam_ts_l": "1,36 GB Apache-2.0 ViT-L Hi-SAM para preservar 100% das retículas.",
@@ -497,4 +497,6 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "model.tooltip.qwen_image_2_1_sdcpp": "4,20 GB Qwen-Image 2.1 Turbo Q4_K_M GGUF para sd.cpp.",
   "model.qwen_controlnet_inpaint.description": "Inpainting Qwen-Image ControlNet condicionado por máscara para fundos ilustrados complexos.",
   "model.tooltip.qwen_controlnet_inpaint": "4,23 GB Apache-2.0 Qwen-Image ControlNet Inpainting.",
+  "modelCard.badge.autoExtension": "Extensão Automática",
+  "modelCard.status.activeAutomatically": "Ativa automaticamente",
 };

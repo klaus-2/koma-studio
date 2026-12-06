@@ -75,6 +75,7 @@ export interface TranslationModel {
   artifactManifest?: ModelArtifactFile[];
   recommended?: boolean;
   nonCommercial?: boolean;
+  modelRole?: 'primary' | 'extension';
   notes?: string;
   tooltipKey?: string;
 }

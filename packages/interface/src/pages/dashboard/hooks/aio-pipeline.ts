@@ -485,6 +485,23 @@ export function useAioPipelineExecution(
         }
       };
       if (prepared.useLocalBatchPipeline) {
+        const previousDetections = useRegionEditorStore.getState().aioDetectionsByImage;
+        const bypassStages = new Set<string>();
+        const modelChecks = [
+          ['detectorModelKey', options.detectSelectionKey, ['detect', 'ocr', 'translation', 'segment', 'clean']],
+          ['ocrModelKey', options.ocrSelectionKey, ['ocr', 'translation']],
+          ['translatorModelKey', options.translationSelectionKey, ['translation']],
+          ['segmentModelKey', options.segmentSelectionKey, ['segment', 'clean']],
+        ] as const;
+        for (const img of executionImages) {
+          const prevRegions = previousDetections[img.id];
+          if (!prevRegions?.length) continue;
+          for (const [field, selected, stages] of modelChecks) {
+            if (prevRegions.some((r) => r[field] && r[field] !== selected)) {
+              for (const s of stages) bypassStages.add(s);
+            }
+          }
+        }
         const localOptions: LocalAioBatchOptions = {
           sourceLanguage: options.sourceLanguage,
           targetLanguage: options.targetLanguage,
@@ -493,6 +510,8 @@ export function useAioPipelineExecution(
           translationModelKey: options.translationSelectionKey,
           segmentModelKey: options.segmentSelectionKey,
           cleanModelKey: options.cleanSelectionKey,
+          bypassCacheStages:
+            bypassStages.size > 0 ? Array.from(bypassStages) : undefined,
           aioSteps: options.aioSteps,
           llmSettings: options.llmSettings,
           maskDilation: options.maskDilation,

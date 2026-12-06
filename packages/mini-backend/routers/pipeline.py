@@ -301,6 +301,8 @@ async def pipeline_batch(  # noqa: PLR0913
     use_gpu_segment: Annotated[bool | None, Form()] = None,
     use_gpu_clean: Annotated[bool | None, Form()] = None,
     priority_index: Annotated[int | None, Form()] = None,
+    bypass_cache: Annotated[bool, Form()] = False,
+    bypass_cache_stages: Annotated[str | None, Form()] = None,
 ) -> Response:
     if not files:
         raise HTTPException(status_code=400, detail="No image was uploaded.")
@@ -327,6 +329,21 @@ async def pipeline_batch(  # noqa: PLR0913
     device = get_device_info()
     resolved_batch_id = _resolve_batch_id(batch_id)
     requested_concurrency, effective_concurrency = _resolve_concurrency(concurrency)
+    parsed_bypass_stages: set[str] = set()
+    if bypass_cache:
+        parsed_bypass_stages.update({"detect", "ocr", "translation", "segment", "clean"})
+    elif bypass_cache_stages:
+        raw_bypass = bypass_cache_stages.strip()
+        if raw_bypass.startswith("["):
+            try:
+                loaded = json.loads(raw_bypass)
+                if isinstance(loaded, list):
+                    parsed_bypass_stages.update(str(s).strip().lower() for s in loaded if str(s).strip())
+            except ValueError:
+                pass
+        else:
+            parsed_bypass_stages.update(s.strip().lower() for s in raw_bypass.split(",") if s.strip())
+
     run_config = BatchRunConfig(
         stages=stage_config,
         source_language=normalize_language_code(source_language, default="ja", allow_auto=False),
@@ -340,6 +357,7 @@ async def pipeline_batch(  # noqa: PLR0913
         ocr_model_key=ocr_model_key,
         translation_model_key=translation_model_key,
         segment_model_key=segment_model_key,
+        bypass_cache_stages=frozenset(parsed_bypass_stages),
         clean=CleanSettings(
             model_key=clean_model_key,
             mask_dilation=_clamp_int(mask_dilation, fallback=5, minimum=0, maximum=64),

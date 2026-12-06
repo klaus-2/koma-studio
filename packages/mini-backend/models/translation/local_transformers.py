@@ -158,6 +158,8 @@ class LocalTransformersTranslator(LocalTranslatorBase):
             "forced_bos_token_id": forced_bos_token_id,
             "max_new_tokens": MAX_NEW_TOKENS,
             "do_sample": False,
+            "repetition_penalty": 1.2,
+            "no_repeat_ngram_size": 3,
         }
         if cancel_event is not None:
             try:
@@ -172,7 +174,12 @@ class LocalTransformersTranslator(LocalTranslatorBase):
                 )
             except ImportError:
                 pass
-        output = model.generate(**generate_kwargs)  # type: ignore[arg-type]
+        try:
+            output = model.generate(**generate_kwargs)  # type: ignore[arg-type]
+        except TypeError:
+            generate_kwargs.pop("repetition_penalty", None)
+            generate_kwargs.pop("no_repeat_ngram_size", None)
+            output = model.generate(**generate_kwargs)  # type: ignore[arg-type]
         raise_if_cancelled(cancel_event)
         decoded = tokenizer.batch_decode(output, skip_special_tokens=True)
         return normalize_output_whitespace(decoded[0]) if decoded else ""

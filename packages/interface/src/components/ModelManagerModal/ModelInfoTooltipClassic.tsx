@@ -25,6 +25,12 @@ export const ModelInfoTooltipClassic = ({ model }: ModelInfoTooltipProps) => {
   const performance = tooltipKey ? translateDynamic(`${tooltipKey}.performance`) : null;
   const notes = tooltipKey ? translateDynamic(`${tooltipKey}.notes`) : null;
 
+  const flatTooltip = tooltipKey ? translateDynamic(tooltipKey) : null;
+  const fallbackTooltipText =
+    flatTooltip && flatTooltip !== tooltipKey
+      ? flatTooltip
+      : translateDynamic(model.description);
+
   const hasRichContent = highlights || unique || bestFor || performance || notes;
 
   return (
@@ -78,7 +84,7 @@ export const ModelInfoTooltipClassic = ({ model }: ModelInfoTooltipProps) => {
               )}
             </>
           ) : (
-            <p className={styles.infoLine}>{translateDynamic(model.description)}</p>
+            <p className={styles.infoLine}>{fallbackTooltipText}</p>
           )}
 
           {model.docsUrl && (

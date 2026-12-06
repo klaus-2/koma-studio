@@ -82,6 +82,7 @@ export const PHASE2_DETECT_MODELS_REGISTRY: TranslationModel[] = [
     description: "model.style_classifier_8head.description",
     version: REGISTRY_VERSION,
     stage: "detectText",
+    modelRole: "extension",
     sourceLanguages: ["*"],
     targetLanguages: ["*"],
     requirements: {

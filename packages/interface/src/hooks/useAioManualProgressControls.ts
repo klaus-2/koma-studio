@@ -90,12 +90,19 @@ export function useAioManualProgressControls({
 
     if (isRerun) {
       propagateManualStageRerunDownstream(imageId, boundedCurrent, progress.statusByStage);
-      if (currentStageKey === 'detectText') {
-        for (let idx = boundedCurrent + 1; idx <= lastStageIndex; idx += 1) {
-          const downstreamKey = AIO_MANUAL_STAGE_ORDER[idx];
-          if (downstreamKey && nextStatusByStage[downstreamKey] === 'done') {
-            nextStatusByStage[downstreamKey] = 'pending';
-          }
+      const downstreamInvalidationMap: Partial<
+        Record<AioPipelineSnapshotKey, readonly AioPipelineSnapshotKey[]>
+      > = {
+        detectText: ['recognizeText', 'getTranslations', 'segmentText', 'cleanImage', 'render'],
+        recognizeText: ['getTranslations', 'render'],
+        getTranslations: ['render'],
+        segmentText: ['cleanImage', 'render'],
+        cleanImage: ['render'],
+      };
+      const invalidated = downstreamInvalidationMap[currentStageKey] ?? [];
+      for (const downstreamKey of invalidated) {
+        if (nextStatusByStage[downstreamKey] === 'done') {
+          nextStatusByStage[downstreamKey] = 'pending';
         }
       }
       if (nextIndex !== boundedCurrent && nextStatusByStage[nextStageKey] === 'locked') {

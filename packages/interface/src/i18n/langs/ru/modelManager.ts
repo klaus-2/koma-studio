@@ -267,4 +267,7 @@ export const modelManagerMessages: Readonly<Record<string, string>> = {
   "resources.toolbox.stage.upscaling": "Апскейл",
   "resources.toolbox.stage.utilities": "Утилиты",
   "resources.toolbox.title": "Инструменты пайплайна",
+  "modelManager.sections.extensionsTitle": "Автоматические расширения",
+  "modelManager.sections.extensionsSubtitle": "Дополнительные модули, которые автоматически работают вместе с выбранным детектором после установки — ручной выбор не требуется.",
+  "modelManager.sections.primaryModelsTitle": "Основные модели",
 };

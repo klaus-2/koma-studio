@@ -61,9 +61,9 @@ const TranslationModelControlBase = ({
       ),
     [sourceLanguage, targetLanguage],
   );
-  const localModelIds = useMemo(
-    () => new Set(compatibleLocalModels.map((model) => model.id)),
-    [compatibleLocalModels],
+  const allLocalModelIds = useMemo(
+    () => new Set(TRANSLATION_MODELS_REGISTRY.map((model) => model.id)),
+    [],
   );
 
   const availableLocalModels = useMemo(
@@ -88,7 +88,7 @@ const TranslationModelControlBase = ({
     () =>
       legacyOptions.filter(
         (option) =>
-          !localModelIds.has(option.key) &&
+          !allLocalModelIds.has(option.key) &&
           option.implemented &&
           // Configurable services (DeepL, LibreTranslate) stay listed even
           // unconfigured: the label marks them and running one surfaces the
@@ -96,7 +96,7 @@ const TranslationModelControlBase = ({
           (option.available ||
             option.key in TRANSLATION_SERVICE_BACKEND_KEYS),
       ),
-    [legacyOptions, localModelIds],
+    [legacyOptions, allLocalModelIds],
   );
 
   const selectedValue = isTranslationAutoSelectionKey(selectedModelId)

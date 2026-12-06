@@ -459,11 +459,18 @@ export const captureWorkspaceDocument = async (
     downloadItems,
     batchThreadsEnabled: state.batchThreadsEnabled,
     batchThreads: state.batchThreads,
-    aio: {
-      ...toJsonClone(state.aio),
-      pipelineSnapshots: aioPipelineSnapshots,
-      manualImageEditsByImage: aioManualImageEditsByImage,
-    },
+    aio: (() => {
+      const {
+        pipelineSnapshots: _discardSnapshots,
+        manualImageEditsByImage: _discardEdits,
+        ...aioRest
+      } = state.aio;
+      return {
+        ...toJsonClone(aioRest),
+        pipelineSnapshots: aioPipelineSnapshots,
+        manualImageEditsByImage: aioManualImageEditsByImage,
+      };
+    })(),
     cleaner: {
       detectionsByImage: toJsonClone(state.cleaner.detectionsByImage),
       selectedRegionByImage: toJsonClone(state.cleaner.selectedRegionByImage),

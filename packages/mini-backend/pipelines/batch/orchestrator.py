@@ -93,6 +93,7 @@ class BatchRunConfig:
     batch_id: str = ""
     requested_concurrency: int | None = None
     priority_index: int | None = None
+    bypass_cache_stages: frozenset[str] = frozenset()
 
     @property
     def selected_stage_count(self) -> int:
@@ -524,6 +525,7 @@ class BatchOrchestrator:
                             has_gpu=use_gpu,
                             model_key=cfg.detect_model_key,
                             default_detection_model=cfg.default_detection_model,
+                            bypass_cache="detect" in cfg.bypass_cache_stages,
                         ),
                     )
                     out = execution.result
@@ -559,6 +561,7 @@ class BatchOrchestrator:
                                     state.detected, cfg.default_detection_model
                                 ),
                                 cancellation_event=self._cancellation,
+                                bypass_cache="ocr" in cfg.bypass_cache_stages,
                             )
 
                         execution = await self._run_gpu_stage(state, "ocr", cfg.gpu.ocr, run_ocr)
@@ -627,6 +630,7 @@ class BatchOrchestrator:
                     ocr_regions=state.ocr,
                     custom_llm=cfg.custom_llm,
                     neighbor_context=neighbor_context,
+                    bypass_cache="translation" in cfg.bypass_cache_stages,
                 ),
             )
         except Exception as exc:  # noqa: BLE001 — per-stage fault isolation
@@ -670,6 +674,7 @@ class BatchOrchestrator:
                     has_gpu=use_gpu,
                     model_key=cfg.segment_model_key,
                     seeds=seeds,
+                    bypass_cache="segment" in cfg.bypass_cache_stages,
                 )
 
             execution = await self._run_gpu_stage(
@@ -714,6 +719,7 @@ class BatchOrchestrator:
                     settings=cfg.clean,
                     regions_for_mask=_mask_source_records(state),
                     default_detection_model=cfg.default_detection_model,
+                    bypass_cache="clean" in cfg.bypass_cache_stages,
                 )
 
             execution = await self._run_gpu_stage(

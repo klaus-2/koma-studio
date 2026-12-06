@@ -267,4 +267,7 @@ export const modelManagerMessages: Readonly<Record<string, string>> = {
   "resources.toolbox.stage.upscaling": "업스케일링",
   "resources.toolbox.stage.utilities": "유틸리티",
   "resources.toolbox.title": "파이프라인 도구 상자",
+  "modelManager.sections.extensionsTitle": "자동 확장 기능",
+  "modelManager.sections.extensionsSubtitle": "설치하면 선택한 감지 모델과 함께 자동으로 실행되는 보조 확장입니다. 별도로 선택할 필요가 없습니다.",
+  "modelManager.sections.primaryModelsTitle": "기본 모델",
 };

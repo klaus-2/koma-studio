@@ -75,15 +75,31 @@ const normalizeLanguage = (value: string): string => {
   return normalized;
 };
 
-const matchesLanguageSet = (supported: ReadonlySet<string>, code: string): boolean => {
+export const matchesLanguageSet = (supported: ReadonlySet<string>, code: string): boolean => {
+  if (!code || code === "*" || code === "all") {
+    return true;
+  }
+  if (code === "auto") {
+    return supported.has("auto");
+  }
   if (supported.has("*") || supported.has(code)) {
     return true;
   }
   const dashIdx = code.indexOf("-");
   if (dashIdx > 0) {
     const base = code.slice(0, dashIdx);
-    // Preserve explicit regional distinction for Chinese/Portuguese when the model lists regional variants.
-    if (base !== "zh" && base !== "pt" && supported.has(base)) {
+    if (supported.has(base)) {
+      // Respect models that explicitly restrict regional variants (e.g. ["zh", "zh-cn"] without "zh-tw").
+      const hasExplicitRegionalSibling = Array.from(supported).some(
+        (entry) => entry.startsWith(`${base}-`) && entry !== code,
+      );
+      if (!hasExplicitRegionalSibling) {
+        return true;
+      }
+    }
+  } else {
+    // Generic query (e.g. "zh" or "pt") matches models listing a regional variant like "zh-cn" or "pt-br".
+    if (Array.from(supported).some((entry) => entry.startsWith(`${code}-`))) {
       return true;
     }
   }

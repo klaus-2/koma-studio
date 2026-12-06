@@ -648,7 +648,9 @@ export const areAioRegionsEqual = (
       return false;
     }
     if (a.translatorModelKey !== b.translatorModelKey) return false;
+    if (a.translationSource !== b.translationSource) return false;
     if (a.segmentModelKey !== b.segmentModelKey) return false;
+    if (a.maskBase64 !== b.maskBase64) return false;
     if (a.detectedRenderMode !== b.detectedRenderMode) return false;
     if (a.renderMode !== b.renderMode) return false;
     if (a.renderText !== b.renderText) return false;

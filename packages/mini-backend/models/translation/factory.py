@@ -79,6 +79,8 @@ class TranslationModelOption(TypedDict):
     min_vram_gb: NotRequired[float]
     provider: NotRequired[str]
     default_api_base: NotRequired[str]
+    source_languages: NotRequired[list[str]]
+    target_languages: NotRequired[list[str]]
 
 
 DEFAULT_TRANSLATION_MODEL = "google_translate"
@@ -604,10 +606,39 @@ def get_translation_engine(model_key: str | None = None) -> BaseTranslator:
     )
 
 
+def _model_language_support(key: str, meta: TranslationModelMeta) -> tuple[list[str], list[str]]:
+    kind = meta.get("kind")
+    if kind == "local_gguf":
+        from models.translation.local_gguf import GGUF_MODEL_CONFIGS  # noqa: PLC0415
+
+        cfg = GGUF_MODEL_CONFIGS.get(key)
+        if cfg is not None:
+            return sorted(cfg.source_languages), sorted(cfg.target_languages)
+    if key == "sugoi_v4_ja_en_ct2" or key == "opus-mt-ja-en":
+        return ["ja"], ["en"]
+    if key == "opus-mt-zh-en":
+        return ["zh", "zh-cn", "zh-tw"], ["en"]
+    if key.startswith("nllb-200"):
+        from models.translation.local_transformers import _NLLB_LANGUAGE_CODES  # noqa: PLC0415
+
+        langs = sorted(_NLLB_LANGUAGE_CODES.keys())
+        return langs, langs
+    if key == "m2m100_1_2b_ct2":
+        from models.translation.local_ctranslate2 import (  # noqa: PLC0415
+            _M2M100_LANGUAGE_FALLBACKS,
+            _M2M100_SUPPORTED_LANGUAGES,
+        )
+
+        langs = sorted(_M2M100_SUPPORTED_LANGUAGES | set(_M2M100_LANGUAGE_FALLBACKS.keys()))
+        return langs, langs
+    return ["*"], ["*"]
+
+
 def list_translation_models() -> list[TranslationModelOption]:
     refresh_custom_gguf_models()
     options: list[TranslationModelOption] = []
     for key, meta in TRANSLATION_MODELS.items():
+        src_langs, tgt_langs = _model_language_support(key, meta)
         option: TranslationModelOption = {
             "key": key,
             "name": meta["name"],
@@ -615,6 +646,8 @@ def list_translation_models() -> list[TranslationModelOption]:
             "use_case": meta["use_case"],
             "implemented": meta["implemented"],
             "available": _is_available(key, meta),
+            "source_languages": src_langs,
+            "target_languages": tgt_langs,
         }
         if "min_vram_gb" in meta:
             option["min_vram_gb"] = meta["min_vram_gb"]

@@ -113,12 +113,16 @@ export const ModelManagerModalClassic = ({
 
   const stageLocalEntries = useMemo(() => {
     if (effectiveSource === 'cloud') return [];
+    const targetFilter =
+      localStageFilter === 'translation' && defaultTargetLanguage
+        ? defaultTargetLanguage
+        : 'all';
     return Object.values(entries).filter((e) => {
       if (localStageFilter && e.model.stage !== localStageFilter) return false;
-      if (!languageMatchesFilter(e, languageFilter)) return false;
+      if (!languageMatchesFilter(e, languageFilter, targetFilter)) return false;
       return true;
     });
-  }, [effectiveSource, entries, languageFilter, localStageFilter]);
+  }, [defaultTargetLanguage, effectiveSource, entries, languageFilter, localStageFilter]);
 
   const stageEvaluations = useMemo(
     () =>
@@ -144,6 +148,14 @@ export const ModelManagerModalClassic = ({
     statusFilter,
   ]);
 
+  const extensionEntries = useMemo(
+    () => filteredLocal.filter((e) => e.model.modelRole === 'extension'),
+    [filteredLocal],
+  );
+  const primaryEntries = useMemo(
+    () => filteredLocal.filter((e) => e.model.modelRole !== 'extension'),
+    [filteredLocal],
+  );
   const hasLocal = filteredLocal.length > 0;
 
   const multiStageSummary = useMemo(() => {
@@ -281,8 +293,50 @@ export const ModelManagerModalClassic = ({
                 <StageModelGuideCard stage={localStageFilter} compact className="mb-3" />
               )}
 
+              {extensionEntries.length > 0 && (
+                <div className="mb-4 rounded-lg border border-sky-500/30 bg-sky-500/5 p-3">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-semibold uppercase tracking-wide text-sky-400">
+                        {t('modelManager.sections.extensionsTitle')}
+                      </h4>
+                      <p className="mt-0.5 text-[11px] opacity-75">
+                        {t('modelManager.sections.extensionsSubtitle')}
+                      </p>
+                    </div>
+                  </div>
+                  <div className={styles.modelGrid}>
+                    {extensionEntries.map((entry) => (
+                      <ModelCard
+                        key={entry.model.id}
+                        entry={entry}
+                        evaluation={stageEvaluations.get(entry.model.id)}
+                        focused={
+                          focusedModelId === entry.model.id ||
+                          selectedModelId === entry.model.id
+                        }
+                        selected={false}
+                        selectable={false}
+                        onInstall={onInstallModel}
+                        onUpdate={onUpdateModel}
+                        onUninstall={onUninstallModel}
+                        onRetry={onRetryModel}
+                        onCancel={onCancelModel}
+                        onSelect={onSelectModel}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {extensionEntries.length > 0 && primaryEntries.length > 0 && (
+                <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide opacity-70">
+                  {t('modelManager.sections.primaryModelsTitle')}
+                </h4>
+              )}
+
               <div className={styles.modelGrid}>
-                {filteredLocal.map((entry) => (
+                {primaryEntries.map((entry) => (
                   <ModelCard
                     key={entry.model.id}
                     entry={entry}

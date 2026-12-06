@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import inspect
+import re
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
 from core.cancellation import raise_if_cancelled
 from models.translation.base_translator import TranslationRequest, TranslationTextResult
@@ -12,6 +14,147 @@ from models.translation.local_transformers import (
     _NLLB_LANGUAGE_CODES,
     canonical_language,
 )
+
+_M2M100_LANGUAGE_FALLBACKS: dict[str, str] = {
+    "pt-br": "pt",
+    "zh-cn": "zh",
+    "zh-tw": "zh",
+}
+
+_M2M100_SUPPORTED_LANGUAGES: frozenset[str] = frozenset(
+    {
+        "af", "am", "ar", "ast", "az", "ba", "be", "bg", "bn", "br", "bs", "ca",
+        "ceb", "cs", "cy", "da", "de", "el", "en", "es", "et", "fa", "ff", "fi",
+        "fr", "fy", "ga", "gd", "gl", "gu", "ha", "he", "hi", "hr", "ht", "hu",
+        "hy", "id", "ig", "ilo", "is", "it", "ja", "jv", "ka", "kk", "km", "kn",
+        "ko", "lb", "lg", "ln", "lo", "lt", "lv", "mg", "mk", "ml", "mn", "mr",
+        "ms", "my", "ne", "nl", "no", "ns", "oc", "or", "pa", "pl", "ps", "pt",
+        "ro", "ru", "sd", "si", "sk", "sl", "so", "sq", "sr", "ss", "su", "sv",
+        "sw", "ta", "th", "tl", "tn", "tr", "uk", "ur", "uz", "vi", "wo", "xh",
+        "yi", "yo", "zh", "zu",
+    }
+)
+
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.?!。？！…])\s+")
+_CJK_HANGUL_CHAR_RE = re.compile(
+    r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]"
+)
+_NON_CJK_TARGET_PREFIXES = frozenset(
+    {"en", "pt", "es", "fr", "de", "it", "nl", "pl", "ru", "tr", "vi", "id", "hu", "fi", "ar", "th"}
+)
+
+
+def resolve_m2m100_language(language: str) -> str | None:
+    canon = canonical_language(language)
+    mapped = _M2M100_LANGUAGE_FALLBACKS.get(canon, canon)
+    return mapped if mapped in _M2M100_SUPPORTED_LANGUAGES else None
+
+
+def _split_nmt_segments(text: str) -> tuple[list[str], list[str]]:
+    """Split multi-line / multi-sentence bubbles into sentence segments for NMT.
+
+    Returns ``(segments, separators)`` where ``len(separators) == max(0, len(segments) - 1)``.
+    """
+    lines = text.splitlines()
+    segments: list[str] = []
+    separators: list[str] = []
+    for line_idx, raw_line in enumerate(lines):
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        parts = [p.strip() for p in _SENTENCE_SPLIT_RE.split(stripped) if p.strip()]
+        if not parts:
+            continue
+        if segments:
+            separators.append("\n")
+        for part_idx, part in enumerate(parts):
+            if part_idx > 0:
+                separators.append(" ")
+            segments.append(part)
+    if not segments:
+        return [text.strip()], []
+    return segments, separators
+
+
+def _join_nmt_segments(translated_parts: Sequence[str], separators: Sequence[str]) -> str:
+    if not translated_parts:
+        return ""
+    out: list[str] = [translated_parts[0]]
+    for sep, part in zip(separators, translated_parts[1:], strict=False):
+        if part:
+            out.append(sep)
+            out.append(part)
+    return "".join(out)
+
+
+def _ct2_translate_batch(
+    translator: Any,
+    tokenized: Sequence[Sequence[str]],
+    *,
+    target_prefix: Sequence[Sequence[str]] | None = None,
+    beam_size: int = 4,
+    repetition_penalty: float = 1.2,
+    no_repeat_ngram_size: int = 3,
+    disable_unk: bool = True,
+) -> Sequence[_TranslationResult]:
+    max_src = max((len(seq) for seq in tokenized), default=16)
+    max_decoding_length = min(512, max(64, max_src * 3))
+    extra_kwargs: dict[str, Any] = {
+        "beam_size": beam_size,
+        "repetition_penalty": repetition_penalty,
+        "no_repeat_ngram_size": no_repeat_ngram_size,
+        "disable_unk": disable_unk,
+        "max_decoding_length": max_decoding_length,
+    }
+    if target_prefix is not None:
+        extra_kwargs["target_prefix"] = target_prefix
+    try:
+        return translator.translate_batch(tokenized, **extra_kwargs)
+    except TypeError:
+        if target_prefix is not None:
+            return translator.translate_batch(tokenized, target_prefix=target_prefix)
+        return translator.translate_batch(tokenized)
+
+
+def _decode_ct2_hypothesis(
+    tokenizer: Any,
+    tokens: Sequence[str],
+    expected_prefix: str,
+) -> str:
+    if not tokens:
+        return ""
+    body = tokens[1:] if tokens[0] == expected_prefix else tokens
+    ids = tokenizer.convert_tokens_to_ids(body)
+    try:
+        sig = inspect.signature(tokenizer.decode)
+        if "skip_special_tokens" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        ):
+            decoded = tokenizer.decode(ids, skip_special_tokens=True)
+        else:
+            decoded = tokenizer.decode(ids)
+    except (TypeError, ValueError):
+        decoded = tokenizer.decode(ids)
+    return normalize_output_whitespace(decoded)
+
+
+def _needs_echo_retry(source: str, translated: str, target_language: str) -> bool:
+    src = source.strip()
+    tgt = translated.strip()
+    if not src or not tgt:
+        return False
+    tgt_prefix = canonical_language(target_language).split("-")[0]
+    if tgt_prefix not in _NON_CJK_TARGET_PREFIXES:
+        return False
+    if not _CJK_HANGUL_CHAR_RE.search(src):
+        return False
+    if tgt == src:
+        return True
+    non_space = [ch for ch in tgt if not ch.isspace()]
+    if not non_space:
+        return False
+    cjk_count = sum(1 for ch in non_space if _CJK_HANGUL_CHAR_RE.match(ch))
+    return (cjk_count / len(non_space)) > 0.5
 
 
 class _TranslationResult(Protocol):
@@ -134,6 +277,15 @@ class M2M100LocalTranslator(LocalTranslatorBase):
         self._translator: _CT2Translator | None = None
         self._tokenizer: _M2M100Tokenizer | None = None
 
+    def _validate_language_pair(self, request: TranslationRequest) -> None:
+        if (
+            resolve_m2m100_language(request.source_language) is None
+            or resolve_m2m100_language(request.target_language) is None
+        ):
+            raise UnsupportedLanguagePairError(
+                self.key, request.source_language, request.target_language
+            )
+
     def _ensure_runtime(self) -> None:
         if self._translator is not None and self._tokenizer is not None:
             return
@@ -155,7 +307,7 @@ class M2M100LocalTranslator(LocalTranslatorBase):
         )
         self._tokenizer = cast(
             _M2M100Tokenizer,
-            AutoTokenizer.from_pretrained(str(self.model_dir), clean_up_tokenization_spaces=True),
+            AutoTokenizer.from_pretrained(str(self.model_dir), clean_up_tokenization_spaces=False),
         )
 
     def _runtime(self) -> tuple[_CT2Translator, _M2M100Tokenizer]:
@@ -166,33 +318,42 @@ class M2M100LocalTranslator(LocalTranslatorBase):
     def _infer(self, request: TranslationRequest) -> list[TranslationTextResult]:
         raise_if_cancelled()
         translator, tokenizer = self._runtime()
-        target_token = tokenizer.lang_code_to_token.get(request.target_language)
+        src_lang = resolve_m2m100_language(request.source_language)
+        tgt_lang = resolve_m2m100_language(request.target_language)
+        if src_lang is None or tgt_lang is None:
+            raise UnsupportedLanguagePairError(
+                self.key, request.source_language, request.target_language
+            )
+        target_token = tokenizer.lang_code_to_token.get(tgt_lang)
         if target_token is None:
             raise UnsupportedLanguagePairError(
                 self.key, request.source_language, request.target_language
             )
 
-        tokenizer.src_lang = request.source_language
+        non_empty = [region for region in request.regions if region.text.strip()]
+        if not non_empty:
+            return [self._result(region, "") for region in request.regions]
+
+        tokenizer.src_lang = src_lang
         tokenized = [
-            tokenizer.convert_ids_to_tokens(tokenizer.encode(region.text))
-            for region in request.regions
+            tokenizer.convert_ids_to_tokens(tokenizer.encode(region.text.strip()))
+            for region in non_empty
         ]
-        outputs = translator.translate_batch(
-            tokenized, target_prefix=[[target_token]] * len(tokenized)
+        outputs = _ct2_translate_batch(
+            translator,
+            tokenized,
+            target_prefix=[[target_token]] * len(tokenized),
         )
-        translated = [
-            normalize_output_whitespace(
-                tokenizer.decode(
-                    tokenizer.convert_tokens_to_ids(result.hypotheses[0][1:])
-                )
+        translated_by_id: dict[str, str] = {}
+        for region, result in zip(non_empty, outputs, strict=True):
+            translated_by_id[region.id] = (
+                _decode_ct2_hypothesis(tokenizer, result.hypotheses[0], target_token)
+                if result.hypotheses
+                else ""
             )
-            if result.hypotheses
-            else ""
-            for result in outputs
-        ]
         return [
-            self._result(region, text)
-            for region, text in zip(request.regions, translated, strict=True)
+            self._result(region, translated_by_id.get(region.id, ""))
+            for region in request.regions
         ]
 
 
@@ -253,7 +414,7 @@ class NllbCt2LocalTranslator(LocalTranslatorBase):
         )
         self._tokenizer = cast(
             _NllbCt2Tokenizer,
-            AutoTokenizer.from_pretrained(str(self.model_dir), clean_up_tokenization_spaces=True),
+            AutoTokenizer.from_pretrained(str(self.model_dir), clean_up_tokenization_spaces=False),
         )
 
     def _runtime(self) -> tuple[_CT2Translator, _NllbCt2Tokenizer]:
@@ -266,24 +427,73 @@ class NllbCt2LocalTranslator(LocalTranslatorBase):
         translator, tokenizer = self._runtime()
         tokenizer.src_lang = self._nllb_code(request.source_language, request)
         target_code = self._nllb_code(request.target_language, request)
+
+        non_empty = [region for region in request.regions if region.text.strip()]
+        if not non_empty:
+            return [self._result(region, "") for region in request.regions]
+
+        flat_segments: list[str] = []
+        region_spans: list[tuple[str, int, int, list[str]]] = []
+        for region in non_empty:
+            segs, seps = _split_nmt_segments(region.text)
+            start = len(flat_segments)
+            flat_segments.extend(segs)
+            region_spans.append((region.id, start, len(flat_segments), seps))
+
         tokenized = [
-            tokenizer.convert_ids_to_tokens(tokenizer.encode(region.text))
-            for region in request.regions
+            tokenizer.convert_ids_to_tokens(tokenizer.encode(seg))
+            for seg in flat_segments
         ]
-        outputs = translator.translate_batch(
-            tokenized, target_prefix=[[target_code]] * len(tokenized)
+        outputs = _ct2_translate_batch(
+            translator,
+            tokenized,
+            target_prefix=[[target_code]] * len(tokenized),
         )
-        translated = [
-            normalize_output_whitespace(
-                tokenizer.decode(
-                    tokenizer.convert_tokens_to_ids(result.hypotheses[0][1:])
-                )
-            )
+        decoded_segments = [
+            _decode_ct2_hypothesis(tokenizer, result.hypotheses[0], target_code)
             if result.hypotheses
             else ""
             for result in outputs
         ]
+
+        # Single-segment retry if a CJK/Hangul segment echoed verbatim into a Latin target.
+        retry_indices = [
+            idx
+            for idx, (src_seg, dec_seg) in enumerate(
+                zip(flat_segments, decoded_segments, strict=True)
+            )
+            if _needs_echo_retry(src_seg, dec_seg, request.target_language)
+        ]
+        if retry_indices:
+            raise_if_cancelled()
+            retry_toks = [
+                tokenizer.convert_ids_to_tokens(
+                    tokenizer.encode(re.sub(r"\s+", " ", flat_segments[idx]).strip())
+                )
+                for idx in retry_indices
+            ]
+            retry_outs = _ct2_translate_batch(
+                translator,
+                retry_toks,
+                target_prefix=[[target_code]] * len(retry_toks),
+                beam_size=4,
+                repetition_penalty=1.25,
+                no_repeat_ngram_size=3,
+                disable_unk=True,
+            )
+            for idx, r_out in zip(retry_indices, retry_outs, strict=True):
+                if r_out.hypotheses:
+                    candidate = _decode_ct2_hypothesis(tokenizer, r_out.hypotheses[0], target_code)
+                    if candidate and not _needs_echo_retry(
+                        flat_segments[idx], candidate, request.target_language
+                    ):
+                        decoded_segments[idx] = candidate
+
+        translated_by_id: dict[str, str] = {}
+        for region_id, start, end, seps in region_spans:
+            translated_by_id[region_id] = _join_nmt_segments(decoded_segments[start:end], seps)
+
         return [
-            self._result(region, text)
-            for region, text in zip(request.regions, translated, strict=True)
+            self._result(region, translated_by_id.get(region.id, ""))
+            for region in request.regions
         ]

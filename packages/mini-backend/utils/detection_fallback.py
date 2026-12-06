@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import logging
 import math
+import time
 from collections.abc import Awaitable, Callable, Iterator, Sequence
 from dataclasses import dataclass, is_dataclass, replace
 from typing import Final, Protocol, cast
@@ -10,6 +11,7 @@ from typing import Final, Protocol, cast
 import numpy as np
 from PIL import Image
 
+from core.cancellation import raise_if_cancelled
 from utils import image_variants as iv
 from utils.image_codec import MAX_IMAGE_PIXELS, RGBImage
 from utils.image_variants import BBox, PixelSize, to_rgb_array
@@ -19,6 +21,8 @@ logger = logging.getLogger(__name__)
 
 MIN_ORIGINAL_DETECTIONS_TO_SKIP_FALLBACKS: Final = 2
 BORDER_MIN_SIDE: Final = 400
+FALLBACK_TIME_BUDGET_SECONDS: Final = 20.0
+SLOW_ORIGINAL_PASS_SECONDS: Final = 3.0
 
 
 class BBoxDetection(Protocol):
@@ -127,8 +131,25 @@ async def detect_with_fallbacks[T: BBoxDetection](
     best: list[T] = []
     best_variant = "original"
     best_rank: tuple[int, float] = (-1, -1.0)
+    started = time.perf_counter()
 
     for variant in _iter_variants(rgb):
+        raise_if_cancelled()
+        if (
+            variant.name != "original"
+            and (time.perf_counter() - started) >= FALLBACK_TIME_BUDGET_SECONDS
+        ):
+            logger.info(
+                "detection_fallback.budget_reached",
+                extra={
+                    "elapsed_s": round(time.perf_counter() - started, 2),
+                    "skipped_variant": variant.name,
+                    "best_count": len(best),
+                },
+            )
+            break
+
+        variant_started = time.perf_counter()
         variant_image = await run_native(_materialize, variant)
         try:
             candidates = await run_detection(variant_image)
@@ -140,6 +161,7 @@ async def detect_with_fallbacks[T: BBoxDetection](
         finally:
             variant_image.close()
 
+        variant_elapsed = time.perf_counter() - variant_started
         rank = len(detections), sum(_confidence(item) for item in detections)
         logger.debug(
             "detection_fallback.variant",
@@ -150,9 +172,14 @@ async def detect_with_fallbacks[T: BBoxDetection](
             best_variant = variant.name
             best_rank = rank
 
-        if (
-            variant.name == "original"
-            and len(detections) >= MIN_ORIGINAL_DETECTIONS_TO_SKIP_FALLBACKS
+        if variant.name == "original":
+            if len(detections) >= MIN_ORIGINAL_DETECTIONS_TO_SKIP_FALLBACKS:
+                break
+            if len(detections) >= 1 and variant_elapsed >= SLOW_ORIGINAL_PASS_SECONDS:
+                break
+        elif (
+            len(detections) >= MIN_ORIGINAL_DETECTIONS_TO_SKIP_FALLBACKS
+            and (time.perf_counter() - started) >= SLOW_ORIGINAL_PASS_SECONDS
         ):
             break
 

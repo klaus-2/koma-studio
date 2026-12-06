@@ -93,6 +93,7 @@ export interface LocalAioBatchOptions {
   llmSettings: LlmRequestSettings;
   maskDilation: number;
   hdStrategy: string;
+  bypassCacheStages?: readonly string[];
   hdResizeLimit: number;
   hdCropMargin: number;
   hdCropTriggerSize: number;
@@ -527,6 +528,9 @@ const buildBatchForm = async (
     options.priorityIndex >= 0
   ) {
     form.append('priority_index', String(options.priorityIndex));
+  }
+  if (options.bypassCacheStages && options.bypassCacheStages.length > 0) {
+    form.append('bypass_cache_stages', JSON.stringify(options.bypassCacheStages));
   }
 
   return form;

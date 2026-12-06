@@ -117,29 +117,50 @@ def resolve_managed_llama_lib_dir() -> Path | None:
     return None
 
 
-def _select_asset_candidates(
-    assets: list[dict[str, Any]], *, prefer_gpu: bool
-) -> list[dict[str, Any]]:
+_GITHUB_RELEASES_DOWNLOAD_BASE = "https://github.com/ggml-org/llama.cpp/releases/download"
+
+
+def _platform_asset_suffixes(*, prefer_gpu: bool) -> list[str]:
     machine = platform.machine().lower()
     is_arm64 = machine in {"arm64", "aarch64"}
-    patterns: list[str] = []
 
     if sys.platform == "win32":
         if is_arm64:
-            patterns = ["bin-win-arm64.zip", "bin-win-cpu-arm64.zip"]
-        elif prefer_gpu:
-            patterns = ["bin-win-vulkan-x64.zip", "bin-win-cpu-x64.zip"]
-        else:
-            patterns = ["bin-win-cpu-x64.zip", "bin-win-vulkan-x64.zip"]
-    elif sys.platform == "darwin":
-        patterns = ["bin-macos-arm64.tar.gz"] if is_arm64 else ["bin-macos-x64.tar.gz"]
-    else:
-        if is_arm64:
-            patterns = ["bin-ubuntu-arm64.tar.gz"]
-        elif prefer_gpu:
-            patterns = ["bin-ubuntu-vulkan-x64.tar.gz", "bin-ubuntu-x64.tar.gz"]
-        else:
-            patterns = ["bin-ubuntu-x64.tar.gz"]
+            return ["bin-win-cpu-arm64.zip", "bin-win-arm64.zip"]
+        if prefer_gpu:
+            return ["bin-win-vulkan-x64.zip", "bin-win-cpu-x64.zip"]
+        return ["bin-win-cpu-x64.zip", "bin-win-vulkan-x64.zip"]
+    if sys.platform == "darwin":
+        return ["bin-macos-arm64.tar.gz"] if is_arm64 else ["bin-macos-x64.tar.gz"]
+    if is_arm64:
+        return ["bin-ubuntu-arm64.tar.gz"]
+    if prefer_gpu:
+        return ["bin-ubuntu-vulkan-x64.tar.gz", "bin-ubuntu-x64.tar.gz"]
+    return ["bin-ubuntu-x64.tar.gz"]
+
+
+def _direct_release_candidates(tag: str, *, prefer_gpu: bool) -> list[tuple[str, dict[str, Any]]]:
+    """Build deterministic GitHub Releases CDN URLs (never subject to api.github.com 60 req/hr quota)."""
+    candidates: list[tuple[str, dict[str, Any]]] = []
+    for suffix in _platform_asset_suffixes(prefer_gpu=prefer_gpu):
+        name = f"llama-{tag}-{suffix}"
+        url = f"{_GITHUB_RELEASES_DOWNLOAD_BASE}/{tag}/{name}"
+        candidates.append((tag, {"name": name, "browser_download_url": url}))
+    return candidates
+
+
+def _github_api_headers() -> dict[str, str]:
+    headers = {"Accept": "application/vnd.github+json"}
+    token = (os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") or "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
+def _select_asset_candidates(
+    assets: list[dict[str, Any]], *, prefer_gpu: bool
+) -> list[dict[str, Any]]:
+    patterns = _platform_asset_suffixes(prefer_gpu=prefer_gpu)
 
     selected: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -300,10 +321,16 @@ def _extract_shared_libs_tar(archive_path: Path, dest_dir: Path) -> int:
 
 
 def _fetch_release_candidates(*, prefer_gpu: bool) -> list[tuple[str, dict[str, Any]]]:
-    headers = {"Accept": "application/vnd.github+json"}
+    # 1. Deterministic direct GitHub Releases CDN URLs for the pinned ABI-matched tag.
+    #    Zero api.github.com calls — completely immune to the 60 req/hr unauthenticated quota.
+    direct = _direct_release_candidates(DEFAULT_LLAMA_CPP_TAG, prefer_gpu=prefer_gpu)
+    if direct:
+        return direct
+
+    # 2. Fallback: query GitHub API only if direct candidate generation produced nothing.
+    headers = _github_api_headers()
     results: list[tuple[str, dict[str, Any]]] = []
     with httpx.Client(timeout=20.0, follow_redirects=True) as client:
-        # 1. Try exact ABI-matched release tag first (b12651 for llama-cpp-python 0.3.38).
         try:
             resp = client.get(f"{_GITHUB_RELEASES_API}/tags/{DEFAULT_LLAMA_CPP_TAG}", headers=headers)
             if resp.status_code == 200:
@@ -320,7 +347,6 @@ def _fetch_release_candidates(*, prefer_gpu: bool) -> list[tuple[str, dict[str, 
         if results:
             return results
 
-        # 2. Fallback: scan recent releases for the newest b* build with matching assets.
         resp = client.get(f"{_GITHUB_RELEASES_API}?per_page=25", headers=headers)
         resp.raise_for_status()
         releases = resp.json()

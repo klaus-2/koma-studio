@@ -177,6 +177,8 @@ def match_ocr_blocks[V: (OCRRecord, dict[str, object])](
         hit = deepcopy(block)
         hit["id"] = seed["id"]
         hit["bbox"] = list(seed["bbox"])
+        if seed.get("detector_model_key"):
+            hit["detector_model_key"] = seed["detector_model_key"]
         hits[seed["id"]] = hit
 
     return hits, misses

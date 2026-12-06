@@ -77,9 +77,8 @@ export function usePageUrlWindow({
       URL.revokeObjectURL(image.url);
       evictedIds.push(image.id);
     }
-    const { evictPageUrl } = useImageCollectionStore.getState();
-    for (const id of evictedIds) {
-      evictPageUrl(id);
+    if (evictedIds.length > 0) {
+      useImageCollectionStore.getState().evictPageUrls(evictedIds);
     }
   }, []);
 

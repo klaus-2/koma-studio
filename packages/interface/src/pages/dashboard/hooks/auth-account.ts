@@ -3,11 +3,13 @@ import { useMemo } from 'react';
 import type { AuthUser } from '../../../contexts/AuthContext';
 import { useDashboardProcessingStats } from '../../../hooks/useDashboardProcessingStats';
 import { useDiscordRPC } from '../../../hooks/useDiscordRPC';
+import { resolvePersistentLocalUserKey } from '../../../lib/localUserScope';
 import { useAuthAccountStore } from '../stores/auth-account-store';
 
 /**
  * Processing stats for the dashboard (day/week/month counters) keyed by
- * the auth session identity with the signed-out display email fallback.
+ * the auth session identity with a guaranteed non-empty local fallback so
+ * production builds (VITE_AUTH_DISABLED=true) always persist across updates.
  */
 export function useAuthAccountProcessingStats({
   authUser,
@@ -15,9 +17,12 @@ export function useAuthAccountProcessingStats({
   authUser: AuthUser | null;
 }) {
   const user = useAuthAccountStore((s) => s.user);
-  return useDashboardProcessingStats(
-    authUser?.id ?? authUser?.email ?? user.email ?? null,
+  const persistentUserKey = resolvePersistentLocalUserKey(
+    authUser?.id,
+    authUser?.email,
+    user.email,
   );
+  return useDashboardProcessingStats(persistentUserKey);
 }
 
 /**

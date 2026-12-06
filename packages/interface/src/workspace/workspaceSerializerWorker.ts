@@ -18,8 +18,7 @@ import { encodeBytesToBase64 } from '../utils/base64';
 import type { DashboardWorkspaceCaptureState } from './dashboardWorkspace';
 import { captureWorkspaceDocument } from './dashboardWorkspace.serialization';
 import {
-  buildWorkspaceAutosaveSignature,
-  buildWorkspaceHistorySignature,
+  buildWorkspaceSignatures,
 } from './dashboardWorkspace.signature';
 import {
   createArchivePageFile,
@@ -126,8 +125,8 @@ const handleSerializeRequest = async (request: WorkspaceSerializeRequest): Promi
   try {
     const state = rehydrateCaptureState(request.state);
     const payload = await captureWorkspaceDocument(state);
-    const autosaveSignature = buildWorkspaceAutosaveSignature(state);
-    const historySignature = buildWorkspaceHistorySignature(state);
+    const { autosaveSignature, historySignature } =
+      buildWorkspaceSignatures(state);
     const response: WorkspaceSerializeSuccess = {
       kind: 'serialize-success',
       id: request.id,
@@ -154,8 +153,8 @@ const handleSerializeRequest = async (request: WorkspaceSerializeRequest): Promi
 const handleSignatureRequest = (request: WorkspaceSignatureRequest): void => {
   try {
     const state = rehydrateCaptureState(request.state);
-    const autosaveSignature = buildWorkspaceAutosaveSignature(state);
-    const historySignature = buildWorkspaceHistorySignature(state);
+    const { autosaveSignature, historySignature } =
+      buildWorkspaceSignatures(state);
     const response: WorkspaceSignatureSuccess = {
       kind: 'signature-success',
       id: request.id,

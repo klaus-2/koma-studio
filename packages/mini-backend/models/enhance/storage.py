@@ -206,7 +206,15 @@ def resolve_enhance_model_path(model_id: str) -> Path | None:
     if model_dir is None:
         return None
     spec = get_enhance_model_spec(model_id)
-    return model_dir / str(spec.get("target", "model.onnx"))
+    primary = model_dir / str(spec.get("target", "model.onnx"))
+    if primary.is_file():
+        return primary
+    # Legacy v1.1.0 direct-download installs saved ONNX weights as model.bin.
+    if str(spec.get("install_strategy") or "") == "direct_download":
+        legacy_bin = model_dir / "model.bin"
+        if legacy_bin.is_file():
+            return legacy_bin
+    return primary
 
 
 def enhance_runtime_ready(model_id: str) -> bool:

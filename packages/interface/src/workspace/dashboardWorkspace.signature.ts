@@ -197,7 +197,14 @@ const buildWorkspaceSignatureBase = (
     scope: item.scope,
     sourceImageId: item.sourceImageId,
   })),
-  aio: state.aio,
+  aio: {
+    ...state.aio,
+    selectedRegionByImage: undefined,
+    pipelineSnapshots: state.aio.pipelineSnapshots.map((snapshot) => ({
+      ...snapshot,
+      selectedRegionByImage: undefined,
+    })),
+  },
   cleaner: state.cleaner,
   translator: state.translator,
   typesetter: buildTypesetterSignatureSummary(state.typesetter),

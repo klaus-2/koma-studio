@@ -107,24 +107,6 @@ def resolve_detection_model_path(model_id: str) -> Path | None:
     source = _DETECTION_MODEL_SOURCES.get((model_id or "").strip().lower())
     if source is None:
         return None
-    if source.get("kind") == "multi_hf":
-        for item in source.get("items", []):
-            rel = str(item["target"])
-            file_path = model_dir / rel
-            try:
-                if not file_path.exists():
-                    return False
-                asset = assets_by_path.get(rel)
-                if asset is not None and file_path.stat().st_size != int(asset["size"]):
-                    return False
-            except OSError:
-                return False
-            except (KeyError, TypeError, ValueError):
-                logger.warning(
-                    "Detection readiness hit malformed manifest data for %s", normalized
-                )
-                return False
-        return True
     if source.get("kind") == "hf_bundle":
         files = source.get("files", [])
         return model_dir / str(files[0]) if files else None

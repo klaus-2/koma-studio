@@ -267,4 +267,7 @@ export const modelManagerMessages: Readonly<Record<string, string>> = {
   "resources.toolbox.stage.upscaling": "Escalado",
   "resources.toolbox.stage.utilities": "Utilidades",
   "resources.toolbox.title": "Caja de herramientas",
+  "modelManager.sections.extensionsTitle": "Extensiones Automáticas",
+  "modelManager.sections.extensionsSubtitle": "Complementos que se ejecutan automáticamente junto con el detector seleccionado una vez instalados — no requieren selección manual.",
+  "modelManager.sections.primaryModelsTitle": "Modelos Principales",
 };

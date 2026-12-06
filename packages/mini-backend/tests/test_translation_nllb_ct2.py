@@ -148,12 +148,12 @@ def test_ct2_batches_all_regions_in_one_call_preserving_order(
     assert [result.id for result in results] == ["r1", "r2", "r3"]
     assert [result.translated_text for result in results] == [
         "out text",
-        "out text",
+        "",
         "out text",
     ]
-    assert tokenizer.encode_calls == ["一", "  ", "三"]
+    assert tokenizer.encode_calls == ["一", "三"]
     assert len(ct2.calls) == 1
-    assert ct2.calls[0]["source"] == [["tok-0"], ["tok-0"], ["tok-0"]]
+    assert ct2.calls[0]["source"] == [["tok-0"], ["tok-0"]]
 
 
 @pytest.mark.parametrize(

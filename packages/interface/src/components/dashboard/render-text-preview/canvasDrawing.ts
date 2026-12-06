@@ -283,13 +283,19 @@ const LAYOUT_METRIC_KEYS = [
 // Region objects are immutable store instances (drag builds a spread clone),
 // so the serialized shape is memoized per region identity and drag redraws
 // skip the JSON.stringify for every region that did not move.
-const shapeSignatureCache = new WeakMap<object, string>();
+const shapeJsonCache = new WeakMap<object, string>();
 const buildShapeSignature = (region: AioTextRegion): string => {
-  const cached = shapeSignatureCache.get(region);
-  if (cached !== undefined) return cached;
-  const signature = `${region.detectedRenderMode ?? ""}|${JSON.stringify(region.shape ?? null)}`;
-  shapeSignatureCache.set(region, signature);
-  return signature;
+  const mode = region.detectedRenderMode ?? "";
+  const shape = region.shape;
+  if (!shape || typeof shape !== "object") {
+    return `${mode}|null`;
+  }
+  let shapeJson = shapeJsonCache.get(shape);
+  if (shapeJson === undefined) {
+    shapeJson = JSON.stringify(shape);
+    shapeJsonCache.set(shape, shapeJson);
+  }
+  return `${mode}|${shapeJson}`;
 };
 
 const buildLayoutSignature = (
@@ -314,7 +320,7 @@ const buildLayoutSignature = (
 };
 
 let regionLayoutCache = new Map<string, CachedRegionLayout>();
-const REGION_LAYOUT_CACHE_LIMIT = 64;
+const REGION_LAYOUT_CACHE_LIMIT = 1024;
 
 /**
  * Discards cached region layouts: entries measured before a font finished

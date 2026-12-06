@@ -281,4 +281,7 @@ export const modelManagerMessages: Readonly<Record<string, string>> = {
   "modelManager.hardware.sort.vramAsc": "Menor VRAM",
   "modelManager.hardware.sort.name": "Nome",
   "modelManager.error.diskCheckFailed": "Não foi possível verificar o espaço disponível em disco.",
+  "modelManager.sections.extensionsTitle": "Extensões Automáticas",
+  "modelManager.sections.extensionsSubtitle": "Extensões complementares que rodam automaticamente junto com o detector selecionado após instaladas — não precisam ser ativadas manualmente.",
+  "modelManager.sections.primaryModelsTitle": "Modelos Principais",
 };

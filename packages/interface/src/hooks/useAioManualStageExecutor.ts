@@ -241,9 +241,9 @@ export function useAioManualStageExecutor({
           : new DOMException('The operation was aborted.', 'AbortError')
       );
     };
-    let selectedDetectorKey = aioStageSelection.detectText;
-    let selectedOcrKey = aioStageSelection.recognizeText;
-    let selectedTranslationKey = resolveTranslationStageExecutionKey(
+    const selectedDetectorKey = aioStageSelection.detectText;
+    const selectedOcrKey = aioStageSelection.recognizeText;
+    const selectedTranslationKey = resolveTranslationStageExecutionKey(
       aioStageSelection.getTranslations,
       {
         registryModels: TRANSLATION_MODELS_REGISTRY,
@@ -253,8 +253,8 @@ export function useAioManualStageExecutor({
         deviceInfo: useAioPipelineStore.getState().aioDeviceInfo,
       },
     );
-    let selectedSegmentKey = aioStageSelection.segmentText;
-    let selectedCleanKey = aioStageSelection.cleanImage;
+    const selectedSegmentKey = aioStageSelection.segmentText;
+    const selectedCleanKey = aioStageSelection.cleanImage;
 
     const readinessSink = { setStatusMessage, openModelManagerForStage };
     const ensureReady = (
@@ -309,7 +309,10 @@ export function useAioManualStageExecutor({
           { minRegionSize },
         );
 
-        if (!isRerun && normalizedSelectedRegions.length > 0) {
+        const detectorModelChanged = normalizedSelectedRegions.some(
+          (r) => r.detectorModelKey && r.detectorModelKey !== selectedDetectorKey,
+        );
+        if (!isRerun && !detectorModelChanged && normalizedSelectedRegions.length > 0) {
           patchAioSnapshotStageForImage(activeId, stageIndex, normalizedSelectedRegions);
         } else {
           const detectReadiness = ensureReady({
@@ -374,6 +377,7 @@ export function useAioManualStageExecutor({
               useCloudOcr: ocrReadiness.useCloud,
               llmSettings: ocrReadiness.useLlmSettings ? useLlmProvidersStore.getState().llmSettings : null,
               customProfile: ocrReadiness.useLlmSettings ? ocrReadiness.customProfile : null,
+              bypassCache: isRerun || detectRegions.some((r) => r.ocrModelKey && r.ocrModelKey !== selectedOcrKey),
             },
             stageRuntime,
             { stageLabel, failurePrefix: 'Failed to recognize text', parseApiError },
@@ -422,6 +426,7 @@ export function useAioManualStageExecutor({
               customProfile: translationReadiness.useLlmSettings
                 ? translationReadiness.customProfile
                 : null,
+              bypassCache: isRerun || ocrRegions.some((r) => r.translatorModelKey && r.translatorModelKey !== selectedTranslationKey),
             },
             stageRuntime,
             { stageLabel, failurePrefix: 'Failed to translate text', parseApiError },

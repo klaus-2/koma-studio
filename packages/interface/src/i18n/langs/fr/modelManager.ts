@@ -267,4 +267,7 @@ export const modelManagerMessages: Readonly<Record<string, string>> = {
   "resources.toolbox.stage.upscaling": "Mise à l'échelle",
   "resources.toolbox.stage.utilities": "Utilitaires",
   "resources.toolbox.title": "Boîte à outils du pipeline",
+  "modelManager.sections.extensionsTitle": "Extensions Automatiques",
+  "modelManager.sections.extensionsSubtitle": "Modules complémentaires exécutés automatiquement avec le détecteur sélectionné une fois installés — aucune sélection manuelle requise.",
+  "modelManager.sections.primaryModelsTitle": "Modèles Principaux",
 };

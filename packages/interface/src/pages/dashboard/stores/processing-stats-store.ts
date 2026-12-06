@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { resolvePersistentLocalUserKey } from '../../../lib/localUserScope';
 
 import type { DashboardProcessingStatsSummary } from '@/types/dashboard.types';
 
@@ -84,30 +85,59 @@ export const normalizeProcessingStatsState = (
   };
 };
 
+const isFiniteNonNegative = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+const parseStoredProcessingStats = (
+  raw: string,
+  now: Date,
+): ProcessingStatsState => {
+  const fallback = createEmptyState(now);
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return fallback;
+    }
+    const record = parsed as Record<string, unknown>;
+    return {
+      dayKey: typeof record.dayKey === 'string' ? record.dayKey : fallback.dayKey,
+      weekKey: typeof record.weekKey === 'string' ? record.weekKey : fallback.weekKey,
+      monthKey: typeof record.monthKey === 'string' ? record.monthKey : fallback.monthKey,
+      dayCount: isFiniteNonNegative(record.dayCount) ? record.dayCount : fallback.dayCount,
+      weekCount: isFiniteNonNegative(record.weekCount) ? record.weekCount : fallback.weekCount,
+      monthCount: isFiniteNonNegative(record.monthCount) ? record.monthCount : fallback.monthCount,
+    };
+  } catch {
+    return fallback;
+  }
+};
+
 const persistState = (userKey: string | null, state: ProcessingStatsState): void => {
-  if (!userKey || typeof window === 'undefined') {
+  const resolvedKey = userKey?.trim() ?? '';
+  if (!resolvedKey || typeof window === 'undefined') {
     return;
   }
-  window.localStorage.setItem(`${STORAGE_KEY_PREFIX}${userKey}`, JSON.stringify(state));
+  try {
+    window.localStorage.setItem(`${STORAGE_KEY_PREFIX}${resolvedKey}`, JSON.stringify(state));
+  } catch {
+    // Storage quota or private browsing restriction — keep in-memory counts intact.
+  }
 };
 
 export const readStoredProcessingStats = (
   userKey: string | null,
   now: Date,
 ): ProcessingStatsState => {
-  if (!userKey || typeof window === 'undefined') {
-    return createEmptyState(now);
-  }
-  const raw = window.localStorage.getItem(`${STORAGE_KEY_PREFIX}${userKey}`);
-  if (!raw) {
+  const resolvedKey = userKey?.trim() ?? '';
+  if (!resolvedKey || typeof window === 'undefined') {
     return createEmptyState(now);
   }
   try {
-    const parsed = JSON.parse(raw) as Partial<ProcessingStatsState>;
-    return {
-      ...createEmptyState(now),
-      ...parsed,
-    };
+    const raw = window.localStorage.getItem(`${STORAGE_KEY_PREFIX}${resolvedKey}`);
+    if (!raw) {
+      return createEmptyState(now);
+    }
+    return parseStoredProcessingStats(raw, now);
   } catch {
     return createEmptyState(now);
   }
@@ -170,7 +200,11 @@ export const useProcessingStatsStore = create<ProcessingStatsStore>((set, get) =
   bindUserKey: (userKey) => {
     const now = new Date();
     const current = get();
-    if (current.userKey === userKey) {
+    const effectiveKey =
+      userKey !== null && userKey.trim().length > 0
+        ? userKey.trim()
+        : resolvePersistentLocalUserKey(userKey);
+    if (current.userKey === effectiveKey) {
       // Still refresh the clock so the first mount sees Date.now()
       // (fake-timer tests and long-lived modules both depend on this).
       lastMinuteBucket = Math.floor(now.getTime() / 60_000);
@@ -179,13 +213,29 @@ export const useProcessingStatsStore = create<ProcessingStatsStore>((set, get) =
       }
       return;
     }
-    const next = normalizeProcessingStatsState(
-      readStoredProcessingStats(userKey, now),
+    const stored = normalizeProcessingStatsState(
+      readStoredProcessingStats(effectiveKey, now),
       now,
     );
-    persistState(userKey, next);
+    const pendingInMemory =
+      current.userKey === null
+        ? normalizeProcessingStatsState(current.stats, now)
+        : null;
+    const next: ProcessingStatsState =
+      pendingInMemory !== null &&
+      (pendingInMemory.dayCount > 0 ||
+        pendingInMemory.weekCount > 0 ||
+        pendingInMemory.monthCount > 0)
+        ? {
+            ...stored,
+            dayCount: stored.dayCount + pendingInMemory.dayCount,
+            weekCount: stored.weekCount + pendingInMemory.weekCount,
+            monthCount: stored.monthCount + pendingInMemory.monthCount,
+          }
+        : stored;
+    persistState(effectiveKey, next);
     lastMinuteBucket = Math.floor(now.getTime() / 60_000);
-    set({ userKey, nowMs: now.getTime(), stats: next });
+    set({ userKey: effectiveKey, nowMs: now.getTime(), stats: next });
   },
 
   recordProcessedPages: (pages) => {
@@ -194,6 +244,7 @@ export const useProcessingStatsStore = create<ProcessingStatsStore>((set, get) =
     }
     const current = new Date();
     const { userKey, stats } = get();
+    const effectiveKey = resolvePersistentLocalUserKey(userKey);
     const normalized = normalizeProcessingStatsState(stats, current);
     const nextState = {
       ...normalized,
@@ -201,9 +252,9 @@ export const useProcessingStatsStore = create<ProcessingStatsStore>((set, get) =
       weekCount: normalized.weekCount + pages,
       monthCount: normalized.monthCount + pages,
     };
-    persistState(userKey, nextState);
+    persistState(effectiveKey, nextState);
     lastMinuteBucket = Math.floor(current.getTime() / 60_000);
-    set({ nowMs: current.getTime(), stats: nextState });
+    set({ userKey: effectiveKey, nowMs: current.getTime(), stats: nextState });
   },
 
   tick: () => {

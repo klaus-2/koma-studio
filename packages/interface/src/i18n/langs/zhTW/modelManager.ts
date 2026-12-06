@@ -267,4 +267,7 @@ export const modelManagerMessages: Readonly<Record<string, string>> = {
   "resources.toolbox.stage.upscaling": "超解析度放大",
   "resources.toolbox.stage.utilities": "實用工具",
   "resources.toolbox.title": "流程工具箱",
+  "modelManager.sections.extensionsTitle": "自動擴充功能",
+  "modelManager.sections.extensionsSubtitle": "安裝後會自動搭配所選偵測模型執行，無需手動選擇。",
+  "modelManager.sections.primaryModelsTitle": "主要模型",
 };

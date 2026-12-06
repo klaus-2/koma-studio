@@ -3,6 +3,7 @@ import type {
   ModelEvaluation,
   ModelSortOrder,
 } from '../../models/hardware-compatibility';
+import { modelSupportsLanguage } from '../../models/translation-models-registry';
 import type { ModelFilterState, ModelInstallState } from '../../models/types';
 
 export const statusMatchesFilter = (
@@ -23,15 +24,15 @@ export const statusMatchesFilter = (
 
 export const languageMatchesFilter = (
   entry: ModelInstallState,
-  lang: string,
+  sourceLang: string,
+  targetLang: string = 'all',
 ): boolean => {
-  if (lang === 'all') return true;
-  return (
-    entry.model.sourceLanguages.includes('*') ||
-    entry.model.sourceLanguages
-      .map((l) => l.toLowerCase())
-      .includes(lang.toLowerCase())
-  );
+  const effectiveSource = sourceLang === 'all' ? '*' : sourceLang;
+  const effectiveTarget =
+    entry.model.stage === 'translation' && targetLang !== 'all'
+      ? targetLang
+      : '*';
+  return modelSupportsLanguage(entry.model, effectiveSource, effectiveTarget);
 };
 
 export const compatibilityMatchesFilter = (

@@ -40,6 +40,7 @@ interface ImageCollectionStore {
   updateImageUrls: (updates: ReadonlyMap<string, string>) => void;
   updateImageThumbnails: (updates: ReadonlyMap<string, string>) => void;
   evictPageUrl: (imageId: string) => void;
+  evictPageUrls: (imageIds: readonly string[]) => void;
 }
 
 const withoutChapter = (image: LoadedImage): LoadedImage => {
@@ -264,6 +265,20 @@ export const useImageCollectionStore = create<ImageCollectionStore>()(
               return next;
             }),
           };
+        }),
+      evictPageUrls: (imageIds) =>
+        set((state) => {
+          if (imageIds.length === 0) return state;
+          const idSet = new Set(imageIds);
+          let changed = false;
+          const images = state.images.map((img) => {
+            if (!idSet.has(img.id) || img.url === '') return img;
+            changed = true;
+            const next: LoadedImage = { ...img, url: '' };
+            if (img.thumbnailUrl === img.url) delete next.thumbnailUrl;
+            return next;
+          });
+          return changed ? { images } : state;
         }),
     }),
     { name: 'image-collection-store', enabled: import.meta.env.DEV },

@@ -8,7 +8,7 @@ import {
 import type { LoadedImage } from '../../../types/dashboard.types';
 import type { SidebarPageListHandlers } from '../DashboardLeftSidebarPageDragGuide';
 
-export const VIRTUALIZED_SIDEBAR_MIN_IMAGES = 50;
+export const VIRTUALIZED_SIDEBAR_MIN_IMAGES = 16;
 
 export type SidebarVirtualRow =
   | {

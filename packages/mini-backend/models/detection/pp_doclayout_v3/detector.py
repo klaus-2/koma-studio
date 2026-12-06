@@ -18,6 +18,7 @@ import numpy as np
 import numpy.typing as npt
 from PIL import Image
 
+from core.cancellation import raise_if_cancelled
 from core.device import OnnxProviderSpec
 from core.models_store import resolve_model_dir
 from models.detection.base_detector import BaseDetector, TextDetection
@@ -108,8 +109,16 @@ class PPDocLayoutV3Detector(BaseDetector):
 
         device = "cuda" if torch.cuda.is_available() and not self._prefer_cpu else "cpu"
         logger.info("Loading PP-DocLayoutV3 from %s", model_dir)
-        processor = AutoImageProcessor.from_pretrained(model_dir)
-        model = AutoModelForObjectDetection.from_pretrained(model_dir).to(device).eval()
+        try:
+            processor = AutoImageProcessor.from_pretrained(model_dir, local_files_only=True)
+            model = AutoModelForObjectDetection.from_pretrained(
+                model_dir, local_files_only=True
+            ).to(device).eval()
+        except ValueError as exc:
+            raise DetectorDependencyError(
+                f"Installed transformers version does not support PP-DocLayoutV3 ({exc}). "
+                "Use the managed KOMA Studio runtime engine (transformers >= 5.1)."
+            ) from exc
         id2label: Mapping[int, str] = {
             int(k): str(v) for k, v in getattr(model.config, "id2label", {}).items()
         }
@@ -118,6 +127,7 @@ class PPDocLayoutV3Detector(BaseDetector):
     def _detect(self, image: Image.Image) -> list[TextDetection]:
         import torch
 
+        raise_if_cancelled()
         runtime = self._ensure_runtime()
         orig_w, orig_h = image.size
         rgb = image.convert("RGB")
@@ -125,8 +135,10 @@ class PPDocLayoutV3Detector(BaseDetector):
         inputs = runtime.processor(images=rgb, return_tensors="pt")
         inputs = {k: v.to(runtime.device) for k, v in inputs.items()}
 
+        raise_if_cancelled()
         with torch.inference_mode():
             outputs = runtime.model(**inputs)
+        raise_if_cancelled()
 
         target_sizes = torch.tensor([[orig_h, orig_w]], device=runtime.device)
         results = runtime.processor.post_process_object_detection(
@@ -176,6 +188,7 @@ class PPDocLayoutV3Detector(BaseDetector):
             )
             for i in keep
         ]
+        raise_if_cancelled()
         rgb = np.asarray(image.convert("RGB"))
         classified = classify_text_regions(
             image=rgb,

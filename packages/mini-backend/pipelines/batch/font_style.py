@@ -62,8 +62,11 @@ def enrich_regions_with_font_style(
     regions: list[DetectionRecord],
 ) -> None:
     """Attach ``font_style`` to each region in-place. CPU-bound: call via a thread."""
+    if not regions:
+        return
     detector = get_font_style_detector()
-    if detector is None or not regions:
+    classifier_8head = get_style_classifier_8head()
+    if detector is None and classifier_8head is None:
         return
     page_w, page_h = image.size
     crops: list[Image.Image] = []
@@ -80,23 +83,34 @@ def enrich_regions_with_font_style(
         targets.append(region)
     if not crops:
         return
-    try:
-        predictions = detector.detect(
-            crops, original_widths=[page_w] * len(crops), top_k=1
-        )
-    except Exception:  # noqa: BLE001 — optional enrichment; never fail detection.
-        logger.warning("font style enrichment failed", exc_info=True)
-        return
-    for region, prediction in zip(targets, predictions, strict=True):
-        region["font_style"] = dict(prediction.to_dict())
+    if detector is not None:
+        try:
+            predictions = detector.detect(
+                crops, original_widths=[page_w] * len(crops), top_k=1
+            )
+            for region, prediction in zip(targets, predictions, strict=True):
+                region["font_style"] = dict(prediction.to_dict())
+        except Exception:  # noqa: BLE001 — optional enrichment; never fail detection.
+            logger.warning("font style enrichment failed", exc_info=True)
 
-    classifier_8head = get_style_classifier_8head()
     if classifier_8head is not None:
         try:
             style_preds = classifier_8head.classify_crops(crops)
             for region, style_pred in zip(targets, style_preds, strict=True):
                 existing = dict(region.get("font_style") or {})
-                existing["style_8head"] = style_pred.to_dict()
+                style_dict = style_pred.to_dict()
+                existing["style_8head"] = style_dict
+                # Populate standard font_style fields when YuzuMarker was absent.
+                existing.setdefault("bold", bool(style_dict.get("is_bold", False)))
+                existing.setdefault("italic", bool(style_dict.get("is_italic", False)))
+                existing.setdefault("has_stroke", bool(style_dict.get("has_stroke", False)))
+                existing.setdefault("has_shadow", bool(style_dict.get("has_shadow", False)))
+                existing.setdefault("has_glow", bool(style_dict.get("has_glow", False)))
+                existing.setdefault("bg_type", style_dict.get("bg_type"))
+                if "text_color" not in existing and style_dict.get("text_color") is not None:
+                    existing["text_color"] = style_dict["text_color"]
+                if "stroke_color" not in existing and style_dict.get("effect_color") is not None:
+                    existing["stroke_color"] = style_dict["effect_color"]
                 region["font_style"] = existing
         except Exception:  # noqa: BLE001 — optional 8-head enrichment
             logger.warning("8-head style classification failed", exc_info=True)

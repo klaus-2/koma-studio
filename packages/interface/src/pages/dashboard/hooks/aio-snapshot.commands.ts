@@ -351,6 +351,7 @@ function mergeStageOutputIntoDownstreamRegions(
         ...existing,
         translatedText: updated.translatedText,
         translatorModelKey: updated.translatorModelKey,
+        translationSource: updated.translationSource,
         translationNotes: updated.translationNotes
           ? [...updated.translationNotes]
           : undefined,
@@ -385,6 +386,7 @@ function mergeStageOutputIntoDownstreamRegions(
             )
           : undefined,
         segmentModelKey: updated.segmentModelKey,
+        maskBase64: updated.maskBase64,
       };
     }
 

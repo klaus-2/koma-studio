@@ -24,6 +24,11 @@ export const ModelInfoTooltipNoir = ({ model }: { model: TranslationModel }) => 
   const bestFor     = k ? translateDynamic(`${k}.bestFor`) : null;
   const performance = k ? translateDynamic(`${k}.performance`) : null;
   const notes       = k ? translateDynamic(`${k}.notes`) : null;
+  const flatTooltip = k ? translateDynamic(k) : null;
+  const fallbackTooltipText =
+    flatTooltip && flatTooltip !== k
+      ? flatTooltip
+      : translateDynamic(model.description);
   const hasRich = highlights || unique || bestFor || performance || notes;
 
   return (
@@ -59,7 +64,7 @@ export const ModelInfoTooltipNoir = ({ model }: { model: TranslationModel }) => 
               {notes       && <Section title={`// ${t("modelManager.tooltip.rich.notes")}`}>{notes}</Section>}
             </>
           ) : (
-            <p className="mt-2 text-[11px] text-paper/70">{t(model.description as Parameters<typeof t>[0])}</p>
+            <p className="mt-2 text-[11px] text-paper/70">{fallbackTooltipText}</p>
           )}
 
           {model.docsUrl && (

@@ -478,4 +478,6 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "modelCard.compat.needsRam": "Benötigt {ram} GB RAM",
   "modelCard.compat.scoreTooltip": "Kompatibilitätswert {score}/100",
   "modelCard.badge.downloadOnly": "Nur Download — noch keine lokale Runtime",
+  "modelCard.badge.autoExtension": "Auto-Erweiterung",
+  "modelCard.status.activeAutomatically": "Automatisch aktiv",
 };

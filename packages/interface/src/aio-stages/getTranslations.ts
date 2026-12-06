@@ -28,6 +28,7 @@ export interface GetTranslationsStageArgs {
   customProfile?: CustomLlmRequestProfile | null;
   /** AI SFX mode: sets translation_mode + extra_context on the form. */
   sfx?: { extraContext: string };
+  bypassCache?: boolean;
 }
 
 export function runGetTranslationsStage(
@@ -50,6 +51,9 @@ export function runGetTranslationsStage(
     if (customPayload) form.append('custom_llm', JSON.stringify(customPayload));
   }
   form.append('regions', toTranslateRegionsJson(args.regions, args.fallbackOcrModelKey));
+  if (args.bypassCache) {
+    form.append('bypass_cache', 'true');
+  }
 
   return runStageForm(runtime, options, {
     path: '/translate',

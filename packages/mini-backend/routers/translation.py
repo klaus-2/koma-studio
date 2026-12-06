@@ -158,6 +158,7 @@ async def translate_text(
     extra_context: Annotated[str | None, Form()] = None,
     llm_settings: Annotated[str | None, Form()] = None,
     custom_llm: Annotated[str | None, Form()] = None,
+    bypass_cache: Annotated[bool, Form()] = False,
 ) -> TranslationResponse:
     src_lang = normalize_language_code(source_language, default="auto", allow_auto=True)
     tgt_lang = normalize_language_code(target_language, default="en", allow_auto=False)
@@ -192,6 +193,7 @@ async def translate_text(
                     translation_mode=translation_mode,
                     settings=settings,
                     custom_llm=parsed_custom_llm,
+                    bypass_cache=bypass_cache,
                 ),
                 cache=CACHE_MANAGER,
             ),

@@ -99,13 +99,19 @@ def ensure_ppocr_v6_medium_dict(model_dir: Path) -> Path:
 
     inf_yml = model_dir / "inference.yml"
     if not inf_yml.is_file():
-        ensure_file_from_hf(
-            repo=PPOCR_V6_MEDIUM_REC_REPO,
-            candidate_paths=["inference.yml"],
-            target_path=inf_yml,
-            expected_sha256=PPOCR_V6_MEDIUM_INFERENCE_YML_SHA256,
-            expected_size=PPOCR_V6_MEDIUM_INFERENCE_YML_SIZE,
-        )
+        try:
+            ensure_file_from_hf(
+                repo=PPOCR_V6_MEDIUM_REC_REPO,
+                candidate_paths=["inference.yml"],
+                target_path=inf_yml,
+                expected_sha256=PPOCR_V6_MEDIUM_INFERENCE_YML_SHA256,
+                expected_size=PPOCR_V6_MEDIUM_INFERENCE_YML_SIZE,
+            )
+        except Exception:
+            fallback_dict = model_dir / "ppocrv6_dict.txt"
+            if fallback_dict.is_file():
+                return fallback_dict
+            raise
 
     chars = _parse_character_dict_from_yml(inf_yml.read_text(encoding="utf-8"))
     if not chars:

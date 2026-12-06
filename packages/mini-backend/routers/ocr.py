@@ -218,6 +218,7 @@ async def recognize_text(
     response: Response,
     file: Annotated[UploadFile, File()],
     model_key: Annotated[str | None, Form()] = None,
+    bypass_cache: Annotated[bool, Form()] = False,
     language: Annotated[str | None, Form()] = None,
     regions: Annotated[str | None, Form()] = None,
     llm_settings: Annotated[str | None, Form()] = None,
@@ -285,6 +286,7 @@ async def recognize_text(
                     has_gpu=use_gpu_flag,
                     device_info=op_device,
                     cancellation_event=cancel_async_event,
+                    bypass_cache=bypass_cache,
                 ),
                 cache=CACHE_MANAGER,
             )

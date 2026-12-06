@@ -138,9 +138,10 @@ export const ModelCardNoir = ({
     return <button type="button" className={btnPrimary} onClick={() => void onInstall(model.id)}><Download size={11} /> {t("modelCard.action.install")}</button>;
   })();
 
-  const canSelect =
-    selectable &&
-    (entry.status === "installed" || entry.status === "update_available");
+  const isExtension = model.modelRole === "extension";
+  const isInstalledStatus =
+    entry.status === "installed" || entry.status === "update_available";
+  const canSelect = selectable && !isExtension && isInstalledStatus;
 
   return (
     <m.article
@@ -175,6 +176,13 @@ export const ModelCardNoir = ({
               </Stamp>
             )}
           </h4>
+          {isExtension && (
+            <div className="mt-2">
+              <Stamp tone="azure" title={t("modelManager.sections.extensionsSubtitle")}>
+                {t("modelCard.badge.autoExtension")}
+              </Stamp>
+            </div>
+          )}
           {isDownloadOnlyModel(model) && (
             <div className="mt-2">
               <Stamp tone="azure" title={t("modelCard.badge.downloadOnly")}>
@@ -270,6 +278,11 @@ export const ModelCardNoir = ({
       <footer className="mt-auto flex items-center justify-between gap-2 border-t border-paper/8 pt-3">
         <div>{statusStamp}</div>
         <div className="flex items-center gap-1.5">
+          {isExtension && isInstalledStatus && (
+            <span className="inline-flex items-center gap-1 border border-mint/40 bg-mint/10 px-2 py-1 font-mono text-[9px] uppercase tracking-wider text-mint">
+              <CheckCircle2 size={10} /> {t("modelCard.status.activeAutomatically")}
+            </span>
+          )}
           {canSelect && (
             <button type="button" disabled={selected} onClick={() => onSelect?.(model.id)} className={btnGhost}>
               {selected

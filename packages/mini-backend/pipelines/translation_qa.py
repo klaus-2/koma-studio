@@ -198,16 +198,26 @@ def length_ratio_flag(source: str, target: str) -> float | None:
     return ratio
 
 
-def _identical_to_source(source: str, target: str) -> bool:
+def _identical_to_source(
+    source: str,
+    target: str,
+    *,
+    target_language: str | None = None,
+) -> bool:
     """The target is the source re-encoded in another script (fullwidth vs
-    ASCII) — text-wise the same string, so nothing was translated. Plain
-    same-script copies are NOT this detector's scope: the script sets are
-    equal there and the TM write policy compares text directly instead."""
+    ASCII) — or a verbatim CJK/Hangul echo when translating into a non-CJK/Hangul
+    target language — so nothing was translated."""
     if not source or not target:
         return False
     if not any(ch.isalpha() for ch in source):
         return False
-    if scripts_de(source) == scripts_de(target):
+    src_scripts = scripts_de(source)
+    tgt_scripts = scripts_de(target)
+    if src_scripts == tgt_scripts:
+        if target_language is not None:
+            prefix = target_language.strip().lower().split("-")[0]
+            if prefix not in {"ja", "zh", "ko"} and (src_scripts & _CJK_SCRIPT_TAGS):
+                return _fold_for_identity(source) == _fold_for_identity(target)
         return False
     return _fold_for_identity(source) == _fold_for_identity(target)
 
@@ -345,7 +355,7 @@ def run_translation_qa(
         flags.add("empty")
         notes.append("NT: Tradução vazia para uma fala de origem não vazia.")
 
-    if not sfx and _identical_to_source(source, text):
+    if not sfx and _identical_to_source(source, text, target_language=target_language):
         flags.add("identical")
         notes.append("NT: Saída igual à origem trocando apenas a escrita (nada foi traduzido).")
 

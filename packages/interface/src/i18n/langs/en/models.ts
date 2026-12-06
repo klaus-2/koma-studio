@@ -477,7 +477,7 @@ export const modelsMessages = {
   "model.tooltip.split_detector_cpu": "12.9 MB Apache-2.0 CPU split detector with tight line trimming.",
   "model.ysgyolo_obb.description": "Oriented bounding box YOLO26 detector for rotated manga text and colored CG artwork.",
   "model.tooltip.ysgyolo_obb": "10.5 MB MIT OBB detector for tilted text and full-color CG.",
-  "model.style_classifier_8head.description": "8-head EdgeNeXt-Small CPU classifier for bold/italic/stroke/shadow/glow, bg_type, colors, and gradient angle.",
+  "model.style_classifier_8head.description": "Automatic CPU add-on (EdgeNeXt-Small) that analyzes bold, italic, stroke, shadow, glow, background type (solid/gradient/artwork), and text/effect colors.",
   "model.tooltip.style_classifier_8head": "24.7 MB Apache-2.0 instant CPU text-styling and background classifier.",
   "model.koharu_text_sam_ts_l.description": "High-resolution page-level Hi-SAM glyph stroke probability map (PageGlyphMap) shared across stages.",
   "model.tooltip.koharu_text_sam_ts_l": "1.36 GB Apache-2.0 ViT-L Hi-SAM text segmentation for crisp screentone preservation.",
@@ -497,4 +497,6 @@ export const modelsMessages = {
   "model.tooltip.qwen_image_2_1_sdcpp": "4.20 GB Qwen-Image 2.1 Turbo Q4_K_M GGUF for sd.cpp.",
   "model.qwen_controlnet_inpaint.description": "Mask-conditioned Qwen-Image ControlNet inpainting for complex illustrated backgrounds.",
   "model.tooltip.qwen_controlnet_inpaint": "4.23 GB Apache-2.0 Qwen-Image ControlNet Inpainting.",
+  "modelCard.badge.autoExtension": "Auto Extension",
+  "modelCard.status.activeAutomatically": "Active automatically",
 } as const;

@@ -267,4 +267,7 @@ export const modelManagerMessages: Readonly<Record<string, string>> = {
   "resources.toolbox.stage.upscaling": "رفع الدقة",
   "resources.toolbox.stage.utilities": "أدوات مساعدة",
   "resources.toolbox.title": "صندوق أدوات مسار العمل",
+  "modelManager.sections.extensionsTitle": "الإضافات التلقائية",
+  "modelManager.sections.extensionsSubtitle": "إضافات مساعدة تعمل تلقائياً مع أداة الكشف المختارة بعد التثبيت دون الحاجة لاختيار يدوي.",
+  "modelManager.sections.primaryModelsTitle": "النماذج الرئيسية",
 };

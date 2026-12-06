@@ -466,7 +466,7 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "model.tooltip.split_detector_cpu": "Detetor dividido em CPU Apache-2.0 de 12,9 MB com recorte justo de linhas.",
   "model.ysgyolo_obb.description": "Detetor YOLO26 de caixas orientadas para texto de mangá rodado e arte CG colorida.",
   "model.tooltip.ysgyolo_obb": "Detetor OBB MIT de 10,5 MB para texto inclinado e CG a cores.",
-  "model.style_classifier_8head.description": "Classificador CPU EdgeNeXt-Small de 8 cabeças para negrito/itálico/contorno/sombra/brilho, bg_type, cores e ângulo de gradiente.",
+  "model.style_classifier_8head.description": "Extensão automática em CPU (EdgeNeXt-Small) que deteta negrito, itálico, contorno, sombra, brilho, tipo de fundo (sólido/gradiente/arte) e cores do texto.",
   "model.tooltip.style_classifier_8head": "Classificador instantâneo em CPU Apache-2.0 de 24,7 MB para estilo de texto e fundo.",
   "model.koharu_text_sam_ts_l.description": "Mapa de probabilidade de traços Hi-SAM de alta resolução ao nível da página (PageGlyphMap) partilhado entre etapas.",
   "model.tooltip.koharu_text_sam_ts_l": "Segmentação de texto ViT-L Hi-SAM Apache-2.0 de 1,36 GB para preservação nítida de retículas.",
@@ -497,4 +497,6 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "modelCard.compat.toksUnit": "tok/s",
   "modelCard.compat.needsRam": "Requer {ram} GB RAM",
   "modelCard.compat.scoreTooltip": "Pontuação de compatibilidade {score}/100",
+  "modelCard.badge.autoExtension": "Extensão Automática",
+  "modelCard.status.activeAutomatically": "Ativa automaticamente",
 };

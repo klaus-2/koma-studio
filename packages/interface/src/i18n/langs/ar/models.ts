@@ -478,4 +478,6 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "modelCard.compat.needsRam": "يتطلب {ram} غيغابايت RAM",
   "modelCard.compat.scoreTooltip": "نتيجة التوافق {score}/100",
   "modelCard.badge.downloadOnly": "للتنزيل فقط — لا توجد بيئة تشغيل محلية بعد",
+  "modelCard.badge.autoExtension": "إضافة تلقائية",
+  "modelCard.status.activeAutomatically": "نشط تلقائياً",
 };

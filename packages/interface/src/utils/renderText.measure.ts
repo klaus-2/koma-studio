@@ -243,18 +243,23 @@ export const computeRenderTextLayout = (
     Math.max(minimum, inferred.maxFontSize),
   );
 
-  // Perfil geométrico e tamanhos inline absolutos não garantem monotonicidade.
   const maximumCandidate = measure(maximum);
   if (maximumCandidate) return maximumCandidate;
 
-  for (
-    let fontSize = Math.ceil(maximum) - 1;
-    fontSize >= Math.ceil(minimum);
-    fontSize -= 1
-  ) {
-    const candidate = measure(fontSize);
-    if (candidate) return candidate;
+  let lo = Math.ceil(minimum);
+  let hi = Math.ceil(maximum) - 1;
+  let bestCandidate: RenderTextLayout | null = null;
+  while (lo <= hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    const candidate = measure(mid);
+    if (candidate) {
+      bestCandidate = candidate;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
   }
+  if (bestCandidate) return bestCandidate;
 
   if (!Number.isInteger(minimum) && minimum !== maximum) {
     const minimumCandidate = measure(minimum);

@@ -57,10 +57,17 @@ def get_local_image_edit_engine(model_key: str) -> LocalImageEditEngine:
 
 
 def list_local_image_edit_models(*, has_gpu: bool) -> list[LocalImageEditOption]:
+    from models.image_edit.sdcpp_server import find_sd_server_binary  # noqa: PLC0415
+
     device = "cuda" if has_gpu else "cpu"
+    sd_server_available: bool | None = None
     items: list[LocalImageEditOption] = []
     for spec in LOCAL_IMAGE_EDIT_SPECS.values():
         available = model_is_installed(spec.key) and local_image_edit_runtime_ready(spec.key)
+        if available and spec.backend == "sdcpp":
+            if sd_server_available is None:
+                sd_server_available = find_sd_server_binary() is not None
+            available = sd_server_available
         items.append(
             LocalImageEditOption(
                 key=spec.key,

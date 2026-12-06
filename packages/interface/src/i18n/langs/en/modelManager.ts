@@ -281,4 +281,7 @@ export const modelManagerMessages = {
   "modelManager.hardware.sort.grade": "Best grade",
   "modelManager.hardware.sort.vramAsc": "Lowest VRAM",
   "modelManager.hardware.sort.name": "Name",
+  "modelManager.sections.extensionsTitle": "Automatic Extensions",
+  "modelManager.sections.extensionsSubtitle": "Companion add-ons that run automatically alongside your selected detector once installed — no manual selection needed.",
+  "modelManager.sections.primaryModelsTitle": "Primary Models",
 } as const;

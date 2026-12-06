@@ -52,12 +52,13 @@ export async function fetchMiniBackendMemoryStats(
 
 export function useMiniBackendMemoryStats(localApiUrl: string): FooterMemoryMeterData | null {
   const mode = useUiShellStore((state) => state.mode);
+  const processing = useUiShellStore((state) => state.processing);
 
   const query = useQuery({
     queryKey: ['aio', 'memory-stats', localApiUrl],
     enabled: mode === 'aio' && localApiUrl.length > 0,
-    staleTime: 1000,
-    refetchInterval: 1500,
+    staleTime: processing ? 1000 : 3500,
+    refetchInterval: processing ? 1500 : 4000,
     retry: false,
     refetchOnWindowFocus: false,
     queryFn: ({ signal }) => fetchMiniBackendMemoryStats(localApiUrl, signal),

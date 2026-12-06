@@ -97,6 +97,7 @@ class CachedTranslationRequest:
     custom_llm: dict[str, object] | None
     # Batch AIO neighbouring-page context; HTTP leaves it empty.
     neighbor_context: str = ""
+    bypass_cache: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -585,7 +586,10 @@ async def run_cached_translation(
         custom_llm=request.custom_llm,
         translation_mode=request.translation_mode,
     )
-    cached_by_id, missing = pipeline_cache.get_cached_translations_for_regions(cache_key, seeds)
+    if request.bypass_cache:
+        cached_by_id, missing = {}, list(seeds)
+    else:
+        cached_by_id, missing = pipeline_cache.get_cached_translations_for_regions(cache_key, seeds)
 
     # Symbol-only seeds carry nothing an engine can translate: they go straight
     # to the output verbatim (no notes) — no engine call, no persistent/TM
@@ -614,7 +618,7 @@ async def run_cached_translation(
     )
     persistent_by_id: dict[str, TranslationRecord] = {}
     persistent_keys_by_id: dict[str, str] = {}
-    if missing:
+    if missing and not request.bypass_cache:
         persistent_by_id, missing, persistent_keys_by_id = await _consult_persistent_cache(
             request=request,
             settings=settings,
@@ -630,7 +634,7 @@ async def run_cached_translation(
             )
 
     tm_by_id: dict[str, TranslationRecord] = {}
-    if missing and settings.translation_memory_enabled:
+    if missing and settings.translation_memory_enabled and not request.bypass_cache:
         tm_by_id, missing = await _consult_translation_memory(
             request=request,
             settings=settings,
@@ -809,6 +813,15 @@ async def run_cached_translation(
                 "translation.tm_written", extra={"blocks": len(tm_writes), "model": engine_key}
             )
         fresh_by_id = {record["id"]: record for record in fresh}
+        qa_flags_by_rep_id = {
+            item.id: outcome.flags
+            for item, outcome in zip(translated, qa_outcomes, strict=True)
+        }
+        qa_repaired_rep_ids = {
+            item.id
+            for item, outcome in zip(translated, qa_outcomes, strict=True)
+            if outcome.repaired
+        }
         # Cache layers store one entry per unique text (the representative).
         unique_fresh = [
             record for record in fresh if record["id"] in dedup_members
@@ -816,9 +829,17 @@ async def run_cached_translation(
         stored = pipeline_cache.cache_translation_results(cache_key, unique_fresh)
         logger.info("translation cached", extra={"blocks": stored, "model": engine_key})
         if persistent_keys_by_id:
-            await _persist_fresh_results(
-                translation_store, unique_fresh, persistent_keys_by_id, engine_key
-            )
+            _unpersistable_flags = frozenset({"empty", "identical", "foreign_residue"})
+            persistable_fresh = [
+                record
+                for record in unique_fresh
+                if record["id"] not in qa_repaired_rep_ids
+                and not (qa_flags_by_rep_id.get(record["id"], frozenset()) & _unpersistable_flags)
+            ]
+            if persistable_fresh:
+                await _persist_fresh_results(
+                    translation_store, persistable_fresh, persistent_keys_by_id, engine_key
+                )
     else:
         logger.info("translation served from cache", extra={"blocks": len(seeds)})
 

@@ -267,4 +267,7 @@ export const modelManagerMessages: Readonly<Record<string, string>> = {
   "resources.toolbox.stage.upscaling": "超分放大",
   "resources.toolbox.stage.utilities": "实用工具",
   "resources.toolbox.title": "流程工具箱",
+  "modelManager.sections.extensionsTitle": "自动扩展",
+  "modelManager.sections.extensionsSubtitle": "安装后将自动配合所选检测模型运行，无需手动选择。",
+  "modelManager.sections.primaryModelsTitle": "主模型",
 };

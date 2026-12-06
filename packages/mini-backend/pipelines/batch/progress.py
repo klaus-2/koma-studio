@@ -19,10 +19,10 @@ import threading
 import time
 from typing import Protocol
 
-PROGRESS_TTL_SECONDS = 600.0
-PROGRESS_MAX_ENTRIES = 128
+PROGRESS_TTL_SECONDS = 90.0
+PROGRESS_MAX_ENTRIES = 64
 _SSE_SUBSCRIBER_QUEUE_MAXSIZE = 256
-_CLEANED_PAGES_MAX_BYTES = 256 * 1024 * 1024
+_CLEANED_PAGES_MAX_BYTES = 128 * 1024 * 1024
 
 BATCH_STAGE_NAMES: tuple[str, str, str, str, str] = (
     "detect",

@@ -479,4 +479,6 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "modelCard.compat.needsRam": "{ram} GB RAM आवश्यक",
   "modelCard.compat.scoreTooltip": "संगतता स्कोर {score}/100",
   "modelCard.badge.downloadOnly": "केवल डाउनलोड — अभी कोई लोकल रनटाइम नहीं",
+  "modelCard.badge.autoExtension": "ऑटो एक्सटेंशन",
+  "modelCard.status.activeAutomatically": "स्वतः सक्रिय",
 };

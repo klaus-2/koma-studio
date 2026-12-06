@@ -40,7 +40,14 @@ interface RegionOverflowReviewApi {
  * down to the bound by the layout engine itself, so an overflowing auto-font
  * region is reported at-bound without a style change.
  */
-export const useRegionOverflowReview = (): RegionOverflowReviewApi => {
+const overflowByRegionsCache = new WeakMap<
+  AioTextRegion[],
+  Map<string, RegionIssue[]>
+>();
+
+export const useRegionOverflowReview = (
+  enabled: boolean = true,
+): RegionOverflowReviewApi => {
   const { t } = useI18n();
   const images = useImageCollectionStore((s) => s.images);
   const aioDetectionsByImage = useRegionEditorStore(
@@ -52,21 +59,38 @@ export const useRegionOverflowReview = (): RegionOverflowReviewApi => {
   const setStatusMessage = useStatusStore((s) => s.setStatusMessage);
 
   const measure = useMemo(
-    () => createRegionTextMeasurer(renderDefaultStyle),
-    [renderDefaultStyle],
+    () => (enabled ? createRegionTextMeasurer(renderDefaultStyle) : null),
+    [enabled, renderDefaultStyle],
   );
 
-  const overflowIssues = useMemo(
-    () =>
-      images.flatMap((image) =>
-        deriveOverflowIssues(
-          image.id,
-          aioDetectionsByImage[image.id] ?? [],
-          measure,
-        ),
-      ),
-    [images, aioDetectionsByImage, measure],
+  const styleCacheKey = useMemo(
+    () => (enabled ? JSON.stringify(renderDefaultStyle) : ''),
+    [enabled, renderDefaultStyle],
   );
+
+  const overflowIssues = useMemo(() => {
+    if (!enabled || !measure) return [];
+    const all: RegionIssue[] = [];
+    for (const image of images) {
+      const regions = aioDetectionsByImage[image.id];
+      if (!regions || regions.length === 0) continue;
+      let byStyle = overflowByRegionsCache.get(regions);
+      if (!byStyle) {
+        byStyle = new Map<string, RegionIssue[]>();
+        overflowByRegionsCache.set(regions, byStyle);
+      }
+      const cacheKey = `${image.id}|${styleCacheKey}`;
+      let cached = byStyle.get(cacheKey);
+      if (cached === undefined) {
+        cached = deriveOverflowIssues(image.id, regions, measure);
+        byStyle.set(cacheKey, cached);
+      }
+      for (const issue of cached) {
+        all.push(issue);
+      }
+    }
+    return all;
+  }, [enabled, images, aioDetectionsByImage, measure, styleCacheKey]);
 
   const overflowCountByImageId = useMemo(() => {
     const counts = new Map<string, number>();
@@ -77,17 +101,18 @@ export const useRegionOverflowReview = (): RegionOverflowReviewApi => {
   }, [overflowIssues]);
 
   const resolveFitForRegion = useCallback(
-    (region: AioTextRegion) =>
-      isRegionFieldLocked(region, 'style')
-        ? null
-        : fitRegionFontSize(
-            applyRenderDefaultsToRegion(
-              region,
-              renderDefaultStyle,
-              applyDetectedGradientToStyle,
-            ),
-            measure,
-          ),
+    (region: AioTextRegion) => {
+      if (isRegionFieldLocked(region, 'style')) return null;
+      const activeMeasure = measure ?? createRegionTextMeasurer(renderDefaultStyle);
+      return fitRegionFontSize(
+        applyRenderDefaultsToRegion(
+          region,
+          renderDefaultStyle,
+          applyDetectedGradientToStyle,
+        ),
+        activeMeasure,
+      );
+    },
     [measure, renderDefaultStyle],
   );
 

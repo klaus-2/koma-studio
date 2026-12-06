@@ -267,4 +267,7 @@ export const modelManagerMessages: Readonly<Record<string, string>> = {
   "resources.toolbox.stage.upscaling": "अपस्केलिंग",
   "resources.toolbox.stage.utilities": "यूटिलिटीज़",
   "resources.toolbox.title": "पाइपलाइन टूलबॉक्स",
+  "modelManager.sections.extensionsTitle": "स्वचालित एक्सटेंशन",
+  "modelManager.sections.extensionsSubtitle": "इंस्टॉल होने के बाद चुने गए डिटेक्टर के साथ स्वतः चलने वाले सहायक एक्सटेंशन — मैन्युअल चयन की आवश्यकता नहीं है।",
+  "modelManager.sections.primaryModelsTitle": "मुख्य मॉडल",
 };
