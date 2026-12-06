@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { fireEvent, render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -82,7 +82,9 @@ function PointerHarness({
 }: HarnessProps) {
   const nullRef = useRef<null>(null);
   const regionsRef = useRef<AioTextRegion[]>(displayRegions);
-  regionsRef.current = displayRegions;
+  useLayoutEffect(() => {
+    regionsRef.current = displayRegions;
+  }, [displayRegions]);
   const manualInteractionRef = useRef<null>(null);
   const segBrushLastRef = useRef<null>(null);
 

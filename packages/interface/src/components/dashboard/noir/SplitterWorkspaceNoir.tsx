@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Eye, EyeOff, Layers3, Lock, Plus, RefreshCcw, Scissors, Trash2, Unlock, ZoomIn, ZoomOut } from 'lucide-react';
 import {
   buildProcessedCanvasForImage,
@@ -75,7 +75,9 @@ export const SplitterWorkspaceNoir = () => {
 
   /* Stable refs for values used in event handlers to avoid re-attaching listeners */
   const controllerRef = useRef(controller);
-  controllerRef.current = controller;
+  useLayoutEffect(() => {
+    controllerRef.current = controller;
+  });
 
   useEffect(() => {
     return () => {

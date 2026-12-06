@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
 type FlushDeltas = (deltas: readonly number[]) => void;
 
@@ -19,7 +19,9 @@ export const useRafWheelZoom = (
   const pendingRef = useRef<number[]>([]);
   const frameRef = useRef<number | null>(null);
   const flushRef = useRef(flushDeltas);
-  flushRef.current = flushDeltas;
+  useLayoutEffect(() => {
+    flushRef.current = flushDeltas;
+  }, [flushDeltas]);
 
   const handleWheel = useCallback((event: WheelEvent) => {
     pendingRef.current.push(event.deltaY);

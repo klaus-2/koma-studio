@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -327,11 +328,13 @@ const WatermarkWorkspaceNoir = ({
   const thumbsStripRef = useHorizontalDragScroll<HTMLDivElement>();
 
   const onWorkspaceStateChangeRef = useRef(onWorkspaceStateChange);
-  onWorkspaceStateChangeRef.current = onWorkspaceStateChange;
   const setStatusMessageRef = useRef(setStatusMessage);
-  setStatusMessageRef.current = setStatusMessage;
   const registerDownloadsRef = useRef(registerDownloads);
-  registerDownloadsRef.current = registerDownloads;
+  useLayoutEffect(() => {
+    onWorkspaceStateChangeRef.current = onWorkspaceStateChange;
+    setStatusMessageRef.current = setStatusMessage;
+    registerDownloadsRef.current = registerDownloads;
+  });
   const wsChangeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastRestoreTokenRef = useRef(restoreToken);
 
@@ -508,15 +511,17 @@ const WatermarkWorkspaceNoir = ({
   }, []);
 
   const draftRef = useRef(draft);
-  draftRef.current = draft;
   const textZoneCacheRef = useRef(textZoneCache);
-  textZoneCacheRef.current = textZoneCache;
   const outputTypeRef = useRef(outputType);
-  outputTypeRef.current = outputType;
   const outputQualityRef = useRef(outputQuality);
-  outputQualityRef.current = outputQuality;
   const watermarkImageFileRef = useRef(watermarkImageFile);
-  watermarkImageFileRef.current = watermarkImageFile;
+  useLayoutEffect(() => {
+    draftRef.current = draft;
+    textZoneCacheRef.current = textZoneCache;
+    outputTypeRef.current = outputType;
+    outputQualityRef.current = outputQuality;
+    watermarkImageFileRef.current = watermarkImageFile;
+  });
 
   const buildAsset = useCallback(
     async (img: WatermarkLoadedImage): Promise<WatermarkRenderAsset> => ({

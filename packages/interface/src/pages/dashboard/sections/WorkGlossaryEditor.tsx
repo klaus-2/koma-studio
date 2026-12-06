@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Pencil, X } from 'lucide-react';
 
 import { useI18n } from '../../../i18n';
@@ -38,6 +38,8 @@ const glossaryEquals = (a: GlossaryTerm[], b: GlossaryTerm[]): boolean =>
       term.never_translate === other.never_translate
     );
   });
+
+let nextWorkGlossaryRowId = 0;
 
 // SKIN-AGNOSTIC section (noir-prop mechanism, aioPanelClasses — no Classic/Noir
 // twins): the per-work glossary registry. Work identity + chapter assignment
@@ -81,15 +83,14 @@ export const WorkGlossaryEditor = memo(({ noir }: WorkGlossaryEditorProps) => {
   // Draft rows may be incomplete; only complete pairs reach the store. Same
   // content-compared resync as AioGlossaryEditor, keyed on the selected work's
   // committed terms.
-  const nextRowIdRef = useRef(0);
   const [draft, setDraft] = useState<GlossaryDraftRow[]>(() =>
-    selectedTerms.map((term) => ({ id: nextRowIdRef.current++, term })),
+    selectedTerms.map((term) => ({ id: nextWorkGlossaryRowId++, term })),
   );
   const [syncedTerms, setSyncedTerms] = useState<GlossaryTerm[]>(selectedTerms);
 
   if (!glossaryEquals(selectedTerms, syncedTerms)) {
     if (!glossaryEquals(selectedTerms, clampGlossary(draft.map((row) => row.term)))) {
-      setDraft(selectedTerms.map((term) => ({ id: nextRowIdRef.current++, term })));
+      setDraft(selectedTerms.map((term) => ({ id: nextWorkGlossaryRowId++, term })));
     }
     setSyncedTerms(selectedTerms);
   }
@@ -279,7 +280,7 @@ export const WorkGlossaryEditor = memo(({ noir }: WorkGlossaryEditorProps) => {
               setDraft([
                 ...draft,
                 {
-                  id: nextRowIdRef.current++,
+                  id: nextWorkGlossaryRowId++,
                   term: { source: '', target: '', never_translate: false },
                 },
               ])

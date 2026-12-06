@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -520,8 +521,9 @@ export function BloggerWorkspaceV2({
       ],
     );
 
-  editorUploadHandlerRef.current =
-    handleEditorImageUpload;
+  useLayoutEffect(() => {
+    editorUploadHandlerRef.current = handleEditorImageUpload;
+  }, [handleEditorImageUpload]);
 
   const appendUploadDrafts =
     useCallback((files: File[]) => {

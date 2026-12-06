@@ -1,4 +1,4 @@
-import { memo, useRef, useState } from 'react';
+import { memo, useState } from 'react';
 
 import { useI18n } from '@/i18n';
 import { aioPanelClasses } from './AioRightPanel.skin';
@@ -27,13 +27,14 @@ const glossaryEquals = (a: GlossaryTerm[], b: GlossaryTerm[]): boolean =>
     );
   });
 
+let nextAioGlossaryRowId = 0;
+
 export const AioGlossaryEditor = memo(({ glossary, noir, onChange }: AioGlossaryEditorProps) => {
   const { t } = useI18n();
   const classes = aioPanelClasses(noir);
-  const nextRowIdRef = useRef(0);
   // Draft rows may be incomplete; only complete pairs reach the store.
   const [draft, setDraft] = useState<GlossaryDraftRow[]>(() =>
-    glossary.map((term) => ({ id: nextRowIdRef.current++, term })),
+    glossary.map((term) => ({ id: nextAioGlossaryRowId++, term })),
   );
   const [syncedGlossary, setSyncedGlossary] = useState<GlossaryTerm[]>(glossary);
 
@@ -41,7 +42,7 @@ export const AioGlossaryEditor = memo(({ glossary, noir, onChange }: AioGlossary
   // comparing by content keeps an unstable-ref-but-identical prop from looping the sync.
   if (!glossaryEquals(glossary, syncedGlossary)) {
     if (!glossaryEquals(glossary, clampGlossary(draft.map((row) => row.term)))) {
-      setDraft(glossary.map((term) => ({ id: nextRowIdRef.current++, term })));
+      setDraft(glossary.map((term) => ({ id: nextAioGlossaryRowId++, term })));
     }
     setSyncedGlossary(glossary);
   }
@@ -128,7 +129,7 @@ export const AioGlossaryEditor = memo(({ glossary, noir, onChange }: AioGlossary
         type="button"
         className={classes.ghostButton}
         onClick={() =>
-          setDraft([...draft, { id: nextRowIdRef.current++, term: { source: '', target: '', never_translate: false } }])
+          setDraft([...draft, { id: nextAioGlossaryRowId++, term: { source: '', target: '', never_translate: false } }])
         }
       >
         {t('dashboard.aio.glossary.add')}

@@ -581,13 +581,19 @@ const useProvideUpdater = (): { api: UseUpdaterApi; progress: UpdaterProgress } 
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
-    const tick = (): void => {
-      void runGithubCheck(undefined, { background: true, reason: "timer" }).finally(() => {
-        if (cancelled) return;
-        const attempts = githubBackoffAttemptsRef.current;
-        const delay = Math.min(PERIODIC_CHECK_MS * 2 ** attempts, PERIODIC_CHECK_MS * 4);
-        timer = setTimeout(tick, delay);
-      });
+    const scheduleCheck = (delayMs: number): void => {
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+      timer = setTimeout(() => {
+        timer = null;
+        void runGithubCheck(undefined, { background: true, reason: "timer" }).finally(() => {
+          if (cancelled) return;
+          const attempts = githubBackoffAttemptsRef.current;
+          const delay = Math.min(PERIODIC_CHECK_MS * 2 ** attempts, PERIODIC_CHECK_MS * 4);
+          scheduleCheck(delay);
+        });
+      }, delayMs);
     };
 
     const lastCheckAt = readLastCheckTimestamp();
@@ -597,12 +603,13 @@ const useProvideUpdater = (): { api: UseUpdaterApi; progress: UpdaterProgress } 
         ? Math.max(CHECK_DELAY_MS, PERIODIC_CHECK_MS - elapsed)
         : CHECK_DELAY_MS;
 
-    timer = setTimeout(tick, initialDelay);
+    scheduleCheck(initialDelay);
 
     return () => {
       cancelled = true;
-      if (timer) {
+      if (timer !== null) {
         clearTimeout(timer);
+        timer = null;
       }
     };
   }, [runGithubCheck]);

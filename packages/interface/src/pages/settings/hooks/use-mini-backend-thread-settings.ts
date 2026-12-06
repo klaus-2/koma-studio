@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { SetStateAction } from 'react';
 
 import { desktopBridge } from '@/lib/desktop-bridge';
@@ -42,21 +42,28 @@ export const useMiniBackendThreadSettings = () => {
   const touchedTunablesKeysRef = useRef<
     ReadonlySet<keyof MiniBackendTunablesSettings>
   >(new Set());
+  const miniBackendTunablesRef = useRef(miniBackendTunables);
+
+  useLayoutEffect(() => {
+    miniBackendTunablesRef.current = miniBackendTunables;
+  }, [miniBackendTunables]);
 
   const setMiniBackendTunables = useCallback(
     (next: SetStateAction<MiniBackendTunablesSettings>) => {
       setTunablesSaveStatus('idle');
-      setMiniBackendTunablesState((prev) => {
-        const resolved =
-          typeof next === 'function' ? next(prev) : (next as MiniBackendTunablesSettings);
+      const prev = miniBackendTunablesRef.current;
+      const resolved = typeof next === 'function' ? next(prev) : next;
+      const changedKeys = (
+        Object.keys(resolved) as (keyof MiniBackendTunablesSettings)[]
+      ).filter((key) => resolved[key] !== prev[key]);
+      if (changedKeys.length > 0) {
         touchedTunablesKeysRef.current = new Set([
           ...touchedTunablesKeysRef.current,
-          ...(Object.keys(resolved) as (keyof MiniBackendTunablesSettings)[]).filter(
-            (key) => resolved[key] !== prev[key],
-          ),
+          ...changedKeys,
         ]);
-        return resolved;
-      });
+      }
+      miniBackendTunablesRef.current = resolved;
+      setMiniBackendTunablesState(resolved);
     },
     [],
   );

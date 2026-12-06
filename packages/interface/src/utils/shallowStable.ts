@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useLayoutEffect, useRef } from 'react';
 
 /** True when both values are Object.is-equal or shallow-equal as records. */
 export function shallowEqual(
@@ -30,16 +30,19 @@ export function useShallowStableObject<T extends Record<string, unknown>>(
   next: T,
 ): T {
   const ref = useRef<T>(next);
-  if (!shallowEqual(ref.current, next)) {
-    ref.current = next;
-  }
-  return ref.current;
+  const stable = shallowEqual(ref.current, next) ? ref.current : next;
+  useLayoutEffect(() => {
+    ref.current = stable;
+  }, [stable]);
+  return stable;
 }
 
 /** Always-current ref — prefer over `ref.current = value` in effects. */
 export function useLatestRef<T>(value: T) {
   const ref = useRef(value);
-  ref.current = value;
+  useLayoutEffect(() => {
+    ref.current = value;
+  });
   return ref;
 }
 

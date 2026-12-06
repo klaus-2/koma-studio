@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useI18n } from '../../../i18n';
 import { useRafWheelZoom } from '../../../hooks/useRafWheelZoom';
@@ -79,7 +79,9 @@ export function useStitchExport(args: UseStitchExportArgs) {
 
   const { t } = useI18n();
   const tRef = useRef(t);
-  tRef.current = t;
+  useLayoutEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const resolveStitchError = useCallback((error: unknown, fallbackKey: 'stitch.error.generatePreview' | 'stitch.error.exportBatch' | 'stitch.error.generateZip' | 'stitch.error.saveFolder'): string => {
     const knownKeys = new Set(['stitch.error.loadImage', 'stitch.error.initCanvas', 'stitch.error.initTempCanvas', 'stitch.error.generateBlob', 'stitch.error.workerFailed', 'stitch.error.generatePreview', 'stitch.error.exportBatch', 'stitch.error.generateZip', 'stitch.error.saveFolder']);

@@ -224,6 +224,7 @@ export default function ChapterOptimizerWorkspaceClassic({
 
     // Set original preview URL immediately (no debounce needed)
     let cancelled = false;
+    let jobCancelled = false;
     void activeImage.file
       .toBlob()
       .then((sourceBlob) => {
@@ -240,7 +241,6 @@ export default function ChapterOptimizerWorkspaceClassic({
         setOriginalPreviewUrl(origUrl);
 
         const currentTicket = ++previewTicketRef.current;
-        let jobCancelled = false;
 
         // Debounce the actual job by 300ms
         previewDebounceRef.current = setTimeout(() => {
@@ -281,18 +281,11 @@ export default function ChapterOptimizerWorkspaceClassic({
               }
             });
         }, OPTIMIZER_PREVIEW_DEBOUNCE_MS);
-
-        return () => {
-          jobCancelled = true;
-          if (previewDebounceRef.current) {
-            clearTimeout(previewDebounceRef.current);
-            previewDebounceRef.current = null;
-          }
-        };
       });
 
     return () => {
       cancelled = true;
+      jobCancelled = true;
       if (previewDebounceRef.current) {
         clearTimeout(previewDebounceRef.current);
         previewDebounceRef.current = null;
