@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-06
+
+This native release (65 commits since `v1.5.2`) delivers live per-stage AIO batch canvas overlays, hardened in-process GGUF/OCR/translation/layout runtimes on low-VRAM GPUs, major startup and post-batch UI performance gains, full 14-locale i18n completion with RTL logical properties, and Tauri v2 workspace/updater improvements.
+
+### Added
+
+- **Live Per-Stage AIO Batch Canvas Overlays.** Streamed per-stage completion events (`event: stage`) over SSE from `BatchOrchestrator` so detection boxes, OCR text, translations, segmentation masks, and cleaned pages appear on the canvas in real time as each stage finishes, with retry-resilient SSE startup and non-rewinding updates for concurrent `translation` and `segment` stages.
+- **Automatic Extensions Section in Model Vault.** Separated `Text Style Classifier 8-Head (EdgeNeXt)` into a dedicated top "Automatic Extensions" section in both Classic and Noir Model Manager modals with localized descriptions across all 14 locales.
+- **14-Locale i18n & RTL Support.** Modularized all 14 locale catalogs by namespace, translated remaining strings across 13 locales with a CI guard test, added `Intl.PluralRules` `tPlural`, replaced `t(... as any)` casts with typed `TranslationKey`, and converted horizontal spacing utilities to CSS logical properties.
+- **Workspace Validation & Test Coverage.** Added `parseWorkspaceDocument` runtime validation, Playwright E2E smoke gates, Vitest 4 node/jsdom project split, and expanded Rust Tauri unit tests (layered install, model storage, auth, LLM, Imgur, Blogger, and runtime profiles).
+
+### Changed
+
+- **Startup, Build & Post-Batch UI Performance.** Configured Vite 8 Rolldown chunk groups, lazy-loaded Noir CSS, startup modules, routes, and `driver.js`, memoized `RenderTextPreview` and virtualized sidebar items to eliminate post-batch UI lag, offloaded workspace serialization to a Web Worker, added background staging and thumbnail cache garbage collection in Rust, and retired Electron from CI and workspaces.
+
+### Fixed
+
+- **Local GGUF, OCR, Translation & Layout Runtimes.** Moved GGUF translation/OCR to in-process `llama.cpp` with direct release CDN URLs (eliminating GitHub API `403` rate limits), added token-streaming cooperative cancellation (`< 0.3s` abort) and degenerate-repetition early stop, capped GGUF `n_ctx` to `2048` on `<= 6 GB` GPUs, fixed `release_onnx_gpu_memory(exclude=...)` self-eviction in `local_gguf`, `hunyuan_gguf`, and `hayai`, serialized `segment -> translate` with the GPU lease on low-VRAM GPUs, repaired `PP-OCRv6 Medium` / `OSD Script Router` weights, fixed `NLLB-200` `ko -> pt-BR` source echoing, enforced accurate language-pair filtering (`m2m100_1_2b_ct2` and `[Cloud]` labels), and added CPU fallback time budgets and cancellation checks to `PP-DocLayout V3`.
+- **AIO Cache Invalidation & Local Stats Persistence.** Bypassed stage caches when the selected model changes on stage or full-pipeline re-runs, and persisted Local Stats across app updates via a stable local user scope.
+- **Desktop Shell & Security.** Hardened Tauri IPC secrets, streaming updater and `ui_hotswap`, native save cancel handling, and workspace close/autosave flush, while removing dead in-memory workspace commands.
+
 ## [1.5.2] - 2026-12-03
 
 This OTA update fixes `tok/s` estimation for MoE and CPU-offloaded models in the Model Vault and restores explicit semantic red/orange/amber/green color coding for VRAM usage, grades, and speed indicators.
