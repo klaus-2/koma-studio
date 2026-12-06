@@ -5,8 +5,17 @@
       "dependsOn": ["^build"],
       "outputs": ["dist/**", "dist-electron/**", ".next/**"]
     },
-    "typecheck": {},
-    "lint": {},
-    "test": {}
+    "typecheck": {
+      "dependsOn": ["^build"],
+      "outputs": []
+    },
+    "lint": {
+      "dependsOn": ["^build"],
+      "outputs": []
+    },
+    "test": {
+      "dependsOn": ["^build"],
+      "outputs": []
+    }
   }
 }

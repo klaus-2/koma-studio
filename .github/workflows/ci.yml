@@ -29,6 +29,8 @@ jobs:
       python: ${{ steps.filter.outputs.python }}
       interface: ${{ steps.filter.outputs.interface }}
       discord_bot: ${{ steps.filter.outputs.discord_bot }}
+      bug_report_server: ${{ steps.filter.outputs.bug_report_server }}
+      browser_extension: ${{ steps.filter.outputs.browser_extension }}
     steps:
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v4
@@ -56,13 +58,22 @@ jobs:
               - 'apps/landing/**'
             python:
               - 'packages/mini-backend/**'
+              - 'scripts/release/build-backend-overlay.mjs'
             discord_bot:
               - 'apps/discord-support-bot/**'
+            bug_report_server:
+              - 'apps/bug-report-server/**'
+            browser_extension:
+              - 'apps/browser-extension/**'
 
   interface:
-    name: Interface (test · build)
+    name: Interface & Tauri JS (lint · typecheck · test · build)
+    needs: changes
+    if: ${{ needs.changes.outputs.interface == 'true' || needs.changes.outputs.tauri == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      TURBO_TELEMETRY_DISABLED: 1
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -71,18 +82,35 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+      - uses: actions/cache@v4
+        with:
+          path: .turbo
+          key: ${{ runner.os }}-turbo-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-turbo-
       - name: Install dependencies (workspace root)
         run: bun install --frozen-lockfile
-      - name: Typecheck
-        run: bun run --filter @koma/interface typecheck
-      - name: Tests (vitest)
+      - name: Lint (oxlint)
+        run: bunx oxlint
+      - name: Typecheck & lint (Turborepo)
+        run: bunx turbo run typecheck lint --filter=@koma/interface --filter=@koma/ui --filter=@koma/tauri
+      - name: Unit tests (shared packages)
+        run: bun run --filter @koma/ui --filter @koma/types --filter @koma/auth test
+      - name: Unit tests (interface)
         run: bun run --filter @koma/interface test
-      - name: Build (vite)
-        run: bun run build:react
-        working-directory: apps/tauri
+      - name: Unit tests (tauri shell)
+        run: bun run --filter @koma/tauri test
+      - name: Build (Vite — shell + @koma/interface)
+        run: bun run --filter @koma/tauri build:react
+      - name: Validate E2E scenario matrix
+        run: bun run --filter @koma/tauri qa:e2e-plan
 
   electron:
-    name: Electron shell (typecheck · test · build)
+    name: Electron shell (typecheck · test)
     needs: changes
     if: ${{ needs.changes.outputs.electron == 'true' || needs.changes.outputs.interface == 'true' }}
     runs-on: ubuntu-latest
@@ -101,32 +129,6 @@ jobs:
         run: bun run --filter @koma/electron typecheck
       - name: Tests
         run: bun run --filter @koma/electron test
-      - name: Build (Vite — shell + @koma/interface)
-        run: bun run --filter @koma/electron build:react
-
-  tauri:
-    name: Tauri shell (lint · test · build)
-    needs: changes
-    if: ${{ needs.changes.outputs.tauri == 'true' || needs.changes.outputs.interface == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-      - name: Install dependencies (workspace root)
-        run: bun install --frozen-lockfile
-      - name: Lint
-        run: bun run --filter @koma/tauri lint
-      - name: Typecheck
-        run: bun run --filter @koma/tauri typecheck
-      - name: Unit tests (shell + interface)
-        run: bun run --filter @koma/tauri test
-      - name: Build (Vite — shell + @koma/interface)
-        run: bun run --filter @koma/tauri build:react
-      - name: Validate E2E scenario matrix
-        run: bun run --filter @koma/tauri qa:e2e-plan
 
   tauri-rust:
     name: Tauri Rust (clippy · test)
@@ -209,8 +211,42 @@ jobs:
       - name: Build
         run: bun run --filter @koma/landing build
 
+  bug-report-server:
+    name: Bug report server (test)
+    needs: changes
+    if: ${{ needs.changes.outputs.bug_report_server == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Tests
+        run: node --test apps/bug-report-server/server.test.mjs
+
+  browser-extension:
+    name: Browser extension (typecheck · build)
+    needs: changes
+    if: ${{ needs.changes.outputs.browser_extension == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Install dependencies (workspace root)
+        run: bun install --frozen-lockfile
+      - name: Typecheck
+        run: bun run --filter @koma/browser-extension typecheck
+      - name: Build
+        run: bun run --filter @koma/browser-extension build
+
   mini-backend:
     name: Mini-backends (Python)
+    needs: changes
+    if: ${{ needs.changes.outputs.python == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -228,7 +264,7 @@ jobs:
           python -m pip install pyflakes
           python -m pyflakes packages/mini-backend || true
       - name: Install mini-backend CPU dependencies
-        run: python -m pip install -r packages/mini-backend/requirements.txt
+        run: python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu -r packages/mini-backend/requirements.txt
       - name: Install mini-backend test dependencies
         run: python -m pip install -r packages/mini-backend/requirements-test.txt
       - name: Unit tests (pytest, default = not slow)
@@ -253,7 +289,7 @@ jobs:
           node-version: "24"
 
       - name: Line-count ratchet
-        run: bun run --filter @koma/tauri audit:lines || [ $? -eq 2 ]
+        run: bun run --filter @koma/tauri audit:lines -- --enforce-component-limit
 
       - name: Reject foreign lockfiles
         run: |
