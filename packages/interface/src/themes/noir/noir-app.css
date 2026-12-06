@@ -1,3 +1,5 @@
+@reference "../../App.css";
+
 :root[data-theme-family='noir'] {
   font-family: var(--auth-font-body);
   line-height: 1.5;

@@ -5,9 +5,6 @@
 @import 'tw-animate-css';
 @import './themes/noir/noir.css';
 @import './themes/z-layers.css';
-@import './themes/noir/settings-noir.css';
-@import './themes/noir/a7b4-noir.css';
-@import './themes/noir/type-dock-noir.css';
 
 @custom-variant dark (&:is(.dark *));
 

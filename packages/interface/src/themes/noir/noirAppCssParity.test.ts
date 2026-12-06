@@ -432,8 +432,48 @@ describe("SKIN-02: noir-app.css deduplication & lazy loading", () => {
     expect(noirCss).toContain(":root[data-theme-family='noir']");
   });
 
-  it("does not statically import noir-app.css from App.css", () => {
+  it("does not statically import lazy Noir override sheets from App.css", () => {
+    expect(appCss).toMatch(/@import\s+['"]\.\/themes\/noir\/noir\.css['"]/);
     expect(appCss).not.toMatch(/@import\s+['"]\.\/themes\/noir\/noir-app\.css['"]/);
+    expect(appCss).not.toMatch(/@import\s+['"]\.\/themes\/noir\/settings-noir\.css['"]/);
+    expect(appCss).not.toMatch(/@import\s+['"]\.\/themes\/noir\/a7b4-noir\.css['"]/);
+    expect(appCss).not.toMatch(/@import\s+['"]\.\/themes\/noir\/type-dock-noir\.css['"]/);
+  });
+
+  it("ensures every CSS file using @apply declares @import tailwindcss or @reference", () => {
+    const roots = [
+      path.resolve(__dirname, "../../"),
+      path.resolve(__dirname, "../../../../ui/src"),
+    ];
+
+    const collectCssFiles = (dir: string): string[] => {
+      const results: string[] = [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const fullPath = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          results.push(...collectCssFiles(fullPath));
+        } else if (entry.isFile() && entry.name.endsWith(".css")) {
+          results.push(fullPath);
+        }
+      }
+      return results;
+    };
+
+    const cssFiles = roots.flatMap(collectCssFiles);
+    expect(cssFiles.length).toBeGreaterThan(0);
+
+    const offenders: string[] = [];
+    for (const filePath of cssFiles) {
+      const content = stripComments(fs.readFileSync(filePath, "utf8"));
+      if (!/@apply\b/.test(content)) continue;
+      const hasTailwindImport = /@import\s+['"]tailwindcss['"]/.test(content);
+      const hasReference = /@reference\s+/.test(content);
+      if (!hasTailwindImport && !hasReference) {
+        offenders.push(path.relative(path.resolve(__dirname, "../../../../.."), filePath));
+      }
+    }
+
+    expect(offenders).toEqual([]);
   });
 
   it("resolves ensureThemeFamilyCss cleanly for classic and noir", async () => {
