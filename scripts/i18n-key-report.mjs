@@ -44,18 +44,55 @@ const scanUsage = async (dir) => {
   return { used, dynamic };
 };
 
+const loadCanonicalAliases = async (app) => {
+  const aliasFile = path.join(ROOT, app, "src/i18n/canonicalAliases.ts");
+  const aliases = new Map();
+  try {
+    const src = await readFile(aliasFile, "utf8");
+    const PAIR_LINE = /^\s*"([^"]+)":\s*"([^"]+)",?\s*$/gm;
+    for (const m of src.matchAll(PAIR_LINE)) {
+      aliases.set(m[1], m[2]);
+    }
+  } catch {
+    // canonicalAliases.ts optional
+  }
+  return aliases;
+};
+
 const loadCatalogs = async (app) => {
-  // Catalogs are FLAT objects (dot-keys, one per line, prettier style) —
-  // text extraction avoids importing TS with bundler resolution (no extension).
+  // Catalogs are modularized under langs/<loc>/*.ts with canonical aliases applied
+  // by each aggregator langs/<loc>.ts.
   const langsDir = path.join(ROOT, app, "src/i18n/langs");
+  const aliases = await loadCanonicalAliases(app);
   const catalogs = {};
   const KEY_LINE = /^\s*(?:'([^']+)'|"([^"]+)")\s*:/gm;
-  for (const f of await readdir(langsDir)) {
-    if (!f.endsWith(".ts") || f === "index.ts" || f === "fallbackKeys.ts") continue;
-    const src = await readFile(path.join(langsDir, f), "utf8");
-    const keys = new Set();
-    for (const m of src.matchAll(KEY_LINE)) keys.add(m[1] ?? m[2]);
-    if (keys.size > 0) catalogs[f.replace(".ts", "")] = keys;
+
+  for (const entry of await readdir(langsDir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      const loc = entry.name;
+      const locDir = path.join(langsDir, loc);
+      const keys = new Set();
+      for (const nsFile of await readdir(locDir)) {
+        if (!nsFile.endsWith(".ts")) continue;
+        const src = await readFile(path.join(locDir, nsFile), "utf8");
+        for (const m of src.matchAll(KEY_LINE)) keys.add(m[1] ?? m[2]);
+      }
+      for (const [alias, canonical] of aliases.entries()) {
+        if (keys.has(canonical)) keys.add(alias);
+      }
+      if (keys.size > 0) catalogs[loc] = keys;
+    } else if (
+      entry.name.endsWith(".ts") &&
+      entry.name !== "index.ts" &&
+      entry.name !== "fallbackKeys.ts"
+    ) {
+      const loc = entry.name.replace(".ts", "");
+      if (catalogs[loc]) continue;
+      const src = await readFile(path.join(langsDir, entry.name), "utf8");
+      const keys = new Set();
+      for (const m of src.matchAll(KEY_LINE)) keys.add(m[1] ?? m[2]);
+      if (keys.size > 0) catalogs[loc] = keys;
+    }
   }
   return catalogs;
 };
