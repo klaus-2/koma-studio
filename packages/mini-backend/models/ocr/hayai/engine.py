@@ -42,7 +42,9 @@ class HayaiOcrEngine(BaseOCR):
         use_cuda_graph = False
         effective_batch = self.batch_size
         if device == "cuda":
-            release_onnx_gpu_memory()
+            from models.ocr.factory import clear_ocr_cache  # noqa: PLC0415
+
+            release_onnx_gpu_memory(exclude=(clear_ocr_cache,))
             low_vram = is_low_vram_gpu(get_device_info())
             major = 7
             try:

@@ -37,6 +37,10 @@ from schemas.pipeline_batch import (
     BatchStageConfig,
 )
 from core.device import get_device_info, is_low_vram_gpu
+from models.translation.factory import (
+    DEFAULT_TRANSLATION_MODEL,
+    is_local_translation_engine_key,
+)
 from services.device_fallback import ExecutionOutcome, run_with_cpu_fallback
 
 logger = logging.getLogger(__name__)
@@ -492,6 +496,23 @@ class BatchOrchestrator:
             )
         return execution
 
+    def _emit_stage_ready(
+        self,
+        state: _ImageState,
+        stage: StageName,
+        *,
+        has_cleaned: bool = False,
+    ) -> None:
+        if has_cleaned and state.cleaned is not None:
+            self._progress.store_cleaned_page(state.task.index, state.cleaned.png)
+        item_result = self._to_item_result(state)
+        self._progress.item_stage_ready(
+            state.task.index,
+            stage,
+            item_result.model_dump(mode="json"),
+            has_cleaned=has_cleaned,
+        )
+
     def _item_status(self, state: _ImageState) -> ItemStatus:
         return resolve_item_status(
             state.successful_stages,
@@ -539,6 +560,7 @@ class BatchOrchestrator:
                         "detections": out.regions,
                     }
                     state.successful_stages += 1
+                    self._emit_stage_ready(state, "detect")
                 except Exception as exc:  # noqa: BLE001 — per-stage fault isolation
                     state.fail_from("detect", exc)
 
@@ -577,20 +599,32 @@ class BatchOrchestrator:
                             "regions": out.regions,
                         }
                         state.successful_stages += 1
+                        self._emit_stage_ready(state, "ocr")
                     except Exception as exc:  # noqa: BLE001 — per-stage fault isolation
                         state.fail_from("ocr", exc)
         finally:
             image.close()
+
+    def _uses_local_gpu_translation(self) -> bool:
+        return is_low_vram_gpu(self._device) and is_local_translation_engine_key(
+            self._config.translation_model_key or DEFAULT_TRANSLATION_MODEL
+        )
 
     async def _phase_two(self, state: _ImageState) -> None:
         cfg = self._config
         if self._cancellation.is_set():
             return
         if cfg.stages.translation and cfg.stages.segment:
-            await asyncio.gather(
-                self._translate(state),
-                self._segment(state),
-            )
+            if self._uses_local_gpu_translation() and state.ocr:
+                await self._segment(state)
+                if self._cancellation.is_set():
+                    return
+                await self._translate(state)
+            else:
+                await asyncio.gather(
+                    self._translate(state),
+                    self._segment(state),
+                )
         else:
             if cfg.stages.translation:
                 await self._translate(state)
@@ -617,8 +651,8 @@ class BatchOrchestrator:
             else ""
         )
         self._progress.item_stage(state.task.index, state.task.filename, "translation")
-        try:
-            out = await self._timed_stage(
+        async def _execute_translation() -> StageOutput[TranslationRecord]:
+            return await self._timed_stage(
                 state,
                 "translation",
                 lambda: stages.run_translation_stage(
@@ -633,6 +667,13 @@ class BatchOrchestrator:
                     bypass_cache="translation" in cfg.bypass_cache_stages,
                 ),
             )
+
+        try:
+            if self._uses_local_gpu_translation():
+                async with self._gpu_lease:
+                    out = await _execute_translation()
+            else:
+                out = await _execute_translation()
         except Exception as exc:  # noqa: BLE001 — per-stage fault isolation
             state.fail_from("translation", exc)
             return
@@ -645,6 +686,7 @@ class BatchOrchestrator:
             "regions": out.regions,
         }
         state.successful_stages += 1
+        self._emit_stage_ready(state, "translation")
 
     def _seed_source_finished_empty(self, state: _ImageState) -> bool:
         cfg = self._config
@@ -698,6 +740,7 @@ class BatchOrchestrator:
             ],
         }
         state.successful_stages += 1
+        self._emit_stage_ready(state, "segment")
 
     async def _clean(self, state: _ImageState) -> None:
         cfg = self._config
@@ -749,6 +792,7 @@ class BatchOrchestrator:
             "hd_strategy_crop_trigger_size": cfg.clean.hd_strategy_crop_trigger_size,
         }
         state.successful_stages += 1
+        self._emit_stage_ready(state, "clean", has_cleaned=state.cleaned is not None)
 
     # ----------------------------------------------------------------- report
 

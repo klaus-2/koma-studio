@@ -410,3 +410,119 @@ class LLMChunkingTests(unittest.TestCase):
             results = t._infer(req)
             self.assertTrue(seen_prompts[0].startswith("/no_think\n"))
             self.assertEqual(results[0].translated_text, "Hello!")
+
+    def test_build_llama_cpp_excludes_translator_cache_from_gpu_eviction(self) -> None:
+        from models.translation import local_gguf as local_gguf_mod
+
+        class _FakeLlama:
+            def __init__(self, **kwargs: object) -> None:
+                self.kwargs = kwargs
+
+            def create_chat_completion(self, **kwargs: object) -> object:
+                return {"choices": [{"message": {"content": ""}}]}
+
+        fake_mod = types.ModuleType("llama_cpp")
+        fake_mod.Llama = _FakeLlama  # type: ignore[attr-defined]
+        excluded_calls: list[tuple[object, ...]] = []
+
+        def _fake_release(*, exclude: tuple[object, ...] = ()) -> None:
+            excluded_calls.append(tuple(exclude))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            model_dir = Path(tmp)
+            (model_dir / "Hy-MT3-1.8B-Q4_K_M.gguf").write_bytes(b"GGUF")
+            translator = GGUFLocalTranslator("hy_mt3_1_8b", model_dir=model_dir)
+            with (
+                patch.dict(sys.modules, {"llama_cpp": fake_mod}),
+                patch.object(local_gguf_mod, "release_onnx_gpu_memory", side_effect=_fake_release),
+            ):
+                translator._ensure_runtime()
+
+        self.assertEqual(len(excluded_calls), 1)
+        self.assertIn(translation_factory.clear_translator_cache, excluded_calls[0])
+
+    def test_streaming_chat_completion_aborts_immediately_on_cancel(self) -> None:
+        from core.cancellation import ExecutionCancelledError, _current_cancel_event
+
+        cancel_event = threading.Event()
+        yielded = 0
+
+        class _StreamingModel:
+            def create_chat_completion(
+                self,
+                *,
+                messages: list[dict[str, object]],
+                temperature: float,
+                max_tokens: int,
+                stream: bool = False,
+                repeat_penalty: float = 1.0,
+            ) -> object:
+                del messages, temperature, max_tokens, repeat_penalty
+                assert stream is True
+
+                def _gen():
+                    nonlocal yielded
+                    for idx in range(100):
+                        yielded += 1
+                        if idx == 2:
+                            cancel_event.set()
+                        yield {"choices": [{"delta": {"content": f"tok{idx} "}}]}
+
+                return _gen()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            translator = GGUFLocalTranslator("hy_mt3_1_8b", model_dir=Path(tmp))
+            translator._llm = _StreamingModel()  # type: ignore[assignment]
+            token = _current_cancel_event.set(cancel_event)
+            try:
+                with self.assertRaises(ExecutionCancelledError):
+                    translator._infer(
+                        TranslationRequest(
+                            regions=(_region(0, "テスト"),),
+                            source_language="ja",
+                            target_language="pt-BR",
+                        )
+                    )
+            finally:
+                _current_cancel_event.reset(token)
+
+        self.assertLessEqual(yielded, 4)
+
+    def test_streaming_chat_completion_stops_on_degenerate_repetition(self) -> None:
+        yielded = 0
+        unit = "repeticao-em-loop-sem-parar-0123"  # 32 chars
+
+        class _LoopingModel:
+            def create_chat_completion(
+                self,
+                *,
+                messages: list[dict[str, object]],
+                temperature: float,
+                max_tokens: int,
+                stream: bool = False,
+                repeat_penalty: float = 1.0,
+            ) -> object:
+                del messages, temperature, max_tokens, repeat_penalty
+                assert stream is True
+
+                def _gen():
+                    nonlocal yielded
+                    for _ in range(200):
+                        yielded += 1
+                        yield {"choices": [{"delta": {"content": unit}}]}
+
+                return _gen()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            translator = GGUFLocalTranslator("hy_mt3_1_8b", model_dir=Path(tmp))
+            translator._llm = _LoopingModel()  # type: ignore[assignment]
+            results = translator._infer(
+                TranslationRequest(
+                    regions=(_region(0, "テスト"),),
+                    source_language="ja",
+                    target_language="pt-BR",
+                )
+            )
+
+        self.assertEqual(len(results), 1)
+        self.assertLess(yielded, 32)

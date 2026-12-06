@@ -715,6 +715,61 @@ class LowVramStageEvictionTests(unittest.TestCase):
 
         self.assertFalse(clean_called)
 
+    def test_low_vram_local_translation_runs_sequentially_after_segment(self) -> None:
+        from pipelines.batch import orchestrator as orch_mod
+
+        events: list[str] = []
+
+        async def fake_ocr(**kwargs: object):
+            _ = kwargs
+            return StageOutput("ocr", [_ocr("r1", "hi")])
+
+        async def fake_segment(**kwargs: object):
+            _ = kwargs
+            events.append("segment:start")
+            await asyncio.sleep(0.02)
+            events.append("segment:end")
+            return StageOutput("seg", [])
+
+        async def fake_translate(**kwargs: object):
+            _ = kwargs
+            events.append("translate:start")
+            await asyncio.sleep(0.01)
+            events.append("translate:end")
+            return StageOutput("hy_mt3_1_8b", [])
+
+        cfg = dataclasses.replace(
+            _config(neighbor=False),
+            translation_model_key="hy_mt3_1_8b",
+            stages=BatchStageConfig(
+                detect=False, ocr=True, translation=True, segment=True, clean=False
+            ),
+        )
+        orig_ocr = stages.run_ocr_stage
+        orig_tr = stages.run_translation_stage
+        orig_seg = stages.run_segment_stage
+        orig_low_vram = orch_mod.is_low_vram_gpu
+        stages.run_ocr_stage = fake_ocr
+        stages.run_translation_stage = fake_translate
+        stages.run_segment_stage = fake_segment
+        orch_mod.is_low_vram_gpu = lambda _device: True
+        try:
+            _run(
+                BatchOrchestrator(cfg, asyncio.Event()).run(
+                    [BatchImageTask(0, "p.png", str(_spool(_png_bytes())))]
+                )
+            )
+        finally:
+            stages.run_ocr_stage = orig_ocr
+            stages.run_translation_stage = orig_tr
+            stages.run_segment_stage = orig_seg
+            orch_mod.is_low_vram_gpu = orig_low_vram
+
+        self.assertEqual(
+            events,
+            ["segment:start", "segment:end", "translate:start", "translate:end"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -56,7 +56,9 @@ class _InProcessHunyuanMtmdRuntime:
 
         n_gpu_layers = -1 if use_gpu else 0
         if n_gpu_layers != 0:
-            release_onnx_gpu_memory()
+            from models.ocr.factory import clear_ocr_cache  # noqa: PLC0415
+
+            release_onnx_gpu_memory(exclude=(clear_ocr_cache,))
 
         try:
             self._llama = llama_mod.Llama(

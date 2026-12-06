@@ -9,8 +9,16 @@ import {
 const DEFAULT_POLL_INTERVAL_MS = 500;
 const PROGRESS_TIMEOUT_MS = 3_000;
 const MAX_CONSECUTIVE_POLL_FAILURES = 5;
+const DEFAULT_RETRY_NOT_FOUND_DELAY_MS = 150;
 
 export interface BatchPageStreamEvent {
+  item: PipelineBatchItemResult;
+  hasCleaned: boolean;
+  cleanedUrl: string | null;
+}
+
+export interface BatchStageStreamEvent {
+  stage: string;
   item: PipelineBatchItemResult;
   hasCleaned: boolean;
   cleanedUrl: string | null;
@@ -21,10 +29,13 @@ export interface StartBatchProgressStreamInput {
   batchId: string;
   signal: AbortSignal;
   onUpdate: (progress: BatchProgress) => void;
+  onStageResult?: (stage: BatchStageStreamEvent) => void;
   onPageResult?: (page: BatchPageStreamEvent) => void;
   onError?: (error: LocalAioBatchError) => void;
   headers?: HeadersInit;
   pollIntervalMs?: number;
+  retryNotFoundAttempts?: number;
+  retryNotFoundDelayMs?: number;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -68,6 +79,49 @@ export const parseBatchPageStreamEvent = (
   };
 };
 
+export const parseBatchStageStreamEvent = (
+  payload: unknown,
+): BatchStageStreamEvent => {
+  if (!isRecord(payload)) {
+    throw new LocalAioBatchError('The batch stage SSE event is not an object.');
+  }
+  const stage = typeof payload.stage === 'string' ? payload.stage.trim() : '';
+  if (stage.length === 0) {
+    throw new LocalAioBatchError('The batch stage SSE event is missing stage.');
+  }
+  const item = parseBatchItemResult(payload.item, 0);
+  const hasCleaned =
+    typeof payload.has_cleaned === 'boolean' ? payload.has_cleaned : false;
+  const rawCleanedUrl = payload.cleaned_url;
+  const cleanedUrl =
+    typeof rawCleanedUrl === 'string' && rawCleanedUrl.length > 0
+      ? rawCleanedUrl
+      : null;
+  return {
+    stage,
+    item,
+    hasCleaned,
+    cleanedUrl,
+  };
+};
+
+const waitAbortable = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+
 const parseSseBlock = (
   rawBlock: string,
 ): { eventName: string; data: string } | null => {
@@ -104,10 +158,13 @@ export function startBatchProgressStream({
   batchId,
   signal,
   onUpdate,
+  onStageResult,
   onPageResult,
   onError,
   headers,
   pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
+  retryNotFoundAttempts = 0,
+  retryNotFoundDelayMs = DEFAULT_RETRY_NOT_FOUND_DELAY_MS,
 }: StartBatchProgressStreamInput): () => void {
   let stopped = false;
   let completedDone = false;
@@ -228,6 +285,17 @@ export function startBatchProgressStream({
       return;
     }
 
+    if (eventName === 'stage') {
+      if (onStageResult !== undefined) {
+        try {
+          onStageResult(parseBatchStageStreamEvent(parsed));
+        } catch {
+          // Ignore malformed incremental stage frames; final report is authoritative.
+        }
+      }
+      return;
+    }
+
     if (eventName === 'page') {
       if (onPageResult !== undefined) {
         onPageResult(parseBatchPageStreamEvent(parsed, pageCount));
@@ -262,13 +330,28 @@ export function startBatchProgressStream({
     let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
 
     try {
-      const response = await fetch(eventsUrl, {
-        method: 'GET',
-        headers: mergeHeaders({ Accept: 'text/event-stream' }, headers),
-        signal: streamController.signal,
-      });
+      let response: Response | null = null;
+      let attemptsRemaining = Math.max(0, Math.floor(retryNotFoundAttempts));
 
-      if (!response.ok || response.body === null) {
+      while (!stopped && !signal.aborted) {
+        response = await fetch(eventsUrl, {
+          method: 'GET',
+          headers: mergeHeaders({ Accept: 'text/event-stream' }, headers),
+          signal: streamController.signal,
+        });
+        if (response.status === 404 && attemptsRemaining > 0) {
+          attemptsRemaining -= 1;
+          await waitAbortable(retryNotFoundDelayMs, streamController.signal);
+          continue;
+        }
+        break;
+      }
+
+      if (stopped || signal.aborted) {
+        return;
+      }
+
+      if (response === null || !response.ok || response.body === null) {
         startFallbackPolling();
         return;
       }

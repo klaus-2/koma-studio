@@ -75,6 +75,7 @@ import { useAioPipelineStore } from '@/pages/dashboard/stores/aio-pipeline-store
 import { useRegionEditorStore } from '@/pages/dashboard/stores/region-editor-store';
 import {
   advanceLiveStageView,
+  createBatchLiveStageResultHandler,
   createBatchLiveStageTracker,
 } from '@/pages/dashboard/hooks/aio-live-stage-advance';
 import {
@@ -579,6 +580,18 @@ export function useAioPipelineExecution(
           );
           advanceBatchLiveStage(stageKey, image);
         };
+        const applyChunkStageResult = createBatchLiveStageResultHandler({
+          labels: args.aioPipelineStageProgressLabels,
+          aioSteps: localOptions.aioSteps,
+          targetLanguage: localOptions.targetLanguage,
+          renderDefaultStyle: localOptions.renderDefaultStyle,
+          typographyPresetState: localOptions.typographyPresetState,
+          applyDetectedGradientToStyle,
+          minRegionSize: MIN_REGION_SIZE,
+          maxAreaRatio: 0.75,
+          totalImages,
+          executionController,
+        });
 
         const singleBatchProgress = createSingleBatchProgressReporter({
           getStageLabel: () => currentStageLabel,
@@ -603,6 +616,8 @@ export function useAioPipelineExecution(
               singleBatchProgress.report(startedUnits, totalUnits);
             },
             onChunkState: (state) => handleChunkState(null, '', state),
+            onStageResult: (event) =>
+              applyChunkStageResult(executionImages[event.imageIndex], event),
             onWireProgress: (progress) => {
               useAioStageTimingStore
                 .getState()
@@ -706,6 +721,11 @@ export function useAioPipelineExecution(
                 state,
               );
             },
+            onStageResult: (chapter, event) =>
+              applyChunkStageResult(
+                (chapterById.get(chapter.id)?.images ?? executionImages)[event.imageIndex],
+                event,
+              ),
           });
 
           const queue = await runChapterQueue({

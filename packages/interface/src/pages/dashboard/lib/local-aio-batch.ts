@@ -26,6 +26,7 @@ import type {
   AioBatchImageResult,
   AioPipelineSnapshotKey,
   AioTextRegion,
+  PipelineBatchItemResult,
   PipelineBatchReport,
 } from '@/types/dashboard.types';
 import type {
@@ -39,6 +40,10 @@ import { releasePage } from '@/utils/page-source';
 import type { RenderTextStyle } from '@/utils/renderText';
 import type { TypographyPresetStateV1 } from '@/typography/types';
 import { useAioStageTimingStore } from '@/pages/dashboard/stores/aio-stage-timing-store';
+import {
+  startBatchProgressStream,
+  type BatchStageStreamEvent,
+} from './local-aio-batch-stream';
 
 export const BATCH_REPORT_FILENAME = 'batch_report.json';
 
@@ -217,6 +222,19 @@ export interface ResolvedBatchCapacity {
   fallback: boolean;
 }
 
+export interface BatchChunkStageEvent {
+  chunkNumber: number;
+  chunkCount: number;
+  /** Run-wide index of the image whose stage just completed. */
+  imageIndex: number;
+  /** Backend stage that just finished ('detect' | 'ocr' | 'translation' | 'segment' | 'clean'). */
+  stage: string;
+  item: PipelineBatchItemResult;
+  hasCleaned: boolean;
+  cleanedUrl: string | null;
+  cleanedAbsoluteUrl: string | null;
+}
+
 export interface RunLocalAioBatchChunksInput {
   localApiUrl: string;
   images: ReadonlyArray<BatchMappingImage>;
@@ -231,6 +249,7 @@ export interface RunLocalAioBatchChunksInput {
    * gives up (recoverable — the chunk keeps running).
    */
   onChunkState?: (state: BatchChunkState | BatchChunkPollFailedState) => void;
+  onStageResult?: (event: BatchChunkStageEvent) => void;
   onWireProgress?: (progress: BatchProgress) => void;
   beforeChunk?: () => Promise<void>;
   onChunkSettled?: (results: readonly AioBatchImageResult[]) => void;
@@ -748,6 +767,7 @@ export async function runLocalAioBatchChunks({
   signal,
   onProgress,
   onChunkState,
+  onStageResult,
   onWireProgress,
   beforeChunk,
   onChunkSettled,
@@ -792,53 +812,82 @@ export async function runLocalAioBatchChunks({
     let lastPolledIndex = offset;
     let lastPolledName = chunk[0]?.file.name ?? '';
 
-    const stopPolling = startBatchProgressPolling({
-      localApiUrl,
-      batchId,
-      signal,
-      onUpdate: (progress) => {
-        onWireProgress?.(progress);
-        // Units, not finished images: a 20-page run with one slow translation
-        // would otherwise sit at 0% until the first page fully completes.
-        // Hold started stages 0.5 units short of completion while finished is
-        // false so entering the final stage does not jump straight to 99%.
-        const totalChunkUnits = chunk.length * stageUnitsPerImage;
-        const completedChunkUnits = progress.completed * stageUnitsPerImage;
-        const chunkUnits = progress.finished
-          ? totalChunkUnits
-          : progress.stageUnitsStarted !== null
-            ? Math.min(
-                Math.max(
-                  completedChunkUnits,
-                  Math.max(0, progress.stageUnitsStarted - 0.5),
-                ),
-                Math.max(0, totalChunkUnits - 0.5),
-              )
-            : Math.min(completedChunkUnits, Math.max(0, totalChunkUnits - 0.5));
-        onProgress?.(offset * stageUnitsPerImage + chunkUnits, totalUnits);
-        if (progress.currentName.length > 0) {
-          lastPolledIndex = offset + progress.currentIndex;
-          lastPolledName = progress.currentName;
-          onChunkState?.({
-            chunkNumber,
-            chunkCount,
-            imageIndex: offset + progress.currentIndex,
-            stage: progress.currentStage,
-            name: progress.currentName,
-          });
-        }
-      },
-      onError: (pollError) => {
+    const handleProgressUpdate = (progress: BatchProgress): void => {
+      onWireProgress?.(progress);
+      // Units, not finished images: a 20-page run with one slow translation
+      // would otherwise sit at 0% until the first page fully completes.
+      // Hold started stages 0.5 units short of completion while finished is
+      // false so entering the final stage does not jump straight to 99%.
+      const totalChunkUnits = chunk.length * stageUnitsPerImage;
+      const completedChunkUnits = progress.completed * stageUnitsPerImage;
+      const chunkUnits = progress.finished
+        ? totalChunkUnits
+        : progress.stageUnitsStarted !== null
+          ? Math.min(
+              Math.max(
+                completedChunkUnits,
+                Math.max(0, progress.stageUnitsStarted - 0.5),
+              ),
+              Math.max(0, totalChunkUnits - 0.5),
+            )
+          : Math.min(completedChunkUnits, Math.max(0, totalChunkUnits - 0.5));
+      onProgress?.(offset * stageUnitsPerImage + chunkUnits, totalUnits);
+      if (progress.currentName.length > 0) {
+        lastPolledIndex = offset + progress.currentIndex;
+        lastPolledName = progress.currentName;
         onChunkState?.({
           chunkNumber,
           chunkCount,
-          imageIndex: lastPolledIndex,
-          stage: null,
-          name: lastPolledName,
-          pollError,
+          imageIndex: offset + progress.currentIndex,
+          stage: progress.currentStage,
+          name: progress.currentName,
         });
-      },
-    });
+      }
+    };
+    const handleProgressError = (pollError: LocalAioBatchError): void => {
+      onChunkState?.({
+        chunkNumber,
+        chunkCount,
+        imageIndex: lastPolledIndex,
+        stage: null,
+        name: lastPolledName,
+        pollError,
+      });
+    };
+
+    const stopPolling =
+      onStageResult !== undefined
+        ? startBatchProgressStream({
+            localApiUrl,
+            batchId,
+            signal,
+            retryNotFoundAttempts: 20,
+            retryNotFoundDelayMs: 150,
+            onUpdate: handleProgressUpdate,
+            onStageResult: (stageEvent: BatchStageStreamEvent) => {
+              onStageResult({
+                chunkNumber,
+                chunkCount,
+                imageIndex: offset + stageEvent.item.index,
+                stage: stageEvent.stage,
+                item: stageEvent.item,
+                hasCleaned: stageEvent.hasCleaned,
+                cleanedUrl: stageEvent.cleanedUrl,
+                cleanedAbsoluteUrl:
+                  stageEvent.hasCleaned && stageEvent.cleanedUrl !== null
+                    ? joinUrl(localApiUrl, stageEvent.cleanedUrl)
+                    : null,
+              });
+            },
+            onError: handleProgressError,
+          })
+        : startBatchProgressPolling({
+            localApiUrl,
+            batchId,
+            signal,
+            onUpdate: handleProgressUpdate,
+            onError: handleProgressError,
+          });
 
     try {
       const chunkResult = await runLocalAioBatch({
@@ -863,7 +912,9 @@ export async function runLocalAioBatchChunks({
 
 export {
   parseBatchPageStreamEvent,
+  parseBatchStageStreamEvent,
   startBatchProgressStream,
   type BatchPageStreamEvent,
+  type BatchStageStreamEvent,
   type StartBatchProgressStreamInput,
 } from './local-aio-batch-stream';

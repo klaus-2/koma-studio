@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 import os
 import re
 from pathlib import Path
 from typing import Protocol, cast
 
-from core.cancellation import raise_if_cancelled
-from core.device import release_onnx_gpu_memory
+from core.cancellation import ExecutionCancelledError, raise_if_cancelled
+from core.device import get_device_info, is_low_vram_gpu, release_onnx_gpu_memory
 from core.languages import get_language_label
 from core.llama_runtime import ensure_llama_cpp_ready
 from core.threads import INTRA_OP_THREADS_ENV, env_thread_limit
@@ -181,6 +182,110 @@ def _completion_text(output: JsonValue) -> str:
     return content.strip() if isinstance(content, str) else ""
 
 
+def _stream_delta_text(chunk: object) -> str:
+    if not isinstance(chunk, dict):
+        return ""
+    choices = chunk.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return ""
+    first = choices[0]
+    if not isinstance(first, dict):
+        return ""
+    delta = first.get("delta")
+    if isinstance(delta, dict):
+        content = delta.get("content")
+        if isinstance(content, str):
+            return content
+    message = first.get("message")
+    if isinstance(message, dict):
+        content = message.get("content")
+        if isinstance(content, str):
+            return content
+    return ""
+
+
+def _has_degenerate_repetition(text: str) -> bool:
+    if len(text) < 160:
+        return False
+    tail = text[-256:]
+    for span in (24, 32, 48, 64):
+        if len(tail) < span * 4:
+            continue
+        unit = tail[-span:]
+        if unit.strip() and tail.endswith(unit * 4):
+            return True
+    return False
+
+
+def _completion_kwarg_support(llm: _ChatModel) -> tuple[bool, bool]:
+    if isinstance(llm, LlamaServerChatModel):
+        return False, False
+    fn = getattr(llm, "create_chat_completion", None)
+    if not callable(fn):
+        return False, False
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False, False
+    params = sig.parameters
+    has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    supports_stream = "stream" in params or has_var_kw
+    supports_repeat = "repeat_penalty" in params or has_var_kw
+    return supports_stream, supports_repeat
+
+
+def _run_chat_completion_cancellable(
+    llm: _ChatModel,
+    *,
+    messages: list[dict[str, object]],
+    temperature: float,
+    max_tokens: int,
+) -> str:
+    raise_if_cancelled()
+    supports_stream, supports_repeat = _completion_kwarg_support(llm)
+    if not supports_stream:
+        output = llm.create_chat_completion(
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+        return _completion_text(output)
+
+    kwargs: dict[str, object] = {
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "stream": True,
+    }
+    if supports_repeat:
+        kwargs["repeat_penalty"] = 1.1
+
+    stream_iter = llm.create_chat_completion(**kwargs)  # type: ignore[call-arg]
+    if isinstance(stream_iter, dict):
+        return _completion_text(stream_iter)
+
+    parts: list[str] = []
+    chunk_count = 0
+    close_fn = getattr(stream_iter, "close", None)
+    try:
+        for chunk in stream_iter:  # type: ignore[union-attr]
+            raise_if_cancelled()
+            delta = _stream_delta_text(chunk)
+            if delta:
+                parts.append(delta)
+                chunk_count += 1
+                if chunk_count % 16 == 0 and _has_degenerate_repetition("".join(parts)):
+                    logger.warning("translation.gguf.degenerate_repetition_stopped")
+                    break
+    finally:
+        if callable(close_fn):
+            try:
+                close_fn()
+            except Exception:  # noqa: BLE001
+                pass
+    return "".join(parts).strip()
+
+
 class GGUFLocalTranslator(LocalTranslatorBase):
     def __init__(self, model_key: str, model_dir: str | Path | None = None) -> None:
         config = GGUF_MODEL_CONFIGS.get(model_key) or load_custom_gguf_configs().get(
@@ -202,21 +307,31 @@ class GGUFLocalTranslator(LocalTranslatorBase):
                 self.key, request.source_language, request.target_language
             )
 
+    def _effective_n_ctx(self) -> int:
+        if self._config.n_ctx > 2048 and is_low_vram_gpu(get_device_info()):
+            return 2048
+        return self._config.n_ctx
+
     def _build_llama_cpp(
         self, gguf_path: Path, n_threads: int | None
     ) -> _ChatModel:
+        raise_if_cancelled()
         llama_mod = ensure_llama_cpp_ready(prefer_gpu=self._config.n_gpu_layers != 0)
         Llama = llama_mod.Llama
+        effective_n_ctx = self._effective_n_ctx()
 
         def _create(n_gpu_layers: int) -> _ChatModel:
+            raise_if_cancelled()
             if n_gpu_layers != 0:
-                release_onnx_gpu_memory()
+                from models.translation.factory import clear_translator_cache  # noqa: PLC0415
+
+                release_onnx_gpu_memory(exclude=(clear_translator_cache,))
             if n_threads is not None:
                 return cast(
                     _ChatModel,
                     Llama(
                         model_path=str(gguf_path),
-                        n_ctx=self._config.n_ctx,
+                        n_ctx=effective_n_ctx,
                         n_gpu_layers=n_gpu_layers,
                         n_threads=n_threads,
                         verbose=False,
@@ -226,7 +341,7 @@ class GGUFLocalTranslator(LocalTranslatorBase):
                 _ChatModel,
                 Llama(
                     model_path=str(gguf_path),
-                    n_ctx=self._config.n_ctx,
+                    n_ctx=effective_n_ctx,
                     n_gpu_layers=n_gpu_layers,
                     verbose=False,
                 ),
@@ -234,6 +349,8 @@ class GGUFLocalTranslator(LocalTranslatorBase):
 
         try:
             return _create(self._config.n_gpu_layers)
+        except ExecutionCancelledError:
+            raise
         except Exception:  # noqa: BLE001
             if self._config.n_gpu_layers == 0:
                 raise
@@ -319,6 +436,7 @@ class GGUFLocalTranslator(LocalTranslatorBase):
         if not gguf_path.is_file():
             raise LocalModelError(f"GGUF model not found: {gguf_path}")
 
+        raise_if_cancelled()
         try:
             logger.info(
                 "translation.gguf.loading",
@@ -326,6 +444,8 @@ class GGUFLocalTranslator(LocalTranslatorBase):
             )
             self._llm = self._build_llama_cpp(gguf_path, n_threads)
             return
+        except ExecutionCancelledError:
+            raise
         except ImportError as exc:
             raise LocalModelError("llama-cpp-python is not installed.") from exc
         except LocalModelError:
@@ -360,7 +480,8 @@ class GGUFLocalTranslator(LocalTranslatorBase):
         translations: dict[str, str] = {}
         for region in non_empty:
             raise_if_cancelled()
-            output = self._llm.create_chat_completion(  # type: ignore[union-attr]
+            raw_content = _run_chat_completion_cancellable(
+                self._llm,  # type: ignore[arg-type]
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": region.text.strip()},
@@ -368,7 +489,7 @@ class GGUFLocalTranslator(LocalTranslatorBase):
                 temperature=_TEMPERATURE,
                 max_tokens=min(output_budget, 256),
             )
-            raw = _THINK_PATTERN.sub("", _completion_text(output)).strip()
+            raw = _THINK_PATTERN.sub("", raw_content).strip()
             match = _BLOCK_PATTERN.search(raw)
             translations[region.id] = match.group(2).strip() if match else raw
         return [self._result(region, translations.get(region.id, "")) for region in request.regions]
@@ -379,7 +500,8 @@ class GGUFLocalTranslator(LocalTranslatorBase):
         non_empty = tuple(region for region in request.regions if region.text.strip())
         if not non_empty:
             return [self._result(region, "") for region in request.regions]
-        output_budget = min(_MAX_TOKENS, max(128, self._config.n_ctx // 2))
+        effective_n_ctx = self._effective_n_ctx()
+        output_budget = min(_MAX_TOKENS, max(128, effective_n_ctx // 2))
         if self.key == "lfm2_350m_enjp_mt":
             return self._infer_simple_per_region(request, non_empty, output_budget)
         system_prompt = _SYSTEM_PROMPT.format(
@@ -388,7 +510,7 @@ class GGUFLocalTranslator(LocalTranslatorBase):
         )
         chunks = split_regions_by_token_budget(
             non_empty,
-            context_window=self._config.n_ctx,
+            context_window=effective_n_ctx,
             max_output_tokens=output_budget,
             system_tokens=estimate_tokens(system_prompt),
             safety_margin=64,
@@ -400,7 +522,8 @@ class GGUFLocalTranslator(LocalTranslatorBase):
             user_content = _format_blocks(chunk.regions)
             if self._config.no_think:
                 user_content = f"/no_think\n{user_content}"
-            output = self._llm.create_chat_completion(
+            raw_content = _run_chat_completion_cancellable(
+                self._llm,
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_content},
@@ -408,7 +531,7 @@ class GGUFLocalTranslator(LocalTranslatorBase):
                 temperature=_TEMPERATURE,
                 max_tokens=output_budget,
             )
-            raw_text = _THINK_PATTERN.sub("", _completion_text(output)).strip()
+            raw_text = _THINK_PATTERN.sub("", raw_content).strip()
             translations.update(
                 _parse_block_translations(raw_text, chunk.regions)
             )

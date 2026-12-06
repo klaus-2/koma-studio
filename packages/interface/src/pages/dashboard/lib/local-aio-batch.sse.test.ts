@@ -17,6 +17,7 @@ import {
   runLocalAioBatch,
   startBatchProgressStream,
   type BatchPageStreamEvent,
+  type BatchStageStreamEvent,
   type LocalAioBatchOptions,
 } from './local-aio-batch';
 
@@ -281,6 +282,68 @@ describe('startBatchProgressStream', () => {
     await flushAsync(8);
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(updates).toEqual([]);
+    stop();
+  });
+
+  it('streams stage events and retries initial 404 when retryNotFoundAttempts > 0', async () => {
+    const sseBody = makeSseStream([
+      `event: stage\ndata: ${JSON.stringify({
+        stage: 'detect',
+        item: {
+          index: 0,
+          filename: 'page-0.png',
+          status: 'success',
+          detect: {
+            image_width: 400,
+            image_height: 300,
+            detections: [
+              {
+                id: 'r1',
+                bbox: [10, 20, 120, 80],
+                score: 0.95,
+                source: 'model',
+                model_key: 'rtdetr',
+              },
+            ],
+          },
+          errors: [],
+        },
+        has_cleaned: false,
+        cleaned_url: null,
+      })}\n\n`,
+      `event: done\ndata: ${JSON.stringify(
+        makeProgress({ completed: 1, total: 1, finished: true, currentStage: '' }),
+      )}\n\n`,
+    ]);
+
+    fetchSpy
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(
+        new Response(sseBody, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        }),
+      );
+
+    const stages: BatchStageStreamEvent[] = [];
+    const controller = new AbortController();
+    const stop = startBatchProgressStream({
+      localApiUrl: 'http://127.0.0.1:4123',
+      batchId: 'sse-stage-1',
+      signal: controller.signal,
+      retryNotFoundAttempts: 2,
+      retryNotFoundDelayMs: 1,
+      onUpdate: vi.fn(),
+      onStageResult: (ev) => stages.push(ev),
+    });
+
+    await vi.waitFor(() => {
+      expect(stages).toHaveLength(1);
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(stages[0]?.stage).toBe('detect');
+    expect(stages[0]?.item.detect?.detections).toHaveLength(1);
     stop();
   });
 });

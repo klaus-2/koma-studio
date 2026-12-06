@@ -274,6 +274,48 @@ class BatchProgressStreamingRegistryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(existing_pages), 1)
         self.assertEqual(existing_pages[0]["cleaned_url"], None)
 
+    async def test_item_stage_ready_emits_live_and_replays_for_late_subscribers(self) -> None:
+        registry = BatchProgressRegistry()
+        registry.start("stage-stream", 1)
+        registry.item_stage_ready(
+            0,
+            "detect",
+            {
+                "index": 0,
+                "filename": "page-0.png",
+                "status": "success",
+                "detect": {"detections": [], "image_width": 16, "image_height": 16},
+            },
+            has_cleaned=False,
+        )
+
+        subscription = registry.subscribe("stage-stream")
+        self.assertIsNotNone(subscription)
+        assert subscription is not None
+        initial, existing_pages, queue = subscription
+        self.assertEqual(set(initial), EXPECTED_PROGRESS_KEYS)
+        self.assertEqual(existing_pages, [])
+
+        replayed_name, replayed_payload = queue.get_nowait()
+        self.assertEqual(replayed_name, "stage")
+        self.assertEqual(replayed_payload["stage"], "detect")
+        self.assertIs(replayed_payload["has_cleaned"], False)
+
+        registry.item_stage_ready(
+            0,
+            "clean",
+            {"index": 0, "filename": "page-0.png", "status": "success"},
+            has_cleaned=True,
+        )
+        await asyncio.sleep(0.01)
+        live_name, live_payload = queue.get_nowait()
+        self.assertEqual(live_name, "stage")
+        self.assertEqual(live_payload["stage"], "clean")
+        self.assertIs(live_payload["has_cleaned"], True)
+        self.assertEqual(
+            live_payload["cleaned_url"], "/pipeline/batch/stage-stream/cleaned/0"
+        )
+
 
 class BatchStreamingRouterTests(unittest.TestCase):
     def setUp(self) -> None:

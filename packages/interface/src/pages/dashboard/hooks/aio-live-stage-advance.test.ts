@@ -3,8 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AIO_MANUAL_STAGE_ORDER } from '@/constants/dashboard.constants';
 import {
   advanceLiveStageView,
+  applyBatchLiveStageResult,
   createBatchLiveStageTracker,
 } from './aio-live-stage-advance';
+import {
+  applyDetectedGradientToStyle,
+  cloneRenderStyle,
+} from '@/utils/dashboard.utils';
 import { useAioPipelineStore } from '@/pages/dashboard/stores/aio-pipeline-store';
 import { useImageCollectionStore } from '@/pages/dashboard/stores/image-collection-store';
 import { useRegionEditorStore } from '@/pages/dashboard/stores/region-editor-store';
@@ -146,5 +151,135 @@ describe('advanceLiveStageView', () => {
         cleanImage: 'locked',
       },
     });
+  });
+
+  it('applies live stage payloads onto canvas regions without rewinding on out-of-order concurrent stages', () => {
+    const img1 = makeLoadedImage('img-1', 'p1.png');
+    useImageCollectionStore.setState({ images: [img1], activeId: 'img-1' });
+
+    const baseOpts = {
+      labels: STAGE_LABELS,
+      image: img1,
+      aioSteps: {
+        recognizeText: true,
+        getTranslations: true,
+        segmentText: true,
+        cleanImage: true,
+        render: true,
+      },
+      targetLanguage: 'pt-BR',
+      renderDefaultStyle: cloneRenderStyle(),
+      typographyPresetState: {
+        version: 1 as const,
+        folders: [],
+        presets: [],
+        modeBindings: {},
+        defaultPresetId: null,
+      },
+      applyDetectedGradientToStyle,
+      minRegionSize: 4,
+      maxAreaRatio: 0.75,
+    };
+
+    const detectPayload = {
+      image_width: 800,
+      image_height: 1200,
+      detections: [
+        {
+          id: 'reg-1',
+          bbox: [50, 60, 250, 160] as [number, number, number, number],
+          score: 0.96,
+          source: 'model' as const,
+          model_key: 'rtdetr',
+        },
+      ],
+    };
+
+    applyBatchLiveStageResult({
+      ...baseOpts,
+      event: {
+        chunkNumber: 1,
+        chunkCount: 1,
+        imageIndex: 0,
+        stage: 'detect',
+        item: {
+          index: 0,
+          filename: 'p1.png',
+          status: 'success',
+          detect: detectPayload,
+          ocr: null,
+          translation: null,
+          segment: null,
+          clean: null,
+          errors: [],
+        },
+        hasCleaned: false,
+        cleanedUrl: null,
+        cleanedAbsoluteUrl: null,
+      },
+    });
+
+    expect(useRegionEditorStore.getState().aioDetectionsByImage['img-1']).toHaveLength(1);
+    expect(useAioPipelineStore.getState().aioPipelineSnapshotIndex).toBe(0);
+
+    // Segment starts (slot 3) before translation finishes (slot 2).
+    advanceLiveStageView({ labels: STAGE_LABELS }, 'segmentText', img1, null);
+    expect(useAioPipelineStore.getState().aioPipelineSnapshotIndex).toBe(3);
+
+    applyBatchLiveStageResult({
+      ...baseOpts,
+      event: {
+        chunkNumber: 1,
+        chunkCount: 1,
+        imageIndex: 0,
+        stage: 'translation',
+        item: {
+          index: 0,
+          filename: 'p1.png',
+          status: 'success',
+          detect: detectPayload,
+          ocr: {
+            image_width: 800,
+            image_height: 1200,
+            regions: [
+              {
+                id: 'reg-1',
+                bbox: [50, 60, 250, 160],
+                text: '안녕',
+                score: 0.95,
+                source: 'model',
+                detector_model_key: 'rtdetr',
+                ocr_model_key: 'pororo',
+              },
+            ],
+          },
+          translation: {
+            regions: [
+              {
+                id: 'reg-1',
+                source_text: '안녕',
+                translated_text: 'Olá',
+                source: 'model',
+                detector_model_key: 'rtdetr',
+                ocr_model_key: 'pororo',
+                translator_model_key: 'nllb',
+              },
+            ],
+          },
+          segment: null,
+          clean: null,
+          errors: [],
+        },
+        hasCleaned: false,
+        cleanedUrl: null,
+        cleanedAbsoluteUrl: null,
+      },
+    });
+
+    // Must stay on slot 3 (segmentText) and immediately reflect the translated text.
+    expect(useAioPipelineStore.getState().aioPipelineSnapshotIndex).toBe(3);
+    expect(
+      useRegionEditorStore.getState().aioDetectionsByImage['img-1']?.[0]?.translatedText,
+    ).toBe('Olá');
   });
 });

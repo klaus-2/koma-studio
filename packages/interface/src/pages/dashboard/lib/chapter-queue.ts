@@ -13,6 +13,7 @@ import type { BatchProgress } from '@/pages/dashboard/lib/batch-wire';
 import {
   resolveBatchCapacity,
   runLocalAioBatchChunks,
+  type BatchChunkStageEvent,
   type BatchChunkState,
   type LocalAioBatchChunksResult,
   type LocalAioBatchOptions,
@@ -171,6 +172,7 @@ export interface LocalBatchChapterRunnerInput {
   capacity?: ResolvedBatchCapacity['capacity'];
   /** Per-chunk state, tagged with the chapter that produced it. */
   onChunkState?: (chapter: ChapterSource, state: BatchChunkState) => void;
+  onStageResult?: (chapter: ChapterSource, event: BatchChunkStageEvent) => void;
   onWireProgress?: (chapter: ChapterSource, progress: BatchProgress) => void;
 }
 
@@ -186,6 +188,7 @@ export const createLocalBatchChapterRunner = ({
   concurrency,
   capacity: resolvedCapacity,
   onChunkState,
+  onStageResult,
   onWireProgress,
 }: LocalBatchChapterRunnerInput): RunChapter => {
   let pendingCapacity: Promise<ResolvedBatchCapacity> | null = null;
@@ -208,6 +211,9 @@ export const createLocalBatchChapterRunner = ({
       onProgress,
       onChunkState: onChunkState
         ? (state) => onChunkState(chapter, state)
+        : undefined,
+      onStageResult: onStageResult
+        ? (event) => onStageResult(chapter, event)
         : undefined,
       onWireProgress: onWireProgress
         ? (progress) => onWireProgress(chapter, progress)

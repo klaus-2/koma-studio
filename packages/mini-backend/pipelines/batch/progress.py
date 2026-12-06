@@ -46,6 +46,15 @@ class BatchProgressSink(Protocol):
 
     def item_finished(self, index: int, status: str) -> None: ...
 
+    def item_stage_ready(
+        self,
+        index: int,
+        stage: str,
+        item_result: dict[str, object],
+        *,
+        has_cleaned: bool = False,
+    ) -> None: ...
+
     def item_page_ready(
         self,
         index: int,
@@ -72,6 +81,16 @@ class _NullProgressSink:
 
     def item_finished(self, index: int, status: str) -> None:
         _ = index, status
+
+    def item_stage_ready(
+        self,
+        index: int,
+        stage: str,
+        item_result: dict[str, object],
+        *,
+        has_cleaned: bool = False,
+    ) -> None:
+        _ = index, stage, item_result, has_cleaned
 
     def item_page_ready(
         self,
@@ -154,6 +173,7 @@ class _ProgressEntry:
     last_stage_ms: int | None = None
     subscribers: set[SseSubscriber] = field(default_factory=set)
     page_results: dict[int, dict[str, object]] = field(default_factory=dict)
+    latest_stage_results: dict[int, dict[str, object]] = field(default_factory=dict)
     cleaned_pages: dict[int, bytes] = field(default_factory=dict)
     cleaned_bytes_total: int = 0
 
@@ -183,6 +203,7 @@ class _ProgressEntry:
     def release_resources(self) -> None:
         self.cleaned_pages.clear()
         self.page_results.clear()
+        self.latest_stage_results.clear()
         self.cleaned_bytes_total = 0
         self.subscribers.clear()
 
@@ -325,6 +346,36 @@ class BatchProgressRegistry:
         if subscribers and snap is not None:
             _notify_subscribers(subscribers, "progress", snap)
 
+    def item_stage_ready(
+        self,
+        index: int,
+        stage: str,
+        item_result: dict[str, object],
+        *,
+        has_cleaned: bool = False,
+    ) -> None:
+        batch_id = self._active_batch.get()
+        if batch_id is None:
+            return
+        stage_payload: dict[str, object] = {
+            "stage": stage,
+            "item": item_result,
+            "has_cleaned": has_cleaned,
+            "cleaned_url": (
+                f"/pipeline/batch/{batch_id}/cleaned/{index}" if has_cleaned else None
+            ),
+        }
+        subscribers: tuple[SseSubscriber, ...] = ()
+        with self._lock:
+            entry = self._entries.get(batch_id)
+            if entry is None or entry.cancelled:
+                return
+            entry.latest_stage_results[index] = stage_payload
+            if entry.subscribers:
+                subscribers = tuple(entry.subscribers)
+        if subscribers:
+            _notify_subscribers(subscribers, "stage", stage_payload)
+
     def item_page_ready(
         self,
         index: int,
@@ -420,6 +471,11 @@ class BatchProgressRegistry:
                     entry.page_results[idx] for idx in sorted(entry.page_results)
                 ]
                 if not entry.finished and not entry.cancelled:
+                    for idx in sorted(entry.latest_stage_results):
+                        if idx not in entry.page_results:
+                            _enqueue_sse_event(
+                                queue, "stage", entry.latest_stage_results[idx]
+                            )
                     entry.subscribers.add((loop, queue))
                 subscription = (initial_progress, existing_pages, queue)
         for subscribers, snap in evictions:
