@@ -94,31 +94,31 @@ const NODE_GLOBALS = {
 // Exported so app configs can extend Node-run surfaces (e.g. the Playwright harness).
 export { NODE_GLOBALS as KOMA_NODE_GLOBALS };
 
-// interface/ legacy surfaces: hooks downgraded to warn until the large legacy
-// files are rewritten. Inherited from the v1 line — same in both apps.
+// src/ legacy surfaces: hooks downgraded to warn until the large legacy
+// files are rewritten.
 export const DEFAULT_LEGACY_DIRS = [
-  "interface/components/**/*.{ts,tsx}",
-  "interface/hooks/**/*.{ts,tsx}",
-  "interface/pages/**/*.{ts,tsx}",
-  "interface/contexts/**/*.{ts,tsx}",
-  "interface/services/**/*.{ts,tsx}",
-  "interface/models/**/*.{ts,tsx}",
-  "interface/utils/**/*.{ts,tsx}",
-  "interface/typography/**/*.{ts,tsx}",
-  "interface/i18n/**/*.{ts,tsx}",
-  "interface/legal/**/*.{ts,tsx}",
-  "interface/workspace/**/*.{ts,tsx}",
-  "interface/widgets/**/*.{ts,tsx}",
-  "interface/cleaner/**/*.{ts,tsx}",
-  "interface/translator/**/*.{ts,tsx}",
-  "interface/app-router.tsx",
-  "interface/App.tsx",
-  "interface/main.tsx",
+  "src/components/**/*.{ts,tsx}",
+  "src/hooks/**/*.{ts,tsx}",
+  "src/pages/**/*.{ts,tsx}",
+  "src/contexts/**/*.{ts,tsx}",
+  "src/services/**/*.{ts,tsx}",
+  "src/models/**/*.{ts,tsx}",
+  "src/utils/**/*.{ts,tsx}",
+  "src/typography/**/*.{ts,tsx}",
+  "src/i18n/**/*.{ts,tsx}",
+  "src/legal/**/*.{ts,tsx}",
+  "src/workspace/**/*.{ts,tsx}",
+  "src/widgets/**/*.{ts,tsx}",
+  "src/cleaner/**/*.{ts,tsx}",
+  "src/translator/**/*.{ts,tsx}",
+  "src/app-router.tsx",
+  "src/App.tsx",
+  "src/main.tsx",
 ];
 
 const DEFAULT_STRICT_DIRS = [
-  "interface/ui/**/*.{ts,tsx}",
-  "interface/lib/**/*.{ts,tsx}",
+  "src/ui/**/*.{ts,tsx}",
+  "src/lib/**/*.{ts,tsx}",
 ];
 
 const BASE_IGNORES = [
@@ -134,16 +134,16 @@ const BASE_IGNORES = [
  * @param {object} options
  * @param {string[]} [options.appIgnores] app-specific ignored paths (e.g. src-tauri/target, mini-backend)
  * @param {string[]} [options.legacyFiles] large legacy files exempt from lint (removed progressively)
- * @param {string[]} [options.legacyDirs] legacy surface globs (hooks → warn). Default: subdirs of interface/
- * @param {string[]} [options.strictDirs] new surfaces under full strict. Default: interface/{ui,lib}
- * @param {string[]} [options.sourceGlobs] app TS/React source globs. Default: interface/ + tests/
+ * @param {string[]} [options.legacyDirs] legacy surface globs (hooks → warn). Default: subdirs of src/
+ * @param {string[]} [options.strictDirs] new surfaces under full strict. Default: src/{ui,lib}
+ * @param {string[]} [options.sourceGlobs] app TS/React source globs. Default: src/ + tests/
  */
 export function defineKomaEslintConfig({
   appIgnores = [],
   legacyFiles = [],
   legacyDirs = DEFAULT_LEGACY_DIRS,
   strictDirs = DEFAULT_STRICT_DIRS,
-  sourceGlobs = ["interface/**/*.{ts,tsx}", "tests/**/*.{ts,tsx}"],
+  sourceGlobs = ["src/**/*.{ts,tsx}", "tests/**/*.{ts,tsx}"],
 } = {}) {
   return [
     {
@@ -214,31 +214,39 @@ export function defineKomaEslintConfig({
     },
 
     // Legacy surfaces: hooks downgraded to warn (current baseline)
-    {
-      files: legacyDirs,
-      rules: {
-        "react-hooks/rules-of-hooks": "warn",
-        "react-hooks/exhaustive-deps": "warn",
-        "no-useless-assignment": "warn",
-        "preserve-caught-error": "off",
-      },
-    },
+    ...(legacyDirs.length > 0
+      ? [
+          {
+            files: legacyDirs,
+            rules: {
+              "react-hooks/rules-of-hooks": "warn",
+              "react-hooks/exhaustive-deps": "warn",
+              "no-useless-assignment": "warn",
+              "preserve-caught-error": "off",
+            },
+          },
+        ]
+      : []),
 
     // New surfaces: full strict
-    {
-      files: strictDirs,
-      rules: {
-        "react-hooks/rules-of-hooks": "error",
-        "react-hooks/exhaustive-deps": "error",
-        "@typescript-eslint/no-explicit-any": "error",
-        "@typescript-eslint/no-unused-vars": ["error", {
-          argsIgnorePattern: "^_",
-          varsIgnorePattern: "^_",
-          caughtErrorsIgnorePattern: "^_",
-        }],
-        "no-console": ["error", { allow: ["warn", "error"] }],
-      },
-    },
+    ...(strictDirs.length > 0
+      ? [
+          {
+            files: strictDirs,
+            rules: {
+              "react-hooks/rules-of-hooks": "error",
+              "react-hooks/exhaustive-deps": "error",
+              "@typescript-eslint/no-explicit-any": "error",
+              "@typescript-eslint/no-unused-vars": ["error", {
+                argsIgnorePattern: "^_",
+                varsIgnorePattern: "^_",
+                caughtErrorsIgnorePattern: "^_",
+              }],
+              "no-console": ["error", { allow: ["warn", "error"] }],
+            },
+          },
+        ]
+      : []),
 
     // Testes: relaxados (inclui fixtures .mjs com globals Node)
     {

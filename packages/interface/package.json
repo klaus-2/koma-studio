@@ -17,6 +17,7 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "lint": "node ../config/node_modules/eslint/bin/eslint.js .",
     "prepublishOnly": "npm test && npm run typecheck"
   },
   "peerDependencies": {

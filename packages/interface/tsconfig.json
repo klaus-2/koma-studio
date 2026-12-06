@@ -9,6 +9,6 @@
     },
     "types": ["vite/client"]
   },
-  "include": ["src", "../../types/src"],
-  "exclude": ["node_modules", "dist", "src/**/*.test.ts", "src/**/*.test.tsx"]
+  "include": ["src", "../../packages/types/src"],
+  "exclude": ["node_modules", "dist", "src/**/*.test.ts", "src/**/*.test.tsx", "../../packages/types/src/**/*.test.ts"]
 }

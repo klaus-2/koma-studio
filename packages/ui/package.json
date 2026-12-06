@@ -32,6 +32,8 @@
     "react": ">=18"
   },
   "scripts": {
-    "test": "vitest run"
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "lint": "node ../config/node_modules/eslint/bin/eslint.js ."
   }
 }

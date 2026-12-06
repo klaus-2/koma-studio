@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const lintedApps = ["apps/tauri", "apps/electron"];
+const lintedApps = ["apps/tauri", "apps/electron", "packages/interface", "packages/ui"];
 const files = process.argv
   .slice(2)
   .map((file) => path.resolve(repoRoot, file))
@@ -21,8 +21,23 @@ for (const app of lintedApps) {
   const owned = files.filter((file) => file.startsWith(`${appDir}${path.sep}`));
   if (owned.length === 0) continue;
 
-  const requireFromApp = createRequire(path.join(appDir, "package.json"));
-  const eslintBin = path.join(path.dirname(requireFromApp.resolve("eslint/package.json")), "bin/eslint.js");
+  let eslintPkgPath;
+  for (const candidate of [
+    path.join(appDir, "package.json"),
+    path.join(repoRoot, "package.json"),
+    path.join(repoRoot, "packages/config/package.json"),
+  ]) {
+    try {
+      eslintPkgPath = createRequire(candidate).resolve("eslint/package.json");
+      break;
+    } catch {
+      // try next resolution root
+    }
+  }
+  if (!eslintPkgPath) {
+    throw new Error(`Could not resolve eslint/package.json for ${app}`);
+  }
+  const eslintBin = path.join(path.dirname(eslintPkgPath), "bin/eslint.js");
   const relativeFiles = owned.map((file) => path.relative(appDir, file));
   const result = spawnSync(
     process.execPath,
