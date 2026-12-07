@@ -6,11 +6,12 @@ from typing import Any
 
 from core.hf_download import ensure_file_from_hf, progress_bridge_var, report_bridge_file
 from core.models_store import model_is_installed, resolve_model_dir
-from models.manifests import manifest_asset_is_valid, manifest_assets_by_path, manifest_declared_total
+from models.manifests import manifest_asset_is_valid, manifest_assets_by_path, manifest_declared_total, model_entry
 from models.ocr.common import InstalledFilePayload, InstallPayload, ModelsRootNotConfiguredError
 
 PPOCR_V6_MANGA_MODEL_ID = "ppocr_v6_manga"
 PPOCR_V6_MEDIUM_MODEL_ID = "ppocr_v6_medium"
+PPOCR_V6_MANGA_REPO = "Kellenok/PP-OCRv6_manga"
 PPOCR_V6_MEDIUM_REC_REPO = "PaddlePaddle/PP-OCRv6_medium_rec_onnx"
 PPOCR_V6_MEDIUM_INFERENCE_YML_SHA256 = (
     "991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129"
@@ -18,20 +19,28 @@ PPOCR_V6_MEDIUM_INFERENCE_YML_SHA256 = (
 PPOCR_V6_MEDIUM_INFERENCE_YML_SIZE = 150580
 PPOCR_V6_MEDIUM_DICT_FILENAME = "ppocrv6_medium_dict.txt"
 
-_SPECS: dict[str, list[tuple[str, str, str]]] = {
-    PPOCR_V6_MANGA_MODEL_ID: [
-        ("Kellenok/PP-OCRv6_manga", "det/manga_det.onnx", "det/manga_det.onnx"),
-        ("Kellenok/PP-OCRv6_manga", "rec/manga_rec.onnx", "rec/manga_rec.onnx"),
-        ("Kellenok/PP-OCRv6_manga", "ppocrv6_dict.txt", "ppocrv6_dict.txt"),
-    ],
-    PPOCR_V6_MEDIUM_MODEL_ID: [
-        (PPOCR_V6_MEDIUM_REC_REPO, "inference.onnx", "inference.onnx"),
-        (PPOCR_V6_MEDIUM_REC_REPO, "inference.json", "inference.json"),
-        (PPOCR_V6_MEDIUM_REC_REPO, "inference.yml", "inference.yml"),
-        ("Kellenok/PP-OCRv6_manga", "det/manga_det.onnx", "det/manga_det.onnx"),
-        ("Kellenok/PP-OCRv6_manga", "ppocrv6_dict.txt", "ppocrv6_dict.txt"),
-    ],
-}
+
+def _repo_for_asset(model_id: str, src_path: str) -> str:
+    if model_id == PPOCR_V6_MEDIUM_MODEL_ID and src_path.startswith("inference."):
+        return PPOCR_V6_MEDIUM_REC_REPO
+    return PPOCR_V6_MANGA_REPO
+
+
+def _spec_entries(model_id: str) -> list[tuple[str, str, str]]:
+    entry = model_entry(model_id)
+    assets = entry.get("assets") if isinstance(entry, dict) else None
+    if not isinstance(assets, list):
+        return []
+    specs: list[tuple[str, str, str]] = []
+    for asset in assets:
+        if not isinstance(asset, dict):
+            continue
+        src = str(asset.get("path") or "").strip()
+        target = str(asset.get("target") or src).strip()
+        repo = str(asset.get("repo") or _repo_for_asset(model_id, src)).strip()
+        if repo and src and target:
+            specs.append((repo, src, target))
+    return specs
 
 
 def resolve_ppocr_v6_model_dir(model_id: str) -> Path | None:
@@ -40,9 +49,9 @@ def resolve_ppocr_v6_model_dir(model_id: str) -> Path | None:
 
 def ppocr_v6_runtime_ready(model_id: str) -> bool:
     normalized = model_id.strip().lower()
-    entries = _SPECS.get(normalized)
+    entries = _spec_entries(normalized)
     model_dir = resolve_ppocr_v6_model_dir(normalized)
-    if entries is None or model_dir is None or not model_is_installed(normalized):
+    if not entries or model_dir is None or not model_is_installed(normalized):
         return False
     if normalized == PPOCR_V6_MEDIUM_MODEL_ID:
         has_core = (model_dir / "inference.onnx").is_file() and (model_dir / "det/manga_det.onnx").is_file()
@@ -144,7 +153,9 @@ def _extract_dict_if_needed(model_dir: Path) -> None:
 
 def ensure_ppocr_v6_installed(model_id: str) -> InstallPayload:
     normalized = model_id.strip().lower()
-    entries = _SPECS[normalized]
+    entries = _spec_entries(normalized)
+    if not entries:
+        raise RuntimeError(f"Missing manifest assets for {normalized}")
     model_dir = resolve_ppocr_v6_model_dir(normalized)
     if model_dir is None:
         raise ModelsRootNotConfiguredError(normalized)

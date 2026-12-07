@@ -94,16 +94,19 @@ pub fn is_installed_payload_present(model_id: &str, directory: &Path) -> AppResu
             "rec/manga_rec.onnx",
             "ppocrv6_dict.txt",
         ]),
-        "ppocr_v6_medium" => has_files(&[
-            "inference.onnx",
-            "inference.json",
-            "det/manga_det.onnx",
-            "ppocrv6_dict.txt",
-        ]),
-        "hunyuan_ocr_1_5_gguf" => has_files(&[
-            "HunyuanOCR.Q4_K_M.gguf",
-            "HunyuanOCR.mmproj-q8_0.gguf",
-        ]),
+        "ppocr_v6_medium" => {
+            has_files(&["inference.onnx", "inference.json", "det/manga_det.onnx"])
+                && [
+                    "inference.yml",
+                    "ppocrv6_medium_dict.txt",
+                    "ppocrv6_dict.txt",
+                ]
+                .iter()
+                .any(|name| directory.join(name).is_file())
+        }
+        "hunyuan_ocr_1_5_gguf" => {
+            has_files(&["HunyuanOCR.Q4_K_M.gguf", "HunyuanOCR.mmproj-q8_0.gguf"])
+        }
         "manga_ocr_mobile" => has_files(&[
             "encoder.onnx",
             "decoder_init.onnx",
@@ -111,11 +114,7 @@ pub fn is_installed_payload_present(model_id: &str, directory: &Path) -> AppResu
             "vocab.txt",
         ]),
         "manga_ocr_charspot" => has_files(&["config.json", "model.onnx", "vocab.json"]),
-        "paddleocr_vl_1_6" => has_files(&[
-            "config.json",
-            "model.safetensors",
-            "tokenizer.json",
-        ]),
+        "paddleocr_vl_1_6" => has_files(&["config.json", "model.safetensors", "tokenizer.json"]),
         "qwen3_vl_4b" => has_files(&[
             "config.json",
             "model-00001-of-00002.safetensors",
@@ -327,10 +326,15 @@ pub fn is_installed_payload_present(model_id: &str, directory: &Path) -> AppResu
         "split_detector_cpu" => has_files(&["detector-v4-s_int8.onnx", "det/manga_det.onnx"]),
         "ysgyolo_obb" => has_one("yolo26obb.onnx"),
         "style_classifier_8head" => has_one("text_styling_model.onnx"),
-        "rorem_sdcpp" => has_files(&["gguf/rorem-mixed-unet-q4_K.gguf", "sdxl-version-marker.safetensors"]),
+        "rorem_sdcpp" => has_files(&[
+            "gguf/rorem-mixed-unet-q4_K.gguf",
+            "sdxl-version-marker.safetensors",
+        ]),
         "flux3_klein_sdcpp" => has_one("gguf/flux-3-image-klein-Q4_K_M.gguf"),
         "qwen_image_2_1_sdcpp" => has_one("gguf/qwen-image-2.1-turbo-Q4_K_M.gguf"),
-        "qwen_controlnet_inpaint" => has_files(&["config.json", "diffusion_pytorch_model.safetensors"]),
+        "qwen_controlnet_inpaint" => {
+            has_files(&["config.json", "diffusion_pytorch_model.safetensors"])
+        }
         PP_DOCLAYOUT_MODEL_ID => has_files(&[
             "config.json",
             "preprocessor_config.json",

@@ -15,7 +15,7 @@ from core.engine_idle import register_idle_cache
 from core.hf_download import ensure_file_from_hf, progress_bridge_var, report_bridge_file
 from core.models_store import model_is_installed, resolve_model_dir
 from models.engine_cache import LruEngineCache
-from models.manifests import manifest_asset_is_valid, manifest_assets_by_path, manifest_declared_total
+from models.manifests import manifest_asset_is_valid, manifest_assets_by_path, manifest_declared_total, model_entry
 from models.onnx_utils import create_session_with_trt_fallback
 from models.ocr.base_ocr import BaseOCR, OCRInputRegion, OCRTextResult
 from models.ocr.common import ModelFilesMissingError, OcrEngineError, missing_files
@@ -24,7 +24,21 @@ logger = logging.getLogger(__name__)
 
 OSD_ROUTER_MODEL_ID = "osd_script_router"
 _OSD_REPO = "ogkalu/image-script-identification"
-_OSD_FILES: tuple[str, ...] = ("osd_lstm.onnx", "osd_labels.json")
+
+
+def _osd_files() -> tuple[str, ...]:
+    entry = model_entry(OSD_ROUTER_MODEL_ID)
+    assets = entry.get("assets") if isinstance(entry, dict) else None
+    if isinstance(assets, list) and assets:
+        names = [
+            str(asset.get("target") or asset.get("path") or "").strip()
+            for asset in assets
+            if isinstance(asset, dict)
+        ]
+        filtered = tuple(name for name in names if name)
+        if filtered:
+            return filtered
+    return ("osd_lstm.onnx", "osd_labels.json")
 
 _SCRIPT_TO_LANGUAGE: dict[str, str] = {
     "japanese": "ja",
@@ -70,15 +84,16 @@ def osd_router_runtime_ready() -> bool:
     model_dir = resolve_model_dir(OSD_ROUTER_MODEL_ID)
     if model_dir is None or not model_is_installed(OSD_ROUTER_MODEL_ID):
         return False
-    return all((model_dir / fname).is_file() for fname in _OSD_FILES)
+    return all((model_dir / fname).is_file() for fname in _osd_files())
 
 
 def ensure_osd_router_installed() -> dict[str, Any]:
     model_dir = resolve_model_dir(OSD_ROUTER_MODEL_ID)
     if model_dir is None:
         raise RuntimeError("KOMA_MODELS_ROOT is not configured for osd_script_router.")
+    osd_files = _osd_files()
     assets_by_path = manifest_assets_by_path(OSD_ROUTER_MODEL_ID)
-    malformed = [f for f in _OSD_FILES if f not in assets_by_path or not manifest_asset_is_valid(assets_by_path[f])]
+    malformed = [f for f in osd_files if f not in assets_by_path or not manifest_asset_is_valid(assets_by_path[f])]
     if malformed:
         raise RuntimeError(f"Missing/malformed manifest assets for {OSD_ROUTER_MODEL_ID}: {malformed}")
     total_bytes = manifest_declared_total(OSD_ROUTER_MODEL_ID)
@@ -87,8 +102,8 @@ def ensure_osd_router_installed() -> dict[str, Any]:
         bridge.declare_total(total_bytes)
     model_dir.mkdir(parents=True, exist_ok=True)
     files: list[dict[str, Any]] = []
-    for idx, fname in enumerate(_OSD_FILES):
-        report_bridge_file(fname, idx, len(_OSD_FILES))
+    for idx, fname in enumerate(osd_files):
+        report_bridge_file(fname, idx, len(osd_files))
         asset = assets_by_path[fname]
         payload = ensure_file_from_hf(
             repo=_OSD_REPO,
@@ -98,7 +113,7 @@ def ensure_osd_router_installed() -> dict[str, Any]:
             expected_size=int(asset["size"]),
         )
         files.append({"target": fname, **payload})
-    report_bridge_file(_OSD_FILES[-1], len(_OSD_FILES), len(_OSD_FILES))
+    report_bridge_file(osd_files[-1], len(osd_files), len(osd_files))
     return {"modelId": OSD_ROUTER_MODEL_ID, "directory": str(model_dir), "fileCount": len(files), "files": files}
 
 
@@ -228,7 +243,7 @@ class OsdScriptRouterOcrEngine(BaseOCR):
 
     def _get_router(self) -> OsdScriptRouter:
         if self._router is None:
-            missing = missing_files(self.model_dir, _OSD_FILES)
+            missing = missing_files(self.model_dir, _osd_files())
             if missing:
                 raise ModelFilesMissingError(self.model_dir, missing)
             self._router = OsdScriptRouter(self.model_dir)
@@ -310,6 +325,8 @@ class OsdScriptRouterOcrEngine(BaseOCR):
                     group_results = engine._recognize(rgb, group_regions, language=detected_lang)
                     break
                 except (ModelFilesMissingError, OcrEngineError) as exc:
+                    if not getattr(exc, "model_key", None):
+                        setattr(exc, "model_key", candidate_key)
                     last_error = exc
                     logger.warning(
                         "osd_script_router.target_failed_trying_fallback",

@@ -311,7 +311,15 @@ async def recognize_text(
     except FileNotFoundError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     except ExecutionError as exc:
-        raise execution_error_to_http(exc, model_key=model_key) from exc
+        original = getattr(exc, "original", None)
+        attributed_model_key = (
+            getattr(original, "model_key", None)
+            or getattr(getattr(exc, "gpu_error", None), "model_key", None)
+            or getattr(getattr(exc, "cpu_error", None), "model_key", None)
+            or getattr(exc, "model_key", None)
+            or model_key
+        )
+        raise execution_error_to_http(exc, model_key=attributed_model_key) from exc
 
     outcome = execution.result
     response.headers.update(execution.fallback_headers(model_key=outcome.engine_key))
