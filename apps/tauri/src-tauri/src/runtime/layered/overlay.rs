@@ -10,8 +10,8 @@ use crate::runtime::manifest_trust::{ensure_runtime_archive_url, validate_manife
 use crate::runtime::profiles::{RuntimeError, now_millis};
 
 use super::manifest::{
-    LayeredOverlayDescriptor, LayeredStateLedger, overlay_install_dir, validate_safe_subpath,
-    write_layered_state,
+    LayeredOverlayDescriptor, LayeredStateLedger, overlay_install_dir, swap_dir_two_phase,
+    validate_safe_subpath, write_layered_state,
 };
 use super::tar_zst::{extract_tar_zst_file, sha256_hex_file};
 
@@ -173,10 +173,7 @@ pub fn extract_verified_overlay_atomic(
             "extracted backend overlay {overlay_hash} is missing required runtime files"
         )));
     }
-    if target_dir.exists() {
-        fs::remove_dir_all(&target_dir)?;
-    }
-    fs::rename(&tmp_dir, &target_dir)?;
+    swap_dir_two_phase(&tmp_dir, &target_dir)?;
     Ok(target_dir)
 }
 

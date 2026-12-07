@@ -250,6 +250,48 @@ pub fn read_layered_state(
     Ok(Some(parsed))
 }
 
+pub fn swap_dir_two_phase(tmp: &Path, target: &Path) -> Result<(), RuntimeError> {
+    let backup = PathBuf::from(format!("{}.bak", target.to_string_lossy()));
+    if backup.exists() {
+        let _ = fs::remove_dir_all(&backup);
+    }
+    let had_target = target.exists();
+    if had_target {
+        fs::rename(target, &backup)?;
+    }
+    if let Err(error) = fs::rename(tmp, target) {
+        if had_target && backup.exists() {
+            let _ = fs::rename(&backup, target);
+        }
+        return Err(error.into());
+    }
+    if had_target && backup.exists() {
+        let _ = fs::remove_dir_all(&backup);
+    }
+    Ok(())
+}
+
+pub fn atomic_write_file_preserve(tmp: &Path, dest: &Path) -> std::io::Result<()> {
+    let backup = PathBuf::from(format!("{}.bak", dest.to_string_lossy()));
+    if backup.exists() {
+        let _ = fs::remove_file(&backup);
+    }
+    let had_dest = dest.exists();
+    if had_dest {
+        fs::rename(dest, &backup)?;
+    }
+    if let Err(error) = fs::rename(tmp, dest) {
+        if had_dest && backup.exists() {
+            let _ = fs::rename(&backup, dest);
+        }
+        return Err(error);
+    }
+    if had_dest && backup.exists() {
+        let _ = fs::remove_file(&backup);
+    }
+    Ok(())
+}
+
 pub fn write_layered_state(
     runtimes_root: &Path,
     ledger: &LayeredStateLedger,
@@ -259,10 +301,7 @@ pub fn write_layered_state(
     let tmp_path = runtimes_root.join(format!("{LAYERED_STATE_FILE_NAME}.tmp"));
     let raw = serde_json::to_string_pretty(ledger)?;
     fs::write(&tmp_path, format!("{raw}\n"))?;
-    if path.exists() {
-        let _ = fs::remove_file(&path);
-    }
-    fs::rename(&tmp_path, &path)?;
+    atomic_write_file_preserve(&tmp_path, &path)?;
     Ok(())
 }
 

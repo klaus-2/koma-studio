@@ -205,7 +205,10 @@ pub async fn start_mini_backend<R: Runtime + 'static>(
     let pin_port = env::var("KOMA_PIN_SIDECAR_PORT").as_deref() == Ok("1");
     let configured_port = parse_configured_port(&config.local_api_url).unwrap_or(8001);
     let spawn_port = if pin_port { configured_port } else { 0 };
-    let app_data_dir = app.path().app_data_dir().map_err(|error| error.to_string())?;
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
     let configured_models_root =
         crate::services::models::storage_config::resolve_models_root_at(&app_data_dir);
     let models_root = match fs::create_dir_all(&configured_models_root) {
@@ -298,10 +301,7 @@ pub async fn start_mini_backend<R: Runtime + 'static>(
         "KOMA_REFERENCE_IMAGES_DIR",
         path_to_string(&reference_images_dir),
     )
-    .env(
-        "KOMA_APP_DATA_DIR",
-        path_to_string(&app_data_dir),
-    )
+    .env("KOMA_APP_DATA_DIR", path_to_string(&app_data_dir))
     .env("PYTHONUTF8", "1")
     .env("PYTHONIOENCODING", "utf-8")
     .env("MINI_BACKEND_ACCELERATION_PROFILE", &command_spec.profile)
@@ -417,6 +417,30 @@ pub async fn start_mini_backend<R: Runtime + 'static>(
             ..Default::default()
         },
     )?;
+
+    // Sweep stale layered runtimes (retaining active + N-1 rollback) only after /health succeeds.
+    let gc_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Ok(root) = crate::runtime::layered::manifest::runtimes_root_dir(&gc_app)
+            && let Ok(Some(state)) = crate::runtime::layered::manifest::read_layered_state(&root)
+        {
+            let mut keep_overlays = vec![state.active_overlay_hash.clone()];
+            if let Ok(Some((meta, _))) =
+                crate::runtime::layered::overlay::read_bundled_overlay_metadata(&gc_app)
+            {
+                keep_overlays.push(meta.overlay_hash);
+            }
+            let _ = crate::runtime::layered::gc::sweep_layered_runtimes(
+                &root,
+                Some((
+                    &state.engine_abi,
+                    &state.engine_version,
+                    &state.active_profile,
+                )),
+                &keep_overlays,
+            );
+        }
+    });
 
     let sync_app = app.clone();
     let sync_exited = Arc::clone(&exited);

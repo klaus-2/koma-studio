@@ -19,7 +19,7 @@ use tokio::io::AsyncWriteExt;
 
 use crate::runtime::{
     layered::{
-        manifest::validate_safe_subpath,
+        manifest::{atomic_write_file_preserve, swap_dir_two_phase, validate_safe_subpath},
         tar_zst::{extract_tar_zst_file, sha256_hex_file},
     },
     manifest_trust::{ensure_runtime_archive_url, validate_manifest_relative_path},
@@ -383,10 +383,7 @@ pub fn write_ui_state(root: &Path, state: &UiHotswapStateFile) -> Result<(), Str
     let tmp = root.join(format!("{UI_STATE_FILE_NAME}.tmp"));
     fs::write(&tmp, format!("{raw}\n")).map_err(|error| error.to_string())?;
     let dest = root.join(UI_STATE_FILE_NAME);
-    if dest.exists() {
-        let _ = fs::remove_file(&dest);
-    }
-    fs::rename(&tmp, &dest).map_err(|error| error.to_string())?;
+    atomic_write_file_preserve(&tmp, &dest).map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -421,10 +418,7 @@ pub fn stage_ui_bundle<R: Runtime>(
         let _ = fs::remove_dir_all(&tmp_dir);
         return Err("Extracted UI bundle missing index.html".to_string());
     }
-    if target_dir.exists() {
-        fs::remove_dir_all(&target_dir).map_err(|error| error.to_string())?;
-    }
-    fs::rename(&tmp_dir, &target_dir).map_err(|error| error.to_string())?;
+    swap_dir_two_phase(&tmp_dir, &target_dir).map_err(|error| error.to_string())?;
 
     let mut state = read_ui_state(&root).unwrap_or_default();
     if state.active_version.as_deref() != Some(version) {
@@ -498,8 +492,15 @@ pub async fn download_and_stage_ui_bundle<R: Runtime, F>(
 where
     F: FnMut(u64, u64, f64),
 {
-    download_and_stage_ui_bundle_with_cancel(app, manifest_url, descriptor, version, None, on_progress)
-        .await
+    download_and_stage_ui_bundle_with_cancel(
+        app,
+        manifest_url,
+        descriptor,
+        version,
+        None,
+        on_progress,
+    )
+    .await
 }
 
 pub async fn download_and_stage_ui_bundle_with_cancel<R: Runtime, F>(
@@ -533,36 +534,41 @@ where
         .map_err(|error| error.to_string())?;
 
     if !already_complete {
-        let mut request = client
-            .get(&descriptor.url)
-            .timeout(Duration::from_secs(60));
-        let resume_offset = if existing_len > 0 && (descriptor.size == 0 || existing_len < descriptor.size) {
-            request = request.header("Range", format!("bytes={existing_len}-"));
-            existing_len
-        } else {
-            0
-        };
+        let mut request = client.get(&descriptor.url).timeout(Duration::from_secs(60));
+        let resume_offset =
+            if existing_len > 0 && (descriptor.size == 0 || existing_len < descriptor.size) {
+                request = request.header("Range", format!("bytes={existing_len}-"));
+                existing_len
+            } else {
+                0
+            };
 
-        let response = request
-            .send()
-            .await
-            .map_err(|error| error.to_string())?;
+        let response = request.send().await.map_err(|error| error.to_string())?;
         let status = response.status();
-        let (append_mode, mut transferred) = if status == reqwest::StatusCode::PARTIAL_CONTENT && resume_offset > 0 {
-            (true, resume_offset)
-        } else if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE && existing_len > 0 && existing_len == descriptor.size {
-            (true, existing_len)
-        } else if status.is_success() {
-            (false, 0)
-        } else {
-            return Err(format!("HTTP {status} downloading UI bundle"));
-        };
+        let (append_mode, mut transferred) =
+            if status == reqwest::StatusCode::PARTIAL_CONTENT && resume_offset > 0 {
+                (true, resume_offset)
+            } else if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE
+                && existing_len > 0
+                && existing_len == descriptor.size
+            {
+                (true, existing_len)
+            } else if status.is_success() {
+                (false, 0)
+            } else {
+                return Err(format!("HTTP {status} downloading UI bundle"));
+            };
 
         if status != reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
             let total = if append_mode {
                 descriptor
                     .size
-                    .max(response.content_length().unwrap_or(0).saturating_add(transferred))
+                    .max(
+                        response
+                            .content_length()
+                            .unwrap_or(0)
+                            .saturating_add(transferred),
+                    )
                     .max(1)
             } else {
                 response.content_length().unwrap_or(descriptor.size).max(1)

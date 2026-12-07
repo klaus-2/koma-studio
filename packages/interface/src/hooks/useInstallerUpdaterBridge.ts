@@ -129,8 +129,38 @@ export const useInstallerUpdaterBridge = (
       }
       unsubscribe = bridge.on(handleUpdaterEvent);
       if (bridge.ackUiReady) {
+        const scheduleHealthAck = async (): Promise<void> => {
+          const localUrl = desktopBridge.getRuntimeConfig().localApiUrl?.trim() ?? "";
+          if (localUrl) {
+            let healthy = false;
+            for (let attempt = 0; attempt < 3 && !cancelled; attempt += 1) {
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), 2000);
+              try {
+                const res = await fetch(`${localUrl}/health`, { signal: controller.signal });
+                if (res.ok) {
+                  healthy = true;
+                  break;
+                }
+              } catch {
+                // Retry while sidecar finishes warming up.
+              } finally {
+                clearTimeout(timer);
+              }
+              if (attempt < 2 && !cancelled) {
+                await new Promise((resolve) => setTimeout(resolve, 1500));
+              }
+            }
+            if (!healthy) {
+              return;
+            }
+          }
+          if (!cancelled) {
+            void bridge.ackUiReady?.().catch(() => {});
+          }
+        };
         ackRafId = requestAnimationFrame(() => {
-          void bridge.ackUiReady?.().catch(() => {});
+          void scheduleHealthAck();
         });
       }
     }).catch((error: unknown) => {

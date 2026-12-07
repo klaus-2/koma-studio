@@ -15,7 +15,10 @@ fn remove_tmp_dirs(parent: &Path, report: &mut LayeredGcReport) {
         let path = entry.path();
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
-        if path.is_dir() && name_str.ends_with(".tmp") && fs::remove_dir_all(&path).is_ok() {
+        if path.is_dir()
+            && (name_str.ends_with(".tmp") || name_str.ends_with(".bak"))
+            && fs::remove_dir_all(&path).is_ok()
+        {
             report
                 .removed_dirs
                 .push(path.to_string_lossy().into_owned());
@@ -34,6 +37,7 @@ pub fn sweep_layered_runtimes(
     remove_tmp_dirs(&engines_root, &mut report);
     if let Some((keep_abi, keep_version, keep_profile)) = keep_engine {
         let keep_version_dir = format!("{keep_abi}-{keep_version}");
+        let mut other_versions: Vec<(String, std::path::PathBuf)> = Vec::new();
         if let Ok(version_entries) = fs::read_dir(&engines_root) {
             for version_entry in version_entries.flatten() {
                 let version_path = version_entry.path();
@@ -42,11 +46,7 @@ pub fn sweep_layered_runtimes(
                 }
                 let version_name = version_entry.file_name().to_string_lossy().into_owned();
                 if version_name != keep_version_dir {
-                    if fs::remove_dir_all(&version_path).is_ok() {
-                        report
-                            .removed_dirs
-                            .push(version_path.to_string_lossy().into_owned());
-                    }
+                    other_versions.push((version_name, version_path));
                     continue;
                 }
                 remove_tmp_dirs(&version_path, &mut report);
@@ -63,6 +63,17 @@ pub fn sweep_layered_runtimes(
                                 .push(profile_path.to_string_lossy().into_owned());
                         }
                     }
+                }
+            }
+        }
+        // Keep the newest previous engine version (N-1) for rollback; sweep older ones.
+        other_versions.sort_by(|a, b| a.0.cmp(&b.0));
+        if other_versions.len() > 1 {
+            for (_, stale_path) in other_versions.into_iter().rev().skip(1) {
+                if fs::remove_dir_all(&stale_path).is_ok() {
+                    report
+                        .removed_dirs
+                        .push(stale_path.to_string_lossy().into_owned());
                 }
             }
         }
@@ -122,7 +133,8 @@ mod tests {
         let root = temp.path();
 
         let active_engine = root.join("engines/v1-1.0.0/nvidia-cuda");
-        let old_engine = root.join("engines/v1-0.9.0/cpu");
+        let previous_engine = root.join("engines/v1-0.9.0/cpu");
+        let oldest_engine = root.join("engines/v1-0.8.0/cpu");
         let stale_engine_tmp = root.join("engines/v1-1.0.0/nvidia-cuda.tmp");
         let active_overlay = root.join("overlays/aaaa1111");
         let bundled_overlay = root.join("overlays/bbbb2222");
@@ -131,7 +143,8 @@ mod tests {
 
         for dir in [
             &active_engine,
-            &old_engine,
+            &previous_engine,
+            &oldest_engine,
             &stale_engine_tmp,
             &active_overlay,
             &bundled_overlay,
@@ -149,9 +162,10 @@ mod tests {
         .unwrap();
 
         assert!(active_engine.exists());
+        assert!(previous_engine.exists());
+        assert!(!oldest_engine.exists());
         assert!(active_overlay.exists());
         assert!(bundled_overlay.exists());
-        assert!(!old_engine.exists());
         assert!(!stale_engine_tmp.exists());
         assert!(!old_overlay.exists());
         assert!(!root.join("1.3.1").exists());

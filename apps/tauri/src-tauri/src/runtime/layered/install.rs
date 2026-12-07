@@ -21,21 +21,21 @@ use crate::runtime::profiles::{
     artifact_profile_order, ensure_runtime_disk_space, estimate_runtime_install_required_bytes,
     existing_download_bytes, is_retryable_error, is_retryable_status, node_arch, node_platform,
     now_millis, patch_runtime_state, progress_snapshot, resolve_artifacts_url,
-    resolve_runtime_transfer_timeout, sanitize_profile, sha512_base64_file,
-    write_runtime_selection,
+    resolve_runtime_transfer_timeout, sha512_base64_file, write_runtime_selection,
 };
 
 use super::{
-    gc::sweep_layered_runtimes,
     manifest::{
         LayeredArtifactPart, LayeredOverlayDescriptor, LayeredRuntimeManifest, LayeredStateLedger,
-        engine_install_dir, ensure_manifest_schema_v3, resolve_layered_manifest_url,
-        runtimes_root_dir, validate_safe_subpath, write_layered_state,
+        engine_install_dir, ensure_manifest_schema_v3, read_layered_state,
+        resolve_layered_manifest_url, runtimes_root_dir, swap_dir_two_phase, validate_safe_subpath,
+        write_layered_state,
     },
     overlay::{
         ensure_bundled_overlay_seeded, extract_verified_overlay_atomic, is_overlay_dir_valid,
         read_bundled_overlay_metadata, verify_overlay_download_url,
     },
+    resolve_active_layered_runtime,
     tar_zst::{extract_tar_zst_file, sha256_hex_file},
 };
 
@@ -614,7 +614,7 @@ pub(crate) async fn install_layered_runtime_from_manifest<R: Runtime>(
         .map(|part| part.url.clone())
         .unwrap_or_default();
 
-    let result: Result<String, RuntimeError> = async {
+    let result: Result<(String, String), RuntimeError> = async {
         let mut completed_bytes: u64 = 0;
         if !python_bin.is_file() {
             let existing_part_bytes: u64 = record
@@ -729,13 +729,44 @@ pub(crate) async fn install_layered_runtime_from_manifest<R: Runtime>(
                         fs::set_permissions(&staged_python, perms)?;
                     }
                 }
+                // Proof-of-life import probe before swapping the new engine into place.
+                let mut probe_cmd = std::process::Command::new(&staged_python);
+                probe_cmd.args(["-c", "import fastapi, onnxruntime"]);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    probe_cmd.creation_flags(0x08000000);
+                }
+                let mut probe_child = probe_cmd.spawn().map_err(|error| {
+                    RuntimeError::Integrity(format!(
+                        "staged python import probe failed to launch: {error}"
+                    ))
+                })?;
+                let probe_deadline = Instant::now() + Duration::from_secs(15);
+                let probe_status = loop {
+                    if let Some(status) = probe_child.try_wait()? {
+                        break status;
+                    }
+                    if Instant::now() >= probe_deadline {
+                        let _ = probe_child.kill();
+                        let _ = probe_child.wait();
+                        let _ = fs::remove_dir_all(&tmp_clone);
+                        return Err(RuntimeError::Integrity(
+                            "staged python import probe timed out".to_string(),
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                };
+                if !probe_status.success() {
+                    let _ = fs::remove_dir_all(&tmp_clone);
+                    return Err(RuntimeError::Integrity(format!(
+                        "staged python import probe exited with {probe_status}"
+                    )));
+                }
                 if let Some(parent) = engine_dir_clone.parent() {
                     fs::create_dir_all(parent)?;
                 }
-                if engine_dir_clone.exists() {
-                    fs::remove_dir_all(&engine_dir_clone)?;
-                }
-                fs::rename(&tmp_clone, &engine_dir_clone)?;
+                swap_dir_two_phase(&tmp_clone, &engine_dir_clone)?;
                 Ok::<(), RuntimeError>(())
             })
             .await
@@ -748,8 +779,9 @@ pub(crate) async fn install_layered_runtime_from_manifest<R: Runtime>(
             completed_bytes = record.total_part_bytes();
         }
 
+        let bundled_meta = read_bundled_overlay_metadata(app).ok().flatten();
         let bundled_hash = ensure_bundled_overlay_seeded(app, &runtimes_root)?;
-        let active_overlay_hash = match ensure_remote_overlay_installed(
+        let (active_overlay_hash, active_overlay_app_version) = match ensure_remote_overlay_installed(
             app,
             store,
             &runtimes_root,
@@ -763,25 +795,28 @@ pub(crate) async fn install_layered_runtime_from_manifest<R: Runtime>(
         )
         .await
         {
-            Ok(hash) => hash,
+            Ok(hash) => (hash, manifest.overlay.app_version.clone()),
             Err(error) => {
                 if let Some(fallback_hash) = bundled_hash {
                     log::warn!(
                         "failed to fetch remote overlay ({error}); using bundled offline overlay"
                     );
-                    fallback_hash
+                    let bundled_version = bundled_meta
+                        .map(|(meta, _)| meta.app_version)
+                        .unwrap_or_default();
+                    (fallback_hash, bundled_version)
                 } else {
                     return Err(error);
                 }
             }
         };
 
-        Ok(active_overlay_hash)
+        Ok((active_overlay_hash, active_overlay_app_version))
     }
     .await;
 
     match result {
-        Ok(active_overlay_hash) => {
+        Ok((active_overlay_hash, active_overlay_app_version)) => {
             let ledger = LayeredStateLedger {
                 schema_version: 3,
                 active_profile: profile.to_string(),
@@ -789,7 +824,7 @@ pub(crate) async fn install_layered_runtime_from_manifest<R: Runtime>(
                 engine_version: record.engine_version.clone(),
                 python_entry: record.python_entry.clone(),
                 active_overlay_hash: active_overlay_hash.clone(),
-                overlay_app_version: manifest.overlay.app_version.clone(),
+                overlay_app_version: active_overlay_app_version,
                 requirements_sha256: record.requirements_sha256.clone(),
                 updated_at: now_millis(),
             };
@@ -805,26 +840,6 @@ pub(crate) async fn install_layered_runtime_from_manifest<R: Runtime>(
                     entry: record.python_entry.clone(),
                 },
             )?;
-
-            let bundled_hash = read_bundled_overlay_metadata(app)
-                .ok()
-                .flatten()
-                .map(|(meta, _)| meta.overlay_hash);
-            let mut keep_overlays = vec![active_overlay_hash];
-            if let Some(bundled) = bundled_hash {
-                keep_overlays.push(bundled);
-            }
-            let gc_root = runtimes_root.clone();
-            let gc_abi = record.engine_abi.clone();
-            let gc_ver = record.engine_version.clone();
-            let gc_prof = sanitize_profile(profile);
-            tauri::async_runtime::spawn_blocking(move || {
-                let _ = sweep_layered_runtimes(
-                    &gc_root,
-                    Some((&gc_abi, &gc_ver, &gc_prof)),
-                    &keep_overlays,
-                );
-            });
 
             patch_runtime_state(
                 app,
@@ -855,24 +870,53 @@ pub(crate) async fn install_layered_runtime_from_manifest<R: Runtime>(
         Err(error) => {
             let _ = fs::remove_dir_all(&temp_extract_dir);
             let message = error.to_string();
-            patch_runtime_state(
-                app,
-                store,
-                MiniBackendRuntimePatch {
-                    requested_profile: Some(profile.to_string()),
-                    active_profile: Some("cpu".to_string()),
-                    source: Some("no-runtime-installed".to_string()),
-                    runtime_manifest_url: Some(Some(manifest_url.to_string())),
-                    runtime_archive_url: Some(Some(first_url)),
-                    install_dir: Some(None),
-                    version: Some(None),
-                    last_error: Some(Some(message.clone())),
-                    status: Some("fallback".to_string()),
-                    status_message: Some(Some(message.clone())),
-                    progress: Some(None),
-                    ..Default::default()
-                },
-            )?;
+            let existing = resolve_active_layered_runtime(app, None).ok().flatten();
+            let existing_profile = read_layered_state(&runtimes_root)
+                .ok()
+                .flatten()
+                .map(|ledger| ledger.active_profile)
+                .unwrap_or_else(|| "cpu".to_string());
+            if let Some(active) = existing {
+                let active_version =
+                    format!("engine-{}-{}", active.engine_abi, active.engine_version);
+                patch_runtime_state(
+                    app,
+                    store,
+                    MiniBackendRuntimePatch {
+                        requested_profile: Some(profile.to_string()),
+                        active_profile: Some(existing_profile),
+                        source: Some("downloaded-runtime".to_string()),
+                        runtime_manifest_url: Some(Some(manifest_url.to_string())),
+                        runtime_archive_url: Some(Some(first_url)),
+                        install_dir: Some(Some(active.engine_dir.to_string_lossy().to_string())),
+                        version: Some(Some(active_version)),
+                        last_error: Some(Some(message.clone())),
+                        status: Some("ready".to_string()),
+                        status_message: Some(Some(message.clone())),
+                        progress: Some(None),
+                        ..Default::default()
+                    },
+                )?;
+            } else {
+                patch_runtime_state(
+                    app,
+                    store,
+                    MiniBackendRuntimePatch {
+                        requested_profile: Some(profile.to_string()),
+                        active_profile: Some("cpu".to_string()),
+                        source: Some("no-runtime-installed".to_string()),
+                        runtime_manifest_url: Some(Some(manifest_url.to_string())),
+                        runtime_archive_url: Some(Some(first_url)),
+                        install_dir: Some(None),
+                        version: Some(None),
+                        last_error: Some(Some(message.clone())),
+                        status: Some("fallback".to_string()),
+                        status_message: Some(Some(message.clone())),
+                        progress: Some(None),
+                        ..Default::default()
+                    },
+                )?;
+            }
             log::warn!("mini-backend-runtime layered install failed: {message}");
             Ok(None)
         }
