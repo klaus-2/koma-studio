@@ -13,7 +13,9 @@ from pathlib import Path
 from typing import Literal, Protocol, cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
-from urllib.request import Request, urlopen
+from urllib.request import Request, build_opener
+
+from core.url_policy import SafeRedirectHandler, validate_download_url
 
 _HF_API_ROOT = "https://huggingface.co/api/models"
 _HF_RESOLVE_ROOT = "https://huggingface.co"
@@ -104,9 +106,13 @@ def report_bridge_file(
         report_fn(filename, completed, total)
 
 
+_SAFE_OPENER = build_opener(SafeRedirectHandler())
+
+
 def _open(request: Request) -> HTTPResponse:
+    validate_download_url(request.full_url)
     return cast(
-        HTTPResponse, urlopen(request, timeout=_SOCKET_TIMEOUT_SECONDS)  # noqa: S310
+        HTTPResponse, _SAFE_OPENER.open(request, timeout=_SOCKET_TIMEOUT_SECONDS)  # noqa: S310
     )
 
 
@@ -598,11 +604,16 @@ def ensure_file_from_hf(
     revision: str = "main",
     expected_sha256: str | None = None,
     expected_size: int | None = None,
+    require_sha256: bool = False,
 ) -> dict[str, object]:
     configured_sha = _normalize_sha(expected_sha256)
     if expected_sha256 and configured_sha is None:
         raise HFDownloadError(
             f"Invalid SHA256 checksum configured for '{repo}': {expected_sha256}"
+        )
+    if configured_sha is not None and set(configured_sha) == {"0"}:
+        raise HFDownloadError(
+            f"Placeholder SHA256 checksum is not allowed for '{repo}'."
         )
 
     selected_path, resolved_sha, download_url = resolve_hf_file(
@@ -611,6 +622,10 @@ def ensure_file_from_hf(
         revision=revision,
     )
     expected_sha = configured_sha or (resolved_sha or None)
+    if require_sha256 and not expected_sha:
+        raise HFDownloadError(
+            f"Missing required SHA256 checksum for '{repo}:{selected_path}'."
+        )
     report_bridge_file(selected_path)
 
     if target_path.exists():

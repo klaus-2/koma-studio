@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 
 from core.download_jobs import ACTIVE_STATES, get_job_manager
 from core.models_store import is_valid_model_id
+from core.url_policy import DownloadUrlPolicyError, validate_download_url
 from routers.model_install import install_managed_model_sync
 
 
@@ -52,6 +53,13 @@ async def create_model_download(payload: ModelDownloadRequest) -> dict[str, Any]
         raise HTTPException(status_code=400, detail="Invalid model_id.")
 
     checksum = (payload.checksum_sha256 or "").strip().lower()
+    if checksum and set(checksum) == {"0"}:
+        raise HTTPException(status_code=400, detail="Checksum placeholder is not allowed.")
+    if payload.download_url is not None:
+        try:
+            validate_download_url(str(payload.download_url))
+        except DownloadUrlPolicyError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
         declared_bytes = int(payload.expected_download_bytes or 0)

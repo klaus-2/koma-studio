@@ -18,6 +18,7 @@ from core.hf_download import (
     sha256_file,
 )
 from core.models_store import resolve_model_dir
+from core.url_policy import DownloadUrlPolicyError, validate_download_url
 from core.languages import normalize_language_code
 from models.detection.storage import ensure_detection_model_installed
 from models.enhance.storage import ENHANCE_MODEL_SPECS, ensure_enhance_model_installed
@@ -100,13 +101,17 @@ def _pororo_languages_for_source(language: str | None) -> list[str]:
 
 
 def _download_generic_model(model_id: str, extras: dict[str, Any]) -> dict[str, Any]:
-    url = str(extras.get("download_url") or "").strip()
+    enhance_spec = ENHANCE_MODEL_SPECS.get(model_id)
+    pinned_url = str(enhance_spec.get("url") or "").strip() if enhance_spec is not None else ""
+    url = pinned_url or str(extras.get("download_url") or "").strip()
     if not url:
         raise RuntimeError(f"Invalid managed model: {model_id}")
 
+    try:
+        url = validate_download_url(url)
+    except DownloadUrlPolicyError as exc:
+        raise RuntimeError(str(exc)) from exc
     parts = urlsplit(url)
-    if parts.scheme not in {"http", "https"} or not parts.netloc:
-        raise RuntimeError("Unsupported download URL scheme.")
 
     try:
         declared_bytes = int(extras.get("expected_download_bytes") or 0)
@@ -120,9 +125,7 @@ def _download_generic_model(model_id: str, extras: dict[str, Any]) -> dict[str, 
 
     expected_sha = str(extras.get("checksum_sha256") or "").strip() or None
     if expected_sha is not None and set(expected_sha) == {"0"}:
-        logger.warning("registry.checksum_placeholder", extra={"model_id": model_id})
-        expected_sha = None
-    enhance_spec = ENHANCE_MODEL_SPECS.get(model_id)
+        raise RuntimeError("Checksum placeholder is not allowed for direct model downloads.")
     if enhance_spec is not None:
         pinned_sha = str(enhance_spec.get("sha256") or "").strip().lower()
         if pinned_sha:

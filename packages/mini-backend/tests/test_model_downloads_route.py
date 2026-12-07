@@ -250,7 +250,7 @@ class GenericUrlDownloadTests(unittest.TestCase):
                 job, created = manager.submit(
                     "modelo_generico_url",
                     extras={
-                        "download_url": "https://example.invalid/model.bin",
+                        "download_url": "https://huggingface.co/example/model/resolve/main/model.bin",
                         "checksum_sha256": "a" * 64,
                     },
                 )

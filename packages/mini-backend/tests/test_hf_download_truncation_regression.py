@@ -67,8 +67,11 @@ class _ServerTestCase(unittest.TestCase):
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/model.bin"
         self._backoff = hf_download._MAX_BACKOFF_SECONDS
         hf_download._MAX_BACKOFF_SECONDS = 0.0
+        self._url_patch = unittest.mock.patch.object(hf_download, "validate_download_url", side_effect=lambda u: u)
+        self._url_patch.start()
 
     def tearDown(self) -> None:
+        self._url_patch.stop()
         hf_download._MAX_BACKOFF_SECONDS = self._backoff
         self.server.shutdown()
         self.server.server_close()
