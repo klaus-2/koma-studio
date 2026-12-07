@@ -34,7 +34,7 @@ from pipelines.ocr_stage import CachedOcrRequest, run_cached_ocr
 from pipelines.detection_seeds import (
     detect_text_seeds,
     normalize_detector_fields,
-    ocr_seeds_from_detections,
+    ocr_seeds_from_detections as ocr_seeds_from_detections,
     run_text_detector,
 )
 from models.segmentation.base_segmenter import SegmentInputRegion
@@ -185,9 +185,6 @@ def _cached_detection_record(raw: Mapping[str, object]) -> DetectionRecord | Non
 
 
 def _detect_image_hash(image: Image.Image) -> str:
-    if has_gpu and should_evict_gpu_caches(get_device_info()):
-        release_gpu_caches_for_clean()
-
     rgb = cast(RGBArray, np.asarray(image, dtype=np.uint8))
     return hash_image_array(rgb)
 

@@ -770,6 +770,15 @@ class LowVramStageEvictionTests(unittest.TestCase):
             ["segment:start", "segment:end", "translate:start", "translate:end"],
         )
 
+    def test_detect_image_hash_and_pipeline_eviction_imports(self) -> None:
+        from PIL import Image
+        import routers.pipeline as pipeline_router
+
+        digest = stages._detect_image_hash(Image.new("RGB", (4, 4), (1, 2, 3)))
+        self.assertIsInstance(digest, str)
+        self.assertGreater(len(digest), 0)
+        self.assertTrue(callable(getattr(pipeline_router, "should_evict_gpu_caches", None)))
+
 
 if __name__ == "__main__":
     unittest.main()

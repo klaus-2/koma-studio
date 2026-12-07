@@ -21,7 +21,12 @@ from core.cancellation import (
     get_execution_registry,
 )
 from core.config import clamp_llm_request_settings, get_config
-from core.device import build_device_payload, get_device_info, release_onnx_gpu_memory
+from core.device import (
+    build_device_payload,
+    get_device_info,
+    release_onnx_gpu_memory,
+    should_evict_gpu_caches,
+)
 from core.languages import (
     get_source_language_options,
     get_target_language_options,

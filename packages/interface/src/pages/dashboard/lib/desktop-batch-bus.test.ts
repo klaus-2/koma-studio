@@ -181,6 +181,15 @@ describe('publishBatchState', () => {
       mod.publishBatchState({ phase: 'running', done: 0, total: 1 }),
     ).not.toThrow();
   });
+
+  it('coerces fractional or negative batch counts to u32 integers', async () => {
+    const setState = makeSetStateMock();
+    const { mod } = await loadBus({ batch: { setState } });
+
+    mod.publishBatchState({ phase: 'running', done: 0.5, total: 2.9 });
+
+    expect(setState).toHaveBeenCalledWith({ phase: 'running', done: 0, total: 2 });
+  });
 });
 
 describe('setWindowDirty', () => {

@@ -35,14 +35,22 @@ const logPublishFailure = (message: string, error: unknown): void => {
     ?.catch(() => undefined);
 };
 
+const toU32 = (value: number): number =>
+  Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+
 const sendBatchState = (state: DesktopBatchStatePayload): void => {
   const bridge = desktopBridge.desktop;
   const setState = bridge?.batch?.setState;
   if (!setState) {
     return;
   }
+  const normalized: DesktopBatchStatePayload = {
+    phase: state.phase,
+    done: toU32(state.done),
+    total: toU32(state.total),
+  };
   try {
-    void setState(state).catch((error: unknown) => {
+    void setState(normalized).catch((error: unknown) => {
       logPublishFailure('batch state publish failed', error);
     });
   } catch (error: unknown) {
