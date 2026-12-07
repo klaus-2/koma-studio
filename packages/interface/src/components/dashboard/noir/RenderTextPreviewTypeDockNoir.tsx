@@ -1,4 +1,4 @@
-import React, { cloneElement, isValidElement, useCallback, useEffect, useId, useRef, useState } from 'react';
+import React, { cloneElement, isValidElement, useCallback, useId } from 'react';
 import { m } from 'framer-motion';
 import {
   OverlayParentProvider,
@@ -28,6 +28,7 @@ import type {
 } from '../../../typography/types';
 import type { RenderTextStyle } from '../../../utils/renderText';
 import { DEFAULT_RENDER_STYLE } from '../../../constants/dashboard.constants';
+import { useDeferredRange } from '../render-text-preview/useDeferredRange';
 import { buildDefaultRegionRenderText } from '../../../utils/dashboard.region.utils';
 import {
   applyNativeTextEffectPreset,
@@ -149,16 +150,8 @@ function FineRange({ min, max, step, value, onChange, id, 'aria-label': ariaLabe
   min: number; max: number; step: number; value: number; onChange: (v: number) => void; display?: string;
   id?: string; 'aria-label'?: string;
 }) {
-  const [draft, setDraft] = useState(value);
-  const draggingRef = useRef(false);
-  const onChangeRef = useRef(onChange);
-  useEffect(() => {
-    onChangeRef.current = onChange;
-  });
-
-  useEffect(() => {
-    if (!draggingRef.current) setDraft(value);
-  }, [value]);
+  const { draft, onPointerDown, onPointerUp, onPointerCancel, onChange: handleChange } =
+    useDeferredRange({ value, onChange });
 
   return (
     <div className="flex items-center gap-2">
@@ -170,31 +163,10 @@ function FineRange({ min, max, step, value, onChange, id, 'aria-label': ariaLabe
         step={step}
         value={draft}
         aria-label={ariaLabel}
-        onPointerDown={() => {
-          draggingRef.current = true;
-        }}
-        onPointerUp={(e) => {
-          draggingRef.current = false;
-          const next = Number(e.currentTarget.value);
-          if (Number.isFinite(next)) {
-            setDraft(next);
-            onChangeRef.current(next);
-          }
-        }}
-        onPointerCancel={(e) => {
-          draggingRef.current = false;
-          const next = Number(e.currentTarget.value);
-          if (Number.isFinite(next)) {
-            setDraft(next);
-            onChangeRef.current(next);
-          }
-        }}
-        onChange={(e) => {
-          const next = Number(e.target.value);
-          if (!Number.isFinite(next)) return;
-          setDraft(next);
-          if (!draggingRef.current) onChangeRef.current(next);
-        }}
+        onPointerDown={onPointerDown}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        onChange={handleChange}
         className="koma-noir-range h-1 flex-1 cursor-pointer appearance-none rounded-none bg-ink accent-crimson"
       />
       <span className="min-w-[42px] text-right font-mono text-[10px] font-bold text-crimson">

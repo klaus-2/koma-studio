@@ -1,41 +1,20 @@
-import React, { MouseEvent, useEffect, useState } from 'react';
+import React, { useEffect, useState, type MouseEvent } from 'react';
 import { m } from 'framer-motion';
-import { AlertTriangle, Bug, Cpu, Globe, Rocket, Zap } from 'lucide-react';
+import { Bug, Globe } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@koma/ui/components/tooltip';
-import type { DesktopMiniBackendRuntimeState } from '../../../types';
-import { useI18n } from '../../../i18n';
 import { FooterStatusMessage } from '../FooterStatusMessage';
-import type { RuntimeExecutionNotice, StatusMessageTone } from '../../../types/dashboard.types';
-import type { AioDeviceInfo } from '../../../models/aioStageCatalog';
 import { cn } from '../../../utils/dashboard.utils';
 import AioBatchProgressBadge from '../AioBatchProgressBadge';
 import AioBatchPausedBadge from '../AioBatchPausedBadge';
 import AioStageTimingPanel from '../AioStageTimingPanel';
-import { deriveAioFooterProcessingLabel } from '../../../pages/dashboard/hooks/aio-snapshot-state';
-import { useAioBatchPauseStore } from '../../../pages/dashboard/stores/aio-batch-pause-store';
-import { useAioPipelineStore } from '../../../pages/dashboard/stores/aio-pipeline-store';
-import { useStatusStore } from '../../../pages/dashboard/stores/status-store';
-import { useUiShellStore } from '../../../pages/dashboard/stores/ui-shell-store';
 import { canOpenLogsFolder, openLogsFolderOrReport } from '../../../lib/open-logs-folder';
-import { useWorkspacePersistenceStore } from '../../../pages/dashboard/stores/workspace-persistence-store';
-import FooterMemoryMeter, { type FooterMemoryMeterData } from '../footer/FooterMemoryMeter';
-
-interface DashboardFooterProps {
-  statusMessage?: string;
-  statusMessageTone?: StatusMessageTone;
-  workspaceStatus?: 'idle' | 'saving' | 'saved' | 'error';
-  workspaceStatusDetail?: string;
-  workspaceLastSavedAt?: number | null;
-  miniBackendRuntimeState?: DesktopMiniBackendRuntimeState | null;
-  aioDeviceInfo?: AioDeviceInfo | null;
-  processing?: boolean;
-  openBugReportModal: (event: MouseEvent<HTMLElement>) => void;
-  openProjectExternalLink: (event: MouseEvent<HTMLElement>, url: string) => void | Promise<void>;
-  projectDiscordUrl: string;
-  projectWebsiteUrl: string;
-  runtimeExecutionNotice?: RuntimeExecutionNotice | null;
-  openSettingsOnRuntimeTab?: () => void; memoryStats?: FooterMemoryMeterData | null;
-}
+import FooterMemoryMeter from '../footer/FooterMemoryMeter';
+import {
+  formatRuntimeBytes,
+  useDashboardFooterData,
+  type DashboardFooterProps,
+} from '../useDashboardFooterData';
+import { useAioPipelineStore } from '../../../pages/dashboard/stores/aio-pipeline-store';
 
 const TONE_TEXT: Record<string, string> = {
   info: 'text-paper', success: 'text-mint', error: 'text-crimson',
@@ -52,161 +31,36 @@ const RT_TONE: Record<string, string> = {
   error: 'text-crimson border-crimson/40', progress: 'text-azure border-azure/40',
 };
 
-const DashboardFooterNoir: React.FC<DashboardFooterProps> = ({
-  statusMessage: statusMessageProp,
-  statusMessageTone: statusMessageToneProp,
-  workspaceStatus: workspaceStatusProp,
-  workspaceStatusDetail: workspaceStatusDetailProp,
-  workspaceLastSavedAt: workspaceLastSavedAtProp,
-  miniBackendRuntimeState, aioDeviceInfo,
-  processing: processingProp,
-  openBugReportModal, openProjectExternalLink,
-  projectDiscordUrl, projectWebsiteUrl,
-  runtimeExecutionNotice: runtimeExecutionNoticeProp,
-  openSettingsOnRuntimeTab, memoryStats,
-}) => {
-  const { t, translateDynamic, localeTag } = useI18n();
+const DashboardFooterNoir: React.FC<DashboardFooterProps> = (props) => {
+  const {
+    miniBackendRuntimeState,
+    openBugReportModal,
+    openProjectExternalLink,
+    projectDiscordUrl,
+    projectWebsiteUrl,
+    openSettingsOnRuntimeTab,
+    memoryStats,
+  } = props;
   const [runtimeTooltipOpen, setRuntimeTooltipOpen] = useState(false);
-
-  const statusMessageStore = useStatusStore((s) => s.statusMessage);
-  const statusMessageToneStore = useStatusStore((s) => s.statusMessageTone);
-  const setTonedStatus = useStatusStore((s) => s.setTonedStatus);
-  const runtimeExecutionNoticeStore = useStatusStore((s) => s.runtimeExecutionNotice);
-  const processingStore = useUiShellStore((s) => s.processing);
-  const batchPauseActive = useAioBatchPauseStore((s) => s.pausePhase !== 'idle');
-  const progressStore = useUiShellStore((s) => s.progress);
-  const mode = useUiShellStore((s) => s.mode);
-  const aioExecutionStatus = useAioPipelineStore((s) => s.aioExecutionStatus);
-  const workspaceStatusStore = useWorkspacePersistenceStore((s) => s.workspaceStatus);
-  const workspaceStatusDetailStore = useWorkspacePersistenceStore((s) => s.workspaceStatusDetail);
-  const workspaceLastSavedAtStore = useWorkspacePersistenceStore((s) => s.workspaceLastSavedAt);
-
-  const statusMessage = statusMessageProp ?? statusMessageStore;
-  const statusMessageTone = statusMessageToneProp ?? statusMessageToneStore ?? 'info';
-  const processing = processingProp ?? processingStore;
-  const workspaceStatus = workspaceStatusProp ?? workspaceStatusStore;
-  const workspaceStatusDetail = workspaceStatusDetailProp ?? workspaceStatusDetailStore;
-  const workspaceLastSavedAt = workspaceLastSavedAtProp ?? workspaceLastSavedAtStore;
-  const runtimeExecutionNotice = runtimeExecutionNoticeProp ?? runtimeExecutionNoticeStore;
-
-  const aioFooterProcessingLabel = deriveAioFooterProcessingLabel({
-    mode,
+  const {
+    t,
+    setTonedStatus,
+    statusMessageTone,
     processing,
-    executionStatus: aioExecutionStatus,
-    manualScopeLabel: t('dashboard.status.aioScopeManual'),
-    autoScopeLabel: t('dashboard.status.aioScopeAuto'),
-  });
-
-  const normalizeMessage = (message?: string | null) => {
-    if (!message) return message ?? '';
-    if (message.includes('.')) {
-      const translated = translateDynamic(message);
-      if (translated !== message) return translated;
-    }
-    return message;
-  };
-
-  const footerMessage = processing && aioFooterProcessingLabel ? aioFooterProcessingLabel : normalizeMessage(statusMessage);
-  const lastSavedLabel = workspaceLastSavedAt
-    ? new Date(workspaceLastSavedAt).toLocaleTimeString(localeTag, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-    : t('dashboard.footer.lastSave.never');
-
-  const runtimeSourceLabel = (source: DesktopMiniBackendRuntimeState['source']) => {
-    if (source === 'no-runtime-installed') return t('dashboard.footer.runtime.notInstalled');
-    return source === 'downloaded-runtime'
-      ? t('dashboard.footer.runtime.downloaded')
-      : t('dashboard.footer.runtime.embedded');
-  };
-
-  const gpuInfoLabel = (() => {
-    const gpuName = miniBackendRuntimeState?.gpuName ?? aioDeviceInfo?.name;
-    const vramGb = miniBackendRuntimeState?.vramGb ?? aioDeviceInfo?.vram_gb;
-    const activeProfile = miniBackendRuntimeState?.activeProfile;
-    if (!gpuName && !activeProfile) return null;
-    if (gpuName) return vramGb ? `${gpuName} (${vramGb} GB VRAM)` : gpuName;
-    if (activeProfile && activeProfile !== 'cpu') {
-      const names: Record<string, string> = {
-        'nvidia-cuda': 'NVIDIA CUDA', 'nvidia-cuda-legacy': 'NVIDIA CUDA Legacy',
-        'nvidia-tensorrt': 'NVIDIA TensorRT', 'amd-rocm': 'AMD ROCm',
-        'intel-openvino': 'Intel OpenVINO', 'apple-mps': 'Apple Silicon GPU',
-      };
-      const label = names[activeProfile] ?? activeProfile;
-      return miniBackendRuntimeState?.source === 'no-runtime-installed'
-        ? `Recommended profile: ${label}`
-        : label;
-    }
-    return 'CPU';
-  })();
-
-  const formatProfileLabel = (p: string) => ({
-    'nvidia-cuda': 'CUDA', 'nvidia-cuda-legacy': 'CUDA Legacy', 'nvidia-tensorrt': 'TensorRT',
-    'intel-openvino': 'OpenVINO', cpu: 'CPU',
-  }[p] ?? 'CPU');
-
-  const formatRuntimeBytes = (value: number) => {
-    if (!Number.isFinite(value) || value <= 0) return '0 B';
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    let size = value, i = 0;
-    while (size >= 1024 && i < units.length - 1) { size /= 1024; i += 1; }
-    return `${size.toFixed(size >= 10 || i === 0 ? 0 : 1)} ${units[i]}`;
-  };
-
-  const hasFallback = miniBackendRuntimeState?.status === 'fallback' || miniBackendRuntimeState?.requestedProfile !== miniBackendRuntimeState?.activeProfile;
-  const cpuWithGpuAvailable = miniBackendRuntimeState?.activeProfile === 'cpu' && aioDeviceInfo?.has_gpu === true;
-
-  const runtimeBadge = (() => {
-    if (!miniBackendRuntimeState) return null;
-    const s = miniBackendRuntimeState.status;
-    if (['resolving', 'checking', 'downloading', 'verifying', 'extracting'].includes(s)) {
-      const progressLabel = s === 'downloading' && miniBackendRuntimeState.progress
-        ? ` ${Math.round(miniBackendRuntimeState.progress.percent)}%` : '';
-      const warmupWithoutBytes =
-        (s === 'resolving' || s === 'checking') && !miniBackendRuntimeState.progress;
-      return {
-        label: `Runtime${progressLabel}`,
-        tone: 'progress' as const,
-        title: t('dashboard.footer.runtime.preparingTitle'),
-        detail: warmupWithoutBytes
-          ? t('dashboard.footer.runtime.warmupDetail')
-          : normalizeMessage(miniBackendRuntimeState.statusMessage) ?? t('dashboard.footer.runtime.preparingDetail'),
-        icon: Rocket,
-      };
-    }
-    if (s === 'error') {
-      return {
-        label: t('dashboard.footer.runtime.errorLabel'), tone: 'error' as const, title: t('dashboard.footer.runtime.errorTitle'),
-        detail: normalizeMessage(miniBackendRuntimeState.statusMessage) ?? miniBackendRuntimeState.lastError ?? t('dashboard.footer.runtime.errorDetail'), icon: AlertTriangle
-      };
-    }
-    if (hasFallback) {
-      return {
-        label: t('dashboard.footer.runtime.fallback.label'), tone: 'fallback' as const,
-        title: cpuWithGpuAvailable ? t('dashboard.footer.runtime.cpuAlert.title') : t('dashboard.footer.runtime.fallback.title'),
-        detail: cpuWithGpuAvailable ? t('dashboard.footer.runtime.cpuAlert.detail') : t('dashboard.footer.runtime.fallback.detail', {
-          requested: formatProfileLabel(miniBackendRuntimeState.requestedProfile),
-          active: formatProfileLabel(miniBackendRuntimeState.activeProfile),
-        }), icon: AlertTriangle
-      };
-    }
-    if (miniBackendRuntimeState.source === 'no-runtime-installed') {
-      return {
-        label: t('dashboard.footer.runtime.notInstalled'), tone: 'fallback' as const,
-        title: t('dashboard.footer.runtime.notInstalledTitle'),
-        detail: normalizeMessage(miniBackendRuntimeState.statusMessage)
-          ?? t('dashboard.footer.runtime.notInstalledDetail'),
-        icon: AlertTriangle,
-      };
-    }
-    switch (miniBackendRuntimeState.activeProfile) {
-      case 'nvidia-tensorrt': return { label: 'TensorRT', tone: 'tensorrt' as const, title: t('dashboard.footer.runtime.tensorrt.title'), detail: t('dashboard.footer.runtime.tensorrt.detail'), icon: Rocket };
-      case 'nvidia-cuda': return { label: 'CUDA', tone: 'cuda' as const, title: t('dashboard.footer.runtime.cuda.title'), detail: t('dashboard.footer.runtime.cuda.detail'), icon: Zap };
-      case 'nvidia-cuda-legacy': return { label: t('dashboard.footer.runtime.legacy.label'), tone: 'legacy' as const, title: t('dashboard.footer.runtime.legacy.title'), detail: t('dashboard.footer.runtime.legacy.detail'), icon: Cpu };
-      case 'intel-openvino': return { label: 'OpenVINO', tone: 'openvino' as const, title: t('dashboard.footer.runtime.openvino.title'), detail: t('dashboard.footer.runtime.openvino.detail'), icon: Cpu };
-      default: return { label: 'CPU', tone: 'cpu' as const, title: cpuWithGpuAvailable ? t('dashboard.footer.runtime.cpuAlert.title') : t('dashboard.footer.runtime.cpu.title'), detail: cpuWithGpuAvailable ? t('dashboard.footer.runtime.cpuAlert.detail') : t('dashboard.footer.runtime.cpu.detail'), icon: Cpu };
-    }
-  })();
-
-  const showConfigCta = hasFallback && runtimeBadge?.tone === 'fallback';
+    batchPauseActive,
+    progressStore,
+    workspaceStatus,
+    workspaceStatusDetail,
+    runtimeExecutionNotice,
+    aioFooterProcessingLabel,
+    footerMessage,
+    normalizeMessage,
+    lastSavedLabel,
+    runtimeSourceLabel,
+    gpuInfoLabel,
+    runtimeBadge,
+    showConfigCta,
+  } = useDashboardFooterData(props);
 
   useEffect(() => { setRuntimeTooltipOpen(!!runtimeExecutionNotice); }, [runtimeExecutionNotice]);
   const handleRuntimeTooltipOpenChange = (next: boolean) => setRuntimeTooltipOpen(runtimeExecutionNotice ? true : next);

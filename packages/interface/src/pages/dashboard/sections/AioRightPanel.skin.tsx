@@ -29,6 +29,17 @@ const AIO_PANEL_NOIR = {
   label: 'font-mono text-[9px] uppercase tracking-[0.16em] text-paper-dim',
 } as const;
 
+export const AIO_SKIN_TOKENS = {
+  classic: {
+    '--koma-aio-gap': '0.5rem',
+    '--koma-aio-radius': 'var(--koma-radius-md, 6px)',
+  },
+  noir: {
+    '--koma-aio-gap': '0.375rem',
+    '--koma-aio-radius': '0px',
+  },
+} as const;
+
 export const aioPanelClasses = (noir: boolean) =>
   noir ? AIO_PANEL_NOIR : AIO_PANEL_CLASSIC;
 

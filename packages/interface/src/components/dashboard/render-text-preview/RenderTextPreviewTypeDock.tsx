@@ -24,6 +24,7 @@ import type {
 } from '../../../typography/types';
 import type { RenderTextStyle } from '../../../utils/renderText';
 import { DEFAULT_RENDER_STYLE } from '../../../constants/dashboard.constants';
+import { useDeferredRange } from './useDeferredRange';
 import {
   applyNativeTextEffectPreset,
   NATIVE_TEXT_EFFECT_PRESETS,
@@ -48,6 +49,18 @@ import { FillStylePopover } from '../../color/FillStylePopover';
 import { RenderEffectPopover } from '../../color/RenderEffectPopover';
 import { TextEffectPopover } from '../../color/TextEffectPopover';
 import { FontFamilySelect } from '../../fonts/FontFamilySelect';
+
+function ClassicDeferredRange(props: {
+  min: number; max: number; step: number; value: number; unit: string; onChange: (next: number) => void;
+}) {
+  const { draft, ...handlers } = useDeferredRange({ value: props.value, onChange: props.onChange });
+  return (
+    <div className="koma-type-dock__fine-control">
+      <input type="range" className="koma-type-dock__fine-range" min={props.min} max={props.max} step={props.step} value={draft} {...handlers} />
+      <span className="koma-type-dock__fine-value">{Math.round(draft)}{props.unit}</span>
+    </div>
+  );
+}
 
 interface RenderTextPreviewTypeDockProps {
   dockLeft: number;
@@ -615,60 +628,41 @@ const RenderTextPreviewTypeDock = ({
               <span className="koma-type-dock__fine-label">
                 {t('renderPreview.maxSize')}
               </span>
-              <div className="koma-type-dock__fine-control">
-                <input
-                  type="range"
-                  className="koma-type-dock__fine-range"
-                  min={8}
-                  max={160}
-                  step={1}
-                  value={Math.round(selectedRegionStyle.fontSize)}
-                  onChange={(e) => {
-                    const next = Math.round(Number(e.target.value));
-                    updateSelectedRegionStyle((s) => ({
-                      ...s,
-                      fontSize: next,
-                      minFontSize: Math.min(
-                        Math.round(s.minFontSize),
-                        next,
-                      ),
-                    }));
-                  }}
-                />
-                <span className="koma-type-dock__fine-value">
-                  {Math.round(selectedRegionStyle.fontSize)}px
-                </span>
-              </div>
+              <ClassicDeferredRange
+                min={8}
+                max={160}
+                step={1}
+                value={Math.round(selectedRegionStyle.fontSize)}
+                unit="px"
+                onChange={(raw) => {
+                  const next = Math.round(raw);
+                  updateSelectedRegionStyle((s) => ({
+                    ...s,
+                    fontSize: next,
+                    minFontSize: Math.min(Math.round(s.minFontSize), next),
+                  }));
+                }}
+              />
             </div>
 
             <div className="koma-type-dock__fine-field">
               <span className="koma-type-dock__fine-label">
                 {t('renderPreview.minSize')}
               </span>
-              <div className="koma-type-dock__fine-control">
-                <input
-                  type="range"
-                  className="koma-type-dock__fine-range"
-                  min={6}
-                  max={Math.max(6, Math.round(selectedRegionStyle.fontSize))}
-                  step={1}
-                  value={Math.round(selectedRegionStyle.minFontSize)}
-                  onChange={(e) => {
-                    const next = Math.round(Number(e.target.value));
-                    updateSelectedRegionStyle((s) => ({
-                      ...s,
-                      minFontSize: clamp(
-                        next,
-                        6,
-                        Math.max(6, Math.round(s.fontSize)),
-                      ),
-                    }));
-                  }}
-                />
-                <span className="koma-type-dock__fine-value">
-                  {Math.round(selectedRegionStyle.minFontSize)}px
-                </span>
-              </div>
+              <ClassicDeferredRange
+                min={6}
+                max={Math.max(6, Math.round(selectedRegionStyle.fontSize))}
+                step={1}
+                value={Math.round(selectedRegionStyle.minFontSize)}
+                unit="px"
+                onChange={(raw) => {
+                  const next = Math.round(raw);
+                  updateSelectedRegionStyle((s) => ({
+                    ...s,
+                    minFontSize: clamp(next, 6, Math.max(6, Math.round(s.fontSize))),
+                  }));
+                }}
+              />
             </div>
 
             <div className="koma-type-dock__fine-field">
