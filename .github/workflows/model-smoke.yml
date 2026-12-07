@@ -1,0 +1,35 @@
+name: Model Smoke (Slow / Real Weights)
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+jobs:
+  model-smoke:
+    name: Real model smoke tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packages/mini-backend/requirements.txt
+      - name: Cache HuggingFace model weights
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-smoke-${{ runner.os }}-${{ hashFiles('packages/mini-backend/models/manifests/model-assets.json') }}
+          restore-keys: hf-smoke-${{ runner.os }}-
+      - name: Install mini-backend CPU & test dependencies
+        run: |
+          python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu -r packages/mini-backend/requirements.txt
+          python -m pip install -r packages/mini-backend/requirements-test.txt
+      - name: Run static model checks & slow smoke tests
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python packages/mini-backend/scripts/validate_all_models.py --static
+          python -m pytest packages/mini-backend -m slow -q

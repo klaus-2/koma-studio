@@ -272,7 +272,58 @@ jobs:
       - name: Unit tests (pytest, default = not slow)
         run: python -m pytest packages/mini-backend -q
       - name: Model asset manifest is in sync with upstream
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: python packages/mini-backend/scripts/generate_model_asset_manifest.py --check
+
+  tauri-rust-windows:
+    name: Tauri Rust Windows (clippy · test)
+    needs: changes
+    if: ${{ needs.changes.outputs.rust == 'true' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/tauri/src-tauri -> target
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Sync bundled Python backend overlay resource
+        run: node scripts/release/build-backend-overlay.mjs --sync-tauri-resource
+      - name: Clippy
+        run: cargo clippy --manifest-path apps/tauri/src-tauri/Cargo.toml --all-targets -- -D warnings
+      - name: Unit tests
+        run: cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml --lib
+
+  mini-backend-windows:
+    name: Mini-backends Windows (Python)
+    needs: changes
+    if: ${{ needs.changes.outputs.python == 'true' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packages/mini-backend/requirements.txt
+      - name: Install mini-backend CPU dependencies
+        run: python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu -r packages/mini-backend/requirements.txt
+      - name: Install mini-backend test dependencies
+        run: python -m pip install -r packages/mini-backend/requirements-test.txt
+      - name: Unit tests (Windows)
+        run: python -m pytest packages/mini-backend -q
+      - name: Offline manifest & static model checks
+        run: |
+          python packages/mini-backend/scripts/generate_model_asset_manifest.py --check-offline
+          python packages/mini-backend/scripts/validate_all_models.py --static
 
   hygiene:
     name: Repository hygiene

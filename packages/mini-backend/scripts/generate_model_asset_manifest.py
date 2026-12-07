@@ -41,9 +41,44 @@ PADDLEOCR_MODELS: dict[str, tuple[str, str]] = {
 }
 
 
+def _request_headers(url: str) -> dict[str, str]:
+    headers = {"User-Agent": USER_AGENT}
+    lower = url.lower()
+    if "api.github.com" in lower or "github.com" in lower:
+        token = (os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") or "").strip()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+    elif "huggingface.co" in lower or "hf.co" in lower:
+        token = (os.getenv("HF_TOKEN") or "").strip()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
+def _urlopen_with_retry(request: urllib.request.Request, *, retries: int = 3) -> Any:
+    import time as _time
+    import urllib.error
+
+    last_exc: Exception | None = None
+    for attempt in range(retries):
+        try:
+            return urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS)
+        except urllib.error.HTTPError as exc:
+            last_exc = exc
+            if exc.code not in {429, 500, 502, 503, 504} or attempt + 1 >= retries:
+                raise
+        except urllib.error.URLError as exc:
+            last_exc = exc
+            if attempt + 1 >= retries:
+                raise
+        _time.sleep(1.5 * (2**attempt))
+    assert last_exc is not None
+    raise last_exc
+
+
 def _get(url: str) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+    request = urllib.request.Request(url, headers=_request_headers(url))
+    with _urlopen_with_retry(request) as response:
         return response.read()
 
 
@@ -54,8 +89,8 @@ def _get_json(url: str) -> Any:
 def _download_sha256(url: str, expected_size: int | None = None) -> tuple[int, str]:
     digest = hashlib.sha256()
     size = 0
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+    request = urllib.request.Request(url, headers=_request_headers(url))
+    with _urlopen_with_retry(request) as response:
         declared = response.headers.get("Content-Length")
         declared_bytes = int(declared) if declared and declared.isdigit() else None
         if expected_size is not None and declared_bytes is not None and declared_bytes != expected_size:
@@ -110,8 +145,8 @@ def _github_release_assets(repo: str, tag: str) -> dict[str, dict[str, Any]]:
 
 
 def _github_asset(url: str) -> dict[str, Any]:
-    request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+    request = urllib.request.Request(url, method="HEAD", headers=_request_headers(url))
+    with _urlopen_with_retry(request) as response:
         size = int(response.headers.get("Content-Length") or 0)
     if size <= 0:
         raise SystemExit(f"missing size for release asset {url}")
@@ -579,11 +614,69 @@ def _same_size(current: str, size: str) -> bool:
     return abs(current_bytes - size_bytes) <= max(1024, size_bytes * 0.02)
 
 
+def _check_offline_snapshot() -> int:
+    if not SNAPSHOT_PATH.exists():
+        print(f"missing snapshot: {SNAPSHOT_PATH}")
+        return 1
+    try:
+        snapshot = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        print(f"invalid snapshot JSON: {exc}")
+        return 1
+    models = snapshot.get("models")
+    if not isinstance(models, dict) or not models:
+        print("snapshot models map is missing or empty")
+        return 1
+    for model_id, entry in models.items():
+        if not isinstance(entry, dict):
+            print(f"malformed model entry: {model_id}")
+            return 1
+        raw_assets = entry.get("assets")
+        if isinstance(raw_assets, list):
+            asset_list = raw_assets
+        elif isinstance(entry.get("languages"), dict):
+            asset_list = []
+            if isinstance(entry.get("detection"), dict):
+                asset_list.append(entry["detection"])
+            for lang_entry in entry["languages"].values():
+                if isinstance(lang_entry, dict):
+                    asset_list.append(lang_entry)
+        else:
+            print(f"malformed model entry: {model_id}")
+            return 1
+        asset_sum = 0
+        for asset in asset_list:
+            sha = str(asset.get("sha256") or "")
+            size = int(asset.get("size") or 0)
+            if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha.lower()) or size <= 0:
+                print(f"invalid asset in {model_id}: {asset}")
+                return 1
+            asset_sum += size
+        if isinstance(raw_assets, list):
+            if int(entry.get("totalBytes") or 0) != asset_sum:
+                print(f"totalBytes mismatch in {model_id}: {entry.get('totalBytes')} != {asset_sum}")
+                return 1
+        elif int(entry.get("totalBytes") or 0) <= 0:
+            print(f"invalid totalBytes in {model_id}: {entry.get('totalBytes')}")
+            return 1
+    drifted = registry_size_drift(snapshot)
+    if drifted:
+        print("registry fileSize drift warnings:")
+        for line in drifted:
+            print(f"  - {line}")
+    print(f"offline snapshot OK ({len(models)} models)")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="fail when the snapshot drifted")
+    parser.add_argument("--check-offline", action="store_true", help="validate local snapshot without network")
     parser.add_argument("--verify", action="store_true", help="re-download and hash every asset")
     args = parser.parse_args()
+
+    if args.check_offline:
+        return _check_offline_snapshot()
 
     snapshot = build_snapshot(verify=args.verify)
     payload = serialize(snapshot)

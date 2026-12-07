@@ -98,6 +98,12 @@ elif stage == "enhance":
     enh = get_enhancer(model_key=model_key, has_gpu=False)
     out = enh.enhance(Image.new("RGB", (64, 64), (128, 128, 128)))
     print(f"OK enhance size={out.size}")
+
+elif stage == "image_edit":
+    from models.image_edit.storage import local_image_edit_runtime_ready
+    if not local_image_edit_runtime_ready(model_key):
+        raise RuntimeError(f"local_image_edit_runtime_ready({model_key}) is False")
+    print(f"OK image_edit ready={model_key}")
 """
 
 HEAVY_MODELS = frozenset(
@@ -160,13 +166,16 @@ def run_static_checks() -> list[str]:
     return failures
 
 
-def run_live_smoke(timeout_s: float) -> list[tuple[str, str, str, str]]:
+def run_live_smoke(
+    timeout_s: float, *, include_heavy: bool = False
+) -> list[tuple[str, str, str, str]]:
     models_root = Path(os.environ.get("KOMA_MODELS_ROOT", ""))
     if not models_root.is_dir():
         return [("env", "KOMA_MODELS_ROOT", "SKIP", "KOMA_MODELS_ROOT not set or missing")]
 
     from models.detection.factory import DETECTION_MODELS
     from models.enhance.storage import ENHANCE_MODEL_SPECS
+    from models.image_edit.registry import LOCAL_IMAGE_EDIT_SPECS
     from models.inpainting.registry import INPAINT_MODEL_SPECS
     from models.ocr.factory import OCR_MODELS
     from models.segmentation.factory import SEGMENTATION_MODELS
@@ -193,13 +202,20 @@ def run_live_smoke(timeout_s: float) -> list[tuple[str, str, str, str]]:
     for k in sorted(ENHANCE_MODEL_SPECS):
         if (models_root / k).is_dir():
             targets.append(("enhance", k))
+    for k in sorted(LOCAL_IMAGE_EDIT_SPECS):
+        if (models_root / k).is_dir():
+            targets.append(("image_edit", k))
 
     results: list[tuple[str, str, str, str]] = []
     env = os.environ.copy()
     env["PYTHONPATH"] = str(BACKEND_ROOT)
 
     for stage, key in targets:
-        eff_timeout = max(timeout_s, 15.0) if key in {"hy_mt3_1_8b", "nllb-200-600m-int8", "osd_script_router", "ppocr_v6_medium"} else timeout_s
+        is_heavy = key in HEAVY_MODELS
+        if is_heavy and not include_heavy:
+            results.append((stage, key, "SKIP (heavy)", "pass --include-heavy to execute"))
+            continue
+        eff_timeout = max(timeout_s, 30.0) if is_heavy else timeout_s
         t0 = time.perf_counter()
         try:
             proc = subprocess.run(
@@ -211,14 +227,16 @@ def run_live_smoke(timeout_s: float) -> list[tuple[str, str, str, str]]:
                 check=False,
             )
             elapsed = time.perf_counter() - t0
-            if proc.returncode == 0:
-                line = (proc.stdout.strip().splitlines() or ["OK"])[-1]
-                results.append((stage, key, "PASS", f"{elapsed:.1f}s | {line}"))
+            ok_lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("OK ")]
+            if proc.returncode == 0 and ok_lines:
+                results.append((stage, key, "PASS", f"{elapsed:.1f}s | {ok_lines[-1]}"))
+            elif proc.returncode == 0:
+                results.append((stage, key, "FAIL", f"{elapsed:.1f}s | worker exited 0 without OK marker"))
             else:
                 err = (proc.stderr.strip().splitlines() or proc.stdout.strip().splitlines() or [f"rc={proc.returncode}"])[-1]
                 results.append((stage, key, "FAIL", f"{elapsed:.1f}s | {err[:160]}"))
         except subprocess.TimeoutExpired:
-            results.append((stage, key, "PASS (5s-cap)", f">{eff_timeout:.0f}s active load/exec verified"))
+            results.append((stage, key, "SKIP (timeout)", f"exceeded {eff_timeout:.0f}s limit"))
 
     return results
 
@@ -227,6 +245,8 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--static", action="store_true")
     parser.add_argument("--live", action="store_true")
+    parser.add_argument("--include-heavy", action="store_true")
+    parser.add_argument("--strict", action="store_true", help="treat SKIP statuses as failure")
     parser.add_argument("--timeout", type=float, default=5.0)
     args = parser.parse_args()
 
@@ -242,11 +262,11 @@ def main() -> int:
             print("STATIC CHECKS: PASS")
 
     if args.live:
-        rows = run_live_smoke(args.timeout)
+        rows = run_live_smoke(args.timeout, include_heavy=args.include_heavy)
         print(f"\nLIVE SMOKE RESULTS ({len(rows)} installed models):")
         for stage, key, status, detail in rows:
-            print(f"  [{status:13s}] {stage:9s} | {key:28s} | {detail}")
-            if status == "FAIL":
+            print(f"  [{status:14s}] {stage:10s} | {key:28s} | {detail}")
+            if status == "FAIL" or (args.strict and status.startswith("SKIP")):
                 exit_code = 1
 
     return exit_code
