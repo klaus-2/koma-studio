@@ -274,6 +274,16 @@ pub fn render_proposal_embed(
         truncate_chars(&proposal.body, 900)
     );
 
+    if let Some(path) = proposal
+        .file_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+    {
+        let safe_display = path.replace('`', "'");
+        desc.push_str(&format!("\n\n**Proposed file:** `{safe_display}`"));
+    }
+
     if !similar.is_empty() {
         desc.push_str("\n\n**Similar existing issues/PRs found (check before confirming):**\n");
         for item in similar.iter().take(3) {
@@ -292,8 +302,12 @@ pub fn render_proposal_embed(
         desc.push_str("\n\n-# `GITHUB_TOKEN` is unset on the bot — click **Open on GitHub** to submit it pre-filled with your own account.");
     }
 
+    let confirmation_note = match proposal.kind {
+        ProposalKind::DraftPr => "Draft PR confirmation is staff-only",
+        ProposalKind::Issue => "Requires explicit requester confirmation",
+    };
     let footer_text = format!(
-        "Proposal {} • Requires explicit requester confirmation",
+        "Proposal {} • {confirmation_note}",
         &proposal.id[..8.min(proposal.id.len())]
     );
 
@@ -318,7 +332,7 @@ pub fn render_proposal_buttons(
         );
         buttons.push(
             CreateButton::new(format!("gh_confirm_pr:{}", proposal.id))
-                .label("Confirm Draft PR")
+                .label("Confirm Draft PR (Staff)")
                 .style(ButtonStyle::Primary),
         );
     } else {

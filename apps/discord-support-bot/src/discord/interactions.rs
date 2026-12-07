@@ -27,6 +27,12 @@ pub async fn handle_component_interaction(
     let Some((action, proposal_id)) = custom_id.split_once(':') else {
         return;
     };
+    if !matches!(
+        action,
+        "gh_cancel" | "gh_edit" | "gh_confirm_issue" | "gh_confirm_pr"
+    ) {
+        return;
+    }
 
     let Ok(Some(proposal)) = state.rag.get_proposal(proposal_id) else {
         let _ = comp
@@ -58,14 +64,18 @@ pub async fn handle_component_interaction(
         })
         .unwrap_or(false);
 
-    if actor_id != proposal.requester_id && !is_staff {
+    if let Err(denial) = authorize_github_proposal_action(
+        action,
+        actor_id == proposal.requester_id,
+        is_staff,
+    ) {
         let _ = comp
             .create_response(
                 &ctx.http,
                 CreateInteractionResponse::Message(
                     CreateInteractionResponseMessage::new()
                         .ephemeral(true)
-                        .content("Only the user who initiated this proposal (or staff) can confirm, edit, or cancel it."),
+                        .content(denial_message(denial)),
                 ),
             )
             .await;
@@ -74,7 +84,36 @@ pub async fn handle_component_interaction(
 
     match action {
         "gh_cancel" => {
-            let _ = state.rag.delete_proposal(proposal_id);
+            match state.rag.claim_proposal(proposal_id) {
+                Ok(Some(_)) => {}
+                Ok(None) => {
+                    let _ = comp
+                        .create_response(
+                            &ctx.http,
+                            CreateInteractionResponse::Message(
+                                CreateInteractionResponseMessage::new().ephemeral(true).content(
+                                    "This GitHub proposal is already being processed or no longer exists.",
+                                ),
+                            ),
+                        )
+                        .await;
+                    return;
+                }
+                Err(err) => {
+                    error!("failed canceling GitHub proposal {proposal_id}: {err:#}");
+                    let _ = comp
+                        .create_response(
+                            &ctx.http,
+                            CreateInteractionResponse::Message(
+                                CreateInteractionResponseMessage::new()
+                                    .ephemeral(true)
+                                    .content("Could not cancel this proposal. Try again in a moment."),
+                            ),
+                        )
+                        .await;
+                    return;
+                }
+            }
             let _ = comp
                 .create_response(
                     &ctx.http,
@@ -125,40 +164,71 @@ pub async fn handle_component_interaction(
             }
         }
         "gh_confirm_issue" | "gh_confirm_pr" => {
+            let claimed = match state.rag.claim_proposal(proposal_id) {
+                Ok(Some(claimed)) => claimed,
+                Ok(None) => {
+                    let _ = comp
+                        .create_response(
+                            &ctx.http,
+                            CreateInteractionResponse::Message(
+                                CreateInteractionResponseMessage::new().ephemeral(true).content(
+                                    "This GitHub proposal is already being processed or no longer exists.",
+                                ),
+                            ),
+                        )
+                        .await;
+                    return;
+                }
+                Err(err) => {
+                    error!("failed claiming GitHub proposal {proposal_id}: {err:#}");
+                    let _ = comp
+                        .create_response(
+                            &ctx.http,
+                            CreateInteractionResponse::Message(
+                                CreateInteractionResponseMessage::new()
+                                    .ephemeral(true)
+                                    .content("Could not claim this proposal. Try again in a moment."),
+                            ),
+                        )
+                        .await;
+                    return;
+                }
+            };
+
             if let Err(err) = comp
                 .create_response(&ctx.http, CreateInteractionResponse::Acknowledge)
                 .await
             {
                 error!("failed acknowledging confirmation click: {err:#}");
+                restore_proposal(&state, &claimed);
                 return;
             }
 
             let body_with_attribution = format!(
                 "{}\n\n---\n_Confirmed on Discord by user `{}` (`{}`)._",
-                proposal.body, comp.user.name, comp.user.id
+                claimed.body, comp.user.name, comp.user.id
             );
 
             let outcome = if action == "gh_confirm_pr" {
                 state
                     .github
                     .create_draft_pr(
-                        &proposal.id,
-                        &proposal.title,
+                        &claimed.id,
+                        &claimed.title,
                         &body_with_attribution,
-                        proposal.file_path.as_deref(),
-                        proposal.file_content.as_deref(),
+                        claimed.file_path.as_deref(),
+                        claimed.file_content.as_deref(),
                     )
                     .await
             } else {
                 state
                     .github
-                    .create_issue(&proposal.title, &body_with_attribution, &proposal.labels)
+                    .create_issue(&claimed.title, &body_with_attribution, &claimed.labels)
                     .await
             };
 
             match outcome {
                 Ok(created) => {
-                    let _ = state.rag.delete_proposal(proposal_id);
                     info!(
                         "published GitHub item #{} via confirmation: {}",
                         created.number, created.html_url
@@ -170,7 +240,7 @@ pub async fn handle_component_interaction(
                     };
                     let mut details = format!(
                         "**Title:** {}\n**URL:** {}\nConfirmed by <@{}>.",
-                        proposal.title,
+                        claimed.title,
                         created.html_url,
                         comp.user.id.get()
                     );
@@ -193,6 +263,7 @@ pub async fn handle_component_interaction(
                 }
                 Err(err) => {
                     error!("GitHub submission error: {err:#}");
+                    restore_proposal(&state, &claimed);
                     let _ = comp
                         .edit_response(
                             &ctx.http,
@@ -201,7 +272,7 @@ pub async fn handle_component_interaction(
                                     .title("GitHub Submission Failed")
                                     .description(format!(
                                         "Could not publish `{}` to GitHub:\n`{err}`\n\nYou can edit and retry below or cancel.",
-                                        proposal.title
+                                        claimed.title
                                     ))
                                     .colour(Colour::from_rgb(255, 46, 99)),
                             ),
@@ -285,8 +356,37 @@ pub async fn handle_modal_interaction(
         }
     }
 
-    if let Err(err) = state.rag.save_proposal(&proposal) {
-        error!("failed saving edited proposal: {err:#}");
+    match state.rag.update_proposal(&proposal) {
+        Ok(true) => {}
+        Ok(false) => {
+            let _ = modal
+                .create_response(
+                    &ctx.http,
+                    CreateInteractionResponse::Message(
+                        CreateInteractionResponseMessage::new()
+                            .ephemeral(true)
+                            .content(
+                                "This GitHub proposal has already been processed, canceled, or expired.",
+                            ),
+                    ),
+                )
+                .await;
+            return;
+        }
+        Err(err) => {
+            error!("failed saving edited proposal: {err:#}");
+            let _ = modal
+                .create_response(
+                    &ctx.http,
+                    CreateInteractionResponse::Message(
+                        CreateInteractionResponseMessage::new()
+                            .ephemeral(true)
+                            .content("Could not save your edits. Try again in a moment."),
+                    ),
+                )
+                .await;
+            return;
+        }
     }
 
     let embed = render_proposal_embed(
@@ -310,4 +410,92 @@ pub async fn handle_modal_interaction(
             ),
         )
         .await;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProposalActionDenial {
+    NotParticipant,
+    DraftPrStaffOnly,
+}
+
+pub(crate) fn authorize_github_proposal_action(
+    action: &str,
+    is_requester: bool,
+    is_staff: bool,
+) -> Result<(), ProposalActionDenial> {
+    if action == "gh_confirm_pr" && !is_staff {
+        return Err(ProposalActionDenial::DraftPrStaffOnly);
+    }
+    if !is_requester && !is_staff {
+        return Err(ProposalActionDenial::NotParticipant);
+    }
+    Ok(())
+}
+
+fn denial_message(denial: ProposalActionDenial) -> &'static str {
+    match denial {
+        ProposalActionDenial::NotParticipant => {
+            "Only the user who initiated this proposal (or staff) can confirm, edit, or cancel it."
+        }
+        ProposalActionDenial::DraftPrStaffOnly => "Only staff can confirm a draft pull request.",
+    }
+}
+
+fn restore_proposal(state: &BotState, proposal: &crate::rag::PendingProposal) {
+    if let Err(err) = state.rag.save_proposal(proposal) {
+        error!("failed restoring GitHub proposal {}: {err:#}", proposal.id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{authorize_github_proposal_action, ProposalActionDenial};
+
+    #[test]
+    fn draft_pr_confirmation_requires_staff() {
+        assert_eq!(
+            authorize_github_proposal_action("gh_confirm_pr", true, false),
+            Err(ProposalActionDenial::DraftPrStaffOnly)
+        );
+        assert_eq!(
+            authorize_github_proposal_action("gh_confirm_pr", false, false),
+            Err(ProposalActionDenial::DraftPrStaffOnly)
+        );
+        assert_eq!(
+            authorize_github_proposal_action("gh_confirm_pr", false, true),
+            Ok(())
+        );
+        assert_eq!(
+            authorize_github_proposal_action("gh_confirm_pr", true, true),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn issue_edit_and_cancel_allow_requester_or_staff() {
+        assert_eq!(
+            authorize_github_proposal_action("gh_confirm_issue", true, false),
+            Ok(())
+        );
+        assert_eq!(
+            authorize_github_proposal_action("gh_confirm_issue", false, true),
+            Ok(())
+        );
+        assert_eq!(
+            authorize_github_proposal_action("gh_confirm_issue", false, false),
+            Err(ProposalActionDenial::NotParticipant)
+        );
+        assert_eq!(
+            authorize_github_proposal_action("gh_edit", true, false),
+            Ok(())
+        );
+        assert_eq!(
+            authorize_github_proposal_action("gh_cancel", false, true),
+            Ok(())
+        );
+        assert_eq!(
+            authorize_github_proposal_action("gh_cancel", false, false),
+            Err(ProposalActionDenial::NotParticipant)
+        );
+    }
 }

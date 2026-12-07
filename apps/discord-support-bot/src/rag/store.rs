@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use anyhow::{Context, Result};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use super::chunker::{is_test_or_noise_path, split_identifier_tokens, CodeChunk};
 use super::query::{
@@ -89,6 +89,26 @@ pub struct UnembeddedChunk {
 
 pub struct RagStore {
     conn: Mutex<Connection>,
+}
+
+fn proposal_from_row(row: &Row<'_>) -> rusqlite::Result<PendingProposal> {
+    let kind_str: String = row.get(1)?;
+    let labels_json: String = row.get(7)?;
+    let labels: Vec<String> = serde_json::from_str(&labels_json).unwrap_or_default();
+    Ok(PendingProposal {
+        id: row.get(0)?,
+        kind: ProposalKind::from_str_lossy(&kind_str),
+        requester_id: row.get(2)?,
+        channel_id: row.get(3)?,
+        title: row.get(4)?,
+        summary: row.get(5)?,
+        body: row.get(6)?,
+        labels,
+        file_path: row.get(8)?,
+        file_content: row.get(9)?,
+        viability_reason: row.get(10)?,
+        created_at: row.get(11)?,
+    })
 }
 
 impl RagStore {
@@ -810,34 +830,53 @@ impl RagStore {
             "SELECT id, kind, requester_id, channel_id, title, summary, body, labels_json, file_path, file_content, viability_reason, created_at
              FROM pending_proposals WHERE id = ?1",
             params![id],
-            |row| {
-                let kind_str: String = row.get(1)?;
-                let labels_json: String = row.get(7)?;
-                let labels: Vec<String> = serde_json::from_str(&labels_json).unwrap_or_default();
-                Ok(PendingProposal {
-                    id: row.get(0)?,
-                    kind: ProposalKind::from_str_lossy(&kind_str),
-                    requester_id: row.get(2)?,
-                    channel_id: row.get(3)?,
-                    title: row.get(4)?,
-                    summary: row.get(5)?,
-                    body: row.get(6)?,
-                    labels,
-                    file_path: row.get(8)?,
-                    file_content: row.get(9)?,
-                    viability_reason: row.get(10)?,
-                    created_at: row.get(11)?,
-                })
-            },
+            proposal_from_row,
         )
         .optional()
         .map_err(Into::into)
     }
 
-    pub fn delete_proposal(&self, id: &str) -> Result<()> {
+    /// Updates an existing pending proposal in place. Returns `false` if it was already claimed or removed.
+    pub fn update_proposal(&self, proposal: &PendingProposal) -> Result<bool> {
         let conn = self.conn.lock().expect("RAG SQLite mutex poisoned");
-        conn.execute("DELETE FROM pending_proposals WHERE id = ?1", params![id])?;
-        Ok(())
+        let labels_json = serde_json::to_string(&proposal.labels)?;
+        let updated = conn.execute(
+            "UPDATE pending_proposals
+             SET kind = ?2,
+                 title = ?3,
+                 summary = ?4,
+                 body = ?5,
+                 labels_json = ?6,
+                 file_path = ?7,
+                 file_content = ?8,
+                 viability_reason = ?9
+             WHERE id = ?1",
+            params![
+                proposal.id,
+                proposal.kind.as_str(),
+                proposal.title,
+                proposal.summary,
+                proposal.body,
+                labels_json,
+                proposal.file_path,
+                proposal.file_content,
+                proposal.viability_reason,
+            ],
+        )?;
+        Ok(updated > 0)
+    }
+
+    /// Deletes the proposal row and returns it. A second claim returns `None`.
+    pub fn claim_proposal(&self, id: &str) -> Result<Option<PendingProposal>> {
+        let conn = self.conn.lock().expect("RAG SQLite mutex poisoned");
+        conn.query_row(
+            "DELETE FROM pending_proposals WHERE id = ?1
+             RETURNING id, kind, requester_id, channel_id, title, summary, body, labels_json, file_path, file_content, viability_reason, created_at",
+            params![id],
+            proposal_from_row,
+        )
+        .optional()
+        .map_err(Into::into)
     }
 
     pub fn cleanup_expired_proposals(&self, max_age_hours: i64) -> Result<usize> {

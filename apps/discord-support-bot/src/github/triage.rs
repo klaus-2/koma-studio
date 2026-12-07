@@ -101,7 +101,7 @@ pub async fn evaluate_viability(
         "viable (bool), kind (\"issue\"|\"draft_pr\"|\"none\"), confidence (0.0-1.0), reason (string, concise, in English), ",
         "suggested_title (string in English with Conventional prefix like feat:/fix:/docs:), summary (1-2 sentences), ",
         "markdown_body (well-structured Markdown with Steps/Context/Relevant Files), labels (string array like [\"bug\",\"ui\"]), ",
-        "target_file (optional string relative repo path ONLY if proposing exact full-file patch, else null), proposed_file_patch (null unless full clean file content is 100% certain)."
+        "target_file (optional, else null; ONLY a relative path under docs/ ending in .md, .mdx, or .txt when that documentation file's full contents are certain. Never write workflows, source, or paths outside docs/), proposed_file_patch (null unless that docs file's full content is 100% certain)."
     );
 
     let prompt = format!(

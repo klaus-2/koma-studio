@@ -165,8 +165,99 @@ fn persists_pending_proposals_for_confirmation() {
     let fetched = store.get_proposal("prop-1").unwrap().unwrap();
     assert_eq!(fetched.kind, ProposalKind::DraftPr);
     assert_eq!(fetched.labels, vec!["ui", "noir"]);
-    store.delete_proposal("prop-1").unwrap();
+    assert!(store.claim_proposal("prop-1").unwrap().is_some());
     assert!(store.get_proposal("prop-1").unwrap().is_none());
+}
+
+fn sample_proposal(id: &str) -> PendingProposal {
+    PendingProposal {
+        id: id.into(),
+        kind: ProposalKind::DraftPr,
+        requester_id: "123".into(),
+        channel_id: "456".into(),
+        title: "Fix export dropdown scrollbar in Noir theme".into(),
+        summary: "Applies custom scrollbar styling".into(),
+        body: "Detailed body".into(),
+        labels: vec!["ui".into(), "noir".into()],
+        file_path: Some("docs/proposals/scrollbar.md".into()),
+        file_content: Some("# Scrollbar\n".into()),
+        viability_reason: "Reproducible UI regression".into(),
+        created_at: "2026-11-27T00:00:00Z".into(),
+    }
+}
+
+#[test]
+fn claim_proposal_is_single_use_and_can_be_restored() {
+    let store = RagStore::open_in_memory().unwrap();
+    let proposal = sample_proposal("prop-claim");
+    store.save_proposal(&proposal).unwrap();
+
+    let first = store
+        .claim_proposal("prop-claim")
+        .unwrap()
+        .expect("first claim");
+    assert_eq!(first.kind, ProposalKind::DraftPr);
+    assert_eq!(first.labels, vec!["ui", "noir"]);
+    assert_eq!(
+        first.file_path.as_deref(),
+        Some("docs/proposals/scrollbar.md")
+    );
+    assert!(store.claim_proposal("prop-claim").unwrap().is_none());
+    assert!(store.get_proposal("prop-claim").unwrap().is_none());
+    assert!(store.claim_proposal("missing").unwrap().is_none());
+
+    store.save_proposal(&first).unwrap();
+    let restored = store.get_proposal("prop-claim").unwrap().expect("restored");
+    assert_eq!(restored.body, first.body);
+    assert!(store.claim_proposal("prop-claim").unwrap().is_some());
+    assert!(store.claim_proposal("prop-claim").unwrap().is_none());
+}
+
+#[test]
+fn concurrent_claims_let_only_one_caller_win() {
+    use std::sync::Arc;
+    use std::thread;
+
+    let store = Arc::new(RagStore::open_in_memory().unwrap());
+    store.save_proposal(&sample_proposal("prop-race")).unwrap();
+
+    let mut handles = Vec::new();
+    for _ in 0..8 {
+        let store = Arc::clone(&store);
+        handles.push(thread::spawn(move || {
+            store
+                .claim_proposal("prop-race")
+                .expect("claim")
+                .is_some()
+        }));
+    }
+
+    let wins = handles
+        .into_iter()
+        .map(|handle| handle.join().expect("claim thread"))
+        .filter(|won| *won)
+        .count();
+    assert_eq!(wins, 1);
+    assert!(store.get_proposal("prop-race").unwrap().is_none());
+}
+
+#[test]
+fn update_proposal_does_not_resurrect_claimed_row() {
+    let store = RagStore::open_in_memory().unwrap();
+    let mut proposal = sample_proposal("prop-edit-race");
+    store.save_proposal(&proposal).unwrap();
+
+    proposal.title = "Updated title".into();
+    assert!(store.update_proposal(&proposal).unwrap());
+    assert_eq!(
+        store.get_proposal("prop-edit-race").unwrap().unwrap().title,
+        "Updated title"
+    );
+
+    assert!(store.claim_proposal("prop-edit-race").unwrap().is_some());
+    proposal.title = "Stale edit after claim".into();
+    assert!(!store.update_proposal(&proposal).unwrap());
+    assert!(store.get_proposal("prop-edit-race").unwrap().is_none());
 }
 
 #[test]

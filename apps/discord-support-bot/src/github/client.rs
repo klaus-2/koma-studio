@@ -426,6 +426,15 @@ impl GitHubClient {
             anyhow::bail!("GITHUB_TOKEN is not configured on the bot");
         }
 
+        let short_id = proposal_short_id(proposal_id);
+        let slug = normalized_draft_pr_slug(&slugify(title));
+        let branch_name = format!("bot/{slug}-{short_id}");
+        if !is_safe_branch_name(&branch_name) {
+            anyhow::bail!("refusing unsafe draft PR branch name `{branch_name}`");
+        }
+        let (commit_path, commit_content) =
+            resolve_draft_pr_commit(target_file, file_content, title, body, &slug, &short_id)?;
+
         let base_ref_url = format!(
             "https://api.github.com/repos/{}/{}/git/ref/heads/{}",
             self.owner, self.repo, self.base_branch
@@ -438,9 +447,6 @@ impl GitHubClient {
         }
         let base_ref: GitRefResponse = serde_json::from_str(&ref_text)?;
 
-        let short_id: String = proposal_id.chars().take(8).collect();
-        let slug = slugify(title);
-        let branch_name = format!("bot/{slug}-{short_id}");
         let create_ref_url = format!(
             "https://api.github.com/repos/{}/{}/git/refs",
             self.owner, self.repo
@@ -462,33 +468,59 @@ impl GitHubClient {
             anyhow::bail!("failed creating draft PR branch ({branch_status}): {err_text}");
         }
 
-        let sanitized_target = target_file
-            .map(|p| p.replace('\\', "/").trim_start_matches('/').to_string())
-            .filter(|p| !p.is_empty() && !p.contains(".."));
-
-        let (commit_path, commit_content) = match (sanitized_target, file_content) {
-            (Some(path), Some(patch)) if !patch.trim().is_empty() => (path, patch.to_string()),
-            _ => (
-                format!("docs/proposals/{slug}-{short_id}.md"),
-                format!("# {title}\n\n{body}\n"),
-            ),
+        let pr_text = match self
+            .commit_file_and_request_draft_pr(
+                &branch_name,
+                &commit_path,
+                &commit_content,
+                title,
+                body,
+            )
+            .await
+        {
+            Ok(text) => text,
+            Err(err) => {
+                if let Err(cleanup_err) = self.delete_branch_ref(&branch_name).await {
+                    tracing::warn!(
+                        "failed cleaning up orphaned draft PR branch `{branch_name}`: {cleanup_err:#}"
+                    );
+                }
+                return Err(err);
+            }
         };
 
+        let created: CreatedIssueResponse = serde_json::from_str(&pr_text)?;
+        Ok(CreatedGitHubItem {
+            number: created.number,
+            html_url: created.html_url,
+            branch_name: Some(branch_name),
+        })
+    }
+
+    async fn commit_file_and_request_draft_pr(
+        &self,
+        branch_name: &str,
+        commit_path: &str,
+        commit_content: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<String> {
         let existing_sha = self
-            .fetch_file_sha(&commit_path, &branch_name)
+            .fetch_file_sha(commit_path, branch_name)
             .await
             .unwrap_or(None);
 
+        let encoded_path = encode_github_contents_path(commit_path);
         let contents_url = format!(
-            "https://api.github.com/repos/{}/{}/contents/{}",
-            self.owner, self.repo, commit_path
+            "https://api.github.com/repos/{}/{}/contents/{encoded_path}",
+            self.owner, self.repo
         );
         let encoded = base64::engine::general_purpose::STANDARD.encode(commit_content.as_bytes());
         let commit_msg = format!("docs(bot): draft proposal - {title}");
         let update_payload = UpdateFileBody {
             message: &commit_msg,
             content: &encoded,
-            branch: &branch_name,
+            branch: branch_name,
             sha: existing_sha.as_deref(),
         };
 
@@ -510,7 +542,7 @@ impl GitHubClient {
         );
         let pull_payload = CreatePullBody {
             title,
-            head: &branch_name,
+            head: branch_name,
             base: &self.base_branch,
             body,
             draft: true,
@@ -528,20 +560,35 @@ impl GitHubClient {
             anyhow::bail!("GitHub draft PR creation failed ({pr_status}): {pr_text}");
         }
 
-        let created: CreatedIssueResponse = serde_json::from_str(&pr_text)?;
-        Ok(CreatedGitHubItem {
-            number: created.number,
-            html_url: created.html_url,
-            branch_name: Some(branch_name),
-        })
+        Ok(pr_text)
+    }
+
+    async fn delete_branch_ref(&self, branch_name: &str) -> Result<()> {
+        if !is_safe_branch_name(branch_name) {
+            anyhow::bail!("refusing to delete unsafe branch ref `{branch_name}`");
+        }
+        let encoded_branch = encode_github_contents_path(branch_name);
+        let url = format!(
+            "https://api.github.com/repos/{}/{}/git/refs/heads/{encoded_branch}",
+            self.owner, self.repo
+        );
+        let resp = self.http.delete(&url).send().await?;
+        let status = resp.status();
+        if !status.is_success() && status != reqwest::StatusCode::NOT_FOUND {
+            let text = resp.text().await.unwrap_or_default();
+            anyhow::bail!("GitHub branch cleanup failed ({status}): {text}");
+        }
+        Ok(())
     }
 
     async fn fetch_file_sha(&self, path: &str, branch: &str) -> Result<Option<String>> {
-        let url = format!(
-            "https://api.github.com/repos/{}/{}/contents/{}?ref={}",
-            self.owner, self.repo, path, branch
+        let encoded_path = encode_github_contents_path(path);
+        let base_url = format!(
+            "https://api.github.com/repos/{}/{}/contents/{encoded_path}",
+            self.owner, self.repo
         );
-        let resp = self.http.get(&url).send().await?;
+        let url = url::Url::parse_with_params(&base_url, &[("ref", branch)])?;
+        let resp = self.http.get(url).send().await?;
         if resp.status().is_success() {
             let parsed: ContentFileResponse = resp.json().await?;
             Ok(Some(parsed.sha))
@@ -549,6 +596,133 @@ impl GitHubClient {
             Ok(None)
         }
     }
+}
+
+pub(crate) fn sanitize_draft_pr_target_path(target_file: &str) -> Option<String> {
+    if target_file.is_empty()
+        || target_file.chars().any(|ch| {
+            ch.is_control()
+                || matches!(
+                    ch,
+                    '\\' | '?' | '#' | '%' | ':' | '<' | '>' | '"' | '|' | '*'
+                )
+        })
+    {
+        return None;
+    }
+
+    let mut segments = Vec::new();
+    for segment in target_file.split('/') {
+        if segment.is_empty()
+            || segment == "."
+            || segment == ".."
+            || segment.starts_with('.')
+            || segment.ends_with('.')
+            || segment.chars().any(char::is_whitespace)
+        {
+            return None;
+        }
+        segments.push(segment);
+    }
+
+    if segments.first().copied() != Some("docs") || segments.len() < 2 {
+        return None;
+    }
+
+    let file_name = segments.last().copied()?;
+    let extension_ok = [".md", ".mdx", ".txt"].iter().any(|extension| {
+        file_name.ends_with(extension) && file_name.len() > extension.len()
+    });
+    if !extension_ok {
+        return None;
+    }
+
+    Some(segments.join("/"))
+}
+
+pub(crate) fn encode_github_contents_path(path: &str) -> String {
+    path.split('/').map(percent_encode_segment).collect::<Vec<_>>().join("/")
+}
+
+fn normalized_draft_pr_slug(slug: &str) -> String {
+    let trimmed = slug.trim_matches('-');
+    if trimmed.is_empty() {
+        "proposal".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn resolve_draft_pr_commit(
+    target_file: Option<&str>,
+    file_content: Option<&str>,
+    title: &str,
+    body: &str,
+    slug: &str,
+    short_id: &str,
+) -> Result<(String, String)> {
+    let custom_path = match target_file.map(str::trim).filter(|raw| !raw.is_empty()) {
+        Some(raw) => Some(sanitize_draft_pr_target_path(raw).ok_or_else(|| {
+            anyhow::anyhow!(
+                "refusing draft PR file path `{raw}`: only files under docs/ with a .md, .mdx, or .txt extension are allowed"
+            )
+        })?),
+        None => None,
+    };
+
+    let safe_slug = normalized_draft_pr_slug(slug);
+    let (path, content) = match (custom_path, file_content) {
+        (Some(path), Some(patch)) if !patch.trim().is_empty() => (path, patch.to_string()),
+        _ => (
+            format!("docs/proposals/{safe_slug}-{short_id}.md"),
+            format!("# {title}\n\n{body}\n"),
+        ),
+    };
+
+    match sanitize_draft_pr_target_path(&path) {
+        Some(clean) if clean == path => Ok((path, content)),
+        _ => anyhow::bail!(
+            "refusing draft PR file path `{path}`: only files under docs/ with a .md, .mdx, or .txt extension are allowed"
+        ),
+    }
+}
+
+fn proposal_short_id(proposal_id: &str) -> String {
+    let mut short_id: String = proposal_id
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .take(8)
+        .collect();
+    if short_id.is_empty() {
+        short_id.push_str("proposal");
+    }
+    short_id
+}
+
+fn is_safe_branch_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains("//")
+        && !name.contains("..")
+        && !name.starts_with('/')
+        && !name.ends_with('/')
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'/'))
+}
+
+fn percent_encode_segment(segment: &str) -> String {
+    let mut encoded = String::with_capacity(segment.len());
+    for byte in segment.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(byte as char);
+        } else {
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            encoded.push('%');
+            encoded.push(HEX[(byte >> 4) as usize] as char);
+            encoded.push(HEX[(byte & 0x0f) as usize] as char);
+        }
+    }
+    encoded
 }
 
 pub fn slugify(title: &str) -> String {
@@ -571,7 +745,10 @@ pub fn slugify(title: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::slugify;
+    use super::{
+        encode_github_contents_path, is_safe_branch_name, normalized_draft_pr_slug,
+        proposal_short_id, resolve_draft_pr_commit, sanitize_draft_pr_target_path, slugify,
+    };
 
     #[test]
     fn generates_safe_branch_slugs() {
@@ -579,5 +756,155 @@ mod tests {
             slugify("fix(ui): Noir accent RGB picker & scrollbar!"),
             "fix-ui-noir-accent-rgb-picker-scroll"
         );
+    }
+
+    #[test]
+    fn draft_pr_target_path_allowlist() {
+        assert_eq!(
+            sanitize_draft_pr_target_path("docs/proposals/fix.md").as_deref(),
+            Some("docs/proposals/fix.md")
+        );
+        assert_eq!(
+            sanitize_draft_pr_target_path("docs/guide.md").as_deref(),
+            Some("docs/guide.md")
+        );
+        assert_eq!(
+            sanitize_draft_pr_target_path("docs/notes/readme.mdx").as_deref(),
+            Some("docs/notes/readme.mdx")
+        );
+        assert_eq!(
+            sanitize_draft_pr_target_path("docs/notes/plain.txt").as_deref(),
+            Some("docs/notes/plain.txt")
+        );
+
+        for rejected in [
+            ".github/workflows/ci.yml",
+            "../docs/a.md",
+            "docs/../.github/workflows/x.yml",
+            "docs/.hidden.md",
+            "apps/tauri/src-tauri/src/lib.rs",
+            "docs/a.md?ref=main",
+            "docs\\a.md",
+            "docs/a.md#section",
+            "docs/%2e%2e/secret.md",
+            "docs/foo.md/../../../Cargo.toml",
+            "/docs/a.md",
+            "docs/a.rs",
+            "docs",
+            "docs/",
+            "DOCS/a.md",
+            "docs//a.md",
+            "docs/.git/config.md",
+            "docs/a.md\u{0}",
+            "docs/a.md\u{85}",
+            "docs/C:/evil.md",
+            "C:/docs/a.md",
+            "docs/foo:bar.md",
+            "docs/dir./a.md",
+            "docs/<tag>.md",
+            "docs/README.MD",
+            " docs/a.md",
+            "docs/a.md ",
+            "Cargo.toml",
+            "scripts/release/ship.sh",
+        ] {
+            assert!(
+                sanitize_draft_pr_target_path(rejected).is_none(),
+                "expected reject: {rejected}"
+            );
+        }
+    }
+
+    #[test]
+    fn contents_path_encoding_cannot_inject_query() {
+        assert_eq!(
+            encode_github_contents_path("docs/proposals/fix.md"),
+            "docs/proposals/fix.md"
+        );
+        assert_eq!(
+            encode_github_contents_path("docs/my notes.md"),
+            "docs/my%20notes.md"
+        );
+        let encoded = encode_github_contents_path("docs/a.md?ref=main#frag");
+        assert!(!encoded.contains('?'));
+        assert!(!encoded.contains('#'));
+        assert!(encoded.contains("%3F"));
+    }
+
+    #[test]
+    fn draft_commit_uses_docs_default_and_rejects_other_trees() {
+        let (path, content) = resolve_draft_pr_commit(
+            None,
+            None,
+            "Fix docs",
+            "Body",
+            "fix-docs",
+            "abcd1234",
+        )
+        .unwrap();
+        assert_eq!(path, "docs/proposals/fix-docs-abcd1234.md");
+        assert!(content.contains("# Fix docs"));
+
+        let (path, content) = resolve_draft_pr_commit(
+            Some("docs/guide.md"),
+            Some("# Guide\n"),
+            "T",
+            "B",
+            "t",
+            "abcd1234",
+        )
+        .unwrap();
+        assert_eq!(path, "docs/guide.md");
+        assert_eq!(content, "# Guide\n");
+
+        let (path, _) = resolve_draft_pr_commit(
+            Some("docs/guide.md"),
+            Some("   "),
+            "T",
+            "B",
+            "t",
+            "abcd1234",
+        )
+        .unwrap();
+        assert_eq!(path, "docs/proposals/t-abcd1234.md");
+
+        let err = resolve_draft_pr_commit(
+            Some(".github/workflows/ci.yml"),
+            Some("name: evil\n"),
+            "title",
+            "body",
+            "title",
+            "abcd1234",
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains(".github/workflows/ci.yml"));
+
+        // Malicious target_file must fail closed even when file_content is absent or empty.
+        for empty_patch in [None, Some(""), Some("   ")] {
+            let err = resolve_draft_pr_commit(
+                Some(".github/workflows/ci.yml"),
+                empty_patch,
+                "title",
+                "body",
+                "title",
+                "abcd1234",
+            )
+            .unwrap_err();
+            assert!(err.to_string().contains(".github/workflows/ci.yml"));
+        }
+
+        // Empty slug (e.g. non-ASCII or punctuation-only title) falls back cleanly.
+        let fallback_slug = normalized_draft_pr_slug(&slugify("!!!"));
+        assert_eq!(fallback_slug, "proposal");
+        let (path, _) = resolve_draft_pr_commit(None, None, "!!!", "B", "", "abcd1234").unwrap();
+        assert_eq!(path, "docs/proposals/proposal-abcd1234.md");
+
+        let short_id = proposal_short_id("../../.github/workflows");
+        assert_eq!(short_id, "githubwo");
+        let (path, _) =
+            resolve_draft_pr_commit(None, None, "T", "B", "slug", &short_id).unwrap();
+        assert_eq!(path, "docs/proposals/slug-githubwo.md");
+        assert!(!path.contains(".."));
+        assert!(is_safe_branch_name(&format!("bot/slug-{short_id}")));
     }
 }
