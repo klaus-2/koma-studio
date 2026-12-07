@@ -26,9 +26,9 @@ const readCargoVersion = (cargoPath) => {
   return null;
 };
 
-const readTauriUpdaterPubkey = () => {
+const readTauriUpdaterPubkey = (repoRoot = REPO_ROOT) => {
   const tauriConf = JSON.parse(
-    fs.readFileSync(path.join(REPO_ROOT, "apps/tauri/src-tauri/tauri.conf.json"), "utf8"),
+    fs.readFileSync(path.join(repoRoot, "apps/tauri/src-tauri/tauri.conf.json"), "utf8"),
   );
   const pubkey = tauriConf?.plugins?.updater?.pubkey;
   if (!pubkey || typeof pubkey !== "string") {
@@ -93,7 +93,15 @@ export const validateModelAssetsJson = (rawText) => {
   return { ok: true };
 };
 
-const fetchReleaseAssetBuffer = async ({ asset, repoSlug, tag, draft, downloadDir }) => {
+const fetchReleaseAssetBuffer = async ({
+  asset,
+  repoSlug,
+  tag,
+  draft,
+  downloadDir,
+  readAssetBuffer = null,
+}) => {
+  if (readAssetBuffer) return readAssetBuffer({ asset, repoSlug, tag, draft, downloadDir });
   if (draft && downloadDir) {
     const destPath = path.join(downloadDir, path.basename(asset.name));
     if (!fs.existsSync(destPath)) {
@@ -124,6 +132,7 @@ const verifyMinisignAsset = async ({
   tag,
   draft = false,
   downloadDir = null,
+  readAssetBuffer = null,
 }) => {
   const asset = byName.get(assetName);
   const sigAsset = byName.get(`${assetName}.sig`);
@@ -133,8 +142,8 @@ const verifyMinisignAsset = async ({
   }
 
   const [bytes, sigBytes] = await Promise.all([
-    fetchReleaseAssetBuffer({ asset, repoSlug, tag, draft, downloadDir }),
-    fetchReleaseAssetBuffer({ asset: sigAsset, repoSlug, tag, draft, downloadDir }),
+    fetchReleaseAssetBuffer({ asset, repoSlug, tag, draft, downloadDir, readAssetBuffer }),
+    fetchReleaseAssetBuffer({ asset: sigAsset, repoSlug, tag, draft, downloadDir, readAssetBuffer }),
   ]);
   if (!bytes || !sigBytes) {
     failures.push(`failed fetching ${assetName} or .sig`);
@@ -180,6 +189,7 @@ const verifyRuntimeManifestsOnRelease = async ({
   tag,
   draft = false,
   downloadDir = null,
+  readAssetBuffer = null,
 }) => {
   for (const name of runtimeManifestNames) {
     const sigAsset = byName.get(`${name}.sig`);
@@ -188,8 +198,22 @@ const verifyRuntimeManifestsOnRelease = async ({
       continue;
     }
     const [manifestBuf, sigBuf] = await Promise.all([
-      fetchReleaseAssetBuffer({ asset: byName.get(name), repoSlug, tag, draft, downloadDir }),
-      fetchReleaseAssetBuffer({ asset: sigAsset, repoSlug, tag, draft, downloadDir }),
+      fetchReleaseAssetBuffer({
+        asset: byName.get(name),
+        repoSlug,
+        tag,
+        draft,
+        downloadDir,
+        readAssetBuffer,
+      }),
+      fetchReleaseAssetBuffer({
+        asset: sigAsset,
+        repoSlug,
+        tag,
+        draft,
+        downloadDir,
+        readAssetBuffer,
+      }),
     ]);
     if (!manifestBuf || !sigBuf) {
       failures.push(`failed fetching ${name} or .sig`);
@@ -217,41 +241,44 @@ export const verifyRemoteRelease = async ({
   repoSlug = REPO_SLUG,
   runtimePubkey = process.env.KOMA_MINI_BACKEND_ARTIFACTS_PUBKEY || DEFAULT_RUNTIME_PUBKEY,
   draft = false,
+  repoRoot = REPO_ROOT,
+  runGhJsonImpl = runGhJson,
+  readAssetBuffer = null,
 } = {}) => {
   const tag = `v${version}`;
   const isBeta = /-beta\.\d+$/.test(version);
   const failures = [];
-  const tauriPubkey = readTauriUpdaterPubkey();
+  const tauriPubkey = readTauriUpdaterPubkey(repoRoot);
 
-  const tauriPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "apps/tauri/package.json"), "utf8"));
-  const tauriConf = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "apps/tauri/src-tauri/tauri.conf.json"), "utf8"));
-  const cargoVer = readCargoVersion(path.join(REPO_ROOT, "apps/tauri/src-tauri/Cargo.toml"));
+  const tauriPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "apps/tauri/package.json"), "utf8"));
+  const tauriConf = JSON.parse(fs.readFileSync(path.join(repoRoot, "apps/tauri/src-tauri/tauri.conf.json"), "utf8"));
+  const cargoVer = readCargoVersion(path.join(repoRoot, "apps/tauri/src-tauri/Cargo.toml"));
 
   if (tauriPkg.version !== version) failures.push(`apps/tauri/package.json=${tauriPkg.version} != ${version}`);
   if (tauriConf.version !== version) failures.push(`tauri.conf.json=${tauriConf.version} != ${version}`);
   if (cargoVer !== version) failures.push(`Cargo.toml=${cargoVer} != ${version}`);
 
-  const changelog = fs.readFileSync(path.join(REPO_ROOT, "CHANGELOG.md"), "utf8");
+  const changelog = fs.readFileSync(path.join(repoRoot, "CHANGELOG.md"), "utf8");
   if (!new RegExp(`^## \\[(?:v)?${version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\]`, "m").test(changelog)) {
     failures.push(`CHANGELOG.md missing section for ${version}`);
   }
 
   let release;
   if (draft) {
-    const view = runGhJson(["release", "view", tag, "--repo", repoSlug, "--json", "isDraft,isPrerelease,tagName,assets"]);
+    const view = runGhJsonImpl(["release", "view", tag, "--repo", repoSlug, "--json", "isDraft,isPrerelease,tagName,assets"]);
     release = {
       draft: Boolean(view.isDraft),
       prerelease: Boolean(view.isPrerelease),
       assets: Array.isArray(view.assets) ? view.assets : [],
     };
   } else {
-    release = runGhJson(["api", `repos/${repoSlug}/releases/tags/${tag}`]);
+    release = runGhJsonImpl(["api", `repos/${repoSlug}/releases/tags/${tag}`]);
     if (release.draft !== false) failures.push(`${tag} is still a draft`);
     if (Boolean(release.prerelease) !== isBeta) {
       failures.push(`${tag} prerelease=${release.prerelease} expected ${isBeta}`);
     }
     if (isBeta) {
-      const latest = runGhJson(["api", `repos/${repoSlug}/releases/latest`], { allowFailure: true });
+      const latest = runGhJsonImpl(["api", `repos/${repoSlug}/releases/latest`], { allowFailure: true });
       if (latest?.tag_name === tag) {
         failures.push(`Beta tag ${tag} hijacked /releases/latest!`);
       }
@@ -261,6 +288,9 @@ export const verifyRemoteRelease = async ({
   const assets = Array.isArray(release.assets) ? release.assets : [];
   const byName = new Map(assets.map((asset) => [asset.name, asset]));
   const downloadDir = draft ? fs.mkdtempSync(path.join(os.tmpdir(), "koma-verify-draft-")) : null;
+  const runtimeManifestNames = [...byName.keys()].filter((name) =>
+    /^(koma-runtime|mini-backend-latest)-[a-z0-9]+-[a-z0-9]+\.json$/.test(name),
+  );
 
   try {
     const releaseManifest = await verifyMinisignAsset({
@@ -274,6 +304,7 @@ export const verifyRemoteRelease = async ({
       tag,
       draft,
       downloadDir,
+      readAssetBuffer,
     });
     if (releaseManifest && releaseManifest.version !== version) {
       failures.push(`koma-release-manifest.json version=${releaseManifest.version} expected ${version}`);
@@ -301,6 +332,7 @@ export const verifyRemoteRelease = async ({
       tag,
       draft,
       downloadDir,
+      readAssetBuffer,
     });
 
     const uiArchiveName = `koma-ui-${version}.tar.zst`;
@@ -316,12 +348,10 @@ export const verifyRemoteRelease = async ({
         tag,
         draft,
         downloadDir,
+        readAssetBuffer,
       });
     }
 
-    const runtimeManifestNames = [...byName.keys()].filter((name) =>
-      /^(koma-runtime|mini-backend-latest)-[a-z0-9]+-[a-z0-9]+\.json$/.test(name),
-    );
     const hasOtaAssets = byName.has(uiArchiveName) && byName.has(`${uiArchiveName}.sig`);
     if (!hasOtaAssets && runtimeManifestNames.length === 0) {
       failures.push("release missing both UI OTA bundle and runtime manifests");
@@ -336,6 +366,7 @@ export const verifyRemoteRelease = async ({
       tag,
       draft,
       downloadDir,
+      readAssetBuffer,
     });
   } finally {
     if (downloadDir) {
