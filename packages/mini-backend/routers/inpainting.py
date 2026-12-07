@@ -12,7 +12,8 @@ from pydantic import ValidationError
 
 from core.cancellation import run_cancellable_request
 from core.config import get_config
-from core.device import DeviceInfo, build_device_payload, get_device_info
+from core.device import DeviceInfo, build_device_payload, get_device_info, should_evict_gpu_caches
+from pipelines.batch.stages import release_gpu_caches_for_clean
 from core.logging_setup import get_log_file_path
 from core.runtime_errors import build_runtime_error_detail
 from models.detection.factory import get_detector
@@ -123,6 +124,8 @@ async def _inpaint_and_respond(
 ) -> Response:
     if not mask.any():
         return await _png_response(rgb_image)
+    if device.has_gpu and should_evict_gpu_caches(device):
+        release_gpu_caches_for_clean()
     try:
         outcome = await inpaint_masked_image(
             rgb_image=rgb_image, mask=mask, options=options, device=device

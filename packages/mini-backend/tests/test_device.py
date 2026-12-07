@@ -579,6 +579,60 @@ class GpuMemoryLeaseTests(unittest.TestCase):
             device_module.unregister_gpu_cache_releaser(token_keep)
             device_module.unregister_gpu_cache_releaser(token_evict)
 
+    def test_conservative_low_vram_policy_and_apple_mps_exception(self) -> None:
+        directml_unknown = device_module.DeviceInfo(
+            name="Windows GPU",
+            has_gpu=True,
+            onnx_provider="DmlExecutionProvider",
+            available_onnx_providers=("DmlExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=None,
+            acceleration_profile="windows-directml",
+        )
+        self.assertTrue(device_module.is_low_vram_gpu(directml_unknown))
+
+        cuda_unknown = device_module.DeviceInfo(
+            name="NVIDIA CUDA",
+            has_gpu=True,
+            onnx_provider="CUDAExecutionProvider",
+            available_onnx_providers=("CUDAExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=None,
+            acceleration_profile="nvidia-cuda",
+        )
+        self.assertTrue(device_module.is_low_vram_gpu(cuda_unknown))
+
+        apple_16gb = device_module.DeviceInfo(
+            name="Apple Silicon GPU",
+            has_gpu=True,
+            onnx_provider="CoreMLExecutionProvider",
+            available_onnx_providers=("CoreMLExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=None,
+            acceleration_profile="apple-mps",
+            system_ram_gb=16.0,
+        )
+        self.assertFalse(device_module.is_low_vram_gpu(apple_16gb))
+
+    def test_get_device_info_uses_dxgi_nvml_fallback_when_torch_vram_none(self) -> None:
+        with (
+            patch.object(
+                device_module,
+                "_detect_torch_device",
+                return_value=device_module.TorchRuntimeInfo("cpu", "CPU", None, False),
+            ),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("DmlExecutionProvider", "CPUExecutionProvider"), False),
+            ),
+            patch.object(device_module, "_probe_fallback_vram_gb", return_value=8.0),
+        ):
+            device_module.reset_device_runtime_cache()
+            try:
+                info = device_module.get_device_info()
+                self.assertEqual(info.vram_gb, 8.0)
+                self.assertFalse(device_module.is_low_vram_gpu(info))
+            finally:
+                device_module.reset_device_runtime_cache()
+
 
 if __name__ == "__main__":
     unittest.main()

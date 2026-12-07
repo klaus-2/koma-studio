@@ -371,6 +371,10 @@ class GGUFLocalTranslator(LocalTranslatorBase):
             candidate = self.model_dir / self._config.mmproj_file
             if candidate.is_file():
                 mmproj_path = candidate
+        if self._config.n_gpu_layers != 0:
+            from models.translation.factory import clear_translator_cache  # noqa: PLC0415
+
+            release_onnx_gpu_memory(exclude=(clear_translator_cache,))
         try:
             return LlamaServerChatModel(
                 binary_path=binary_path,

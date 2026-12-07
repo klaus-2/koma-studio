@@ -413,7 +413,10 @@ async def pipeline_batch(  # noqa: PLR0913
         _current_execution_id.reset(id_token)
         _current_cancel_event.reset(event_token)
         registry.finish_request(reg_entry.execution_id)
-        release_onnx_gpu_memory()
+        if should_evict_gpu_caches(get_device_info()):
+            from models.inpainting.factory import clear_inpainter_cache  # noqa: PLC0415
+
+            release_onnx_gpu_memory(exclude=(clear_inpainter_cache,))
         spool_dir = Path(tasks[0].image_path).parent if tasks else None
         if spool_dir is not None:
             await asyncio.to_thread(shutil.rmtree, spool_dir, ignore_errors=True)

@@ -15,7 +15,13 @@ from numpy.typing import NDArray
 from PIL import Image
 
 from core.config import LLMRequestSettings, get_config
-from core.device import DeviceInfo, release_gpu_memory, release_onnx_gpu_memory
+from core.device import (
+    DeviceInfo,
+    get_device_info,
+    release_gpu_memory,
+    release_onnx_gpu_memory,
+    should_evict_gpu_caches,
+)
 from models.detection.base_detector import TextDetection
 from models.detection.factory import get_detector
 from models.inpainting.base_inpainter import HDStrategy, InpaintConfig
@@ -179,6 +185,9 @@ def _cached_detection_record(raw: Mapping[str, object]) -> DetectionRecord | Non
 
 
 def _detect_image_hash(image: Image.Image) -> str:
+    if has_gpu and should_evict_gpu_caches(get_device_info()):
+        release_gpu_caches_for_clean()
+
     rgb = cast(RGBArray, np.asarray(image, dtype=np.uint8))
     return hash_image_array(rgb)
 
@@ -312,19 +321,29 @@ async def run_translation_stage(
     if extra_context and not settings.extra_context:
         settings = replace(settings, extra_context=extra_context)
 
-    result = await run_cached_translation(
-        CachedTranslationRequest(
-            model_key=model_key,
-            source_language=source_language,
-            target_language=target_language,
-            seeds=tuple(seed_from_ocr(record) for record in ocr_regions),
-            translation_mode="default",
-            settings=settings,
-            custom_llm=dict(custom_llm) if custom_llm is not None else None,
-            neighbor_context=neighbor_context,
-            bypass_cache=bypass_cache,
+    evict_gpu = should_evict_gpu_caches(get_device_info())
+    if evict_gpu:
+        from models.translation.factory import clear_translator_cache  # noqa: PLC0415
+
+        release_onnx_gpu_memory(exclude=(clear_translator_cache,))
+
+    try:
+        result = await run_cached_translation(
+            CachedTranslationRequest(
+                model_key=model_key,
+                source_language=source_language,
+                target_language=target_language,
+                seeds=tuple(seed_from_ocr(record) for record in ocr_regions),
+                translation_mode="default",
+                settings=settings,
+                custom_llm=dict(custom_llm) if custom_llm is not None else None,
+                neighbor_context=neighbor_context,
+                bypass_cache=bypass_cache,
+            )
         )
-    )
+    finally:
+        if evict_gpu:
+            release_gpu_memory()
     return StageOutput(model_used=result.model_used, regions=list(result.records))
 
 
@@ -397,6 +416,8 @@ async def run_segment_stage(
         ]
         if records:
             return StageOutput(model_used=cached.engine_key, regions=records)
+    if has_gpu and should_evict_gpu_caches(get_device_info()):
+        release_inpainting_gpu_cache_if_loaded()
     segmenter = await asyncio.to_thread(
         get_segmenter, has_gpu=has_gpu, model_key=model_key
     )
@@ -558,6 +579,9 @@ async def run_clean_stage(
     store: StageStore | None = None,
     bypass_cache: bool = False,
 ) -> CleanStageResult:
+    if has_gpu and should_evict_gpu_caches(get_device_info()):
+        release_gpu_caches_for_clean()
+
     rgb = cast(RGBArray, np.asarray(image, dtype=np.uint8))
     if rgb.ndim != 3 or rgb.shape[2] != 3:
         raise InvalidImageError("The uploaded image is not valid RGB")

@@ -9,7 +9,8 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import ValidationError
 
 from core.cancellation import run_cancellable_request
-from core.device import build_device_payload, get_device_info, release_gpu_memory
+from core.device import build_device_payload, get_device_info, release_gpu_memory, should_evict_gpu_caches
+from pipelines.batch.stages import release_inpainting_gpu_cache_if_loaded
 from models.errors import UnimplementedModelSelectionError
 from models.execution import InferenceBusyError, run_inference
 from models.segmentation.base_segmenter import SegmentInputRegion
@@ -119,6 +120,8 @@ async def segment_text(
     ]
 
     async def _run() -> tuple[object, object]:
+        if effective_has_gpu and should_evict_gpu_caches(device):
+            release_inpainting_gpu_cache_if_loaded()
         seg = await asyncio.to_thread(
             get_segmenter,
             has_gpu=effective_has_gpu,
@@ -244,6 +247,8 @@ async def segment_interactive(
     import numpy as np
 
     async def _run() -> tuple[str, object]:
+        if effective_has_gpu and should_evict_gpu_caches(device):
+            release_inpainting_gpu_cache_if_loaded()
         seg = await asyncio.to_thread(
             get_segmenter,
             has_gpu=effective_has_gpu,
