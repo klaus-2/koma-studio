@@ -214,6 +214,7 @@ export const ALLOW_DUPLICATE_VALUES: Readonly<Record<string, string>> = {
   "Resize": "Distinct locale-specific translations or independent domain copy across [dashboard, optimizer] (3 keys).",
   "Resources": "Distinct locale-specific translations or independent domain copy across [dashboard, resources] (2 keys).",
   "Restore": "Distinct locale-specific translations or independent domain copy across [desktop, typo] (2 keys).",
+  "Resume": "Distinct locale-specific translations or independent domain copy across [dashboard, modelCard] (2 keys).",
   "Results ({count})": "Distinct locale-specific translations or independent domain copy across [commandPalette, guides] (2 keys).",
   "Rewind this image": "Distinct locale-specific translations or independent domain copy across [dashboard, detectionPreview] (2 keys).",
   "Roles": "Distinct locale-specific translations or independent domain copy across [feed, resources] (2 keys).",

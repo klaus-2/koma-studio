@@ -13,6 +13,7 @@ import type {
 } from '@/types/aioModelPresets';
 import type { StageModelRefusalDetail } from '@/aio-stages/transport';
 import type { AioBatchProgress } from '@/pages/dashboard/lib/aio-batch-progress';
+import type { AioRunReport } from '@/pages/dashboard/hooks/aio-pipeline.batch-helpers';
 import type {
   AioAiOptions,
   ImageEditModelConfig,
@@ -140,6 +141,8 @@ export interface AioPipelineStore
   aioAbortController: AbortController | null;
   aioExecutionId: number;
   aioBackendRestarting: boolean;
+  lastAioRunReport: AioRunReport | null;
+  setLastAioRunReport: (report: AioRunReport | null) => void;
 
   aioStageModelRefusals: Readonly<Partial<Record<AioStageKey, StageModelRefusalDetail>>>;
   setAioStageModelRefusal: (

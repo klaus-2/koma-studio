@@ -238,6 +238,7 @@ export const useAioPipelineStore = create<AioPipelineStore>()((set, get) => {
     aioAbortController: null,
     aioExecutionId: 0,
     aioBackendRestarting: false,
+    lastAioRunReport: null,
     aioExecutionProgress: {
       totalUnits: 1,
       completedUnits: new Set<string>(),
@@ -263,6 +264,7 @@ export const useAioPipelineStore = create<AioPipelineStore>()((set, get) => {
     aioManualProgressByImage: {},
 
     setAioSteps: setter('aioSteps'),
+    setLastAioRunReport: (report) => set({ lastAioRunReport: report }),
     setAioStageOptions: setter('aioStageOptions'),
     setAioStageSelection: (update) => {
       setter('aioStageSelection')((previous) =>

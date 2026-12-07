@@ -166,6 +166,26 @@ async function runParityAndBudgetCheck() {
     }
   }
 
+  const GUARDED_UI_LITERAL_FILES = [
+    {
+      rel: "packages/interface/src/pages/dashboard/sections/DashboardMainLayout.tsx",
+      forbidden: [/'Enviando\.\.\.'/, /'Reenviar email'/],
+    },
+    {
+      rel: "packages/interface/src/pages/dashboard/hooks/aio-pipeline.ts",
+      forbidden: [/`The "\$\{stageLabel\}" stage timed out\./],
+    },
+  ];
+
+  for (const { rel, forbidden } of GUARDED_UI_LITERAL_FILES) {
+    const src = await readFile(path.join(ROOT, rel), "utf8");
+    for (const pattern of forbidden) {
+      if (pattern.test(src)) {
+        errors.push(`Hardcoded UI literal matching ${pattern} found in ${rel}.`);
+      }
+    }
+  }
+
   if (errors.length > 0) {
     process.stderr.write(`i18n-check FAILED (${errors.length} error(s)):\n`);
     for (const err of errors) process.stderr.write(`  - ${err}\n`);

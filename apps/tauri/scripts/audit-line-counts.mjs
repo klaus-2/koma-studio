@@ -189,16 +189,43 @@ function parseLimitMap(entries) {
   return map;
 }
 
+function parseDueByEndDate(dueBy) {
+  if (typeof dueBy !== "string") return null;
+  const qMatch = /^(\d{4})-Q([1-4])$/.exec(dueBy.trim());
+  if (qMatch) {
+    const year = Number(qMatch[1]);
+    const quarter = Number(qMatch[2]);
+    return new Date(Date.UTC(year, quarter * 3, 0, 23, 59, 59));
+  }
+  const dMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dueBy.trim());
+  if (dMatch) {
+    const parsed = new Date(`${dMatch[1]}-${dMatch[2]}-${dMatch[3]}T23:59:59Z`);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+  return null;
+}
+
 function loadBaseline() {
   let raw;
-  try { raw = readFileSync(BASELINE_PATH, "utf8"); } catch { return { files: new Map(), componentFiles: new Map() }; }
+  try { raw = readFileSync(BASELINE_PATH, "utf8"); } catch { return { files: new Map(), dueBy: new Map(), componentFiles: new Map() }; }
   let parsed;
   try { parsed = JSON.parse(raw); } catch (err) {
     process.stderr.write(`audit-line-counts: ignoring malformed ${relative(ROOT, BASELINE_PATH)}: ${err.message}\n`);
-    return { files: new Map(), componentFiles: new Map() };
+    return { files: new Map(), dueBy: new Map(), componentFiles: new Map() };
+  }
+  const dueBy = new Map();
+  if (parsed?.files && typeof parsed.files === "object") {
+    for (const [path, entry] of Object.entries(parsed.files)) {
+      if (entry && typeof entry === "object" && "dueBy" in entry) {
+        dueBy.set(path, entry.dueBy);
+      } else {
+        dueBy.set(path, null);
+      }
+    }
   }
   return {
     files: parseLimitMap(parsed?.files),
+    dueBy,
     componentFiles: parseLimitMap(parsed?.componentFiles),
   };
 }
@@ -275,7 +302,13 @@ function main() {
         // Grandfathered, but growing: the ratchet only turns one way.
         violations.regressed.push({ path: rel, lines, limit: allowance });
       } else {
-        grandfathered.push({ path: rel, lines, limit: allowance });
+        const dueByRaw = baseline.dueBy.get(rel);
+        const dueByDate = parseDueByEndDate(dueByRaw);
+        if (!dueByDate || dueByDate.getTime() < Date.now()) {
+          violations.hard.push({ path: rel, lines, limit: allowance, dueBy: dueByRaw ?? "missing" });
+        } else {
+          grandfathered.push({ path: rel, lines, limit: allowance });
+        }
       }
     } else if (rel.startsWith("../../packages/interface/src/") && isComponentPath(filePath) && lines > COMPONENT_LIMIT) {
       const allowance = baseline.componentFiles.get(rel);

@@ -1008,10 +1008,10 @@ export default memo(function DashboardMainLayout({
                       className="auth-spinner"
                       style={{ width: 12, height: 12 }}
                     />{' '}
-                    Enviando...
+                    {t('dashboard.alert.emailSending')}
                   </>
                 ) : (
-                  'Reenviar email'
+                  t('dashboard.alert.resendEmail')
                 )}
               </button>
             </div>

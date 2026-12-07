@@ -75,6 +75,57 @@ export function buildItemErrorNotice(
   return `${fileName}: ${summary.length > 0 ? summary : 'Unknown error'}`;
 }
 
+export interface AioRunReport {
+  executionId: number;
+  outcome: 'completed' | 'aborted' | 'timeout' | 'error';
+  totalPages: number;
+  processedPages: number;
+  failedPages: number;
+  notices: readonly string[];
+}
+
+export function buildAioRunReport(params: {
+  executionId: number;
+  outcome: AioRunReport['outcome'];
+  totalPages: number;
+  processedPages: number;
+  results: readonly AioBatchImageResult[];
+}): AioRunReport {
+  const notices = params.results.flatMap((r) =>
+    (r.executionNotices ?? []).filter((n): n is string => typeof n === 'string' && n.length > 0),
+  );
+  const failedPages = params.results.filter((r) => !r.countAsProcessed).length;
+  return {
+    executionId: params.executionId,
+    outcome: params.outcome,
+    totalPages: params.totalPages,
+    processedPages: params.processedPages,
+    failedPages,
+    notices,
+  };
+}
+
+export function buildAioCompleteWebhookPayload(summary: {
+  totalDetections: number;
+  totalRecognized: number;
+  totalTranslated: number;
+  totalSegmented: number;
+  totalCleaned: number;
+  totalRendered: number;
+  processedPagesCount: number;
+}): Record<string, number | string> {
+  return {
+    regioes_detectadas: summary.totalDetections,
+    textos_reconhecidos: summary.totalRecognized,
+    traducoes_geradas: summary.totalTranslated,
+    regioes_segmentadas: summary.totalSegmented,
+    imagens_limpas: summary.totalCleaned,
+    blocos_render_prontos: summary.totalRendered,
+    paginas_processadas: summary.processedPagesCount,
+    estrategia: 'per-image-concurrent',
+  };
+}
+
 export function buildFailedBatchResult(
   image: LoadedImage,
   error: unknown,

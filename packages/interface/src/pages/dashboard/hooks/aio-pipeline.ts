@@ -78,6 +78,7 @@ import {
   createBatchLiveStageResultHandler,
   createBatchLiveStageTracker,
 } from '@/pages/dashboard/hooks/aio-live-stage-advance';
+import { buildAioCompleteWebhookPayload, buildAioRunReport } from '@/pages/dashboard/hooks/aio-pipeline.batch-helpers';
 import {
   deriveLocalProviderLabel,
   useAioStageTimingStore,
@@ -121,11 +122,6 @@ export {
 } from '@/pages/dashboard/hooks/aio-pipeline.runtime';
 export { useAioManualExecution } from '@/pages/dashboard/hooks/aio-pipeline.manual-execution';
 
-interface ActiveAutoExecution {
-  readonly controller: AbortController;
-  readonly images: ReadonlyArray<LoadedImage>;
-}
-
 export function useAioPipelineExecution(
   args: UseAioPipelineExecutionArgs,
 ): Readonly<{ processAIO: () => Promise<void>; processAioAi: () => Promise<void> }> {
@@ -143,7 +139,8 @@ export function useAioPipelineExecution(
     (state) => state.aioCleanAiInstructions,
   );
 
-  const activeRef = useRef<ActiveAutoExecution | null>(null);
+  const executionIdRef = useRef<number | null>(null);
+  const executionImagesRef = useRef<readonly LoadedImage[]>([]);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -151,7 +148,15 @@ export function useAioPipelineExecution(
 
     return () => {
       mountedRef.current = false;
-      activeRef.current?.controller.abort(createAioAbortError());
+      const store = useAioPipelineStore.getState();
+      if (
+        executionIdRef.current !== null &&
+        store.aioExecutionId === executionIdRef.current &&
+        store.aioAbortController &&
+        !store.aioAbortController.signal.aborted
+      ) {
+        store.aioAbortController.abort(createAioAbortError());
+      }
     };
   }, []);
 
@@ -189,7 +194,7 @@ export function useAioPipelineExecution(
     openModelManagerForStage: args.openModelManagerForStage,
     refreshSession: args.refreshSession,
     getAuthToken: args.getAuthToken,
-    getAbortSignal: () => activeRef.current?.controller.signal ?? null,
+    getAbortSignal: () => useAioPipelineStore.getState().getActiveAioAbortSignal(),
     invalidateAioPipelineHistory:
       useAioPipelineStore.getState().invalidateAioPipelineHistory,
     setAioManualImageEditsByImage: args.setAioManualImageEditsByImage,
@@ -198,14 +203,14 @@ export function useAioPipelineExecution(
     setProgress: useUiShellStore.getState().setProgress,
     setStatusMessage: useStatusStore.getState().setStatusMessage,
     emitProcessStartWebhook: () => {
-      const active = activeRef.current;
+      const controller = useAioPipelineStore.getState().aioAbortController;
 
-      if (!active || active.controller.signal.aborted) {
+      if (!controller || controller.signal.aborted) {
         return;
       }
 
       void runAioNotification(() =>
-        args.emitProcessStartWebhook('AIO', active.images.length, {
+        args.emitProcessStartWebhook('AIO', executionImagesRef.current.length, {
           estrategia: 'per-image-concurrent',
         }),
       );
@@ -236,30 +241,32 @@ export function useAioPipelineExecution(
     renderDefaultStyle: args.renderDefaultStyle,
     applyDetectedGradientToStyle,
     parseApiError,
-    getAbortSignal: () => activeRef.current?.controller.signal ?? null,
+    getAbortSignal: () => useAioPipelineStore.getState().getActiveAioAbortSignal(),
     onStageStart: (stageKey, image, index) => {
-      const active = activeRef.current;
+      const store = useAioPipelineStore.getState();
+      const controller = store.aioAbortController;
 
       if (
-        active &&
-        !active.controller.signal.aborted &&
-        useAioPipelineStore.getState().aioAbortController === active.controller
+        controller &&
+        !controller.signal.aborted &&
+        executionIdRef.current !== null &&
+        store.aioExecutionId === executionIdRef.current
       ) {
-        useAioPipelineStore.getState().recordAioStageStarted(image, stageKey);
+        store.recordAioStageStarted(image, stageKey);
         args.updateAioExecutionStage(
           'auto',
           stageKey,
           image,
           index,
-          active.images.length,
+          executionImagesRef.current.length,
         );
         advanceLiveStageForRun(stageKey, image, null);
       }
     },
     setRuntimeExecutionNotice: (notice) => {
-      const active = activeRef.current;
+      const signal = useAioPipelineStore.getState().getActiveAioAbortSignal();
 
-      if (active && !active.controller.signal.aborted && mountedRef.current) {
+      if (signal && !signal.aborted && mountedRef.current) {
         useStatusStore.getState().setRuntimeExecutionNotice(notice);
       }
     },
@@ -269,7 +276,7 @@ export function useAioPipelineExecution(
     aioSteps,
     buildAioImageSnapshotIndexMap: (index) =>
       Object.fromEntries(
-        (activeRef.current?.images ?? []).map((image) => [image.id, index]),
+        executionImagesRef.current.map((image) => [image.id, index]),
       ),
     setAioAutoProcessedImageById:
       useAioPipelineStore.getState().setAioAutoProcessedImageById,
@@ -290,7 +297,6 @@ export function useAioPipelineExecution(
     const pipeline = useAioPipelineStore.getState();
 
     if (
-      activeRef.current ||
       pipeline.aioAbortController ||
       pipeline.aioBackendRestarting ||
       useUiShellStore.getState().processing ||
@@ -349,10 +355,8 @@ export function useAioPipelineExecution(
 
       const executionController = controller;
 
-      activeRef.current = {
-        controller: executionController,
-        images: executionImages,
-      };
+      executionIdRef.current = useAioPipelineStore.getState().aioExecutionId;
+      executionImagesRef.current = executionImages;
 
       unsubscribeImages = useImageCollectionStore.subscribe((state) => {
         if (!isSameImageCollection(state.images, executionImages)) {
@@ -856,20 +860,7 @@ export function useAioPipelineExecution(
       }
 
       void runAioNotification(() =>
-        args.emitProcessCompleteWebhook(
-          'AIO',
-          executionImages.length,
-          {
-            regioes_detectadas: summary.totalDetections,
-            textos_reconhecidos: summary.totalRecognized,
-            traducoes_geradas: summary.totalTranslated,
-            regioes_segmentadas: summary.totalSegmented,
-            imagens_limpas: summary.totalCleaned,
-            blocos_render_prontos: summary.totalRendered,
-            paginas_processadas: summary.processedPagesCount,
-            estrategia: 'per-image-concurrent',
-          },
-        ),
+        args.emitProcessCompleteWebhook('AIO', executionImages.length, buildAioCompleteWebhookPayload(summary)),
       );
 
       useStatusStore.getState().setTonedStatus(
@@ -893,6 +884,15 @@ export function useAioPipelineExecution(
       });
 
       void runAioNotification(args.tryShowHealingHint);
+      useAioPipelineStore.getState().setLastAioRunReport(
+        buildAioRunReport({
+          executionId: useAioPipelineStore.getState().aioExecutionId,
+          outcome: 'completed',
+          totalPages: executionImages.length,
+          processedPages: summary.processedPagesCount,
+          results,
+        }),
+      );
       runCompleted = true;
     } catch (error: unknown) {
       if (isAbortError(error)) {
@@ -927,7 +927,7 @@ export function useAioPipelineExecution(
 
         useStatusStore.getState().setTonedStatus(
           timedOut && stageLabel
-            ? `The "${stageLabel}" stage timed out.${noticeDetail}`
+            ? `${t('dashboard.status.aioStageTimedOut', { stage: stageLabel })}${noticeDetail}`
             : `${t('dashboard.status.aioExecutionFailed')}${noticeDetail}`,
           'error',
         );
@@ -972,7 +972,8 @@ export function useAioPipelineExecution(
         }
       }
 
-      activeRef.current = null;
+      executionIdRef.current = null;
+      executionImagesRef.current = [];
 
       if (controller && mountedRef.current) {
         void runAioNotification(args.syncDiscordForTab);
