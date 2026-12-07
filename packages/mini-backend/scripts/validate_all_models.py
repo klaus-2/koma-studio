@@ -138,10 +138,24 @@ def run_static_checks() -> list[str]:
             failures.append(f"translate:m2m100_1_2b_ct2 failed to normalize {code!r}")
 
     from core.llama_runtime import DEFAULT_LLAMA_CPP_TAG, _direct_release_candidates
+    from models.translation import llama_server_provision
 
     direct = _direct_release_candidates(DEFAULT_LLAMA_CPP_TAG, prefer_gpu=True)
     if not direct or any("api.github.com" in c[1]["browser_download_url"] for c in direct):
         failures.append("llama_runtime direct candidates missing or hitting api.github.com")
+
+    server_direct = llama_server_provision._direct_release_candidates(
+        llama_server_provision._FALLBACK_RELEASE_TAG, prefer_gpu=True
+    )
+    if not server_direct or any("api.github.com" in c["browser_download_url"] for c in server_direct):
+        failures.append("llama_server_provision direct candidates missing or hitting api.github.com")
+
+    for module_path in (
+        BACKEND_ROOT / "core" / "llama_runtime.py",
+        BACKEND_ROOT / "models" / "translation" / "llama_server_provision.py",
+    ):
+        if "https://api.github.com" in module_path.read_text(encoding="utf-8"):
+            failures.append(f"{module_path.name} must not reference https://api.github.com")
 
     return failures
 

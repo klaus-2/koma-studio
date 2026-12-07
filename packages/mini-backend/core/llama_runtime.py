@@ -39,7 +39,6 @@ logger = logging.getLogger(__name__)
 # vendored in llama-cpp-python==0.3.38 (zero ABI drift in llama.h / mtmd.h).
 DEFAULT_LLAMA_CPP_TAG = "b12651"
 LLAMA_LIB_DIR_ENV = "KOMA_LLAMA_LIB_DIR"
-_GITHUB_RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases"
 _PROVISION_LOCK = threading.Lock()
 _DOWNLOAD_TIMEOUT_SECONDS = 300.0
 _PROBE_TIMEOUT_SECONDS = 20.0
@@ -147,33 +146,6 @@ def _direct_release_candidates(tag: str, *, prefer_gpu: bool) -> list[tuple[str,
         url = f"{_GITHUB_RELEASES_DOWNLOAD_BASE}/{tag}/{name}"
         candidates.append((tag, {"name": name, "browser_download_url": url}))
     return candidates
-
-
-def _github_api_headers() -> dict[str, str]:
-    headers = {"Accept": "application/vnd.github+json"}
-    token = (os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") or "").strip()
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    return headers
-
-
-def _select_asset_candidates(
-    assets: list[dict[str, Any]], *, prefer_gpu: bool
-) -> list[dict[str, Any]]:
-    patterns = _platform_asset_suffixes(prefer_gpu=prefer_gpu)
-
-    selected: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for suffix in patterns:
-        for asset in assets:
-            name = str(asset.get("name") or "")
-            url = str(asset.get("browser_download_url") or "")
-            if not name or not url or name in seen:
-                continue
-            if name.lower().endswith(suffix):
-                selected.append(asset)
-                seen.add(name)
-    return selected
 
 
 def _load_ggml_backends(lib_dir: Path) -> None:
@@ -321,49 +293,7 @@ def _extract_shared_libs_tar(archive_path: Path, dest_dir: Path) -> int:
 
 
 def _fetch_release_candidates(*, prefer_gpu: bool) -> list[tuple[str, dict[str, Any]]]:
-    # 1. Deterministic direct GitHub Releases CDN URLs for the pinned ABI-matched tag.
-    #    Zero api.github.com calls — completely immune to the 60 req/hr unauthenticated quota.
-    direct = _direct_release_candidates(DEFAULT_LLAMA_CPP_TAG, prefer_gpu=prefer_gpu)
-    if direct:
-        return direct
-
-    # 2. Fallback: query GitHub API only if direct candidate generation produced nothing.
-    headers = _github_api_headers()
-    results: list[tuple[str, dict[str, Any]]] = []
-    with httpx.Client(timeout=20.0, follow_redirects=True) as client:
-        try:
-            resp = client.get(f"{_GITHUB_RELEASES_API}/tags/{DEFAULT_LLAMA_CPP_TAG}", headers=headers)
-            if resp.status_code == 200:
-                rel = resp.json()
-                assets = rel.get("assets") if isinstance(rel, dict) else None
-                if isinstance(assets, list):
-                    for asset in _select_asset_candidates(
-                        [a for a in assets if isinstance(a, dict)], prefer_gpu=prefer_gpu
-                    ):
-                        results.append((DEFAULT_LLAMA_CPP_TAG, asset))
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("llama_runtime.tag_fetch_failed", extra={"tag": DEFAULT_LLAMA_CPP_TAG, "error": str(exc)})
-
-        if results:
-            return results
-
-        resp = client.get(f"{_GITHUB_RELEASES_API}?per_page=25", headers=headers)
-        resp.raise_for_status()
-        releases = resp.json()
-        if isinstance(releases, list):
-            for rel in releases:
-                if not isinstance(rel, dict):
-                    continue
-                tag = str(rel.get("tag_name") or "")
-                assets = rel.get("assets")
-                if not isinstance(assets, list) or not assets:
-                    continue
-                candidates = _select_asset_candidates(
-                    [a for a in assets if isinstance(a, dict)], prefer_gpu=prefer_gpu
-                )
-                if candidates:
-                    return [(tag or DEFAULT_LLAMA_CPP_TAG, asset) for asset in candidates]
-    return results
+    return _direct_release_candidates(DEFAULT_LLAMA_CPP_TAG, prefer_gpu=prefer_gpu)
 
 
 def _download_and_install_libs(tag: str, asset: dict[str, Any], *, require_mtmd: bool) -> Path:
