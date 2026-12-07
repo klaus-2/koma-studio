@@ -115,6 +115,8 @@ fn records_serialize_with_frontend_field_names() {
         manifest_path: "models/nllb-200/manifest.json".to_owned(),
         size_bytes: 1234,
         failure_reason: None,
+        present_files: None,
+        expected_files: None,
     };
     let json = serde_json::to_value(&record).expect("serialize record");
     assert_eq!(json["checksumSHA256"], "abc");

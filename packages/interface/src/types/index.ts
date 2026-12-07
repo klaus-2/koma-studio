@@ -513,6 +513,9 @@ export interface IDesktopInstalledModelRecord {
   modelDir: string;
   manifestPath: string;
   sizeBytes: number;
+  failureReason?: string | null;
+  presentFiles?: number | null;
+  expectedFiles?: number | null;
 }
 
 export interface IDesktopDiskSpaceInfo {

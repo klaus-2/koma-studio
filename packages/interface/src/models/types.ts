@@ -110,6 +110,9 @@ export interface InstalledModelRecord {
   modelDir: string;
   manifestPath: string;
   sizeBytes: number;
+  failureReason?: string | null;
+  presentFiles?: number | null;
+  expectedFiles?: number | null;
 }
 
 export interface RemoteModelUpdateCheckResult {
@@ -147,6 +150,9 @@ export interface ModelInstallState {
   errorCode: string | null;
   progress: ModelProgress | null;
   incomplete: boolean;
+  failureReason?: string | null;
+  presentFiles?: number | null;
+  expectedFiles?: number | null;
 }
 
 export type ModelDownloadErrorCode =

@@ -267,6 +267,9 @@ export const buildModelInstallStates = (
       error: null,
       progress: null,
       incomplete,
+      failureReason: installed?.failureReason ?? null,
+      presentFiles: installed?.presentFiles ?? null,
+      expectedFiles: installed?.expectedFiles ?? null,
     };
   });
 

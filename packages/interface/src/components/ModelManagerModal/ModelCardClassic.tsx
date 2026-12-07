@@ -123,8 +123,21 @@ export const ModelCardClassic = ({
     }
     if (entry.status === 'cancelled')
       return <span className={styles.statusNeutral}>{t('modelCard.status.cancelled')}</span>;
-    if (entry.status === 'incomplete')
-      return <span className={styles.statusFailed}>{t('modelCard.status.incomplete')}</span>;
+    if (entry.status === 'incomplete') {
+      const progressText =
+        entry.presentFiles != null && entry.expectedFiles != null
+          ? ` (${t('modelCard.status.incompleteProgress', {
+              present: entry.presentFiles,
+              total: entry.expectedFiles,
+            })})`
+          : '';
+      return (
+        <span className={styles.statusFailed} title={entry.failureReason ?? undefined}>
+          {t('modelCard.status.incomplete')}
+          {progressText}
+        </span>
+      );
+    }
     return <span className={styles.statusNeutral}>{t('modelCard.status.notInstalled')}</span>;
   })();
 
@@ -164,13 +177,22 @@ export const ModelCardClassic = ({
     }
     if (entry.status === 'incomplete') {
       return (
-        <button
-          type="button"
-          className={styles.primaryButton}
-          onClick={() => void onInstall(model.id)}
-        >
-          <Download size={12} /> {t('modelCard.action.install')}
-        </button>
+        <>
+          <button
+            type="button"
+            className={styles.primaryButton}
+            onClick={() => void onInstall(model.id)}
+          >
+            <RefreshCcw size={12} /> {t('modelCard.action.resume')}
+          </button>
+          <button
+            type="button"
+            className={styles.ghostButton}
+            onClick={() => void onUninstall(model.id)}
+          >
+            <Trash2 size={12} /> {t('modelCard.action.remove')}
+          </button>
+        </>
       );
     }
     if (entry.status === 'failed' || entry.status === 'cancelled') {

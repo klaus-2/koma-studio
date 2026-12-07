@@ -114,8 +114,21 @@ export const ModelCardNoir = ({
     }
     if (entry.status === "cancelled")
       return <Stamp tone="neutral">{t("modelCard.status.cancelled")}</Stamp>;
-    if (entry.status === "incomplete")
-      return <Stamp tone="crimson">{t("modelCard.status.incomplete")}</Stamp>;
+    if (entry.status === "incomplete") {
+      const progressText =
+        entry.presentFiles != null && entry.expectedFiles != null
+          ? ` (${t("modelCard.status.incompleteProgress", {
+              present: entry.presentFiles,
+              total: entry.expectedFiles,
+            })})`
+          : "";
+      return (
+        <Stamp tone="crimson" title={entry.failureReason ?? undefined}>
+          {t("modelCard.status.incomplete")}
+          {progressText}
+        </Stamp>
+      );
+    }
     return <Stamp tone="neutral">{t("modelCard.status.notInstalled")}</Stamp>;
   })();
 
@@ -133,6 +146,17 @@ export const ModelCardNoir = ({
       return <button type="button" className={btnGhost} onClick={() => void onUninstall(model.id)}><Trash2 size={11} /> {t("modelCard.action.remove")}</button>;
     if (entry.status === "update_available")
       return <button type="button" className={btnPrimary} onClick={() => void onUpdate(model.id)}><RefreshCcw size={11} /> {t("modelCard.action.update")}</button>;
+    if (entry.status === "incomplete")
+      return (
+        <>
+          <button type="button" className={btnPrimary} onClick={() => void onInstall(model.id)}>
+            <RefreshCcw size={11} /> {t("modelCard.action.resume")}
+          </button>
+          <button type="button" className={btnGhost} onClick={() => void onUninstall(model.id)}>
+            <Trash2 size={11} /> {t("modelCard.action.remove")}
+          </button>
+        </>
+      );
     if (entry.status === "failed" || entry.status === "cancelled")
       return <button type="button" className={btnPrimary} onClick={() => void onRetry(model.id)}><RefreshCcw size={11} /> {t("modelCard.action.retry")}</button>;
     return <button type="button" className={btnPrimary} onClick={() => void onInstall(model.id)}><Download size={11} /> {t("modelCard.action.install")}</button>;

@@ -429,6 +429,116 @@ pub fn is_installed_payload_present(model_id: &str, directory: &Path) -> AppResu
     })
 }
 
+pub fn payload_progress(model_id: &str, directory: &Path) -> Option<(u32, u32)> {
+    let required: &[&str] = match model_id {
+        "instruct_pix2pix" => &[
+            "model_index.json",
+            "feature_extractor/preprocessor_config.json",
+            "unet/diffusion_pytorch_model.fp16.safetensors",
+            "vae/diffusion_pytorch_model.fp16.safetensors",
+            "text_encoder/model.fp16.safetensors",
+        ],
+        "magicbrush_lcm" | "hq_edit" => &[
+            "model_index.json",
+            "feature_extractor/preprocessor_config.json",
+            "unet/diffusion_pytorch_model.safetensors",
+            "vae/diffusion_pytorch_model.safetensors",
+            "text_encoder/model.safetensors",
+        ],
+        "sdxl_instruct_pix2pix" => &[
+            "model_index.json",
+            "unet/diffusion_pytorch_model.safetensors",
+            "vae/diffusion_pytorch_model.safetensors",
+            "text_encoder/model.safetensors",
+            "text_encoder_2/model.safetensors",
+        ],
+        "flux2_klein_4b_gguf_q2" => &[
+            "model_index.json",
+            "gguf/flux-2-klein-4b-Q2_K.gguf",
+            "vae/diffusion_pytorch_model.safetensors",
+            "text_encoder/model-00001-of-00002.safetensors",
+            "text_encoder/model-00002-of-00002.safetensors",
+        ],
+        "flux2_klein_4b_gguf_q4" => &[
+            "model_index.json",
+            "gguf/flux-2-klein-4b-Q4_K_M.gguf",
+            "vae/diffusion_pytorch_model.safetensors",
+            "text_encoder/model-00001-of-00002.safetensors",
+            "text_encoder/model-00002-of-00002.safetensors",
+        ],
+        "flux2_klein_4b_gguf_q8" => &[
+            "model_index.json",
+            "gguf/flux-2-klein-4b-Q8_0.gguf",
+            "vae/diffusion_pytorch_model.safetensors",
+            "text_encoder/model-00001-of-00002.safetensors",
+            "text_encoder/model-00002-of-00002.safetensors",
+        ],
+        "flux2_klein_4b" => &[
+            "model_index.json",
+            "transformer/diffusion_pytorch_model.safetensors",
+            "vae/diffusion_pytorch_model.safetensors",
+            "text_encoder/model-00001-of-00002.safetensors",
+            "text_encoder/model-00002-of-00002.safetensors",
+        ],
+        "longcat_image_edit_turbo" => &[
+            "model_index.json",
+            "transformer/diffusion_pytorch_model.safetensors",
+            "vae/diffusion_pytorch_model.safetensors",
+            "text_encoder/model-00001-of-00005.safetensors",
+            "text_encoder/model-00005-of-00005.safetensors",
+        ],
+        "qwen_image_edit_2511_gguf_q2" => &[
+            "model_index.json",
+            "gguf/qwen-image-edit-2511-Q2_K.gguf",
+            "vae/diffusion_pytorch_model.safetensors",
+            "text_encoder/model-00001-of-00004.safetensors",
+            "text_encoder/model-00004-of-00004.safetensors",
+        ],
+        "qwen_image_edit_2511_gguf_q4" => &[
+            "model_index.json",
+            "gguf/qwen-image-edit-2511-Q4_K_M.gguf",
+            "vae/diffusion_pytorch_model.safetensors",
+            "text_encoder/model-00001-of-00004.safetensors",
+            "text_encoder/model-00004-of-00004.safetensors",
+        ],
+        "firered_image_edit_1_1_gguf_q3" => &[
+            "model_index.json",
+            "gguf/FireRed-Image-Edit-1.1-Q3_K_S.gguf",
+            "vae/diffusion_pytorch_model.safetensors",
+            "text_encoder/model-00001-of-00004.safetensors",
+            "text_encoder/model-00004-of-00004.safetensors",
+        ],
+        "qwen_image_edit_2511" | "firered_image_edit_1_1" => &[
+            "model_index.json",
+            "transformer/diffusion_pytorch_model-00001-of-00005.safetensors",
+            "transformer/diffusion_pytorch_model-00005-of-00005.safetensors",
+            "vae/diffusion_pytorch_model.safetensors",
+            "text_encoder/model-00001-of-00004.safetensors",
+            "text_encoder/model-00004-of-00004.safetensors",
+        ],
+        "ppocr_v6_manga" => &[
+            "det/manga_det.onnx",
+            "rec/manga_rec.onnx",
+            "ppocrv6_dict.txt",
+        ],
+        "osd_script_router" => &["osd_lstm.onnx", "osd_labels.json"],
+        _ => return None,
+    };
+
+    let expected = u32::try_from(required.len()).ok()?;
+    let present = u32::try_from(
+        required
+            .iter()
+            .filter(|rel| {
+                let path = directory.join(rel);
+                path.is_file() && path.metadata().map(|m| m.len() > 0).unwrap_or(false)
+            })
+            .count(),
+    )
+    .ok()?;
+    Some((present, expected))
+}
+
 pub(super) fn has_any_payload_file(directory: &Path) -> AppResult<bool> {
     let mut pending = vec![(directory.to_path_buf(), 0_usize)];
     let mut visited = 0_usize;

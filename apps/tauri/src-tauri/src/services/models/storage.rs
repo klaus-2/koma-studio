@@ -207,6 +207,8 @@ pub fn complete_download(
             .to_string(),
         size_bytes,
         failure_reason: None,
+        present_files: None,
+        expected_files: None,
     })
 }
 
@@ -246,6 +248,8 @@ pub fn mark_incomplete_with_reason(
             .to_string(),
         size_bytes,
         failure_reason: manifest.failure_reason,
+        present_files: None,
+        expected_files: None,
     })
 }
 
@@ -347,6 +351,8 @@ pub fn import_onnx_model(
                 .to_string(),
             size_bytes: metadata.len(),
             failure_reason: None,
+            present_files: None,
+            expected_files: None,
         })
     })();
 
@@ -462,6 +468,15 @@ fn installed_record(root: &Path, model_id: &str) -> AppResult<Option<DesktopInst
                 "incomplete"
             };
 
+            let (present_files, expected_files) = if status == "incomplete" {
+                match super::payload::payload_progress(model_id, &directory) {
+                    Some((present, expected)) => (Some(present), Some(expected)),
+                    None => (None, None),
+                }
+            } else {
+                (None, None)
+            };
+
             Ok(Some(DesktopInstalledModelRecord {
                 model_id: model_id.to_string(),
                 version: manifest.version,
@@ -475,22 +490,33 @@ fn installed_record(root: &Path, model_id: &str) -> AppResult<Option<DesktopInst
                 manifest_path: manifest_path.to_string_lossy().to_string(),
                 size_bytes,
                 failure_reason: manifest.failure_reason,
+                present_files,
+                expected_files,
             }))
         }
-        None if has_partial => Ok(Some(DesktopInstalledModelRecord {
-            model_id: model_id.to_string(),
-            version: "0.0.0".to_string(),
-            installed_at: chrono::DateTime::<chrono::Utc>::UNIX_EPOCH.to_rfc3339(),
-            checksum_sha256: String::new(),
-            status: "incomplete".to_string(),
-            installed_languages: (model_id == EASYOCR_MODEL_ID)
-                .then(|| detect_easyocr_installed_languages(&directory)),
-            origin: None,
-            model_dir: directory.to_string_lossy().to_string(),
-            manifest_path: manifest_path.to_string_lossy().to_string(),
-            size_bytes,
-            failure_reason: None,
-        })),
+        None if has_partial => {
+            let (present_files, expected_files) =
+                match super::payload::payload_progress(model_id, &directory) {
+                    Some((present, expected)) => (Some(present), Some(expected)),
+                    None => (None, None),
+                };
+            Ok(Some(DesktopInstalledModelRecord {
+                model_id: model_id.to_string(),
+                version: "0.0.0".to_string(),
+                installed_at: chrono::DateTime::<chrono::Utc>::UNIX_EPOCH.to_rfc3339(),
+                checksum_sha256: String::new(),
+                status: "incomplete".to_string(),
+                installed_languages: (model_id == EASYOCR_MODEL_ID)
+                    .then(|| detect_easyocr_installed_languages(&directory)),
+                origin: None,
+                model_dir: directory.to_string_lossy().to_string(),
+                manifest_path: manifest_path.to_string_lossy().to_string(),
+                size_bytes,
+                failure_reason: None,
+                present_files,
+                expected_files,
+            }))
+        }
         None => Ok(None),
     }
 }
