@@ -374,7 +374,10 @@ class CustomGGUFTranslatorTests(_ManifestTestCase):
         translator = GGUFLocalTranslator("my-model")
         _FakeLlama.instances.clear()
 
-        with patch.dict(sys.modules, {"llama_cpp": _fake_llama_module()}):
+        with (
+            patch.dict(sys.modules, {"llama_cpp": _fake_llama_module()}),
+            patch("models.translation.local_gguf.is_low_vram_gpu", return_value=False),
+        ):
             translator._ensure_runtime()
 
         self.assertEqual(len(_FakeLlama.instances), 1)

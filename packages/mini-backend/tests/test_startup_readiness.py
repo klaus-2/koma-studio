@@ -35,6 +35,7 @@ class StartupReadinessTests(unittest.IsolatedAsyncioTestCase):
         self._secret = mini_app.LOCAL_API_SESSION_SECRET
         self._environment = mini_app.ENVIRONMENT
         self._port = mini_app.get_active_port()
+        self._allow_unauth = os.environ.pop("KOMA_ALLOW_UNAUTHENTICATED_LOCAL_API", None)
         set_startup_warmup_task(None)
         set_warmup_state(status="idle", profile=None, elapsed_s=None, error=None)
 
@@ -43,6 +44,10 @@ class StartupReadinessTests(unittest.IsolatedAsyncioTestCase):
 
         with model_execution._lock:
             model_execution._closed = False
+        if self._allow_unauth is None:
+            os.environ.pop("KOMA_ALLOW_UNAUTHENTICATED_LOCAL_API", None)
+        else:
+            os.environ["KOMA_ALLOW_UNAUTHENTICATED_LOCAL_API"] = self._allow_unauth
             model_execution._executor = None
         mini_app.LOCAL_API_SESSION_SECRET = self._secret
         mini_app.ENVIRONMENT = self._environment

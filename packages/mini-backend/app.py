@@ -589,7 +589,10 @@ def create_app(settings: LocalApiSettings) -> FastAPI:
     public_paths = settings.public_paths
 
     def _allow_unauthenticated_local_api() -> bool:
-        return os.getenv("KOMA_ALLOW_UNAUTHENTICATED_LOCAL_API", "").strip() == "1"
+        return (
+            ENVIRONMENT != "production"
+            and os.getenv("KOMA_ALLOW_UNAUTHENTICATED_LOCAL_API", "").strip() == "1"
+        )
 
     @app.middleware("http")
     async def enforce_local_api_session(
@@ -629,9 +632,10 @@ def create_app(settings: LocalApiSettings) -> FastAPI:
                 },
             )
 
+        if allow_unauth:
+            return await call_next(request)
+
         if not LOCAL_API_SESSION_SECRET:
-            if allow_unauth:
-                return await call_next(request)
             return JSONResponse(
                 status_code=403,
                 content={
