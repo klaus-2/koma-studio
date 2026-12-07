@@ -848,14 +848,16 @@ def _install_parent_watchdog() -> None:
 
 
 class _AnnouncingServer(uvicorn.Server):
-    def __init__(self, config: uvicorn.Config, bound_port: int) -> None:
+    def __init__(self, config: uvicorn.Config, bound_port: int, *, announced: bool = False) -> None:
         super().__init__(config)
         self._bound_port = bound_port
+        self._announced = announced
 
     async def startup(self, sockets: list[socket.socket] | None = None) -> None:
         await super().startup(sockets=sockets)
-        if self.should_exit:
+        if self.should_exit or self._announced:
             return
+        self._announced = True
         sys.stdout.write(
             json.dumps({"event": "listening", "port": self._bound_port}) + "\n"
         )
@@ -872,6 +874,8 @@ def main() -> None:
         sock.listen(2048)
         bound_port = int(sock.getsockname()[1])
         set_active_port(bound_port)
+        sys.stdout.write(json.dumps({"event": "listening", "port": bound_port}) + "\n")
+        sys.stdout.flush()
         logger.info("server.starting", extra={"host": "127.0.0.1", "port": bound_port})
         server = _AnnouncingServer(
             uvicorn.Config(
@@ -882,6 +886,7 @@ def main() -> None:
                 access_log=False,
             ),
             bound_port=bound_port,
+            announced=True,
         )
         server.run(sockets=[sock])
     finally:

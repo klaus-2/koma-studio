@@ -86,6 +86,38 @@ pub async fn restart_mini_backend<R: Runtime + 'static>(app: AppHandle<R>) -> Re
 pub async fn start_mini_backend<R: Runtime + 'static>(
     app: AppHandle<R>,
 ) -> Result<StartOutcome, String> {
+    match start_mini_backend_inner(app.clone()).await {
+        Ok(outcome) => Ok(outcome),
+        Err(error) => {
+            let runtime_store = app.state::<MiniBackendRuntimeStore>();
+            let panic_summary = app
+                .path()
+                .app_log_dir()
+                .ok()
+                .and_then(|dir| crate::services::panic_log::latest_recent_panic_log(&dir))
+                .map(|(path, summary)| format!("recent panic log {}: {}", path.display(), summary));
+            if let Some(ref summary) = panic_summary {
+                log::warn!("mini-backend: {summary}");
+            }
+            let _ = patch_runtime_state(
+                &app,
+                &runtime_store,
+                MiniBackendRuntimePatch {
+                    status: Some("crashed".to_string()),
+                    last_error: Some(Some(error.clone())),
+                    status_message: Some(Some(error.clone())),
+                    progress: Some(None),
+                    ..Default::default()
+                },
+            );
+            Err(error)
+        }
+    }
+}
+
+async fn start_mini_backend_inner<R: Runtime + 'static>(
+    app: AppHandle<R>,
+) -> Result<StartOutcome, String> {
     let sidecar_store = app.state::<MiniBackendSidecarStore>();
 
     let Some(_start_guard) = sidecar_store.lock_start() else {
@@ -97,12 +129,15 @@ pub async fn start_mini_backend<R: Runtime + 'static>(
     }
     sidecar_store.mark_restart_intent();
 
-    let sweep_report = sweep_stale_runtime_temp(&env::temp_dir(), Duration::from_secs(24 * 3600));
-    log::info!(
-        "mini-backend: runtime temp sweep removed {} stale entries, kept {} (24h floor)",
-        sweep_report.removed.len(),
-        sweep_report.skipped
-    );
+    tauri::async_runtime::spawn_blocking(|| {
+        let sweep_report =
+            sweep_stale_runtime_temp(&env::temp_dir(), Duration::from_secs(24 * 3600));
+        log::info!(
+            "mini-backend: runtime temp sweep removed {} stale entries, kept {} (24h floor)",
+            sweep_report.removed.len(),
+            sweep_report.skipped
+        );
+    });
 
     let reuse_config = build_runtime_config(&app);
     let runtime_store = app.state::<MiniBackendRuntimeStore>();
@@ -209,23 +244,31 @@ pub async fn start_mini_backend<R: Runtime + 'static>(
         .path()
         .app_data_dir()
         .map_err(|error| error.to_string())?;
-    let configured_models_root =
-        crate::services::models::storage_config::resolve_models_root_at(&app_data_dir);
-    let models_root = match fs::create_dir_all(&configured_models_root) {
-        Ok(()) => configured_models_root,
-        Err(error) => {
-            let fallback =
-                crate::services::models::storage_config::default_models_root_at(&app_data_dir);
-            tracing::warn!(
-                configured_path = %configured_models_root.display(),
-                fallback_path = %fallback.display(),
-                error = %error,
-                "failed to initialize configured models directory; falling back to default"
-            );
-            fs::create_dir_all(&fallback).map_err(|fallback_error| fallback_error.to_string())?;
-            fallback
-        }
-    };
+    let prep_data_dir = app_data_dir.clone();
+    let (models_root, thread_override) = tauri::async_runtime::spawn_blocking(move || {
+        let configured_models_root =
+            crate::services::models::storage_config::resolve_models_root_at(&prep_data_dir);
+        let models_root = match fs::create_dir_all(&configured_models_root) {
+            Ok(()) => configured_models_root,
+            Err(error) => {
+                let fallback =
+                    crate::services::models::storage_config::default_models_root_at(&prep_data_dir);
+                tracing::warn!(
+                    configured_path = %configured_models_root.display(),
+                    fallback_path = %fallback.display(),
+                    error = %error,
+                    "failed to initialize configured models directory; falling back to default"
+                );
+                fs::create_dir_all(&fallback)
+                    .map_err(|fallback_error| fallback_error.to_string())?;
+                fallback
+            }
+        };
+        let thread_override = read_mini_backend_thread_override_at(&prep_data_dir);
+        Ok::<_, String>((models_root, thread_override))
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     let resources_dir = resolve_resources_dir(&app);
     let reference_images_dir = resources_dir.join("reference_images");
 
@@ -314,11 +357,6 @@ pub async fn start_mini_backend<R: Runtime + 'static>(
         command = command.env(key, value);
     }
 
-    let thread_override = app
-        .path()
-        .app_data_dir()
-        .map(|dir| read_mini_backend_thread_override_at(&dir))
-        .unwrap_or_default();
     for (key, value) in mini_backend_thread_env_pairs(&thread_override) {
         command = command.env(key, value);
     }
@@ -556,9 +594,9 @@ fn startup_attempts(source: &str) -> u32 {
     if cfg!(debug_assertions) {
         240
     } else if source == "downloaded-runtime" {
-        600
+        120
     } else {
-        60
+        30
     }
 }
 

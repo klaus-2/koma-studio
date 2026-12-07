@@ -25,7 +25,11 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) {
     }));
 }
 
-fn write_panic_report(log_dir: &Path, app_version: &str, panic_info: &std::panic::PanicHookInfo<'_>) {
+fn write_panic_report(
+    log_dir: &Path,
+    app_version: &str,
+    panic_info: &std::panic::PanicHookInfo<'_>,
+) {
     let unix_timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs())
@@ -53,7 +57,12 @@ fn panic_message(panic_info: &std::panic::PanicHookInfo<'_>) -> String {
 
 fn panic_location(panic_info: &std::panic::PanicHookInfo<'_>) -> String {
     match panic_info.location() {
-        Some(location) => format!("{}:{}:{}", location.file(), location.line(), location.column()),
+        Some(location) => format!(
+            "{}:{}:{}",
+            location.file(),
+            location.line(),
+            location.column()
+        ),
         None => "unknown location".to_owned(),
     }
 }
@@ -86,6 +95,34 @@ fn format_panic_report(
          location: {location}\n\
          message: {message}\n"
     )
+}
+
+pub fn latest_recent_panic_log(log_dir: &Path) -> Option<(PathBuf, String)> {
+    let entries = std::fs::read_dir(log_dir).ok()?;
+    let mut latest: Option<(SystemTime, PathBuf)> = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|v| v.to_str()) else {
+            continue;
+        };
+        if !name.starts_with(PANIC_LOG_FILE_PREFIX) || !name.ends_with(PANIC_LOG_FILE_EXTENSION) {
+            continue;
+        }
+        let modified = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(UNIX_EPOCH);
+        if latest
+            .as_ref()
+            .is_none_or(|(best_time, _)| modified > *best_time)
+        {
+            latest = Some((modified, path));
+        }
+    }
+    let (_, path) = latest?;
+    let content = std::fs::read_to_string(&path).ok()?;
+    let summary: String = content.lines().take(10).collect::<Vec<_>>().join("\n");
+    Some((path, summary.chars().take(1024).collect()))
 }
 
 #[cfg(test)]
@@ -128,9 +165,6 @@ mod tests {
     #[test]
     fn panic_log_name_uses_the_unix_timestamp() {
         let path = panic_log_path(Path::new("/logs"), 1_742_880_000);
-        assert_eq!(
-            path,
-            Path::new("/logs").join("panic-1742880000.log")
-        );
+        assert_eq!(path, Path::new("/logs").join("panic-1742880000.log"));
     }
 }

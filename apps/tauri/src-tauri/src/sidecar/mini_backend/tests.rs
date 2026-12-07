@@ -77,8 +77,8 @@ fn startup_attempts_match_electron_policy() {
     if cfg!(debug_assertions) {
         assert_eq!(startup_attempts("bundled-core"), 240);
     } else {
-        assert_eq!(startup_attempts("downloaded-runtime"), 600);
-        assert_eq!(startup_attempts("bundled-core"), 60);
+        assert_eq!(startup_attempts("downloaded-runtime"), 120);
+        assert_eq!(startup_attempts("bundled-core"), 30);
     }
 }
 
@@ -199,7 +199,9 @@ fn parses_listening_handshake_from_stdout() {
         Some(50975)
     );
     assert_eq!(
-        parse_listening_port("INFO: Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)"),
+        parse_listening_port(
+            "INFO: Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)"
+        ),
         Some(8001)
     );
     assert_eq!(parse_listening_port("INFO: Started server process"), None);

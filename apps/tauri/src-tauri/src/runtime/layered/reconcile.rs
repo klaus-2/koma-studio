@@ -109,26 +109,36 @@ pub(crate) async fn reconcile_startup_overlay<R: Runtime>(
     app: &AppHandle<R>,
     store: &MiniBackendRuntimeStore,
 ) -> Result<(), RuntimeError> {
-    let runtimes_root = runtimes_root_dir(app)?;
-    let _ = ensure_bundled_overlay_seeded(app, &runtimes_root);
-    let Some(mut state) = read_layered_state(&runtimes_root)? else {
+    let prep_app = app.clone();
+    let (runtimes_root, state_opt) = tauri::async_runtime::spawn_blocking(move || {
+        let runtimes_root = runtimes_root_dir(&prep_app)?;
+        let _ = ensure_bundled_overlay_seeded(&prep_app, &runtimes_root);
+        let Some(mut state) = read_layered_state(&runtimes_root)? else {
+            return Ok::<_, RuntimeError>((runtimes_root, None));
+        };
+        if let Ok(Some((bundled_meta, _))) = read_bundled_overlay_metadata(&prep_app)
+            && promote_bundled_overlay_if_newer(&runtimes_root, &mut state, &bundled_meta)
+                .unwrap_or(false)
+        {
+            log::info!(
+                "mini-backend-runtime: promoted bundled overlay {} (appVersion={})",
+                state.active_overlay_hash,
+                bundled_meta.app_version
+            );
+            let abi = state.engine_abi.clone();
+            let ver = state.engine_version.clone();
+            let prof = sanitize_profile(&state.active_profile);
+            let keep = vec![state.active_overlay_hash.clone()];
+            let _ = sweep_layered_runtimes(&runtimes_root, Some((&abi, &ver, &prof)), &keep);
+        }
+        Ok((runtimes_root, Some(state)))
+    })
+    .await
+    .map_err(|error| RuntimeError::Message(error.to_string()))??;
+
+    let Some(mut state) = state_opt else {
         return Ok(());
     };
-    if let Ok(Some((bundled_meta, _))) = read_bundled_overlay_metadata(app)
-        && promote_bundled_overlay_if_newer(&runtimes_root, &mut state, &bundled_meta)
-            .unwrap_or(false)
-    {
-        log::info!(
-            "mini-backend-runtime: promoted bundled overlay {} (appVersion={})",
-            state.active_overlay_hash,
-            bundled_meta.app_version
-        );
-        let abi = state.engine_abi.clone();
-        let ver = state.engine_version.clone();
-        let prof = sanitize_profile(&state.active_profile);
-        let keep = vec![state.active_overlay_hash.clone()];
-        let _ = sweep_layered_runtimes(&runtimes_root, Some((&abi, &ver, &prof)), &keep);
-    }
 
     let LayeredManifestFetch::Found(manifest_url, manifest) =
         fetch_layered_manifest(app, store, true).await?

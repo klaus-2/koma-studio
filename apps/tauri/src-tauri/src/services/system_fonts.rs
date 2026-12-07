@@ -39,20 +39,22 @@ mod gdi {
         _font_type: u32,
         accumulator: LPARAM,
     ) -> i32 {
-        let accumulator = accumulator as *mut FamilyAccumulator;
-        if log_font.is_null() || accumulator.is_null() {
-            return TRUE;
-        }
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let accumulator = accumulator as *mut FamilyAccumulator;
+            if log_font.is_null() || accumulator.is_null() {
+                return;
+            }
 
-        // SAFETY: both pointers were just checked non-null. `log_font` is owned
-        // by GDI for the duration of the call, and `accumulator` points at the
-        // single `Box` created in `enumerate_with_gdi`, which stays alive until
-        // after `EnumFontFamiliesExW` returns because that call is synchronous.
-        let (face_name, accumulator) = unsafe { (&(*log_font).lfFaceName, &mut *accumulator) };
+            // SAFETY: both pointers were just checked non-null. `log_font` is owned
+            // by GDI for the duration of the call, and `accumulator` points at the
+            // single `Box` created in `enumerate_with_gdi`, which stays alive until
+            // after `EnumFontFamiliesExW` returns because that call is synchronous.
+            let (face_name, accumulator) = unsafe { (&(*log_font).lfFaceName, &mut *accumulator) };
 
-        if let Some(family) = decode_face_name(face_name) {
-            accumulator.record(family);
-        }
+            if let Some(family) = decode_face_name(face_name) {
+                accumulator.record(family);
+            }
+        }));
 
         TRUE
     }
