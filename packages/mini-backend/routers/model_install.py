@@ -17,7 +17,13 @@ from core.hf_download import (
     report_bridge_file,
     sha256_file,
 )
-from core.models_store import resolve_model_dir
+from core.models_store import (
+    is_valid_model_id,
+    model_assets_satisfied,
+    model_is_installed,
+    resolve_model_dir,
+    write_install_marker,
+)
 from core.url_policy import DownloadUrlPolicyError, validate_download_url
 from core.languages import normalize_language_code
 from models.detection.storage import ensure_detection_model_installed
@@ -178,14 +184,12 @@ def _download_generic_model(model_id: str, extras: dict[str, Any]) -> dict[str, 
     return {"target": str(target_path), "sha256": actual, "downloaded": True}
 
 
-def _install_managed_model(
+def _dispatch_managed_model(
+    normalized_model_id: str,
     model_id: str,
     source_language: str | None,
     extras: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    normalized_model_id = (model_id or "").strip().lower()
-    if not normalized_model_id:
-        raise RuntimeError("model_id is required for a managed install.")
 
     if normalized_model_id == "easyocr":
         declare_easyocr_total(resolve_easyocr_languages_for_source(source_language))
@@ -302,7 +306,95 @@ def _install_managed_model(
     raise RuntimeError(f"Invalid managed model: {model_id}")
 
 
+def _install_managed_model(
+    model_id: str,
+    source_language: str | None,
+    extras: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    normalized_model_id = (model_id or "").strip().lower()
+    if not normalized_model_id:
+        raise RuntimeError("model_id is required for a managed install.")
+    result = _dispatch_managed_model(normalized_model_id, model_id, source_language, extras)
+    write_install_marker(normalized_model_id, status="installed", origin="backend_install")
+    return result
+
+
 install_managed_model_sync = _install_managed_model
+
+
+_SELF_TEST_MAX_ONNX_BYTES = 350 * 1024 * 1024
+
+
+def _run_model_self_test(model_id: str) -> dict[str, Any]:
+    normalized = model_id.strip().lower()
+    satisfied, missing = model_assets_satisfied(normalized, verify_sha=False)
+    if not satisfied:
+        reason = f"Missing model files: {', '.join(missing[:5])}"
+        write_install_marker(
+            normalized,
+            status="incomplete",
+            origin="self_test",
+            failure_reason=reason,
+        )
+        return {
+            "ok": False,
+            "modelId": normalized,
+            "status": "missing_files",
+            "missingFiles": missing,
+            "failureReason": reason,
+        }
+
+    model_dir = resolve_model_dir(normalized)
+    if model_dir is not None and model_dir.is_dir():
+        try:
+            onnx_files = [
+                path
+                for path in sorted(model_dir.rglob("*.onnx"))
+                if path.is_file() and path.stat().st_size <= _SELF_TEST_MAX_ONNX_BYTES
+            ]
+            if onnx_files:
+                import onnxruntime as ort  # noqa: PLC0415
+
+                for onnx_path in onnx_files[:4]:
+                    session = ort.InferenceSession(
+                        str(onnx_path),
+                        providers=["CPUExecutionProvider"],
+                    )
+                    _ = session.get_inputs()
+                    del session
+        except Exception as exc:  # noqa: BLE001
+            reason = f"Model self-test failed: {exc}"
+            write_install_marker(
+                normalized,
+                status="incomplete",
+                origin="self_test",
+                failure_reason=reason,
+            )
+            return {
+                "ok": False,
+                "modelId": normalized,
+                "status": "runtime_error",
+                "missingFiles": [],
+                "failureReason": reason,
+            }
+
+    if not model_is_installed(normalized):
+        write_install_marker(normalized, status="installed", origin="self_test")
+    return {
+        "ok": True,
+        "modelId": normalized,
+        "status": "ok",
+        "missingFiles": [],
+        "failureReason": None,
+    }
+
+
+@router.post("/models/{model_id}/self-test")
+async def self_test_model(model_id: str) -> dict[str, Any]:
+    normalized = model_id.strip().lower()
+    if not is_valid_model_id(normalized):
+        raise HTTPException(status_code=400, detail="Invalid model_id.")
+    return await asyncio.to_thread(_run_model_self_test, normalized)
 
 
 async def _install_via_job(

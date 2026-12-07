@@ -140,7 +140,8 @@ const BACKEND_MANAGED_MODEL_IDS: &[&str] = &[
     "qwen_controlnet_inpaint",
 ];
 
-pub type TransferObserver = Arc<dyn Fn(crate::models::model_manager::ModelTransferProgress) + Send + Sync + 'static>;
+pub type TransferObserver =
+    Arc<dyn Fn(crate::models::model_manager::ModelTransferProgress) + Send + Sync + 'static>;
 
 pub type DownloadObserver = Arc<dyn Fn(ModelServiceEvent) + Send + Sync + 'static>;
 
@@ -217,7 +218,9 @@ pub fn normalize_download_payload(
         || model.required_disk_bytes == 0
         || model.required_disk_bytes > MAX_MODEL_BYTES
     {
-        return Err(AppError::invalid_input("Invalid model download or disk size."));
+        return Err(AppError::invalid_input(
+            "Invalid model download or disk size.",
+        ));
     }
 
     model.source_language = model
@@ -253,7 +256,8 @@ pub fn normalize_download_payload(
         };
     }
 
-    model.runtime_family = normalize_optional_identifier(model.runtime_family, 64, "runtime family")?;
+    model.runtime_family =
+        normalize_optional_identifier(model.runtime_family, 64, "runtime family")?;
 
     Ok(model)
 }
@@ -389,12 +393,30 @@ pub async fn download_and_install(
             "ready" => {
                 observer(ModelServiceEvent::Verifying);
 
+                if let Ok(Some(report)) = context.backend.self_test(&model.id).await {
+                    if !report.ok {
+                        let reason = report
+                            .failure_reason
+                            .unwrap_or_else(|| "Model self-test failed.".to_string());
+                        let root = context.root.clone();
+                        let model = model.clone();
+                        let reason_clone = reason.clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            storage::mark_incomplete_with_reason(&root, &model, &reason_clone)
+                        })
+                        .await;
+                        return Err(DownloadTaskError::from(AppError::Integrity(reason)));
+                    }
+                }
+
                 let root = context.root.clone();
                 let model = model.clone();
-                return tokio::task::spawn_blocking(move || storage::complete_download(&root, &model))
-                    .await
-                    .map_err(|error| DownloadTaskError::from(AppError::from(error)))?
-                    .map_err(DownloadTaskError::from);
+                return tokio::task::spawn_blocking(move || {
+                    storage::complete_download(&root, &model)
+                })
+                .await
+                .map_err(|error| DownloadTaskError::from(AppError::from(error)))?
+                .map_err(DownloadTaskError::from);
             }
             "cancelled" => return Err(DownloadTaskError::cancelled()),
             "error" => return Err(task_error_from_snapshot(&snapshot)),
@@ -512,20 +534,14 @@ pub fn max_download_attempts() -> u32 {
     MAX_DOWNLOAD_ATTEMPTS
 }
 
-fn emit_progress(
-    snapshot: &BackendJobSnapshot,
-    observer: &DownloadObserver,
-) {
+fn emit_progress(snapshot: &BackendJobSnapshot, observer: &DownloadObserver) {
     let bytes_downloaded = snapshot.bytes_downloaded;
     let total_bytes = snapshot.total_bytes.filter(|total| *total > 0);
     let percent = total_bytes.map(|total| match snapshot.percent {
         Some(value) if value.is_finite() => value.clamp(0.0, 100.0),
         _ => (bytes_downloaded as f64 / total as f64 * 100.0).clamp(0.0, 100.0),
     });
-    let speed_bytes_per_second = snapshot
-        .speed_bytes_per_second
-        .unwrap_or(0.0)
-        .max(0.0) as u64;
+    let speed_bytes_per_second = snapshot.speed_bytes_per_second.unwrap_or(0.0).max(0.0) as u64;
     let eta_seconds = snapshot
         .eta_seconds
         .filter(|eta| eta.is_finite() && *eta >= 0.0)
@@ -615,9 +631,9 @@ fn normalize_optional_identifier(
             }
 
             if normalized.len() > max_length
-                || !normalized
-                    .chars()
-                    .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.'))
+                || !normalized.chars().all(|character| {
+                    character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
+                })
             {
                 return Err(AppError::invalid_input(format!("Invalid model {field}.")));
             }
@@ -663,7 +679,9 @@ impl From<AppError> for DownloadTaskError {
             AppError::InvalidInput(_) | AppError::UnsupportedMediaType(_) => "invalid_input",
             AppError::Integrity(_) => CODE_CHECKSUM_MISMATCH,
             AppError::Cancelled(_) => CODE_CANCELLED,
-            AppError::Network(_) | AppError::Remote { .. } | AppError::RateLimited(_) => CODE_NETWORK,
+            AppError::Network(_) | AppError::Remote { .. } | AppError::RateLimited(_) => {
+                CODE_NETWORK
+            }
             AppError::NotFound(_) => "job_lost",
             AppError::Io(_) => "filesystem",
             AppError::Conflict(message) if message.to_ascii_lowercase().contains("disk space") => {

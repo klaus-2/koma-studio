@@ -24,7 +24,7 @@ use crate::{
     },
 };
 
-use super::{checksum, TransferObserver};
+use super::{TransferObserver, checksum};
 
 pub(super) const MANIFEST_FILE_NAME: &str = "manifest.json";
 pub(super) const ENHANCE_MODEL_FILE_NAME: &str = "model.onnx";
@@ -132,6 +132,7 @@ pub fn prepare_download(
         status: ModelInstallStatus::Incomplete,
         origin: Some("download".to_string()),
         size_bytes: compute_directory_size(&directory)?,
+        failure_reason: None,
     };
 
     write_manifest_to_directory(&directory, &manifest)?;
@@ -185,6 +186,7 @@ pub fn complete_download(
         status: ModelInstallStatus::Installed,
         origin: Some("download".to_string()),
         size_bytes,
+        failure_reason: None,
     };
 
     write_manifest_to_directory(&directory, &manifest)?;
@@ -204,6 +206,46 @@ pub fn complete_download(
             .to_string_lossy()
             .to_string(),
         size_bytes,
+        failure_reason: None,
+    })
+}
+
+pub fn mark_incomplete_with_reason(
+    root: &Path,
+    model: &DesktopModelDownloadPayload,
+    reason: &str,
+) -> AppResult<DesktopInstalledModelRecord> {
+    let directory = model_dir(root, &model.id);
+    let size_bytes = compute_directory_size(&directory)?;
+    let installed_at = chrono::Utc::now().to_rfc3339();
+    let manifest = DesktopModelManifest {
+        model_id: model.id.clone(),
+        version: model.version.clone(),
+        installed_at: installed_at.clone(),
+        checksum_sha256: model.checksum_sha256.clone(),
+        status: ModelInstallStatus::Incomplete,
+        origin: Some("self_test".to_string()),
+        size_bytes,
+        failure_reason: Some(reason.to_string()),
+    };
+    write_manifest_to_directory(&directory, &manifest)?;
+
+    Ok(DesktopInstalledModelRecord {
+        model_id: model.id.clone(),
+        version: model.version.clone(),
+        installed_at,
+        checksum_sha256: model.checksum_sha256.clone(),
+        status: "incomplete".to_string(),
+        installed_languages: (model.id == EASYOCR_MODEL_ID)
+            .then(|| detect_easyocr_installed_languages(&directory)),
+        origin: manifest.origin,
+        model_dir: directory.to_string_lossy().to_string(),
+        manifest_path: directory
+            .join(MANIFEST_FILE_NAME)
+            .to_string_lossy()
+            .to_string(),
+        size_bytes,
+        failure_reason: manifest.failure_reason,
     })
 }
 
@@ -259,6 +301,7 @@ pub fn import_onnx_model(
             status: ModelInstallStatus::Installed,
             origin: Some("local_import".to_string()),
             size_bytes: metadata.len(),
+            failure_reason: None,
         };
 
         write_manifest_to_directory(&staging, &manifest)?;
@@ -303,6 +346,7 @@ pub fn import_onnx_model(
                 .to_string_lossy()
                 .to_string(),
             size_bytes: metadata.len(),
+            failure_reason: None,
         })
     })();
 
@@ -430,6 +474,7 @@ fn installed_record(root: &Path, model_id: &str) -> AppResult<Option<DesktopInst
                 model_dir: directory.to_string_lossy().to_string(),
                 manifest_path: manifest_path.to_string_lossy().to_string(),
                 size_bytes,
+                failure_reason: manifest.failure_reason,
             }))
         }
         None if has_partial => Ok(Some(DesktopInstalledModelRecord {
@@ -444,6 +489,7 @@ fn installed_record(root: &Path, model_id: &str) -> AppResult<Option<DesktopInst
             model_dir: directory.to_string_lossy().to_string(),
             manifest_path: manifest_path.to_string_lossy().to_string(),
             size_bytes,
+            failure_reason: None,
         })),
         None => Ok(None),
     }
@@ -696,7 +742,7 @@ fn replace_file(source: &Path, destination: &Path) -> AppResult<()> {
 fn replace_file(source: &Path, destination: &Path) -> AppResult<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
-        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
     };
 
     let source = source
@@ -738,7 +784,17 @@ mod tests {
             status,
             origin: Some("download".to_string()),
             size_bytes: 42,
+            failure_reason: None,
         }
+    }
+
+    #[test]
+    fn python_written_manifest_deserializes_cleanly() {
+        let raw = r#"{"modelId":"ppocr_v6_medium","version":"1.0.0","installedAt":"2026-12-06T22:00:00Z","checksumSHA256":"","status":"installed","origin":"backend_install","sizeBytes":12345}"#;
+        let parsed: DesktopModelManifest = serde_json::from_str(raw).expect("valid python marker");
+        assert_eq!(parsed.model_id, "ppocr_v6_medium");
+        assert_eq!(parsed.status, ModelInstallStatus::Installed);
+        assert_eq!(parsed.failure_reason, None);
     }
 
     #[test]
@@ -775,7 +831,10 @@ mod tests {
     #[test]
     fn compute_directory_size_handles_missing_and_nested_files() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(compute_directory_size(&dir.path().join("missing")).unwrap(), 0);
+        assert_eq!(
+            compute_directory_size(&dir.path().join("missing")).unwrap(),
+            0
+        );
 
         let sub = dir.path().join("sub");
         fs::create_dir_all(&sub).unwrap();

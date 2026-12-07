@@ -9,7 +9,7 @@ from core.hf_download import (
     progress_bridge_var,
     report_bridge_file,
 )
-from core.models_store import resolve_model_dir
+from core.models_store import model_is_installed, resolve_model_dir
 from models.image_edit.registry import (
     LocalImageEditModelSpec,
     get_local_image_edit_spec,
@@ -48,6 +48,8 @@ def local_image_edit_runtime_ready(model_id: str) -> bool:
         return False
     model_dir = resolve_local_image_edit_model_dir(spec.key)
     if model_dir is None or not model_dir.is_dir():
+        return False
+    if not model_is_installed(spec.key):
         return False
     return not missing_local_image_edit_files(spec.key, model_dir)
 

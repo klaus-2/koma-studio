@@ -524,6 +524,15 @@ def create_app(settings: LocalApiSettings) -> FastAPI:
             set_warmup_state(status="skipped", profile=_current_profile(), elapsed_s=0.0)
         startup_warmup_task = asyncio.create_task(warmup_text_detection_model())
         set_startup_warmup_task(startup_warmup_task)
+        from core.models_store import reconcile_models_on_startup
+
+        def _safe_reconcile_models() -> None:
+            try:
+                reconcile_models_on_startup()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("models.startup_reconcile_failed", extra={"error": str(exc)})
+
+        startup_reconcile_task = asyncio.create_task(asyncio.to_thread(_safe_reconcile_models))
         startup_sweep_task = asyncio.create_task(asyncio.to_thread(run_startup_sweep))
         idle_sweeper_task = asyncio.create_task(idle_sweeper_loop())
         temp_sweeper_task = asyncio.create_task(temp_sweeper_loop())
@@ -532,6 +541,7 @@ def create_app(settings: LocalApiSettings) -> FastAPI:
         finally:
             background_tasks = [
                 startup_warmup_task,
+                startup_reconcile_task,
                 startup_sweep_task,
                 idle_sweeper_task,
                 temp_sweeper_task,

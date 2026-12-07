@@ -31,7 +31,10 @@ fn paddleocr_payload_from_the_frontend_is_accepted() {
     let normalized = normalize_download_payload(payload)
         .expect("the frontend payload must be accepted by the desktop shell");
 
-    assert_eq!(normalized.install_strategy.as_deref(), Some("backend_managed"));
+    assert_eq!(
+        normalized.install_strategy.as_deref(),
+        Some("backend_managed")
+    );
     assert_eq!(
         normalized.backend_install_endpoint.as_deref(),
         Some("/models/install")
@@ -111,6 +114,7 @@ fn records_serialize_with_frontend_field_names() {
         model_dir: "models/nllb-200".to_owned(),
         manifest_path: "models/nllb-200/manifest.json".to_owned(),
         size_bytes: 1234,
+        failure_reason: None,
     };
     let json = serde_json::to_value(&record).expect("serialize record");
     assert_eq!(json["checksumSHA256"], "abc");
@@ -127,9 +131,10 @@ fn records_serialize_with_frontend_field_names() {
     };
     let json = serde_json::to_value(&update_check).expect("serialize update check");
     assert_eq!(json["installedChecksumSHA256"], "abc");
-    assert!(json
-        .get("remoteChecksumSHA256")
-        .is_some_and(serde_json::Value::is_null));
+    assert!(
+        json.get("remoteChecksumSHA256")
+            .is_some_and(serde_json::Value::is_null)
+    );
 }
 
 #[test]
@@ -214,7 +219,10 @@ fn backend_snapshot_accepts_float_speed_and_null_total() {
 
     let flowing = payload
         .replace(r#""bytesDownloaded": 0"#, r#""bytesDownloaded": 1024"#)
-        .replace(r#""speedBytesPerSecond": 0.0"#, r#""speedBytesPerSecond": 153600.0"#);
+        .replace(
+            r#""speedBytesPerSecond": 0.0"#,
+            r#""speedBytesPerSecond": 153600.0"#,
+        );
     let snapshot: BackendJobSnapshot =
         serde_json::from_str(&flowing).expect("flowing snapshot must deserialize");
     assert_eq!(snapshot.speed_bytes_per_second, Some(153600.0));
@@ -226,10 +234,7 @@ fn checksum_header_parser_accepts_explicit_sha256() {
         checksum::parse_checksum_from_header_value(
             "sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         ),
-        Some(
-            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-                .to_string()
-        )
+        Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string())
     );
     assert_eq!(checksum::parse_checksum_from_header_value("etag"), None);
 }
@@ -273,10 +278,7 @@ fn head_checksum_is_extracted_without_accepting_short_etags() {
 
     assert_eq!(
         checksum::extract_checksum_from_headers(&headers),
-        Some(
-            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-                .to_string()
-        )
+        Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_string())
     );
 }
 
@@ -302,7 +304,10 @@ fn font_rtdetr_payload_is_backend_managed() {
     let normalized = normalize_download_payload(payload)
         .expect("the frontend payload must be accepted by the desktop shell");
 
-    assert_eq!(normalized.install_strategy.as_deref(), Some("backend_managed"));
+    assert_eq!(
+        normalized.install_strategy.as_deref(),
+        Some("backend_managed")
+    );
     assert_eq!(
         normalized.backend_install_endpoint.as_deref(),
         Some("/models/install")
@@ -328,26 +333,59 @@ fn font_rtdetr_requires_detector_onnx() {
 fn newly_added_backend_managed_models_are_normalized_and_payload_checked() {
     for (id, file) in [
         ("hunyuan_7b_mt_v1_0", "Hunyuan-MT-7B-q4_k_m.gguf"),
-        ("sakura_1_5b_qwen2_5_v1_0", "sakura-1.5b-qwen2.5-v1.0-Q5KS.gguf"),
-        ("sakura_galtransl_7b_v3_7", "Sakura-Galtransl-7B-v3.7-IQ4_XS.gguf"),
+        (
+            "sakura_1_5b_qwen2_5_v1_0",
+            "sakura-1.5b-qwen2.5-v1.0-Q5KS.gguf",
+        ),
+        (
+            "sakura_galtransl_7b_v3_7",
+            "Sakura-Galtransl-7B-v3.7-IQ4_XS.gguf",
+        ),
         ("vntl_llama3_8b_v2", "vntl-llama3-8b-v2-hf-q8_0.gguf"),
         ("lfm2_350m_enjp_mt", "LFM2-350M-ENJP-MT-Q4_0.gguf"),
         ("pp_doclayout_v3", "model.safetensors"),
         ("paddleocr_vl_1_5", "model.safetensors"),
-        ("instruct_pix2pix", "unet/diffusion_pytorch_model.fp16.safetensors"),
+        (
+            "instruct_pix2pix",
+            "unet/diffusion_pytorch_model.fp16.safetensors",
+        ),
         ("magicbrush_lcm", "unet/diffusion_pytorch_model.safetensors"),
         ("hq_edit", "unet/diffusion_pytorch_model.safetensors"),
-        ("sdxl_instruct_pix2pix", "unet/diffusion_pytorch_model.safetensors"),
+        (
+            "sdxl_instruct_pix2pix",
+            "unet/diffusion_pytorch_model.safetensors",
+        ),
         ("flux2_klein_4b_gguf_q2", "gguf/flux-2-klein-4b-Q2_K.gguf"),
         ("flux2_klein_4b_gguf_q4", "gguf/flux-2-klein-4b-Q4_K_M.gguf"),
         ("flux2_klein_4b_gguf_q8", "gguf/flux-2-klein-4b-Q8_0.gguf"),
-        ("flux2_klein_4b", "transformer/diffusion_pytorch_model.safetensors"),
-        ("longcat_image_edit_turbo", "transformer/diffusion_pytorch_model.safetensors"),
-        ("qwen_image_edit_2511_gguf_q2", "gguf/qwen-image-edit-2511-Q2_K.gguf"),
-        ("qwen_image_edit_2511_gguf_q4", "gguf/qwen-image-edit-2511-Q4_K_M.gguf"),
-        ("qwen_image_edit_2511", "transformer/diffusion_pytorch_model-00001-of-00005.safetensors"),
-        ("firered_image_edit_1_1_gguf_q3", "gguf/FireRed-Image-Edit-1.1-Q3_K_S.gguf"),
-        ("firered_image_edit_1_1", "transformer/diffusion_pytorch_model-00001-of-00005.safetensors"),
+        (
+            "flux2_klein_4b",
+            "transformer/diffusion_pytorch_model.safetensors",
+        ),
+        (
+            "longcat_image_edit_turbo",
+            "transformer/diffusion_pytorch_model.safetensors",
+        ),
+        (
+            "qwen_image_edit_2511_gguf_q2",
+            "gguf/qwen-image-edit-2511-Q2_K.gguf",
+        ),
+        (
+            "qwen_image_edit_2511_gguf_q4",
+            "gguf/qwen-image-edit-2511-Q4_K_M.gguf",
+        ),
+        (
+            "qwen_image_edit_2511",
+            "transformer/diffusion_pytorch_model-00001-of-00005.safetensors",
+        ),
+        (
+            "firered_image_edit_1_1_gguf_q3",
+            "gguf/FireRed-Image-Edit-1.1-Q3_K_S.gguf",
+        ),
+        (
+            "firered_image_edit_1_1",
+            "transformer/diffusion_pytorch_model-00001-of-00005.safetensors",
+        ),
     ] {
         let payload = DesktopModelDownloadPayload {
             id: id.to_string(),
@@ -363,23 +401,34 @@ fn newly_added_backend_managed_models_are_normalized_and_payload_checked() {
             backend_install_endpoint: None,
         };
         let normalized = normalize_download_payload(payload).expect(id);
-        assert_eq!(normalized.install_strategy.as_deref(), Some("backend_managed"), "{id}");
-        assert_eq!(normalized.backend_install_endpoint.as_deref(), Some("/models/install"), "{id}");
+        assert_eq!(
+            normalized.install_strategy.as_deref(),
+            Some("backend_managed"),
+            "{id}"
+        );
+        assert_eq!(
+            normalized.backend_install_endpoint.as_deref(),
+            Some("/models/install"),
+            "{id}"
+        );
 
         let temporary = tempfile::tempdir().unwrap();
         let directory = temporary.path().join(id);
         fs::create_dir_all(&directory).unwrap();
         fs::write(directory.join("config.json"), b"{}").unwrap();
-        assert!(!storage::is_installed_payload_present(id, &directory).unwrap(), "{id}");
+        assert!(
+            !storage::is_installed_payload_present(id, &directory).unwrap(),
+            "{id}"
+        );
         assert!(!file.is_empty());
     }
 }
 
 #[test]
 fn emit_progress_keeps_percent_none_when_total_is_unknown() {
-    use std::sync::{Arc, Mutex};
-    use crate::services::models::backend::BackendJobSnapshot;
     use super::{DownloadObserver, ModelServiceEvent, emit_progress};
+    use crate::services::models::backend::BackendJobSnapshot;
+    use std::sync::{Arc, Mutex};
 
     let events: Arc<Mutex<Vec<ModelServiceEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let captured = Arc::clone(&events);
@@ -405,7 +454,12 @@ fn emit_progress_keeps_percent_none_when_total_is_unknown() {
     let recorded = events.lock().unwrap();
     assert_eq!(recorded.len(), 1);
     match &recorded[0] {
-        ModelServiceEvent::Progress { percent, total_bytes, current_file, .. } => {
+        ModelServiceEvent::Progress {
+            percent,
+            total_bytes,
+            current_file,
+            ..
+        } => {
             assert_eq!(*percent, None);
             assert_eq!(*total_bytes, None);
             assert_eq!(current_file.as_deref(), Some("weights.bin"));
@@ -421,7 +475,9 @@ fn restore_previous_manifest_cleans_up_empty_incomplete_dir() {
         id: "manga_ocr".to_string(),
         name: "Manga OCR".to_string(),
         version: "1.0.0".to_string(),
-        download_url: "https://huggingface.co/mayocream/manga-ocr-onnx/resolve/main/encoder_model.onnx".to_string(),
+        download_url:
+            "https://huggingface.co/mayocream/manga-ocr-onnx/resolve/main/encoder_model.onnx"
+                .to_string(),
         checksum_sha256: "a".repeat(64),
         expected_download_bytes: 1024,
         required_disk_bytes: 2048,
@@ -461,7 +517,10 @@ fn ctd_text_seg_is_backend_managed_and_completes_via_shared_detector_weights() {
     };
 
     let normalized = normalize_download_payload(payload.clone()).expect("ctd_text_seg normalizes");
-    assert_eq!(normalized.install_strategy.as_deref(), Some("backend_managed"));
+    assert_eq!(
+        normalized.install_strategy.as_deref(),
+        Some("backend_managed")
+    );
     assert_eq!(
         normalized.backend_install_endpoint.as_deref(),
         Some("/models/install")
@@ -518,16 +577,29 @@ fn remaining_segmentation_detection_and_direct_enhance_payloads_match_disk_files
             backend_install_endpoint: None,
         };
         let normalized = normalize_download_payload(payload).expect(id);
-        assert_eq!(normalized.install_strategy.as_deref(), expected_strategy, "{id}");
+        assert_eq!(
+            normalized.install_strategy.as_deref(),
+            expected_strategy,
+            "{id}"
+        );
 
         let temporary = tempfile::tempdir().unwrap();
         let directory = temporary.path().join(id);
         fs::create_dir_all(&directory).unwrap();
-        assert!(!storage::is_installed_payload_present(id, &directory).unwrap(), "{id}");
+        assert!(
+            !storage::is_installed_payload_present(id, &directory).unwrap(),
+            "{id}"
+        );
         fs::write(directory.join("model.bin"), b"wrong").unwrap();
-        assert!(!storage::is_installed_payload_present(id, &directory).unwrap(), "{id}");
+        assert!(
+            !storage::is_installed_payload_present(id, &directory).unwrap(),
+            "{id}"
+        );
         fs::write(directory.join(file), b"weights").unwrap();
-        assert!(storage::is_installed_payload_present(id, &directory).unwrap(), "{id}");
+        assert!(
+            storage::is_installed_payload_present(id, &directory).unwrap(),
+            "{id}"
+        );
     }
 }
 
@@ -561,7 +633,10 @@ fn storage_config_and_change_result_serialize_with_camel_case_fields() {
 #[test]
 fn model_id_rejects_dot_segments_and_accepts_shipped_ids() {
     for rejected in [".", "..", ".hidden", "foo..bar", "trailing."] {
-        assert!(validate_model_id(rejected).is_err(), "{rejected} must be rejected");
+        assert!(
+            validate_model_id(rejected).is_err(),
+            "{rejected} must be rejected"
+        );
     }
     for accepted in ["4xnomos2_hq_mosr", "nllb-200-1.3b", "easyocr"] {
         assert_eq!(validate_model_id(accepted).unwrap(), accepted);

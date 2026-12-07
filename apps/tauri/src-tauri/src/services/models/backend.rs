@@ -4,8 +4,8 @@
 
 use std::{
     sync::{
-        atomic::{AtomicU64, Ordering},
         Arc, OnceLock,
+        atomic::{AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -82,6 +82,18 @@ struct CreateJobRequest<'a> {
     expected_download_bytes: u64,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendSelfTestResponse {
+    pub ok: bool,
+    pub model_id: String,
+    pub status: String,
+    #[serde(default)]
+    pub missing_files: Vec<String>,
+    #[serde(default)]
+    pub failure_reason: Option<String>,
+}
+
 impl LocalModelBackend {
     pub fn new(base_url: &str, session_secret: Option<String>) -> AppResult<Self> {
         let mut base_url = Url::parse(base_url.trim())?;
@@ -124,7 +136,10 @@ impl LocalModelBackend {
     /// one (release builds). Debug builds keep talking to the open dev server.
     fn request(&self, builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         match self.session_secret.as_deref() {
-            Some(secret) => builder.header(crate::sidecar::mini_backend::LOCAL_API_SESSION_HEADER, secret),
+            Some(secret) => builder.header(
+                crate::sidecar::mini_backend::LOCAL_API_SESSION_HEADER,
+                secret,
+            ),
             None => builder,
         }
     }
@@ -202,6 +217,26 @@ impl LocalModelBackend {
         }
 
         Err(response_error(response).await)
+    }
+
+    pub async fn self_test(&self, model_id: &str) -> AppResult<Option<BackendSelfTestResponse>> {
+        let endpoint = self.endpoint(&["models", model_id, "self-test"])?;
+        let response = self
+            .request(self.client.post(endpoint))
+            .timeout(Duration::from_secs(30))
+            .send()
+            .await
+            .map_err(|error| AppError::network("Model self-test request failed.", &error))?;
+
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !response.status().is_success() {
+            return Err(response_error(response).await);
+        }
+        let parsed: BackendSelfTestResponse =
+            read_json_limited(response, MAX_BACKEND_RESPONSE_BYTES).await?;
+        Ok(Some(parsed))
     }
 
     pub async fn validate_onnx(
