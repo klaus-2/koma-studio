@@ -111,3 +111,43 @@ def test_ensure_model_files_complete_checks_sha(
     ok_sha, bad_files = ensure_model_files_complete("osd_script_router")
     assert ok_sha is False
     assert len(bad_files) == 2
+
+
+def test_paddleocr_en_v5_runtime_targets_pass_selftest_and_heal_incomplete(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("KOMA_MODELS_ROOT", str(tmp_path))
+    model_dir = tmp_path / "paddleocr_en_v5"
+    model_dir.mkdir(parents=True, exist_ok=True)
+    for filename in (
+        "ch_PP-OCRv5_mobile_det.onnx",
+        "en_PP-OCRv5_mobile_rec.onnx",
+        "ppocrv5_en_dict.txt",
+    ):
+        (model_dir / filename).write_bytes(b"weights")
+
+    write_install_marker(
+        "paddleocr_en_v5",
+        status="incomplete",
+        origin="self_test",
+        failure_reason="Missing model files: onnx/PP-OCRv5/det/ch_PP-OCRv5_mobile_det.onnx",
+    )
+
+    satisfied, missing = model_assets_satisfied("paddleocr_en_v5", verify_sha=False)
+    assert satisfied is True
+    assert missing == []
+
+    summary = reconcile_models_on_startup()
+    assert "paddleocr_en_v5" in summary["adopted"]
+    assert model_is_installed("paddleocr_en_v5")
+    healed = read_model_manifest("paddleocr_en_v5")
+    assert healed is not None
+    assert healed["status"] == "installed"
+    assert "failureReason" not in healed
+
+    client = TestClient(mini_app.app)
+    with patch("onnxruntime.InferenceSession") as mock_ort:
+        mock_ort.return_value.get_inputs.return_value = []
+        resp = client.post("/models/paddleocr_en_v5/self-test")
+    assert resp.status_code == 200
+    assert resp.json()["ok"] is True

@@ -228,6 +228,22 @@ def reconcile_models_on_startup() -> dict[str, list[str]]:
                     failure_reason=reason,
                 )
                 summary["downgraded"].append(model_id)
+        elif (
+            status == "incomplete"
+            and not _has_partial_files(child)
+            and model_entry(model_id) is not None
+        ):
+            satisfied, _ = model_assets_satisfied(model_id, verify_sha=False)
+            if satisfied:
+                write_install_marker(
+                    model_id,
+                    status="installed",
+                    origin="reconciled",
+                    version=str(manifest.get("version") or "1.0.0"),
+                    checksum_sha256=str(manifest.get("checksumSHA256") or ""),
+                    failure_reason=None,
+                )
+                summary["adopted"].append(model_id)
 
     return summary
 

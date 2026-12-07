@@ -34,11 +34,11 @@ DETECTOR_PATH = "onnx/PP-OCRv5/det/ch_PP-OCRv5_mobile_det.onnx"
 INSTALL_ENDPOINT = "/models/install"
 MANAGED_INSTALL_STRATEGY = "backend_managed"
 
-PADDLEOCR_MODELS: dict[str, tuple[str, str]] = {
-    "paddleocr": ("eslav_PP-OCRv5_rec_mobile_infer", "ppocrv5_eslav_dict.txt"),
-    "paddleocr_latin_v5": ("latin_PP-OCRv5_rec_mobile_infer", "ppocrv5_latin_dict.txt"),
-    "paddleocr_ch_v5": ("ch_PP-OCRv5_rec_mobile_infer", "ppocrv5_dict.txt"),
-    "paddleocr_en_v5": ("en_PP-OCRv5_rec_mobile_infer", "ppocrv5_en_dict.txt"),
+PADDLEOCR_MODELS: dict[str, tuple[str, str, str]] = {
+    "paddleocr": ("eslav_PP-OCRv5_rec_mobile_infer", "eslav_PP-OCRv5_rec_mobile_infer.onnx", "ppocrv5_eslav_dict.txt"),
+    "paddleocr_latin_v5": ("latin_PP-OCRv5_rec_mobile_infer", "latin_PP-OCRv5_rec_mobile_infer.onnx", "ppocrv5_latin_dict.txt"),
+    "paddleocr_ch_v5": ("ch_PP-OCRv5_rec_mobile_infer", "ch_PP-OCRv5_rec_mobile_infer.onnx", "ppocrv5_dict.txt"),
+    "paddleocr_en_v5": ("en_PP-OCRv5_rec_mobile_infer", "en_PP-OCRv5_mobile_rec.onnx", "ppocrv5_en_dict.txt"),
 }
 
 
@@ -234,18 +234,20 @@ def _model_total(models: dict[str, dict[str, Any]]) -> None:
 def _paddleocr_models(verify: bool) -> dict[str, dict[str, Any]]:
     modelscope = _modelscope_assets()
     models: dict[str, dict[str, Any]] = {}
-    for model_id, (upstream, dictionary) in PADDLEOCR_MODELS.items():
-        paths = [
-            DETECTOR_PATH,
-            f"onnx/PP-OCRv5/rec/{upstream}.onnx",
-            f"paddle/PP-OCRv5/rec/{upstream}/{dictionary}",
+    for model_id, (upstream, rec_target, dictionary) in PADDLEOCR_MODELS.items():
+        targets = [
+            (DETECTOR_PATH, "ch_PP-OCRv5_mobile_det.onnx"),
+            (f"onnx/PP-OCRv5/rec/{upstream}.onnx", rec_target),
+            (f"paddle/PP-OCRv5/rec/{upstream}/{dictionary}", dictionary),
         ]
         assets = []
-        for path in paths:
+        for path, target in targets:
             info = modelscope.get(path)
             if info is None:
                 raise SystemExit(f"modelscope manifest is missing {path}")
-            assets.append(_asset(path, info["size"], info["sha256"]))
+            entry = _asset(path, info["size"], info["sha256"])
+            entry["target"] = target
+            assets.append(entry)
         models[model_id] = {"assets": assets}
     _model_total(models)
     return models
