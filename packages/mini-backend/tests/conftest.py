@@ -25,6 +25,7 @@ def isolated_translation_store(
     from pipelines.ocr_region_dedup import get_ocr_region_dedup_cache
 
     monkeypatch.setenv("KOMA_APP_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("KOMA_ALLOW_UNAUTHENTICATED_LOCAL_API", "1")
     translation_store_module.get_translation_store.cache_clear()
     stage_store_module.get_stage_store.cache_clear()
     get_ocr_region_dedup_cache.cache_clear()

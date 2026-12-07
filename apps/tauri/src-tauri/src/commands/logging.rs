@@ -202,16 +202,46 @@ fn format_line(level: SessionLogLevel, source: SessionLogSource, message: &str) 
     )
 }
 
-/// Trims, caps the length on a char boundary and replaces every control
-/// character (including `\n`/`\r`) so a renderer message can never forge
-/// additional log lines or inject terminal escape sequences.
+pub(crate) fn redact_secrets(input: &str) -> String {
+    fn mask_prefix(text: &str, prefix: &str, replacement: &str, min_tail: usize) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(idx) = rest.find(prefix) {
+            out.push_str(&rest[..idx]);
+            let after = &rest[idx + prefix.len()..];
+            let token_len = after
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_' || *b == b'.')
+                .count();
+            if token_len >= min_tail {
+                out.push_str(replacement);
+                rest = &after[token_len..];
+            } else {
+                out.push_str(prefix);
+                rest = after;
+            }
+        }
+        out.push_str(rest);
+        out
+    }
+
+    let mut result = mask_prefix(input, "sk-", "sk-***", 16);
+    result = mask_prefix(&result, "AIza", "AIza***", 20);
+    result = mask_prefix(&result, "hf_", "hf_***", 16);
+    result = mask_prefix(&result, "ghp_", "ghp_***", 20);
+    result = mask_prefix(&result, "Bearer ", "Bearer ***", 8);
+    result
+}
+
+/// Trims, caps the length on a char boundary, masks secrets, and replaces
+/// control characters so a renderer message cannot inject log lines or leak keys.
 fn sanitize_message(raw: &str) -> Cow<'_, str> {
     let trimmed = raw.trim();
     let bounded = match trimmed.char_indices().nth(MAX_MESSAGE_CHARS) {
         Some((cut, _)) => &trimmed[..cut],
         None => trimmed,
     };
-    if bounded.chars().any(char::is_control) {
+    let base: Cow<'_, str> = if bounded.chars().any(char::is_control) {
         Cow::Owned(
             bounded
                 .chars()
@@ -220,6 +250,14 @@ fn sanitize_message(raw: &str) -> Cow<'_, str> {
         )
     } else {
         Cow::Borrowed(bounded)
+    };
+    if ["sk-", "AIza", "hf_", "ghp_", "Bearer "]
+        .iter()
+        .any(|prefix| base.contains(prefix))
+    {
+        Cow::Owned(redact_secrets(&base))
+    } else {
+        base
     }
 }
 
@@ -241,8 +279,14 @@ mod tests {
         assert_eq!(SessionLogLevel::parse("warning"), SessionLogLevel::Warn);
         assert_eq!(SessionLogLevel::parse(" ERROR "), SessionLogLevel::Error);
         assert_eq!(SessionLogLevel::parse("verbose"), SessionLogLevel::Log);
-        assert_eq!(SessionLogSource::parse("renderer"), SessionLogSource::Renderer);
-        assert_eq!(SessionLogSource::parse("unknown"), SessionLogSource::Renderer);
+        assert_eq!(
+            SessionLogSource::parse("renderer"),
+            SessionLogSource::Renderer
+        );
+        assert_eq!(
+            SessionLogSource::parse("unknown"),
+            SessionLogSource::Renderer
+        );
         assert_eq!(SessionLogSource::parse("main"), SessionLogSource::Main);
     }
 
@@ -257,7 +301,10 @@ mod tests {
 
     #[test]
     fn sanitize_borrows_clean_input_and_caps_length() {
-        assert!(matches!(sanitize_message("  clean  "), Cow::Borrowed("clean")));
+        assert!(matches!(
+            sanitize_message("  clean  "),
+            Cow::Borrowed("clean")
+        ));
 
         let long = "é".repeat(MAX_MESSAGE_CHARS + 10);
         let capped = sanitize_message(&long);

@@ -9,12 +9,63 @@ environment snapshots.
 
 from __future__ import annotations
 
+import base64
+import ctypes
+import ctypes.wintypes
 import json
 import logging
 import os
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
+
+_DPAPI_PREFIX = "dpapi:"
+
+
+class _DataBlob(ctypes.Structure):
+    _fields_ = [
+        ("cbData", ctypes.wintypes.DWORD),
+        ("pbData", ctypes.POINTER(ctypes.c_ubyte)),
+    ]
+
+
+def _dpapi_protect(plaintext: str) -> str:
+    if os.name != "nt" or not plaintext:
+        return plaintext
+    raw = plaintext.encode("utf-8")
+    buf = (ctypes.c_ubyte * len(raw)).from_buffer_copy(raw)
+    in_blob = _DataBlob(len(raw), buf)
+    out_blob = _DataBlob()
+    if not ctypes.windll.crypt32.CryptProtectData(
+        ctypes.byref(in_blob), None, None, None, None, 0, ctypes.byref(out_blob)
+    ):
+        return plaintext
+    try:
+        encrypted = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+        return _DPAPI_PREFIX + base64.b64encode(encrypted).decode("ascii")
+    finally:
+        ctypes.windll.kernel32.LocalFree(out_blob.pbData)
+
+
+def _dpapi_unprotect(stored: str) -> str:
+    if os.name != "nt" or not stored.startswith(_DPAPI_PREFIX):
+        return stored
+    try:
+        raw = base64.b64decode(stored[len(_DPAPI_PREFIX) :])
+    except Exception:  # noqa: BLE001
+        return ""
+    buf = (ctypes.c_ubyte * len(raw)).from_buffer_copy(raw)
+    in_blob = _DataBlob(len(raw), buf)
+    out_blob = _DataBlob()
+    if not ctypes.windll.crypt32.CryptUnprotectData(
+        ctypes.byref(in_blob), None, None, None, None, 0, ctypes.byref(out_blob)
+    ):
+        return ""
+    try:
+        decrypted = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+        return decrypted.decode("utf-8")
+    finally:
+        ctypes.windll.kernel32.LocalFree(out_blob.pbData)
 
 CONFIG_FILENAME = "translation-provider-config.json"
 LIBRETRANSLATE_URL_ENV = "MINI_BACKEND_LIBRETRANSLATE_URL"
@@ -38,10 +89,12 @@ class TranslationProviderConfig:
     deepl_api_key: str | None = None
 
     def to_json_dict(self) -> dict[str, str | None]:
+        lt_key = _clean_secret(self.libretranslate_api_key)
+        deepl_key = _clean_secret(self.deepl_api_key)
         return {
             "libretranslate_url": _clean_secret(self.libretranslate_url),
-            "libretranslate_api_key": _clean_secret(self.libretranslate_api_key),
-            "deepl_api_key": _clean_secret(self.deepl_api_key),
+            "libretranslate_api_key": _dpapi_protect(lt_key) if lt_key else None,
+            "deepl_api_key": _dpapi_protect(deepl_key) if deepl_key else None,
         }
 
 
@@ -64,8 +117,12 @@ def _parse_config(raw: object) -> TranslationProviderConfig:
         values[key] = value.strip() if isinstance(value, str) and value.strip() else None
     return TranslationProviderConfig(
         libretranslate_url=values["libretranslate_url"],
-        libretranslate_api_key=values["libretranslate_api_key"],
-        deepl_api_key=values["deepl_api_key"],
+        libretranslate_api_key=_dpapi_unprotect(values["libretranslate_api_key"])
+        if values["libretranslate_api_key"]
+        else None,
+        deepl_api_key=_dpapi_unprotect(values["deepl_api_key"])
+        if values["deepl_api_key"]
+        else None,
     )
 
 

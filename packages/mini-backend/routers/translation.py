@@ -119,11 +119,11 @@ class TranslationProviderConfigPayload(BaseModel):
     deepl_api_key: str | None = None
 
 
-def _provider_config_payload(config: TranslationProviderConfig) -> dict[str, str | None]:
+def _provider_config_payload(config: TranslationProviderConfig) -> dict[str, object]:
     return {
         "libretranslate_url": config.libretranslate_url,
-        "libretranslate_api_key": config.libretranslate_api_key,
-        "deepl_api_key": config.deepl_api_key,
+        "has_libretranslate_api_key": bool(config.libretranslate_api_key),
+        "has_deepl_api_key": bool(config.deepl_api_key),
     }
 
 
@@ -136,11 +136,22 @@ async def get_translation_provider_config() -> dict[str, object]:
 async def put_translation_provider_config(
     payload: TranslationProviderConfigPayload,
 ) -> dict[str, object]:
+    existing = load_provider_config()
+    next_lt_key = (
+        existing.libretranslate_api_key
+        if payload.libretranslate_api_key is None
+        else (payload.libretranslate_api_key.strip() or None)
+    )
+    next_deepl_key = (
+        existing.deepl_api_key
+        if payload.deepl_api_key is None
+        else (payload.deepl_api_key.strip() or None)
+    )
     save_provider_config(
         TranslationProviderConfig(
             libretranslate_url=payload.libretranslate_url or None,
-            libretranslate_api_key=payload.libretranslate_api_key or None,
-            deepl_api_key=payload.deepl_api_key or None,
+            libretranslate_api_key=next_lt_key,
+            deepl_api_key=next_deepl_key,
         )
     )
     clear_translator_cache()

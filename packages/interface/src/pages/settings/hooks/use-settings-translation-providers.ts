@@ -17,12 +17,16 @@ export interface TranslationProviderSettings {
   libretranslateUrl: string;
   libretranslateApiKey: string;
   deeplApiKey: string;
+  hasLibretranslateApiKey?: boolean;
+  hasDeeplApiKey?: boolean;
 }
 
 const EMPTY_PROVIDERS: TranslationProviderSettings = {
   libretranslateUrl: '',
   libretranslateApiKey: '',
   deeplApiKey: '',
+  hasLibretranslateApiKey: false,
+  hasDeeplApiKey: false,
 };
 
 export interface UseSettingsTranslationProvidersArgs {
@@ -85,6 +89,8 @@ export const useSettingsTranslationProviders = ({ t }: UseSettingsTranslationPro
           libretranslateUrl: asString(data.providerConfig.libretranslate_url),
           libretranslateApiKey: asString(data.providerConfig.libretranslate_api_key),
           deeplApiKey: asString(data.providerConfig.deepl_api_key),
+          hasLibretranslateApiKey: Boolean(data.providerConfig.has_libretranslate_api_key),
+          hasDeeplApiKey: Boolean(data.providerConfig.has_deepl_api_key),
         });
       } catch {
         if (!cancelled) {
@@ -111,14 +117,23 @@ export const useSettingsTranslationProviders = ({ t }: UseSettingsTranslationPro
 
   const saveTranslationProviders = useCallback(async () => {
     try {
+      const payload: Record<string, string | null> = {
+        libretranslate_url: providers.libretranslateUrl.trim() || null,
+      };
+      if (providers.libretranslateApiKey.trim()) {
+        payload.libretranslate_api_key = providers.libretranslateApiKey.trim();
+      } else if (!providers.hasLibretranslateApiKey) {
+        payload.libretranslate_api_key = null;
+      }
+      if (providers.deeplApiKey.trim()) {
+        payload.deepl_api_key = providers.deeplApiKey.trim();
+      } else if (!providers.hasDeeplApiKey) {
+        payload.deepl_api_key = null;
+      }
       const response = await fetch(buildUrl('localUrl', '/translate/provider-config'), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          libretranslate_url: providers.libretranslateUrl.trim() || null,
-          libretranslate_api_key: providers.libretranslateApiKey.trim() || null,
-          deepl_api_key: providers.deeplApiKey.trim() || null,
-        }),
+        body: JSON.stringify(payload),
       });
       if (!response.ok) {
         throw new Error(`provider config HTTP ${response.status}`);

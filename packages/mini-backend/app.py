@@ -586,6 +586,9 @@ def create_app(settings: LocalApiSettings) -> FastAPI:
     trusted_origins = frozenset(origin.lower() for origin in settings.allowed_origins)
     public_paths = settings.public_paths
 
+    def _allow_unauthenticated_local_api() -> bool:
+        return os.getenv("KOMA_ALLOW_UNAUTHENTICATED_LOCAL_API", "").strip() == "1"
+
     @app.middleware("http")
     async def enforce_local_api_session(
         request: Request, call_next: RequestResponseEndpoint
@@ -593,7 +596,9 @@ def create_app(settings: LocalApiSettings) -> FastAPI:
         if request.url.path in public_paths:
             return await call_next(request)
 
-        if ENVIRONMENT == "production":
+        allow_unauth = _allow_unauthenticated_local_api()
+
+        if not allow_unauth:
             host = (request.headers.get("host") or "").strip().lower()
             allowed_hosts = _allowed_hosts_for_port(
                 _ACTIVE_PORT, is_production=settings.is_production
@@ -622,11 +627,8 @@ def create_app(settings: LocalApiSettings) -> FastAPI:
                 },
             )
 
-        if ENVIRONMENT != "production" and origin in trusted_origins:
-            return await call_next(request)
-
         if not LOCAL_API_SESSION_SECRET:
-            if ENVIRONMENT != "production":
+            if allow_unauth:
                 return await call_next(request)
             return JSONResponse(
                 status_code=403,

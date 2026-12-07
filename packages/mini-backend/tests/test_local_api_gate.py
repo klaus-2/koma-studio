@@ -28,11 +28,16 @@ class LocalApiGateTests(unittest.TestCase):
     def setUp(self) -> None:
         self._secret = mini_app.LOCAL_API_SESSION_SECRET
         self._environment = mini_app.ENVIRONMENT
+        self._prev_allow_unauth = os.environ.pop("KOMA_ALLOW_UNAUTHENTICATED_LOCAL_API", None)
         self.client = TestClient(mini_app.app)
 
     def tearDown(self) -> None:
         mini_app.LOCAL_API_SESSION_SECRET = self._secret
         mini_app.ENVIRONMENT = self._environment
+        if self._prev_allow_unauth is not None:
+            os.environ["KOMA_ALLOW_UNAUTHENTICATED_LOCAL_API"] = self._prev_allow_unauth
+        else:
+            os.environ.pop("KOMA_ALLOW_UNAUTHENTICATED_LOCAL_API", None)
 
     def _production(self, secret: str = SECRET) -> None:
         mini_app.ENVIRONMENT = "production"
@@ -120,11 +125,15 @@ class LocalApiGateTests(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()["code"], "LOCAL_API_ORIGIN_REJECTED")
 
-    def test_development_without_a_secret_stays_open(self) -> None:
+    def test_development_without_a_secret_requires_opt_in(self) -> None:
         mini_app.ENVIRONMENT = "development"
         mini_app.LOCAL_API_SESSION_SECRET = ""
-        response = self.client.get("/models/downloads")
-        self.assertEqual(response.status_code, 200)
+        blocked = self.client.get("/models/downloads", headers={"host": LOOPBACK_HOST})
+        self.assertEqual(blocked.status_code, 403)
+
+        os.environ["KOMA_ALLOW_UNAUTHENTICATED_LOCAL_API"] = "1"
+        allowed = self.client.get("/models/downloads", headers={"host": LOOPBACK_HOST})
+        self.assertEqual(allowed.status_code, 200)
 
 
 if __name__ == "__main__":

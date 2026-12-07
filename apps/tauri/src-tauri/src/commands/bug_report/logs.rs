@@ -58,7 +58,7 @@ pub(super) fn build_log_entries(
             }
         };
         let cap = item_cap.min(total_cap - total);
-        let content = tail_truncate_lossy(&bytes, cap);
+        let content = crate::commands::logging::redact_secrets(&tail_truncate_lossy(&bytes, cap));
         total += content.len();
         entries.push(BugReportLogEntry {
             name: file.name,

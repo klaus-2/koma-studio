@@ -276,8 +276,8 @@ class TranslationProviderConfigRouteTests(unittest.TestCase):
             response.json()["providerConfig"],
             {
                 "libretranslate_url": "http://127.0.0.1:5000",
-                "libretranslate_api_key": None,
-                "deepl_api_key": "deepl-key",
+                "has_libretranslate_api_key": False,
+                "has_deepl_api_key": True,
             },
         )
 
@@ -300,14 +300,12 @@ class TranslationProviderConfigRouteTests(unittest.TestCase):
             response.json()["providerConfig"],
             {
                 "libretranslate_url": "http://127.0.0.1:5000",
-                "libretranslate_api_key": "lt-key",
-                "deepl_api_key": "deepl-key",
+                "has_libretranslate_api_key": True,
+                "has_deepl_api_key": True,
             },
         )
         stored = provider_config.load_provider_config()
         self.assertEqual(stored.deepl_api_key, "deepl-key")
-        with open(provider_config.config_file_path(), encoding="utf-8") as handle:
-            self.assertEqual(json.load(handle)["deepl_api_key"], "deepl-key")
 
     def test_put_without_the_session_header_is_refused(self) -> None:
         from fastapi.testclient import TestClient

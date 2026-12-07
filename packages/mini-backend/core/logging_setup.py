@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sys
 from contextvars import ContextVar, Token
 from logging.handlers import RotatingFileHandler
@@ -34,20 +35,40 @@ def reset_request_id(token: Token[str | None]) -> None:
     _REQUEST_ID.reset(token)
 
 
+_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"), "sk-***"),
+    (re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b"), "AIza***"),
+    (re.compile(r"\bhf_[A-Za-z0-9]{16,}\b"), "hf_***"),
+    (re.compile(r"\bghp_[A-Za-z0-9]{20,}\b"), "ghp_***"),
+    (re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._~+/-]{8,}=*"), r"\1***"),
+    (re.compile(r"(?i)(x-koma-local-session[\"']?\s*[:=]\s*[\"']?)[^\s\"',}]+"), r"\1***"),
+    (re.compile(r"(?i)((?:api_key|apiKey|deepl_api_key|libretranslate_api_key)[\"']?\s*[:=]\s*[\"']?)[^\s\"',}]+"), r"\1***"),
+)
+
+
+def redact_secrets(text: str) -> str:
+    masked = text
+    for pattern, repl in _SECRET_PATTERNS:
+        masked = pattern.sub(repl, masked)
+    return masked
+
+
 class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         payload: dict[str, object] = {
             "ts": self.formatTime(record, "%Y-%m-%dT%H:%M:%S%z"),
             "level": record.levelname,
             "logger": record.name,
-            "msg": record.getMessage(),
+            "msg": redact_secrets(record.getMessage()),
         }
-        payload.update({k: v for k, v in record.__dict__.items() if k not in _RESERVED})
+        for k, v in record.__dict__.items():
+            if k not in _RESERVED:
+                payload[k] = redact_secrets(v) if isinstance(v, str) else v
         request_id = _REQUEST_ID.get()
         if request_id is not None and "request_id" not in payload:
             payload["request_id"] = request_id
         if record.exc_info:
-            payload["exc"] = self.formatException(record.exc_info)
+            payload["exc"] = redact_secrets(self.formatException(record.exc_info))
         return (
             json.dumps(payload, default=str, ensure_ascii=False)
             .replace("<", "\\u003c")

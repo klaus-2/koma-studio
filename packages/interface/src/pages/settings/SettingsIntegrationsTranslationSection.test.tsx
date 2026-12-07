@@ -130,8 +130,8 @@ describe("useSettingsTranslationProviders", () => {
       fetchResponse({
         providerConfig: {
           libretranslate_url: "http://127.0.0.1:5000",
-          libretranslate_api_key: null,
-          deepl_api_key: "deepl-key",
+          has_libretranslate_api_key: false,
+          has_deepl_api_key: true,
         },
       }),
     );
@@ -142,7 +142,8 @@ describe("useSettingsTranslationProviders", () => {
     await waitFor(() => {
       expect(result.current.providers.libretranslateUrl).toBe("http://127.0.0.1:5000");
     });
-    expect(result.current.providers.deeplApiKey).toBe("deepl-key");
+    expect(result.current.providers.hasDeeplApiKey).toBe(true);
+    expect(result.current.providers.deeplApiKey).toBe("");
     expect(result.current.providersFeedback).toBeNull();
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining("/translate/provider-config"),

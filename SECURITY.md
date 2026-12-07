@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | --- | --- |
-| Tauri shell (currently 1.2.x) | ✅ Actively developed — fixes land here |
-| Electron shell (currently 1.2.x) | ✅ Critical fixes only |
+| Tauri v2 desktop shell (currently 1.6.x) | ✅ Actively developed — fixes land here |
+| Electron shell (`apps/electron`, 1.3.1) | ❌ Legacy / sunset — unsupported |
 
 The current release is pre-release software. It has not been through a formal
 security audit. Treat it accordingly: don't run it against sensitive data or
@@ -24,7 +24,7 @@ Please include:
 
 - The type of issue (e.g. RCE, path traversal, SSRF, credential leak,
   privilege escalation)
-- Affected component — `packages/interface/`, `apps/tauri/`, `apps/electron/`,
+- Affected component — `packages/interface/`, `apps/tauri/`,
   `packages/mini-backend/`, `apps/auth-server/`, updater
 - Version or commit hash, and your OS
 - Step-by-step reproduction instructions, ideally with a proof of concept
@@ -46,8 +46,8 @@ in the release notes and the advisory unless you prefer to stay anonymous.
 
 **In scope**
 
-- Both desktop shells: React UI (`packages/interface/`), Tauri/Rust
-  (`apps/tauri/src-tauri/`), Electron (`apps/electron/electron/`)
+- Desktop shell: React UI (`packages/interface/`), Tauri v2 / Rust
+  (`apps/tauri/src-tauri/`)
 - The Python `packages/mini-backend/` sidecar and its HTTP API
 - The bundled `apps/auth-server/`
 - The update mechanism: manifest handling, signature verification, patch
@@ -81,7 +81,7 @@ Useful context when assessing an issue:
 - **Updates are signed** and verified before being applied. Anything that lets
   an attacker bypass or downgrade that verification is critical.
 - **Certificate pinning** is applied to first-party endpoints
-  (`apps/tauri/src-tauri/src/security/`, `apps/electron/electron/`).
+  (`apps/tauri/src-tauri/src/security/`).
 - **Bug reports are opt-in and user-triggered.** They contain only what the
   user types and attaches.
 

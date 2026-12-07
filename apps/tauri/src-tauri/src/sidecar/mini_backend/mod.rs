@@ -272,7 +272,8 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
     let resources_dir = resolve_resources_dir(&app);
     let reference_images_dir = resources_dir.join("reference_images");
 
-    let session_secret = if cfg!(debug_assertions) {
+    let allow_unauth = env::var("KOMA_ALLOW_UNAUTHENTICATED_LOCAL_API").as_deref() == Ok("1");
+    let session_secret = if allow_unauth {
         None
     } else {
         Some(format!(
