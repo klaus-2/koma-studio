@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -53,6 +54,22 @@ const readTauriAppVersion = (repoRoot = REPO_ROOT) => {
     throw new Error("apps/tauri/package.json version is missing");
   }
   return pkg.version.trim();
+};
+
+export const computeRequirementsSha256 = (miniBackendDir = MINI_BACKEND_DIR) => {
+  const files = fs
+    .readdirSync(miniBackendDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && /^requirements.*\.txt$/.test(entry.name))
+    .map((entry) => entry.name)
+    .sort();
+  const hash = createHash("sha256");
+  for (const name of files) {
+    hash.update(name);
+    hash.update("\0");
+    hash.update(fs.readFileSync(path.join(miniBackendDir, name), "utf8").replace(/\r\n/g, "\n"));
+    hash.update("\0");
+  }
+  return hash.digest("hex");
 };
 
 export const collectOverlayTargets = (miniBackendDir = MINI_BACKEND_DIR) => {
@@ -115,10 +132,13 @@ export const buildBackendOverlay = async ({
   }
   collectedFiles.sort((left, right) => left.relPath.localeCompare(right.relPath));
 
+  const requirementsSha256 = computeRequirementsSha256(miniBackendDir);
+
   const overlayManifest = {
     schemaVersion: 3,
     overlayHash,
     contentSha256: fullHash,
+    requirementsSha256,
     appVersion,
     engineAbi,
     generatedAt: new Date().toISOString(),

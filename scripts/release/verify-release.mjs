@@ -48,6 +48,71 @@ const runGhJson = (args, { allowFailure = false } = {}) => {
   return JSON.parse(res.stdout);
 };
 
+const compareSemver = (a, b) => {
+  const parse = (raw) => {
+    const [core, pre = ""] = String(raw || "").trim().replace(/^v/i, "").split("-", 2);
+    const nums = core.split(".").map((n) => Number.parseInt(n, 10) || 0);
+    return { nums: [nums[0] || 0, nums[1] || 0, nums[2] || 0], pre };
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < 3; i += 1) {
+    if (pa.nums[i] !== pb.nums[i]) return pa.nums[i] - pb.nums[i];
+  }
+  if (!pa.pre && pb.pre) return 1;
+  if (pa.pre && !pb.pre) return -1;
+  return pa.pre.localeCompare(pb.pre);
+};
+
+export const validateModelAssetsJson = (rawText) => {
+  const parsed = JSON.parse(rawText);
+  const models = parsed?.models;
+  if (!models || typeof models !== "object" || Object.keys(models).length === 0) {
+    return { ok: false, reason: "model-assets.json models map is missing or empty" };
+  }
+  for (const [modelId, entry] of Object.entries(models)) {
+    if (!entry || typeof entry !== "object") {
+      return { ok: false, reason: `malformed model entry: ${modelId}` };
+    }
+    const assets = Array.isArray(entry.assets)
+      ? entry.assets
+      : entry.languages && typeof entry.languages === "object"
+        ? [entry.detection, ...Object.values(entry.languages)].filter(Boolean)
+        : null;
+    if (!assets) {
+      return { ok: false, reason: `model ${modelId} missing assets/languages` };
+    }
+    for (const asset of assets) {
+      const sha = String(asset?.sha256 || "");
+      const size = Number(asset?.size || 0);
+      if (!/^[0-9a-f]{64}$/i.test(sha) || !Number.isFinite(size) || size <= 0) {
+        return { ok: false, reason: `invalid asset metadata in ${modelId}` };
+      }
+    }
+  }
+  return { ok: true };
+};
+
+const fetchReleaseAssetBuffer = async ({ asset, repoSlug, tag, draft, downloadDir }) => {
+  if (draft && downloadDir) {
+    const destPath = path.join(downloadDir, path.basename(asset.name));
+    if (!fs.existsSync(destPath)) {
+      const res = spawnSync(
+        "gh",
+        ["release", "download", tag, "--repo", repoSlug, "--pattern", asset.name, "--dir", downloadDir, "--clobber"],
+        { cwd: REPO_ROOT, encoding: "utf8" },
+      );
+      if (res.status !== 0 || !fs.existsSync(destPath)) {
+        return null;
+      }
+    }
+    return fs.readFileSync(destPath);
+  }
+  const response = await fetch(asset.browser_download_url);
+  if (!response.ok) return null;
+  return Buffer.from(await response.arrayBuffer());
+};
+
 const verifyMinisignAsset = async ({
   byName,
   assetName,
@@ -55,6 +120,10 @@ const verifyMinisignAsset = async ({
   pubkeyText,
   parseJson = false,
   failures,
+  repoSlug,
+  tag,
+  draft = false,
+  downloadDir = null,
 }) => {
   const asset = byName.get(assetName);
   const sigAsset = byName.get(`${assetName}.sig`);
@@ -63,17 +132,16 @@ const verifyMinisignAsset = async ({
     return null;
   }
 
-  const [assetRes, sigRes] = await Promise.all([
-    fetch(asset.browser_download_url),
-    fetch(sigAsset.browser_download_url),
+  const [bytes, sigBytes] = await Promise.all([
+    fetchReleaseAssetBuffer({ asset, repoSlug, tag, draft, downloadDir }),
+    fetchReleaseAssetBuffer({ asset: sigAsset, repoSlug, tag, draft, downloadDir }),
   ]);
-  if (!assetRes.ok || !sigRes.ok) {
-    failures.push(`failed fetching ${assetName} (${assetRes.status}) or .sig (${sigRes.status})`);
+  if (!bytes || !sigBytes) {
+    failures.push(`failed fetching ${assetName} or .sig`);
     return null;
   }
 
-  const bytes = Buffer.from(await assetRes.arrayBuffer());
-  const sigText = await sigRes.text();
+  const sigText = sigBytes.toString("utf8");
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "koma-verify-minisign-"));
   let parsedJson = null;
   try {
@@ -103,23 +171,32 @@ const verifyMinisignAsset = async ({
   return parsedJson;
 };
 
-const verifyRuntimeManifestsOnRelease = async ({ byName, runtimeManifestNames, runtimePubkey, failures }) => {
+const verifyRuntimeManifestsOnRelease = async ({
+  byName,
+  runtimeManifestNames,
+  runtimePubkey,
+  failures,
+  repoSlug,
+  tag,
+  draft = false,
+  downloadDir = null,
+}) => {
   for (const name of runtimeManifestNames) {
     const sigAsset = byName.get(`${name}.sig`);
     if (!sigAsset) {
       failures.push(`unsigned runtime manifest: ${name}`);
       continue;
     }
-    const [manifestRes, sigRes] = await Promise.all([
-      fetch(byName.get(name).browser_download_url),
-      fetch(sigAsset.browser_download_url),
+    const [manifestBuf, sigBuf] = await Promise.all([
+      fetchReleaseAssetBuffer({ asset: byName.get(name), repoSlug, tag, draft, downloadDir }),
+      fetchReleaseAssetBuffer({ asset: sigAsset, repoSlug, tag, draft, downloadDir }),
     ]);
-    if (!manifestRes.ok || !sigRes.ok) {
+    if (!manifestBuf || !sigBuf) {
       failures.push(`failed fetching ${name} or .sig`);
       continue;
     }
-    const manifestText = await manifestRes.text();
-    const sigText = await sigRes.text();
+    const manifestText = manifestBuf.toString("utf8");
+    const sigText = sigBuf.toString("utf8");
     if (!verifyEd25519Bytes({ body: manifestText, signatureText: sigText, publicKeyBase64: runtimePubkey })) {
       failures.push(`Ed25519 signature invalid on ${name}`);
     }
@@ -139,6 +216,7 @@ export const verifyRemoteRelease = async ({
   version,
   repoSlug = REPO_SLUG,
   runtimePubkey = process.env.KOMA_MINI_BACKEND_ARTIFACTS_PUBKEY || DEFAULT_RUNTIME_PUBKEY,
+  draft = false,
 } = {}) => {
   const tag = `v${version}`;
   const isBeta = /-beta\.\d+$/.test(version);
@@ -158,70 +236,112 @@ export const verifyRemoteRelease = async ({
     failures.push(`CHANGELOG.md missing section for ${version}`);
   }
 
-  const release = runGhJson(["api", `repos/${repoSlug}/releases/tags/${tag}`]);
-
-  if (release.draft !== false) failures.push(`${tag} is still a draft`);
-  if (Boolean(release.prerelease) !== isBeta) {
-    failures.push(`${tag} prerelease=${release.prerelease} expected ${isBeta}`);
-  }
-
-  if (isBeta) {
-    const latest = runGhJson(["api", `repos/${repoSlug}/releases/latest`], { allowFailure: true });
-    if (latest?.tag_name === tag) {
-      failures.push(`Beta tag ${tag} hijacked /releases/latest!`);
+  let release;
+  if (draft) {
+    const view = runGhJson(["release", "view", tag, "--repo", repoSlug, "--json", "isDraft,isPrerelease,tagName,assets"]);
+    release = {
+      draft: Boolean(view.isDraft),
+      prerelease: Boolean(view.isPrerelease),
+      assets: Array.isArray(view.assets) ? view.assets : [],
+    };
+  } else {
+    release = runGhJson(["api", `repos/${repoSlug}/releases/tags/${tag}`]);
+    if (release.draft !== false) failures.push(`${tag} is still a draft`);
+    if (Boolean(release.prerelease) !== isBeta) {
+      failures.push(`${tag} prerelease=${release.prerelease} expected ${isBeta}`);
+    }
+    if (isBeta) {
+      const latest = runGhJson(["api", `repos/${repoSlug}/releases/latest`], { allowFailure: true });
+      if (latest?.tag_name === tag) {
+        failures.push(`Beta tag ${tag} hijacked /releases/latest!`);
+      }
     }
   }
 
   const assets = Array.isArray(release.assets) ? release.assets : [];
   const byName = new Map(assets.map((asset) => [asset.name, asset]));
+  const downloadDir = draft ? fs.mkdtempSync(path.join(os.tmpdir(), "koma-verify-draft-")) : null;
 
-  const releaseManifest = await verifyMinisignAsset({
-    byName,
-    assetName: "koma-release-manifest.json",
-    expectedVersion: version,
-    pubkeyText: tauriPubkey,
-    parseJson: true,
-    failures,
-  });
-  if (releaseManifest && releaseManifest.version !== version) {
-    failures.push(`koma-release-manifest.json version=${releaseManifest.version} expected ${version}`);
-  }
-
-  await verifyMinisignAsset({
-    byName,
-    assetName: "latest.json",
-    expectedVersion: null,
-    pubkeyText: tauriPubkey,
-    parseJson: true,
-    failures,
-  });
-
-  const uiArchiveName = `koma-ui-${version}.tar.zst`;
-  if (byName.has(uiArchiveName)) {
-    await verifyMinisignAsset({
+  try {
+    const releaseManifest = await verifyMinisignAsset({
       byName,
-      assetName: uiArchiveName,
+      assetName: "koma-release-manifest.json",
       expectedVersion: version,
       pubkeyText: tauriPubkey,
-      parseJson: false,
+      parseJson: true,
       failures,
+      repoSlug,
+      tag,
+      draft,
+      downloadDir,
     });
-  }
+    if (releaseManifest && releaseManifest.version !== version) {
+      failures.push(`koma-release-manifest.json version=${releaseManifest.version} expected ${version}`);
+    }
 
-  const runtimeManifestNames = [...byName.keys()].filter((name) =>
-    /^(koma-runtime|mini-backend-latest)-[a-z0-9]+-[a-z0-9]+\.json$/.test(name),
-  );
-  const hasOtaAssets = byName.has(uiArchiveName) && byName.has(`${uiArchiveName}.sig`);
-  if (!hasOtaAssets && runtimeManifestNames.length === 0) {
-    failures.push("release missing both UI OTA bundle and runtime manifests");
-  }
+    const hasNativeInstaller = [...byName.keys()].some((name) =>
+      /\.(?:exe|msi|dmg|appimage|deb|rpm)$/i.test(name),
+    );
+    if (hasNativeInstaller && releaseManifest?.uiBundle?.minNativeVersion) {
+      if (compareSemver(releaseManifest.uiBundle.minNativeVersion, version) < 0) {
+        failures.push(
+          `Native release ${tag} has uiBundle.minNativeVersion=${releaseManifest.uiBundle.minNativeVersion} < ${version}`,
+        );
+      }
+    }
 
-  await verifyRuntimeManifestsOnRelease({
-    byName,
-    runtimeManifestNames,
-    runtimePubkey,
-    failures,
-  });
+    await verifyMinisignAsset({
+      byName,
+      assetName: "latest.json",
+      expectedVersion: null,
+      pubkeyText: tauriPubkey,
+      parseJson: true,
+      failures,
+      repoSlug,
+      tag,
+      draft,
+      downloadDir,
+    });
+
+    const uiArchiveName = `koma-ui-${version}.tar.zst`;
+    if (byName.has(uiArchiveName)) {
+      await verifyMinisignAsset({
+        byName,
+        assetName: uiArchiveName,
+        expectedVersion: version,
+        pubkeyText: tauriPubkey,
+        parseJson: false,
+        failures,
+        repoSlug,
+        tag,
+        draft,
+        downloadDir,
+      });
+    }
+
+    const runtimeManifestNames = [...byName.keys()].filter((name) =>
+      /^(koma-runtime|mini-backend-latest)-[a-z0-9]+-[a-z0-9]+\.json$/.test(name),
+    );
+    const hasOtaAssets = byName.has(uiArchiveName) && byName.has(`${uiArchiveName}.sig`);
+    if (!hasOtaAssets && runtimeManifestNames.length === 0) {
+      failures.push("release missing both UI OTA bundle and runtime manifests");
+    }
+
+    await verifyRuntimeManifestsOnRelease({
+      byName,
+      runtimeManifestNames,
+      runtimePubkey,
+      failures,
+      repoSlug,
+      tag,
+      draft,
+      downloadDir,
+    });
+  } finally {
+    if (downloadDir) {
+      fs.rmSync(downloadDir, { recursive: true, force: true });
+    }
+  }
 
   if (failures.length > 0) {
     for (const f of failures) console.error(`FAIL: ${f}`);
@@ -277,10 +397,12 @@ if (isDirect) {
   const args = process.argv.slice(2);
   let version = "";
   let engineVersion = "";
+  let draft = false;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     if (arg === "--runtime-engine" && args[i + 1]) engineVersion = args[++i].replace(/^v/, "");
     else if (arg.startsWith("--runtime-engine=")) engineVersion = arg.slice("--runtime-engine=".length).replace(/^v/, "");
+    else if (arg === "--draft") draft = true;
     else if (!arg.startsWith("-")) version = arg.replace(/^v/, "");
   }
 
@@ -288,10 +410,10 @@ if (isDirect) {
     const result = await verifyRuntimeEngineRelease({ engineVersion });
     process.exit(result.ok ? 0 : 1);
   } else if (version) {
-    const result = await verifyRemoteRelease({ version });
+    const result = await verifyRemoteRelease({ version, draft });
     process.exit(result.ok ? 0 : 1);
   } else {
-    console.error("Usage: verify-release.mjs (<X.Y.Z[-beta.N]> | --runtime-engine <X.Y.Z>)");
+    console.error("Usage: verify-release.mjs (<X.Y.Z[-beta.N]> [--draft] | --runtime-engine <X.Y.Z>)");
     process.exit(2);
   }
 }

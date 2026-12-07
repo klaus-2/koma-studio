@@ -89,6 +89,19 @@ pub fn should_apply_remote_overlay(
     {
         return false;
     }
+    if let (Some(engine_req), Some(overlay_req)) = (
+        state.requirements_sha256.as_deref(),
+        manifest.overlay.requirements_sha256.as_deref(),
+    ) && engine_req != overlay_req
+    {
+        log::warn!(
+            "mini-backend-runtime: skipping remote overlay {} because Python requirements hash changed ({} != {})",
+            manifest.overlay.overlay_hash,
+            engine_req,
+            overlay_req
+        );
+        return false;
+    }
     true
 }
 
@@ -203,6 +216,7 @@ mod tests {
             python_entry: "python.exe".to_string(),
             active_overlay_hash: overlay_hash.to_string(),
             overlay_app_version: String::new(),
+            requirements_sha256: None,
             updated_at: 100,
         }
     }
@@ -224,6 +238,7 @@ mod tests {
                 platform: "win32".to_string(),
                 arch: "x64".to_string(),
                 python_entry: "python.exe".to_string(),
+                requirements_sha256: None,
                 parts: vec![LayeredArtifactPart {
                     file: "part1.tar.zst".to_string(),
                     url: "https://example.com/part1.tar.zst".to_string(),
@@ -251,6 +266,7 @@ mod tests {
                 size: 500_000,
                 entry: "app.py".to_string(),
                 required_files: Vec::new(),
+                requirements_sha256: None,
             },
             profiles,
         }

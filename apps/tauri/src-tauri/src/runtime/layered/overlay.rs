@@ -37,6 +37,8 @@ pub struct BundledOverlayMetadata {
     pub entry: String,
     #[serde(default)]
     pub required_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requirements_sha256: Option<String>,
 }
 
 pub fn find_bundled_overlay_pair<R: Runtime>(app: &AppHandle<R>) -> Option<(PathBuf, PathBuf)> {
@@ -72,6 +74,47 @@ pub fn read_bundled_overlay_metadata<R: Runtime>(
     Ok(Some((metadata, archive_path)))
 }
 
+fn is_valid_model_assets_manifest(path: &Path) -> bool {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return false;
+    };
+    let Some(models) = parsed.get("models").and_then(|v| v.as_object()) else {
+        return false;
+    };
+    if models.is_empty() {
+        return false;
+    }
+    models.values().all(|entry| {
+        let Some(obj) = entry.as_object() else {
+            return false;
+        };
+        if let Some(assets) = obj.get("assets").and_then(|v| v.as_array()) {
+            return !assets.is_empty()
+                && assets.iter().all(|asset| {
+                    let sha = asset
+                        .get("sha256")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default();
+                    let size = asset.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let path_ok = asset
+                        .get("path")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|p| !p.trim().is_empty());
+                    path_ok
+                        && sha.len() == 64
+                        && sha.bytes().all(|b| b.is_ascii_hexdigit())
+                        && size > 0
+                });
+        }
+        obj.get("languages")
+            .and_then(|v| v.as_object())
+            .is_some_and(|langs| !langs.is_empty())
+    })
+}
+
 pub fn is_overlay_dir_valid(overlay_dir: &Path, entry: &str, required_files: &[String]) -> bool {
     let Ok(entry_rel) = validate_safe_subpath(entry) else {
         return false;
@@ -81,10 +124,12 @@ pub fn is_overlay_dir_valid(overlay_dir: &Path, entry: &str, required_files: &[S
     {
         return false;
     }
+    let manifest_rel = "models/manifests/model-assets.json";
+    if !is_valid_model_assets_manifest(&overlay_dir.join(manifest_rel)) {
+        return false;
+    }
     if required_files.is_empty() {
-        return overlay_dir
-            .join("models/manifests/model-assets.json")
-            .is_file();
+        return true;
     }
     required_files.iter().all(|rel| {
         validate_safe_subpath(rel)
@@ -238,7 +283,23 @@ mod tests {
         let dir = overlay_install_dir(root, hash).unwrap();
         fs::create_dir_all(dir.join("models/manifests")).unwrap();
         fs::write(dir.join("app.py"), "# app").unwrap();
-        fs::write(dir.join("models/manifests/model-assets.json"), "{}").unwrap();
+        let valid_assets = serde_json::json!({
+            "models": {
+                "osd_script_router": {
+                    "assets": [{
+                        "path": "osd_lstm.onnx",
+                        "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                        "size": 128
+                    }],
+                    "totalBytes": 128
+                }
+            }
+        });
+        fs::write(
+            dir.join("models/manifests/model-assets.json"),
+            serde_json::to_string(&valid_assets).unwrap(),
+        )
+        .unwrap();
         let manifest = serde_json::json!({
             "schemaVersion": 3,
             "overlayHash": hash,
@@ -262,6 +323,7 @@ mod tests {
             python_entry: "python.exe".to_string(),
             active_overlay_hash: active_hash.to_string(),
             overlay_app_version: String::new(),
+            requirements_sha256: None,
             updated_at: 100,
         }
     }
@@ -278,6 +340,7 @@ mod tests {
             size: 1024,
             entry: "app.py".to_string(),
             required_files: vec!["models/manifests/model-assets.json".to_string()],
+            requirements_sha256: None,
         }
     }
 
@@ -354,5 +417,19 @@ mod tests {
         let promoted = promote_bundled_overlay_if_newer(root, &mut state, &bundled).unwrap();
         assert!(!promoted);
         assert_eq!(state.active_overlay_hash, "hash150");
+    }
+
+    #[test]
+    fn rejects_overlay_with_empty_model_assets_manifest() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_valid_overlay_dir(root, "hash_empty", "1.6.0", "v1");
+        let dir = overlay_install_dir(root, "hash_empty").unwrap();
+        fs::write(dir.join("models/manifests/model-assets.json"), "{}").unwrap();
+        assert!(!is_overlay_dir_valid(
+            &dir,
+            "app.py",
+            &["models/manifests/model-assets.json".to_string()]
+        ));
     }
 }

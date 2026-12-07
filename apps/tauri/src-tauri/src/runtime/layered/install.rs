@@ -453,8 +453,7 @@ pub(crate) async fn ensure_remote_overlay_installed<R: Runtime>(
         let check_path = archive_path.clone();
         let expected_sha256 = overlay.sha256.trim().to_string();
         tokio::task::spawn_blocking(move || {
-            sha256_hex_file(&check_path)
-                .map(|actual| actual.eq_ignore_ascii_case(&expected_sha256))
+            sha256_hex_file(&check_path).map(|actual| actual.eq_ignore_ascii_case(&expected_sha256))
         })
         .await
         .map_err(|error| RuntimeError::Message(error.to_string()))??
@@ -639,7 +638,8 @@ pub(crate) async fn install_layered_runtime_from_manifest<R: Runtime>(
             ensure_runtime_disk_space(&disk_targets, required_bytes)?;
 
             for (part, part_path) in record.parts.iter().zip(&part_paths) {
-                let already_ok = if fs::metadata(part_path).map(|m| m.len()).ok() == Some(part.size) {
+                let already_ok = if fs::metadata(part_path).map(|m| m.len()).ok() == Some(part.size)
+                {
                     let check_path = part_path.clone();
                     let check_part = part.clone();
                     tokio::task::spawn_blocking(move || {
@@ -790,6 +790,7 @@ pub(crate) async fn install_layered_runtime_from_manifest<R: Runtime>(
                 python_entry: record.python_entry.clone(),
                 active_overlay_hash: active_overlay_hash.clone(),
                 overlay_app_version: manifest.overlay.app_version.clone(),
+                requirements_sha256: record.requirements_sha256.clone(),
                 updated_at: now_millis(),
             };
             write_layered_state(&runtimes_root, &ledger)?;

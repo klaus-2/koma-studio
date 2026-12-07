@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { detectNativeChanges } from "./detect-native-changes.mjs";
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(__dirname, "..", "..");
 
@@ -70,6 +72,7 @@ export const bumpTauriVersion = ({
   version,
   bumpNativeAbi = false,
   minNativeVersion,
+  otaOnly = false,
   checkChangelog = false,
   syncLockfile = false,
 } = {}) => {
@@ -88,13 +91,25 @@ export const bumpTauriVersion = ({
   updateCargoTomlVersion(cargoToml, version);
   updateCargoLockVersion(cargoLock, "koma-studio-v2", version);
 
-  if (bumpNativeAbi || minNativeVersion) {
+  let effectiveMinNativeVersion = minNativeVersion;
+  if (!otaOnly && !effectiveMinNativeVersion) {
+    try {
+      const detection = detectNativeChanges({ repoRoot });
+      if (detection.buildNative) {
+        effectiveMinNativeVersion = version;
+      }
+    } catch {
+      // Outside a git repo or without prior tag: leave minNativeVersion unchanged unless requested.
+    }
+  }
+
+  if (bumpNativeAbi || effectiveMinNativeVersion) {
     const current = fs.existsSync(nativeAbiPath)
       ? JSON.parse(fs.readFileSync(nativeAbiPath, "utf8"))
       : { nativeAbiVersion: 1, minNativeVersion: version };
     const nextAbi = {
       nativeAbiVersion: bumpNativeAbi ? (Number(current.nativeAbiVersion) || 1) + 1 : (Number(current.nativeAbiVersion) || 1),
-      minNativeVersion: minNativeVersion ?? (bumpNativeAbi ? version : String(current.minNativeVersion || version)),
+      minNativeVersion: effectiveMinNativeVersion ?? (bumpNativeAbi ? version : String(current.minNativeVersion || version)),
     };
     fs.writeFileSync(nativeAbiPath, `${JSON.stringify(nextAbi, null, 2)}\n`, "utf8");
   }
@@ -135,6 +150,7 @@ if (isDirect) {
   let version = "";
   let bumpNativeAbi = false;
   let minNativeVersion;
+  let otaOnly = false;
   let checkChangelog = false;
   let syncLockfile = false;
 
@@ -144,6 +160,8 @@ if (isDirect) {
       version = arg.replace(/^v/, "");
     } else if (arg === "--bump-native-abi") {
       bumpNativeAbi = true;
+    } else if (arg === "--ota-only") {
+      otaOnly = true;
     } else if (arg === "--min-native-version") {
       minNativeVersion = args[++i];
     } else if (arg === "--check-changelog") {
@@ -154,9 +172,9 @@ if (isDirect) {
   }
 
   if (!version) {
-    console.error("Usage: bump-version.mjs <X.Y.Z[-beta.N]> [--bump-native-abi] [--check-changelog] [--sync-lockfile]");
+    console.error("Usage: bump-version.mjs <X.Y.Z[-beta.N]> [--bump-native-abi] [--ota-only] [--check-changelog] [--sync-lockfile]");
     process.exit(2);
   }
-  bumpTauriVersion({ version, bumpNativeAbi, minNativeVersion, checkChangelog, syncLockfile });
+  bumpTauriVersion({ version, bumpNativeAbi, minNativeVersion, otaOnly, checkChangelog, syncLockfile });
   console.log(`[release:bump] stamped Tauri + Cargo + lockfiles to ${version}`);
 }

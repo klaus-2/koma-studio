@@ -22,6 +22,7 @@ fn sample_manifest() -> LayeredRuntimeManifest {
             platform: "win32".to_string(),
             arch: "x64".to_string(),
             python_entry: "python/python.exe".to_string(),
+            requirements_sha256: None,
             parts: vec![LayeredArtifactPart {
                 file: "cpu.part0.tar.zst".to_string(),
                 url: "https://example.com/cpu.part0.tar.zst".to_string(),
@@ -40,6 +41,7 @@ fn sample_manifest() -> LayeredRuntimeManifest {
             platform: "win32".to_string(),
             arch: "x64".to_string(),
             python_entry: "python/python.exe".to_string(),
+            requirements_sha256: None,
             parts: vec![
                 LayeredArtifactPart {
                     file: "cuda.part0.tar.zst".to_string(),
@@ -77,6 +79,7 @@ fn sample_manifest() -> LayeredRuntimeManifest {
             size: 250,
             entry: "main.py".to_string(),
             required_files: vec![],
+            requirements_sha256: None,
         },
         profiles,
     }
@@ -90,8 +93,7 @@ fn verify_part_checksum_validates_sha256_and_sha512_in_single_pass() {
     fs::write(&file_path, payload).unwrap();
 
     let expected_sha256 = hex::encode(Sha256::digest(payload));
-    let expected_sha512 =
-        base64::engine::general_purpose::STANDARD.encode(Sha512::digest(payload));
+    let expected_sha512 = base64::engine::general_purpose::STANDARD.encode(Sha512::digest(payload));
 
     let ok_part = sample_part(&expected_sha256, &expected_sha512);
     assert!(verify_part_checksum(&file_path, &ok_part).is_ok());

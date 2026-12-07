@@ -38,6 +38,8 @@ pub struct LayeredOverlayDescriptor {
     pub entry: String,
     #[serde(default)]
     pub required_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requirements_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -49,6 +51,8 @@ pub struct LayeredEngineProfileRecord {
     pub platform: String,
     pub arch: String,
     pub python_entry: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requirements_sha256: Option<String>,
     pub parts: Vec<LayeredArtifactPart>,
 }
 
@@ -83,6 +87,8 @@ pub struct LayeredStateLedger {
     pub active_overlay_hash: String,
     #[serde(default)]
     pub overlay_app_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requirements_sha256: Option<String>,
     pub updated_at: u64,
 }
 

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ENGINE_ABI_VERSION, buildBackendOverlay } from "./build-backend-overlay.mjs";
+import { ENGINE_ABI_VERSION, buildBackendOverlay, computeRequirementsSha256 } from "./build-backend-overlay.mjs";
 import { computeContentTreeHash } from "./hash-tree.mjs";
 import { extractTarZst, packShardedTarZst } from "./tar-zst.mjs";
 
@@ -409,6 +409,7 @@ export const buildEngineProfiles = async ({
         platform: process.platform,
         arch: process.arch,
         pythonEntry: resolvePythonEntryRelative(),
+        requirementsSha256: computeRequirementsSha256(MINI_BACKEND_DIR),
         parts: manifestParts,
       };
     } finally {

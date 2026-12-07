@@ -432,6 +432,14 @@ export const signAndPublishRelease = async ({
 
     runGh(["release", "upload", tag, "--repo", repoSlug, "--clobber", ...signedUploadTargets]);
 
+    const draftVerified = spawnSync("node", [verifyScript, "--draft", version], {
+      cwd: REPO_ROOT,
+      stdio: "inherit",
+    });
+    if (draftVerified.status !== 0) {
+      throw new Error(`Pre-publish draft verification failed for ${tag}; aborting publish.`);
+    }
+
     const editArgs = ["release", "edit", tag, "--repo", repoSlug, "--draft=false"];
     if (isBeta) {
       editArgs.push("--prerelease", "--latest=false");
