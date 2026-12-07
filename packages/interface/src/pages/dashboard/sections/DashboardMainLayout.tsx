@@ -43,119 +43,15 @@ import { useWorkspacePersistenceStore } from '../stores/workspace-persistence-st
 import { useAuthAccountStore } from '../stores/auth-account-store';
 import { useEnhanceStore } from '../stores/enhance-store';
 import {
-  useAioRegionEditing,
-  useAioRegionSnapshotSync,
-} from '../hooks/region-editor';
-import {
-  useCleanerActions,
-  useCleanerManualEdits,
-  useCleanerModelSelection,
-  useCleanerRegionEditing,
-  useCleanerWandHealing,
-} from '../hooks/cleaner';
-import {
-  useAioManualEdits,
-  useAioWandHealing,
-  useManualToolToggles,
-} from '../hooks/manual-tools';
-import {
-  useTranslatorImports,
-  useTranslatorRegionEditing,
-  useTranslatorRetranslate,
-  useTranslatorTextActions,
-  useTranslatorVisualActions,
-} from '../hooks/translator';
-import {
-  useAioManualExecution,
-  useAioModelSelection,
-  useAioPresetEditor,
-  useAioPipelineExecution,
-} from '../hooks/aio-pipeline';
-import {
-  useDashboardEnhanceActions,
-  useEnhanceInstallAction,
-  useEnhanceModelSelection,
-} from '../hooks/enhance';
-import {
-  useDashboardDownloadActions,
-  useDashboardPsdDownload,
-} from '../hooks/export-download';
-import {
-  useDashboardImageCollection,
-  useDashboardUploads,
-} from '../hooks/image-collection';
-import {
-  useStitchWorkspace,
-} from '../hooks/utility-workspaces';
-import {
-  useTypographerControls,
-  useTypographerWorkspace,
-} from '../hooks/typographer';
-import { useWorkspacePersistence } from '../hooks/workspace-persistence';
-import { useDashboardShellLayout } from '../../../hooks/useDashboardShellLayout';
-import { useDashboardExternalActions } from '../../../hooks/useDashboardExternalActions';
-import { useDashboardTour } from '../../../hooks/useDashboardTour';
-import type { OnboardingState } from '../../../hooks/useOnboardingFlow';
-import { useAuth } from '../../../hooks/useAuth';
-import { useDashboardAccountSync } from '../../../hooks/useDashboardAccountSync';
-import { useDashboardUsageAndPresence } from '../../../hooks/useDashboardUsageAndPresence';
-import { useModelManager } from '../../../hooks/useModelManager';
-import { useDashboardModelManager } from '../../../hooks/useDashboardModelManager';
-import { useRenderFontCatalog } from '../../../hooks/useRenderFontCatalog';
+  useDashboardModelsActions,
+  useDashboardPipelineActions,
+  useDashboardRegionActions,
+  useDashboardShellActions,
+} from '../context/DashboardActionsContext';
 import type {
-  AioManualStageStatus,
-  AioPipelineSnapshotKey,
   DashboardPageProps,
-  DownloadItem,
-  ProcessableMode,
-  SubMode,
   ToolMode,
 } from '../../../types/dashboard.types';
-import type { AioStageOption } from '../../../models/aioStageCatalog';
-import type { KeyboardShortcutConfigV2 } from '../../../shortcuts/keyboardShortcuts';
-import type { CustomLlmProfile } from '../../../utils/customLlm';
-import type { AioStageKey } from '../../../types/aioModelPresets';
-import type { StageTabDef } from '../../AioStageTabBar';
-import type { SnapshotLabels } from '../hooks/aio-snapshot.normalization';
-
-type ImageCollectionState = ReturnType<typeof useImageCollectionStore.getState>;
-type ShellLayoutApi = ReturnType<typeof useDashboardShellLayout>;
-type ExternalActionsApi = ReturnType<typeof useDashboardExternalActions>;
-type WorkspacePersistenceApi = ReturnType<typeof useWorkspacePersistence>;
-type TourApi = ReturnType<typeof useDashboardTour>;
-type AuthApi = ReturnType<typeof useAuth>;
-type AccountSyncApi = ReturnType<typeof useDashboardAccountSync>;
-type UsageAndPresenceApi = ReturnType<typeof useDashboardUsageAndPresence>;
-type ModelManagerApi = ReturnType<typeof useModelManager>;
-type ModelManagerPanelApi = ReturnType<typeof useDashboardModelManager>;
-type RenderFontCatalogApi = ReturnType<typeof useRenderFontCatalog>;
-type AioSnapshotSyncApi = ReturnType<typeof useAioRegionSnapshotSync>;
-type CleanerRegionEditingApi = ReturnType<typeof useCleanerRegionEditing>;
-type TranslatorRegionEditingApi = ReturnType<typeof useTranslatorRegionEditing>;
-type CleanerWandHealingApi = ReturnType<typeof useCleanerWandHealing>;
-type AioModelSelectionApi = ReturnType<typeof useAioModelSelection>;
-type AioRegionEditingApi = ReturnType<typeof useAioRegionEditing>;
-type TypographerControlsApi = ReturnType<typeof useTypographerControls>;
-type TypographerWorkspaceApi = ReturnType<typeof useTypographerWorkspace>;
-type AioManualEditsApi = ReturnType<typeof useAioManualEdits>;
-type CleanerManualEditsApi = ReturnType<typeof useCleanerManualEdits>;
-type AioWandHealingApi = ReturnType<typeof useAioWandHealing>;
-type ManualToolTogglesApi = ReturnType<typeof useManualToolToggles>;
-type AioManualExecutionApi = ReturnType<typeof useAioManualExecution>;
-type AioPipelineExecutionApi = ReturnType<typeof useAioPipelineExecution>;
-type AioPresetEditorApi = ReturnType<typeof useAioPresetEditor>;
-type CleanerModelSelectionApi = ReturnType<typeof useCleanerModelSelection>;
-type StitchWorkspaceApi = ReturnType<typeof useStitchWorkspace>;
-type ImageCollectionApi = ReturnType<typeof useDashboardImageCollection>;
-type UploadsApi = ReturnType<typeof useDashboardUploads>;
-type DownloadActionsApi = ReturnType<typeof useDashboardDownloadActions>;
-type PsdDownloadApi = ReturnType<typeof useDashboardPsdDownload>;
-type TranslatorTextActionsApi = ReturnType<typeof useTranslatorTextActions>;
-type TranslatorVisualActionsApi = ReturnType<typeof useTranslatorVisualActions>;
-type TranslatorRetranslateApi = ReturnType<typeof useTranslatorRetranslate>;
-type TranslatorImportsApi = ReturnType<typeof useTranslatorImports>;
-type EnhanceSelectionApi = ReturnType<typeof useEnhanceModelSelection>;
-type EnhanceActionsApi = ReturnType<typeof useDashboardEnhanceActions>;
 
 export interface DashboardMainLayoutProps {
   resolvedActiveId: string | null;
@@ -173,270 +69,15 @@ export interface DashboardMainLayoutProps {
   topbarSidebarRevealRef: React.RefObject<HTMLButtonElement | null>;
   desktopToolsToggleRef: React.RefObject<HTMLButtonElement | null>;
   topbarToolsRevealRef: React.RefObject<HTMLButtonElement | null>;
-  runTranslatorText: TranslatorTextActionsApi;
-  handleTranslatorTextImport: TranslatorImportsApi['handleTranslatorTextImport'];
-  handleTranslatorImageUpload: TranslatorImportsApi['handleTranslatorImageUpload'];
-  getPreviewSrc: ImageCollectionApi['getPreviewSrc'];
-  typographerWorkspace: TypographerWorkspaceApi;
-  getAioImageSnapshotMeta: (
-    imageId: string,
-  ) => {
-    index: number;
-    canRewind: boolean;
-    canForward: boolean;
-    label: string | null;
-    key: AioPipelineSnapshotKey | null;
-  };
-  getAioFallbackStageKey: () => AioPipelineSnapshotKey;
-  getAioDownloadItemForImage: (imageId: string) => DownloadItem | null;
-  rewindAioPipelineForImage: (imageId: string) => void;
-  forwardAioPipelineForImage: (imageId: string) => void;
-  selectAioRegionForImage: AioSnapshotSyncApi['selectAioRegionForImage'];
-  updateAioRegionsForImage: AioSnapshotSyncApi['updateAioRegionsForImage'];
-  selectCleanerRegionForImage: CleanerRegionEditingApi['selectCleanerRegionForImage'];
-  updateCleanerRegionsForImage: CleanerRegionEditingApi['updateCleanerRegionsForImage'];
-  selectTranslatorRegionForImage: TranslatorRegionEditingApi['selectTranslatorRegionForImage'];
-  updateTranslatorRegionsForImage: TranslatorRegionEditingApi['updateTranslatorRegionsForImage'];
-  getAioManualImageEditState: AioManualEditsApi['getAioManualImageEditState'];
-  patchAioManualImageEditState: AioManualEditsApi['patchAioManualImageEditState'];
-  getCleanerManualImageEditState: CleanerManualEditsApi['getCleanerManualImageEditState'];
-  patchCleanerManualImageEditState: CleanerManualEditsApi['patchCleanerManualImageEditState'];
-  runAioMagicWandForImage: AioWandHealingApi['runAioMagicWandForImage'];
-  applyAioHealingMaskForImage: AioWandHealingApi['applyAioHealingMaskForImage'];
-  runCleanerMagicWandForImage: CleanerWandHealingApi['runCleanerMagicWandForImage'];
-  applyCleanerHealingMaskForImage: CleanerWandHealingApi['applyCleanerHealingMaskForImage'];
-  refineActiveTypographerShape: TypographerControlsApi['refineActiveTypographerShape'];
-  applyAutoDetectedShapeToActiveRegion: AioRegionEditingApi['applyAutoDetectedShapeToActiveRegion'];
-  applyAutoDetectedShapeToRegionById: AioRegionEditingApi['applyAutoDetectedShapeToRegionById'];
-  applyTypographyPresetToRegionById: AioRegionEditingApi['applyTypographyPresetToRegionById'];
-  convertRegionShapeById: AioRegionEditingApi['convertRegionShapeById'];
-  handleModeChange: (newMode: ToolMode) => void;
-  handleKeyboardShortcutConfigChange: (nextConfig: KeyboardShortcutConfigV2) => void;
   isDesktopRuntime: boolean;
-
-  mobileNavOpen: boolean;
-  setMobileNavOpen: ShellLayoutApi['setMobileNavOpen'];
-  mobileSidebarOpen: boolean;
-  setMobileSidebarOpen: ShellLayoutApi['setMobileSidebarOpen'];
-  mobileToolsOpen: boolean;
-  setMobileToolsOpen: ShellLayoutApi['setMobileToolsOpen'];
-  desktopSidebarCollapsed: ShellLayoutApi['desktopSidebarCollapsed'];
-  toolsPanelCollapsed: ShellLayoutApi['toolsPanelCollapsed'];
-  setToolsPanelCollapsed: ShellLayoutApi['setToolsPanelCollapsed'];
-  leftSidebarWidth: ShellLayoutApi['leftSidebarWidth'];
-  rightSidebarWidth: ShellLayoutApi['rightSidebarWidth'];
-  rightSidebarRef?: React.RefObject<HTMLElement | null>;
-  leftSidebarRef?: React.RefObject<HTMLElement | null>;
-  isCompactViewport: boolean;
-  toolsPanelVisible: ShellLayoutApi['toolsPanelVisible'];
-  toggleDesktopSidebar: ShellLayoutApi['toggleDesktopSidebar'];
-  toggleDesktopToolsPanel: ShellLayoutApi['toggleDesktopToolsPanel'];
-  startSidebarResize: ShellLayoutApi['startSidebarResize'];
-  resizeLeftSidebarBy: ShellLayoutApi['resizeLeftSidebarBy'];
-  resizeRightSidebarBy: ShellLayoutApi['resizeRightSidebarBy'];
-  resetLeftSidebarWidth: ShellLayoutApi['resetLeftSidebarWidth'];
-  resetRightSidebarWidth: ShellLayoutApi['resetRightSidebarWidth'];
-  handleToolsToggle: ShellLayoutApi['handleToolsToggle'];
-
-  getRootProps: UploadsApi['getRootProps'];
-  getInputProps: UploadsApi['getInputProps'];
-  isDragActive: boolean;
-  removeImage: ImageCollectionApi['removeImage'];
-  activeImage: ImageCollectionState['images'][number] | null;
-  modeLabel: string;
-
-  workspaceHistory: WorkspacePersistenceApi['workspaceHistory'];
-  handleWorkspaceUndo: WorkspacePersistenceApi['handleWorkspaceUndo'];
-  handleWorkspaceRedo: WorkspacePersistenceApi['handleWorkspaceRedo'];
-  exportCurrentWorkspace: WorkspacePersistenceApi['exportCurrentWorkspace'];
-  importWorkspaceFile: WorkspacePersistenceApi['importWorkspaceFile'];
-  closeWorkspace: WorkspacePersistenceApi['closeWorkspace'];
-
-  hasDownloadActions: boolean;
-  hasDownloads: boolean;
-  activeDownloadScope: ProcessableMode | null;
-  canExportAioMetadata: boolean;
-  hasInpaintedOutputs: boolean;
-  canExportPsd: boolean;
-  hasAioRenderRegionsForPsd: boolean;
-  handleDownload: DownloadActionsApi['handleDownload'];
-  handleDownloadPsd: PsdDownloadApi;
-
-  authUser: AuthApi['user'];
-  logout: AuthApi['logout'];
-  userDisplayName: UsageAndPresenceApi['userDisplayName'];
-  userDisplayEmail: UsageAndPresenceApi['userDisplayEmail'];
-  emailVerificationRequired: UsageAndPresenceApi['emailVerificationRequired'];
-  verifyEmailSending: AccountSyncApi['verifyEmailSending'];
-  handleSendVerificationEmail: AccountSyncApi['handleSendVerificationEmail'];
-  replayTour: TourApi['replayTour'];
-  onboarding: OnboardingState;
-
-  openShortcutCenter: ExternalActionsApi['openShortcutCenter'];
-  shortcutCenterOpen: ExternalActionsApi['shortcutCenterOpen'];
-  closeShortcutCenter: ExternalActionsApi['closeShortcutCenter'];
-  bugReportModalOpen: ExternalActionsApi['bugReportModalOpen'];
-  setBugReportModalOpen: ExternalActionsApi['setBugReportModalOpen'];
-  openBugReportModal: ExternalActionsApi['openBugReportModal'];
-  openProjectExternalLink: ExternalActionsApi['openProjectExternalLink'];
-  projectDiscordUrl: ExternalActionsApi['projectDiscordUrl'];
-  projectWebsiteUrl: ExternalActionsApi['projectWebsiteUrl'];
-  projectGithubUrl: ExternalActionsApi['projectGithubUrl'];
-  openSettingsOnTab: ExternalActionsApi['openSettingsOnTab'];
-  openSettingsOnPresetsTab: ExternalActionsApi['openSettingsOnPresetsTab']; openSettingsOnIntegrationsTab: ExternalActionsApi['openSettingsOnIntegrationsTab']; openSettingsOnRuntimeTab: ExternalActionsApi['openSettingsOnRuntimeTab'];
-
-  manualDockVisible: boolean;
-  manualDockRightOffset: number;
-  isAioManualMode: boolean;
-  activeStageAllowsAreaTools: boolean;
-  activeStageAllowsSegmentTools: boolean;
-  activeStageAllowsManualImageTools: boolean;
-  duplicateSelectedTypographerRegion: AioRegionEditingApi['duplicateSelectedTypographerRegion'];
-  convertActiveTypographerShape: AioRegionEditingApi['convertActiveTypographerShape'];
-  clearAioRegionsForActiveImage: AioRegionEditingApi['clearAioRegionsForActiveImage'];
-  applyHealingFromActiveWandSelection: AioWandHealingApi['applyHealingFromActiveWandSelection'];
-  clearManualWandSelection: (imageId: string) => void;
-  toggleManualToolsConfig: ManualToolTogglesApi['toggleManualToolsConfig'];
-  toggleManualImageTool: ManualToolTogglesApi['toggleManualImageTool'];
-  clearCleanerManualPaintForImage: CleanerManualEditsApi['clearCleanerManualPaintForImage'];
-  clearAioManualPaintForImage: AioManualEditsApi['clearAioManualPaintForImage'];
-  resetCleanerManualImageEditsForImage: CleanerManualEditsApi['resetCleanerManualImageEditsForImage'];
-  resetAioManualImageEditsForImage: AioManualEditsApi['resetAioManualImageEditsForImage'];
-  activeHasManualWandSelection: boolean;
-  activeManualHealingBusy: boolean;
-  activeHasManualPaintLayer: boolean;
-  activeHasManualEdits: boolean;
-
-  handleAioSubModeChange: (nextMode: SubMode) => void;
-  rewindAioPipeline: () => void;
-  forwardAioPipeline: () => void;
-  setManualStageForActiveImage: AioManualExecutionApi['setManualStageForActiveImage'];
-  executeManualStageForActiveImage: AioManualExecutionApi['executeManualStageForActiveImage'];
-  skipManualStageForActiveImage: AioManualExecutionApi['skipManualStageForActiveImage'];
-  handleExecuteManualAioStage: AioManualExecutionApi['handleExecuteManualAioStage'];
-  activeManualStageStatus: AioManualStageStatus | null;
-  stopAioExecution: () => void;
-  processAIO: AioPipelineExecutionApi['processAIO'];
-  processAioAi: AioPipelineExecutionApi['processAioAi'];
-  activeAioStageKey: AioPipelineSnapshotKey;
-  aioPipelineStageProgressLabels: SnapshotLabels;
-  normalizedAioSourceLanguage: AioPresetEditorApi['normalizedAioSourceLanguage'];
-  presetsForCurrentLanguage: AioPresetEditorApi['presetsForCurrentLanguage'];
-  activePresetForCurrentLanguage: AioPresetEditorApi['activePresetForCurrentLanguage'];
-  presetEditorStageOptions: AioPresetEditorApi['presetEditorStageOptions'];
-  aioPresetEditorOpen: AioPresetEditorApi['aioPresetEditorOpen'];
-  handlePresetSelectionChange: AioPresetEditorApi['handlePresetSelectionChange'];
-  openCreatePresetEditor: AioPresetEditorApi['openCreatePresetEditor'];
-  openEditPresetEditor: AioPresetEditorApi['openEditPresetEditor'];
-  closePresetEditor: AioPresetEditorApi['closePresetEditor'];
-  handleDeleteActivePreset: AioPresetEditorApi['handleDeleteActivePreset'];
-  handleSaveCurrentSelectionAsPreset: AioPresetEditorApi['handleSaveCurrentSelectionAsPreset'];
-  handleSavePresetEditor: AioPresetEditorApi['handleSavePresetEditor'];
-  availableDetectStageOptions: AioStageOption[];
-  availableOcrStageOptions: AioStageOption[];
-  availableTranslationStageOptions: AioStageOption[];
-  availableSegmentStageOptions: AioStageOption[];
-  availableCleanStageOptions: AioStageOption[];
-  selectedDetectModel: AioStageOption | null;
-  selectedOcrModel: AioStageOption | null;
-  selectedSegmentModel: AioStageOption | null;
-  selectedCleanModel: AioStageOption | null;
-  formatAioStageOptionLabel: AioModelSelectionApi['formatAioStageOptionLabel'];
-  resolveLocalModelFocusForStage: AioModelSelectionApi['resolveLocalModelFocusForStage'];
-  selectAioLocalStageModel: AioModelSelectionApi['selectAioLocalStageModel'];
-  selectAioRecognizeTextModel: AioModelSelectionApi['selectAioRecognizeTextModel'];
-  selectAioTranslationModel: AioModelSelectionApi['selectAioTranslationModel'];
-  selectedDetectStatusText: AioModelSelectionApi['selectedDetectStatusText'];
-  selectedOcrStatusText: AioModelSelectionApi['selectedOcrStatusText'];
-  selectedSegmentStatusText: AioModelSelectionApi['selectedSegmentStatusText'];
-  selectedCleanStatusText: AioModelSelectionApi['selectedCleanStatusText'];
-  openModelManagerForStage: ModelManagerPanelApi['openModelManagerForStage'];
-  modelModalLanguageFilter: string;
-  selectedTranslationModelState: ModelManagerApi['state']['entries'][string] | null;
-  selectedCustomTranslationProfile: CustomLlmProfile | null;
-  selectedLegacyTranslationOption: AioStageOption | null;
-  aioStageLabels: Record<AioStageKey, string>;
-  STAGE_TABS: StageTabDef[];
-  showLlmSettingsPanel: boolean;
-  llmSettingsSupportSummary: string;
-  updateActiveRenderMode: AioRegionEditingApi['updateActiveRenderMode'];
-  removeSelectedAioRegion: AioRegionEditingApi['removeSelectedAioRegion'];
-  applyActiveRenderStyleToAllRegions: AioRegionEditingApi['applyActiveRenderStyleToAllRegions'];
-  activeImageRenderStageActive: boolean;
-  loadRenderFontCatalog: RenderFontCatalogApi['loadRenderFontCatalog'];
-  fontCatalogLoading: boolean;
-  fontCatalogImporting: boolean;
-  fontCatalogError: RenderFontCatalogApi['fontCatalogError'];
-  handleRenderFontImport: RenderFontCatalogApi['handleRenderFontImport'];
-  renderFontRefreshToken: RenderFontCatalogApi['renderFontRefreshToken'];
-  availableRenderFonts: RenderFontCatalogApi['availableRenderFonts'];
-
-  cleanerAiOptionsForSelect: AioStageOption[];
-  cleanerAvailableOcrStageOptions: AioStageOption[];
-  cleanerAvailableSegmentStageOptions: AioStageOption[];
-  cleanerAvailableCleanStageOptions: AioStageOption[];
-  selectedOcrCloudOption: AioStageOption | null;
-  selectedCleanerAiDisplayOption: AioStageOption | null;
-  selectCleanerAiModel: CleanerModelSelectionApi['selectCleanerAiModel'];
-  handleClean: ReturnType<typeof useCleanerActions>;
-  translatorAvailableOcrStageOptions: AioStageOption[];
-  selectedTranslatorOcrCloudOption: AioStageOption | null;
-  translatorSelectedLocalTranslationCompatible: boolean;
-  selectedTranslatorSfxCleanDisplayOption: AioStageOption | null;
-  selectTranslatorSfxCleanModel: (modelKey: string) => void;
-  processTranslatorVisual: TranslatorVisualActionsApi;
-  retranslateTranslatorRegions: TranslatorRetranslateApi;
-  applyActiveTypographyPresetToSelection: AioRegionEditingApi['applyActiveTypographyPresetToSelection'];
-  applyActiveTypographyPresetToImage: AioRegionEditingApi['applyActiveTypographyPresetToImage'];
-  handleTypographerPresetChange: TypographerControlsApi['handleTypographerPresetChange'];
-  handleTypographerSaveSnapshot: TypographerControlsApi['handleTypographerSaveSnapshot'];
-  handleTypographerRestoreSnapshot: TypographerControlsApi['handleTypographerRestoreSnapshot'];
-  handleTypographerDraftChange: TypographerControlsApi['handleTypographerDraftChange'];
-  handleTypographerBuildQueue: TypographerControlsApi['handleTypographerBuildQueue'];
-  handleTypographerClearQueue: TypographerControlsApi['handleTypographerClearQueue'];
-  applySelectedTypographerQueueItem: TypographerControlsApi['applySelectedTypographerQueueItem'];
-  applyNextTypographerQueueItem: TypographerControlsApi['applyNextTypographerQueueItem'];
-  handleTypographerToggleMultiBubble: TypographerControlsApi['handleTypographerToggleMultiBubble'];
-  handleTypographerImportQueueText: TypographerControlsApi['handleTypographerImportQueueText'];
-  handleUpdateTypographyPreset: AioRegionEditingApi['handleUpdateTypographyPreset'];
-
-  stitchBatchPlans: StitchWorkspaceApi['stitchBatchPlans'];
-  stitchAutoBatchIndexes: StitchWorkspaceApi['stitchAutoBatchIndexes'];
-  selectedEnhanceModel: EnhanceSelectionApi['selectedEnhanceModel'];
-  selectedEnhanceInstallState: EnhanceSelectionApi['selectedEnhanceInstallState'];
-  filteredEnhanceModels: EnhanceSelectionApi['filteredEnhanceModels'];
-  setEnhanceModelManagerOpen: ModelManagerPanelApi['setEnhanceModelManagerOpen'];
-  importSelectedEnhanceModel: EnhanceActionsApi['importSelectedEnhanceModel'];
-  installSelectedEnhanceModel: ReturnType<typeof useEnhanceInstallAction>;
-  processEnhance: EnhanceActionsApi['processEnhance'];
-
-  activeModelManagerStage: ModelManagerPanelApi['activeModelManagerStage'];
-  ocrStageOptionsForSelect: AioStageOption[];
-  translationFreeProviderManagerSection: React.ReactNode;
-  ocrFreeProviderManagerSection: React.ReactNode;
-  translationCustomProfilesManagerSection: React.ReactNode;
-  ocrCustomProfilesManagerSection: React.ReactNode;
-  cleanerAiFreeProviderManagerSection: React.ReactNode;
-  cleanerAiCustomProfilesManagerSection: React.ReactNode;
-  setModelModalLanguageFilter: ModelManagerApi['setModalLanguageFilter'];
-  installTranslationModel: ModelManagerApi['installModel'];
-  updateTranslationModel: ModelManagerApi['updateModel'];
-  uninstallTranslationModel: ModelManagerApi['uninstallModel'];
-  retryTranslationModel: ModelManagerApi['retryModel'];
-  cancelTranslationModel: ModelManagerApi['cancelModel'];
-  installAllTranslationModels: ModelManagerApi['installAll'];
-  cancelAllTranslationModels: ModelManagerApi['cancelAll'];
-  checkModelUpdatesNow: ModelManagerApi['refreshRemoteModelUpdates'];
-  closeModelManagerForStage: ModelManagerPanelApi['closeModelManagerForStage'];
-  enhanceModelManagerOpen: ModelManagerPanelApi['enhanceModelManagerOpen'];
-  refreshModelState: ModelManagerApi['refreshModelState'];
 }
 
 export default memo(function DashboardMainLayout({
   resolvedActiveId,
   translationNotesEnabled,
   handleStageWheelZoom,
-  specialModeStageProps, deferredStageMode,
+  specialModeStageProps,
+  deferredStageMode,
   onOpenSettings,
   onOpenModelRankings,
   onOpenScanlationFeed,
@@ -447,246 +88,258 @@ export default memo(function DashboardMainLayout({
   topbarSidebarRevealRef,
   desktopToolsToggleRef,
   topbarToolsRevealRef,
-  runTranslatorText,
-  handleTranslatorTextImport,
-  handleTranslatorImageUpload,
-  getPreviewSrc,
-  typographerWorkspace,
-  getAioImageSnapshotMeta,
-  getAioFallbackStageKey,
-  getAioDownloadItemForImage,
-  rewindAioPipelineForImage,
-  forwardAioPipelineForImage,
-  selectAioRegionForImage,
-  updateAioRegionsForImage,
-  selectCleanerRegionForImage,
-  updateCleanerRegionsForImage,
-  selectTranslatorRegionForImage,
-  updateTranslatorRegionsForImage,
-  getAioManualImageEditState,
-  patchAioManualImageEditState,
-  getCleanerManualImageEditState,
-  patchCleanerManualImageEditState,
-  runAioMagicWandForImage,
-  applyAioHealingMaskForImage,
-  runCleanerMagicWandForImage,
-  applyCleanerHealingMaskForImage,
-  refineActiveTypographerShape,
-  applyAutoDetectedShapeToActiveRegion,
-  applyAutoDetectedShapeToRegionById,
-  applyTypographyPresetToRegionById,
-  convertRegionShapeById,
-  handleModeChange,
-  handleKeyboardShortcutConfigChange,
   isDesktopRuntime,
-  mobileNavOpen,
-  setMobileNavOpen,
-  mobileSidebarOpen,
-  setMobileSidebarOpen,
-  mobileToolsOpen,
-  setMobileToolsOpen,
-  desktopSidebarCollapsed,
-  toolsPanelCollapsed,
-  setToolsPanelCollapsed,
-  leftSidebarWidth,
-  rightSidebarWidth,
-  rightSidebarRef,
-  leftSidebarRef,
-  isCompactViewport,
-  toolsPanelVisible,
-  toggleDesktopSidebar,
-  toggleDesktopToolsPanel,
-  startSidebarResize,
-  resizeLeftSidebarBy,
-  resizeRightSidebarBy,
-  resetLeftSidebarWidth,
-  resetRightSidebarWidth,
-  handleToolsToggle,
-  getRootProps,
-  getInputProps,
-  isDragActive,
-  removeImage,
-  activeImage,
-  modeLabel,
-  workspaceHistory,
-  handleWorkspaceUndo,
-  handleWorkspaceRedo,
-  exportCurrentWorkspace,
-  importWorkspaceFile,
-  closeWorkspace,
-  hasDownloadActions,
-  hasDownloads,
-  activeDownloadScope,
-  canExportAioMetadata,
-  hasInpaintedOutputs,
-  canExportPsd,
-  hasAioRenderRegionsForPsd,
-  handleDownload,
-  handleDownloadPsd,
-  authUser,
-  logout,
-  userDisplayName,
-  userDisplayEmail,
-  emailVerificationRequired,
-  verifyEmailSending,
-  handleSendVerificationEmail,
-  replayTour,
-  onboarding,
-  openShortcutCenter,
-  shortcutCenterOpen,
-  closeShortcutCenter,
-  bugReportModalOpen,
-  setBugReportModalOpen,
-  openBugReportModal,
-  openProjectExternalLink,
-  projectDiscordUrl,
-  projectWebsiteUrl,
-  projectGithubUrl,
-  openSettingsOnTab,
-  openSettingsOnPresetsTab, openSettingsOnIntegrationsTab, openSettingsOnRuntimeTab,
-  manualDockVisible,
-  manualDockRightOffset,
-  isAioManualMode,
-  activeStageAllowsAreaTools,
-  activeStageAllowsSegmentTools,
-  activeStageAllowsManualImageTools,
-  duplicateSelectedTypographerRegion,
-  convertActiveTypographerShape,
-  clearAioRegionsForActiveImage,
-  applyHealingFromActiveWandSelection,
-  clearManualWandSelection,
-  toggleManualToolsConfig,
-  toggleManualImageTool,
-  clearCleanerManualPaintForImage,
-  clearAioManualPaintForImage,
-  resetCleanerManualImageEditsForImage,
-  resetAioManualImageEditsForImage,
-  activeHasManualWandSelection,
-  activeManualHealingBusy,
-  activeHasManualPaintLayer,
-  activeHasManualEdits,
-  handleAioSubModeChange,
-  rewindAioPipeline,
-  forwardAioPipeline,
-  setManualStageForActiveImage,
-  executeManualStageForActiveImage,
-  skipManualStageForActiveImage,
-  handleExecuteManualAioStage,
-  activeManualStageStatus,
-  stopAioExecution,
-  processAIO,
-  processAioAi,
-  activeAioStageKey,
-  aioPipelineStageProgressLabels,
-  normalizedAioSourceLanguage,
-  presetsForCurrentLanguage,
-  activePresetForCurrentLanguage,
-  presetEditorStageOptions,
-  aioPresetEditorOpen,
-  handlePresetSelectionChange,
-  openCreatePresetEditor,
-  openEditPresetEditor,
-  closePresetEditor,
-  handleDeleteActivePreset,
-  handleSaveCurrentSelectionAsPreset,
-  handleSavePresetEditor,
-  availableDetectStageOptions,
-  availableOcrStageOptions,
-  availableTranslationStageOptions,
-  availableSegmentStageOptions,
-  availableCleanStageOptions,
-  selectedDetectModel,
-  selectedOcrModel,
-  selectedSegmentModel,
-  selectedCleanModel,
-  formatAioStageOptionLabel,
-  resolveLocalModelFocusForStage,
-  selectAioLocalStageModel,
-  selectAioRecognizeTextModel,
-  selectAioTranslationModel,
-  selectedDetectStatusText,
-  selectedOcrStatusText,
-  selectedSegmentStatusText,
-  selectedCleanStatusText,
-  openModelManagerForStage,
-  modelModalLanguageFilter,
-  selectedTranslationModelState,
-  selectedCustomTranslationProfile,
-
-  selectedLegacyTranslationOption,
-  aioStageLabels,
-  STAGE_TABS,
-  showLlmSettingsPanel,
-  llmSettingsSupportSummary,
-  updateActiveRenderMode,
-  removeSelectedAioRegion,
-  applyActiveRenderStyleToAllRegions,
-  activeImageRenderStageActive,
-  loadRenderFontCatalog,
-  fontCatalogLoading,
-  fontCatalogImporting,
-  fontCatalogError,
-  handleRenderFontImport,
-  renderFontRefreshToken,
-  availableRenderFonts,
-  cleanerAiOptionsForSelect,
-  cleanerAvailableOcrStageOptions,
-  cleanerAvailableSegmentStageOptions,
-  cleanerAvailableCleanStageOptions,
-  selectedOcrCloudOption,
-  selectedCleanerAiDisplayOption,
-  selectCleanerAiModel,
-  handleClean,
-  translatorAvailableOcrStageOptions,
-  selectedTranslatorOcrCloudOption,
-  translatorSelectedLocalTranslationCompatible,
-  selectedTranslatorSfxCleanDisplayOption,
-  selectTranslatorSfxCleanModel,
-  processTranslatorVisual,
-  retranslateTranslatorRegions,
-  applyActiveTypographyPresetToSelection,
-  applyActiveTypographyPresetToImage,
-  handleTypographerPresetChange,
-  handleTypographerSaveSnapshot,
-  handleTypographerRestoreSnapshot,
-  handleTypographerDraftChange,
-  handleTypographerBuildQueue,
-  handleTypographerClearQueue,
-  applySelectedTypographerQueueItem,
-  applyNextTypographerQueueItem,
-  handleTypographerToggleMultiBubble,
-  handleTypographerImportQueueText,
-  handleUpdateTypographyPreset,
-  stitchBatchPlans,
-  stitchAutoBatchIndexes,
-  selectedEnhanceModel,
-  selectedEnhanceInstallState,
-  filteredEnhanceModels,
-  setEnhanceModelManagerOpen,
-  importSelectedEnhanceModel,
-  installSelectedEnhanceModel,
-  processEnhance,
-  translationFreeProviderManagerSection,
-  ocrFreeProviderManagerSection,
-  translationCustomProfilesManagerSection,
-  ocrCustomProfilesManagerSection,
-  cleanerAiFreeProviderManagerSection,
-  cleanerAiCustomProfilesManagerSection,
-  setModelModalLanguageFilter,
-  installTranslationModel,
-  updateTranslationModel,
-  uninstallTranslationModel,
-  retryTranslationModel,
-  cancelTranslationModel,
-  installAllTranslationModels,
-  cancelAllTranslationModels,
-  checkModelUpdatesNow,
-  closeModelManagerForStage,
-  enhanceModelManagerOpen,
-  refreshModelState,
-  activeModelManagerStage,
-  ocrStageOptionsForSelect,
 }: DashboardMainLayoutProps) {
+  const {
+    handleModeChange,
+    handleKeyboardShortcutConfigChange,
+    mobileNavOpen,
+    setMobileNavOpen,
+    mobileSidebarOpen,
+    setMobileSidebarOpen,
+    mobileToolsOpen,
+    setMobileToolsOpen,
+    desktopSidebarCollapsed,
+    toolsPanelCollapsed,
+    setToolsPanelCollapsed,
+    leftSidebarWidth,
+    rightSidebarWidth,
+    rightSidebarRef,
+    leftSidebarRef,
+    isCompactViewport,
+    toolsPanelVisible,
+    toggleDesktopSidebar,
+    toggleDesktopToolsPanel,
+    startSidebarResize,
+    resizeLeftSidebarBy,
+    resizeRightSidebarBy,
+    resetLeftSidebarWidth,
+    resetRightSidebarWidth,
+    handleToolsToggle,
+    getRootProps,
+    getInputProps,
+    isDragActive,
+    removeImage,
+    activeImage,
+    modeLabel,
+    getPreviewSrc,
+    workspaceHistory,
+    handleWorkspaceUndo,
+    handleWorkspaceRedo,
+    exportCurrentWorkspace,
+    importWorkspaceFile,
+    closeWorkspace,
+    hasDownloadActions,
+    hasDownloads,
+    activeDownloadScope,
+    canExportAioMetadata,
+    hasInpaintedOutputs,
+    canExportPsd,
+    hasAioRenderRegionsForPsd,
+    handleDownload,
+    handleDownloadPsd,
+    authUser,
+    logout,
+    userDisplayName,
+    userDisplayEmail,
+    emailVerificationRequired,
+    verifyEmailSending,
+    handleSendVerificationEmail,
+    replayTour,
+    onboarding,
+    openShortcutCenter,
+    shortcutCenterOpen,
+    closeShortcutCenter,
+    bugReportModalOpen,
+    setBugReportModalOpen,
+    openBugReportModal,
+    openProjectExternalLink,
+    projectDiscordUrl,
+    projectWebsiteUrl,
+    projectGithubUrl,
+    openSettingsOnTab,
+    openSettingsOnPresetsTab,
+    openSettingsOnIntegrationsTab,
+    openSettingsOnRuntimeTab,
+  } = useDashboardShellActions();
+
+  const {
+    manualDockVisible,
+    manualDockRightOffset,
+    isAioManualMode,
+    activeStageAllowsAreaTools,
+    activeStageAllowsSegmentTools,
+    activeStageAllowsManualImageTools,
+    selectAioRegionForImage,
+    updateAioRegionsForImage,
+    selectCleanerRegionForImage,
+    updateCleanerRegionsForImage,
+    selectTranslatorRegionForImage,
+    updateTranslatorRegionsForImage,
+    getAioManualImageEditState,
+    patchAioManualImageEditState,
+    getCleanerManualImageEditState,
+    patchCleanerManualImageEditState,
+    runAioMagicWandForImage,
+    applyAioHealingMaskForImage,
+    runCleanerMagicWandForImage,
+    applyCleanerHealingMaskForImage,
+    refineActiveTypographerShape,
+    applyAutoDetectedShapeToActiveRegion,
+    applyAutoDetectedShapeToRegionById,
+    applyTypographyPresetToRegionById,
+    convertRegionShapeById,
+    duplicateSelectedTypographerRegion,
+    convertActiveTypographerShape,
+    clearAioRegionsForActiveImage,
+    applyHealingFromActiveWandSelection,
+    clearManualWandSelection,
+    toggleManualToolsConfig,
+    toggleManualImageTool,
+    clearCleanerManualPaintForImage,
+    clearAioManualPaintForImage,
+    resetCleanerManualImageEditsForImage,
+    resetAioManualImageEditsForImage,
+    activeHasManualWandSelection,
+    activeManualHealingBusy,
+    activeHasManualPaintLayer,
+    activeHasManualEdits,
+    typographerWorkspace,
+    updateActiveRenderMode,
+    removeSelectedAioRegion,
+    applyActiveRenderStyleToAllRegions,
+    activeImageRenderStageActive,
+    loadRenderFontCatalog,
+    fontCatalogLoading,
+    fontCatalogImporting,
+    fontCatalogError,
+    handleRenderFontImport,
+    renderFontRefreshToken,
+    availableRenderFonts,
+    applyActiveTypographyPresetToSelection,
+    applyActiveTypographyPresetToImage,
+    handleTypographerPresetChange,
+    handleTypographerSaveSnapshot,
+    handleTypographerRestoreSnapshot,
+    handleTypographerDraftChange,
+    handleTypographerBuildQueue,
+    handleTypographerClearQueue,
+    applySelectedTypographerQueueItem,
+    applyNextTypographerQueueItem,
+    handleTypographerToggleMultiBubble,
+    handleTypographerImportQueueText,
+    handleUpdateTypographyPreset,
+  } = useDashboardRegionActions();
+
+  const {
+    getAioImageSnapshotMeta,
+    getAioFallbackStageKey,
+    getAioDownloadItemForImage,
+    rewindAioPipelineForImage,
+    forwardAioPipelineForImage,
+    handleAioSubModeChange,
+    rewindAioPipeline,
+    forwardAioPipeline,
+    setManualStageForActiveImage,
+    executeManualStageForActiveImage,
+    skipManualStageForActiveImage,
+    handleExecuteManualAioStage,
+    activeManualStageStatus,
+    stopAioExecution,
+    processAIO,
+    processAioAi,
+    activeAioStageKey,
+    aioPipelineStageProgressLabels,
+    normalizedAioSourceLanguage,
+    presetsForCurrentLanguage,
+    activePresetForCurrentLanguage,
+    presetEditorStageOptions,
+    aioPresetEditorOpen,
+    handlePresetSelectionChange,
+    openCreatePresetEditor,
+    openEditPresetEditor,
+    closePresetEditor,
+    handleDeleteActivePreset,
+    handleSaveCurrentSelectionAsPreset,
+    handleSavePresetEditor,
+    availableDetectStageOptions,
+    availableOcrStageOptions,
+    availableTranslationStageOptions,
+    availableSegmentStageOptions,
+    availableCleanStageOptions,
+    selectedDetectModel,
+    selectedOcrModel,
+    selectedSegmentModel,
+    selectedCleanModel,
+    formatAioStageOptionLabel,
+    resolveLocalModelFocusForStage,
+    selectAioLocalStageModel,
+    selectAioRecognizeTextModel,
+    selectAioTranslationModel,
+    selectedDetectStatusText,
+    selectedOcrStatusText,
+    selectedSegmentStatusText,
+    selectedCleanStatusText,
+    selectedTranslationModelState,
+    selectedCustomTranslationProfile,
+    selectedLegacyTranslationOption,
+    aioStageLabels,
+    STAGE_TABS,
+    showLlmSettingsPanel,
+    llmSettingsSupportSummary,
+    cleanerAiOptionsForSelect,
+    cleanerAvailableOcrStageOptions,
+    cleanerAvailableSegmentStageOptions,
+    cleanerAvailableCleanStageOptions,
+    selectedOcrCloudOption,
+    selectedCleanerAiDisplayOption,
+    selectCleanerAiModel,
+    handleClean,
+    runTranslatorText,
+    handleTranslatorTextImport,
+    handleTranslatorImageUpload,
+    translatorAvailableOcrStageOptions,
+    selectedTranslatorOcrCloudOption,
+    translatorSelectedLocalTranslationCompatible,
+    selectedTranslatorSfxCleanDisplayOption,
+    selectTranslatorSfxCleanModel,
+    processTranslatorVisual,
+    retranslateTranslatorRegions,
+    stitchBatchPlans,
+    stitchAutoBatchIndexes,
+    selectedEnhanceModel,
+    selectedEnhanceInstallState,
+    filteredEnhanceModels,
+    setEnhanceModelManagerOpen,
+    importSelectedEnhanceModel,
+    installSelectedEnhanceModel,
+    processEnhance,
+  } = useDashboardPipelineActions();
+
+  const {
+    openModelManagerForStage,
+    modelModalLanguageFilter,
+    activeModelManagerStage,
+    ocrStageOptionsForSelect,
+    translationFreeProviderManagerSection,
+    ocrFreeProviderManagerSection,
+    translationCustomProfilesManagerSection,
+    ocrCustomProfilesManagerSection,
+    cleanerAiFreeProviderManagerSection,
+    cleanerAiCustomProfilesManagerSection,
+    setModelModalLanguageFilter,
+    installTranslationModel,
+    updateTranslationModel,
+    uninstallTranslationModel,
+    retryTranslationModel,
+    cancelTranslationModel,
+    installAllTranslationModels,
+    cancelAllTranslationModels,
+    checkModelUpdatesNow,
+    closeModelManagerForStage,
+    enhanceModelManagerOpen,
+    refreshModelState,
+  } = useDashboardModelsActions();
   const { t } = useI18n();
   const apiConfig = getApiConfig();
 

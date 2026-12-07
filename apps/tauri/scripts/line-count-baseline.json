@@ -40,7 +40,7 @@
       "dueBy": "2027-Q1"
     },
     "../../packages/interface/src/pages/dashboard/sections/DashboardMainLayout.tsx": {
-      "maxLines": 1411,
+      "maxLines": 1040,
       "reason": "God-file inherited from V1. Split tracked as tech debt.",
       "owner": "@koma/interface-maintainers",
       "dueBy": "2027-Q1"
