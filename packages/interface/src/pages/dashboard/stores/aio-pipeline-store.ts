@@ -8,8 +8,12 @@ import {
 } from '@/models/aioStageCatalog';
 import { createAioExecutionActions } from '@/pages/dashboard/stores/aio-pipeline-execution';
 import {
+  AIO_SRC_LANG_STORAGE_KEY,
+  AIO_TGT_LANG_STORAGE_KEY,
   GPU_STAGES_STORAGE_KEY,
   loadGpuStagePreferences,
+  loadStoredAioSrcLang,
+  loadStoredAioTgtLang,
   loadValidatedPresetState,
   readAioStorage,
   writeAioStorage,
@@ -186,8 +190,8 @@ export const useAioPipelineStore = create<AioPipelineStore>()((set, get) => {
       target: [...TARGET_LANGUAGE_OPTIONS],
     },
 
-    aioSrcLang: 'ja',
-    aioTgtLang: 'pt-br',
+    aioSrcLang: loadStoredAioSrcLang(),
+    aioTgtLang: loadStoredAioTgtLang(),
     aioOptionsLoading: false,
     aioPresetState: loadValidatedPresetState(),
     aioPresetEditorDraft: createEmptyAioPresetEditorDraft({
@@ -272,8 +276,20 @@ export const useAioPipelineStore = create<AioPipelineStore>()((set, get) => {
       );
     },
     setAioLanguageOptions: setter('aioLanguageOptions'),
-    setAioSrcLang: setter('aioSrcLang'),
-    setAioTgtLang: setter('aioTgtLang'),
+    setAioSrcLang: (update) => {
+      const previous = get().aioSrcLang;
+      const next = isStateUpdater(update) ? update(previous) : update;
+      if (next === previous) return;
+      set({ aioSrcLang: next });
+      writeAioStorage(AIO_SRC_LANG_STORAGE_KEY, next);
+    },
+    setAioTgtLang: (update) => {
+      const previous = get().aioTgtLang;
+      const next = isStateUpdater(update) ? update(previous) : update;
+      if (next === previous) return;
+      set({ aioTgtLang: next });
+      writeAioStorage(AIO_TGT_LANG_STORAGE_KEY, next);
+    },
     setAioOptionsLoading: setter('aioOptionsLoading'),
     setAioPresetState: setter('aioPresetState'),
     setAioPresetEditorDraft: setter('aioPresetEditorDraft'),

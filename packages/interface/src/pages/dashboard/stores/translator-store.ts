@@ -1,6 +1,28 @@
 import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
 
+import {
+  SOURCE_LANGUAGE_OPTIONS,
+  TARGET_LANGUAGE_OPTIONS,
+} from '@/models/aioStageCatalog';
+import { readAioStorage, writeAioStorage } from '@/pages/dashboard/stores/aio-pipeline-storage';
+
+export const TRANSLATOR_SRC_LANG_STORAGE_KEY = 'koma-translator-src-lang';
+export const TRANSLATOR_TGT_LANG_STORAGE_KEY = 'koma-translator-tgt-lang';
+
+const VALID_TRANSLATOR_SRC_LANGS = new Set(SOURCE_LANGUAGE_OPTIONS.map((o) => o.value));
+const VALID_TRANSLATOR_TGT_LANGS = new Set(TARGET_LANGUAGE_OPTIONS.map((o) => o.value));
+
+function loadTranslatorSrcLang(): string {
+  const saved = readAioStorage(TRANSLATOR_SRC_LANG_STORAGE_KEY);
+  return saved !== null && VALID_TRANSLATOR_SRC_LANGS.has(saved) ? saved : 'ja';
+}
+
+function loadTranslatorTgtLang(): string {
+  const saved = readAioStorage(TRANSLATOR_TGT_LANG_STORAGE_KEY);
+  return saved !== null && VALID_TRANSLATOR_TGT_LANGS.has(saved) ? saved : 'pt-br';
+}
+
 import type {
   AioTextRegion,
   TranslatorVisualProcessingMode,
@@ -93,8 +115,8 @@ export const useTranslatorStore = create<TranslatorStore>()(
   devtools(
     (set) => ({
       // Same initial values the page's useState had.
-      srcLang: 'ja',
-      tgtLang: 'pt-br',
+      srcLang: loadTranslatorSrcLang(),
+      tgtLang: loadTranslatorTgtLang(),
       translatorWorkspaceMode: 'text',
       translatorVisualProcessingMode: 'standard',
       translatorDraftText: '',
@@ -111,8 +133,14 @@ export const useTranslatorStore = create<TranslatorStore>()(
       translatorSfxCleanModelKey: 'gemini_2_0_flash_ocr',
       translatorSfxAdditionalInstructions: '',
 
-      setSrcLang: (srcLang) => set({ srcLang }),
-      setTgtLang: (tgtLang) => set({ tgtLang }),
+      setSrcLang: (srcLang) => {
+        set({ srcLang });
+        writeAioStorage(TRANSLATOR_SRC_LANG_STORAGE_KEY, srcLang);
+      },
+      setTgtLang: (tgtLang) => {
+        set({ tgtLang });
+        writeAioStorage(TRANSLATOR_TGT_LANG_STORAGE_KEY, tgtLang);
+      },
       setTranslatorWorkspaceMode: (translatorWorkspaceMode) =>
         set({ translatorWorkspaceMode }),
       setTranslatorVisualProcessingMode: (translatorVisualProcessingMode) =>

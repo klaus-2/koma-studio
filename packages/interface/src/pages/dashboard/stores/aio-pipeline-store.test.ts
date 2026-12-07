@@ -20,7 +20,13 @@ Object.defineProperty(window, 'localStorage', {
 });
 
 const { useAioPipelineStore } = await import('@/pages/dashboard/stores/aio-pipeline-store');
-const { GPU_STAGES_STORAGE_KEY } = await import(
+const {
+  AIO_SRC_LANG_STORAGE_KEY,
+  AIO_TGT_LANG_STORAGE_KEY,
+  GPU_STAGES_STORAGE_KEY,
+  loadStoredAioSrcLang,
+  loadStoredAioTgtLang,
+} = await import(
   '@/pages/dashboard/stores/aio-pipeline-storage'
 );
 
@@ -33,6 +39,8 @@ describe('useAioPipelineStore', () => {
   beforeEach(() => {
     storageMap.clear();
     useAioPipelineStore.setState({
+      aioSrcLang: 'ja',
+      aioTgtLang: 'pt-br',
       aioAiEnabled: false,
       aioGpuStages: {
         detectText: true,
@@ -274,5 +282,27 @@ describe('useAioPipelineStore', () => {
     freshStore.getState().setAioAiEnabled(false);
     expect(freshStore.getState().aioAiEnabled).toBe(false);
     expect(storageMap.get(AIO_AI_ENABLED_STORAGE_KEY)).toBe('false');
+  });
+
+  it('persists and restores the last-used AIO language pair and validates stored values', async () => {
+    expect(useAioPipelineStore.getState().aioSrcLang).toBe('ja');
+    expect(useAioPipelineStore.getState().aioTgtLang).toBe('pt-br');
+
+    useAioPipelineStore.getState().setAioSrcLang('en');
+    useAioPipelineStore.getState().setAioTgtLang('es');
+    expect(storageMap.get(AIO_SRC_LANG_STORAGE_KEY)).toBe('en');
+    expect(storageMap.get(AIO_TGT_LANG_STORAGE_KEY)).toBe('es');
+
+    vi.resetModules();
+    const { useAioPipelineStore: freshStore } = await import(
+      '@/pages/dashboard/stores/aio-pipeline-store'
+    );
+    expect(freshStore.getState().aioSrcLang).toBe('en');
+    expect(freshStore.getState().aioTgtLang).toBe('es');
+
+    storageMap.set(AIO_SRC_LANG_STORAGE_KEY, 'invalid-lang');
+    storageMap.set(AIO_TGT_LANG_STORAGE_KEY, 'invalid-lang');
+    expect(loadStoredAioSrcLang()).toBe('ja');
+    expect(loadStoredAioTgtLang()).toBe('pt-br');
   });
 });
