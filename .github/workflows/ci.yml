@@ -41,15 +41,32 @@ jobs:
               - 'packages/types/**'
               - 'packages/auth/**'
               - 'packages/ui/**'
+              - 'packages/config/**'
+              - 'package.json'
+              - 'bun.lock'
+              - 'turbo.json'
+              - '.oxlintrc.json'
+              - 'scripts/i18n-check.mjs'
             tauri:
               - 'apps/tauri/src-tauri/**'
               - 'apps/tauri/scripts/**'
               - 'apps/tauri/main.tsx'
               - 'apps/tauri/package.json'
+              - 'apps/tauri/vite.config.*'
+              - 'apps/tauri/tsconfig*.json'
+              - 'apps/tauri/tests/**'
+              - 'apps/tauri/e2e/**'
             auth:
               - 'apps/auth-server/**'
+              - 'packages/types/**'
+              - 'package.json'
+              - 'bun.lock'
+              - 'turbo.json'
             landing:
               - 'apps/landing/**'
+              - 'package.json'
+              - 'bun.lock'
+              - 'turbo.json'
             python:
               - 'packages/mini-backend/**'
               - 'scripts/release/build-backend-overlay.mjs'
@@ -59,6 +76,9 @@ jobs:
               - 'apps/bug-report-server/**'
             browser_extension:
               - 'apps/browser-extension/**'
+              - 'package.json'
+              - 'bun.lock'
+              - 'turbo.json'
 
   interface:
     name: Interface & Tauri JS (lint · typecheck · test · build)
@@ -280,7 +300,7 @@ jobs:
   tauri-rust-windows:
     name: Tauri Rust Windows (clippy · test)
     needs: changes
-    if: ${{ needs.changes.outputs.rust == 'true' }}
+    if: ${{ needs.changes.outputs.tauri == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:

@@ -3,13 +3,13 @@
 // curated source tree exceeds the line budget defined by the V2 plan.
 //
 // Modes:
-//   default   — scan the full source tree (shared UI, shared types, Electron, src-tauri/src/)
+//   default   — scan the full source tree (shared UI, shared types, src-tauri/src/)
 //   --staged  — only audit files staged in git (used by lint-staged pre-commit)
 //   --json    — emit machine-readable output instead of human text
 //
 // Limits (matches AGENTS.md golden rules):
-//   - 1000 lines per .ts/.tsx file (HARD)
-//   - 300  lines per component file under packages/interface/src/components/, src/pages/, src/domains/<x>/components/ (WARN by default; HARD with --enforce-component-limit)
+//   - 1000 lines per .ts/.tsx/.rs file (HARD)
+//   - 300  lines per .tsx component under packages/interface/src/components/, src/pages/, src/domains/<x>/components/ (WARN by default; HARD with --enforce-component-limit). Plain .ts modules in those trees keep the 1000-line ceiling.
 //
 // Baseline:
 //   `scripts/line-count-baseline.json` grandfathers pre-existing god-files so the
@@ -30,10 +30,9 @@
 //   node scripts/audit-line-counts.mjs --enforce-component-limit
 
 import { execSync } from "node:child_process";
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readdirSync } from "node:fs";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(SCRIPT_DIR, "..");
@@ -48,7 +47,6 @@ const BASELINE_PATH = resolve(SCRIPT_DIR, "line-count-baseline.json");
 const SCAN_ROOTS = [
   "../../packages/interface/src",
   "../../packages/types/src",
-  "../../apps/electron/electron",
   "src-tauri/src",
 ];
 
@@ -77,16 +75,18 @@ const COMPONENT_PATH_PATTERNS = [
   /[\\/]packages[\\/]interface[\\/]src[\\/]domains[\\/][^\\/]+[\\/]components[\\/]/,
 ];
 
-const argv = process.argv.slice(2);
-const mode = {
-  staged: argv.includes("--staged"),
-  json: argv.includes("--json"),
-  enforceComponentLimit: argv.includes("--enforce-component-limit"),
-  updateBaseline: argv.includes("--update-baseline"),
-  files: argv.filter((a) => !a.startsWith("--")),
-};
+export function parseArgs(argv = process.argv.slice(2)) {
+  return {
+    staged: argv.includes("--staged"),
+    json: argv.includes("--json"),
+    enforceComponentLimit: argv.includes("--enforce-component-limit"),
+    updateBaseline: argv.includes("--update-baseline"),
+    files: argv.filter((a) => !a.startsWith("--")),
+  };
+}
 
-function isComponentPath(filePath) {
+export function isComponentPath(filePath) {
+  if (!filePath.toLowerCase().endsWith(".tsx")) return false;
   return COMPONENT_PATH_PATTERNS.some((re) => re.test(filePath));
 }
 
@@ -126,7 +126,17 @@ function* walk(dir) {
   }
 }
 
-function collectFiles() {
+function resolveCliFilePath(fileArg) {
+  const fromCwd = resolve(fileArg);
+  try {
+    if (statSync(fromCwd).isFile()) return fromCwd;
+  } catch {
+    // Fall back to apps/tauri-relative paths when invoked outside apps/tauri.
+  }
+  return resolve(ROOT, fileArg);
+}
+
+function collectFiles(mode) {
   if (mode.staged) {
     let stagedRaw;
     try {
@@ -142,7 +152,7 @@ function collectFiles() {
       .map((line) => line.trim())
       .filter(Boolean)
       .map((rel) => resolve(REPO_ROOT, rel));
-    const fromArgs = mode.files.map((f) => resolve(ROOT, f));
+    const fromArgs = mode.files.map((f) => resolveCliFilePath(f));
     const combined = [...new Set([...fromGit, ...fromArgs])];
     return combined.filter((p) => {
       if (!isAuditablePath(p)) return false;
@@ -274,8 +284,26 @@ function writeBaseline(hardFiles, componentFilesList) {
   );
 }
 
-function main() {
-  const files = collectFiles();
+export function resolveExitCode(violations, mode) {
+  // Blocking conditions: a brand-new file over the hard limit, any file over the
+  // absolute ceiling, or a grandfathered file that grew past its baseline.
+  if (violations.hard.length > 0 || violations.regressed.length > 0) {
+    return 1;
+  }
+  if (violations.component.length > 0 || violations.componentRegressed.length > 0) {
+    if (mode.enforceComponentLimit) return 1;
+    // Component warnings are advisory. Under --staged the caller is lint-staged,
+    // which treats ANY non-zero exit as a hard failure and aborts the commit, so
+    // the advisory signal must be reported as success there. The standalone
+    // `audit:lines` run keeps exit 2 for scripts that want to distinguish it.
+    return mode.staged ? 0 : 2;
+  }
+  return 0;
+}
+
+function main(argv = process.argv.slice(2)) {
+  const mode = parseArgs(argv);
+  const files = collectFiles(mode);
   const baseline = loadBaseline();
   const violations = { hard: [], component: [], regressed: [], componentRegressed: [] };
   const grandfathered = [];
@@ -323,14 +351,14 @@ function main() {
   }
 
   if (mode.updateBaseline) {
-    const allHard = [...violations.hard, ...violations.regressed, ...grandfathered].sort((a, b) =>
+    const allHard = [...violations.hard, ...violations.regressed, ...grandfathered].toSorted((a, b) =>
       a.path.localeCompare(b.path),
     );
     const allComponents = [
       ...violations.component,
       ...violations.componentRegressed,
       ...grandfatheredComponents,
-    ].sort((a, b) => a.path.localeCompare(b.path));
+    ].toSorted((a, b) => a.path.localeCompare(b.path));
     writeBaseline(allHard, allComponents);
     process.exit(0);
   }
@@ -429,20 +457,20 @@ function main() {
     }
   }
 
-  // Blocking conditions: a brand-new file over the hard limit, any file over the
-  // absolute ceiling, or a grandfathered file that grew past its baseline.
-  if (violations.hard.length > 0 || violations.regressed.length > 0) {
-    process.exit(1);
-  }
-  if (violations.component.length > 0 || violations.componentRegressed.length > 0) {
-    if (mode.enforceComponentLimit) process.exit(1);
-    // Component warnings are advisory. Under --staged the caller is lint-staged,
-    // which treats ANY non-zero exit as a hard failure and aborts the commit, so
-    // the advisory signal must be reported as success there. The standalone
-    // `audit:lines` run keeps exit 2 for scripts that want to distinguish it.
-    process.exit(mode.staged ? 0 : 2);
-  }
-  process.exit(0);
+  process.exit(resolveExitCode(violations, mode));
 }
 
-main();
+function isCliEntrypoint() {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  const selfPath = fileURLToPath(import.meta.url);
+  try {
+    return realpathSync(entry) === realpathSync(selfPath);
+  } catch {
+    return resolve(entry) === selfPath;
+  }
+}
+
+if (isCliEntrypoint()) {
+  main();
+}
