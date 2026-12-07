@@ -377,6 +377,7 @@ function resolveFromBackend(
 export function resolveHardwareFromSources(sources: HardwareSources): HardwareInfo {
   const { deviceInfo, runtimeState, browserHw } = sources;
   const systemRam = positive(deviceInfo?.system_ram_gb);
+  const ramBandwidthGbs = positive(deviceInfo?.ram_bandwidth_gbs);
   const gpuName = deviceInfo?.has_gpu ? deviceInfo.name : (runtimeState?.gpuName ?? null);
   const hasGpu = deviceInfo ? deviceInfo.has_gpu : gpuName !== null;
   const vramRaw = positive(deviceInfo?.vram_gb) ?? positive(runtimeState?.vramGb);
@@ -389,7 +390,10 @@ export function resolveHardwareFromSources(sources: HardwareSources): HardwareIn
       systemRam,
       browserHw,
     );
-    if (resolved) return resolved;
+    if (resolved) {
+      if (ramBandwidthGbs !== null) resolved.ramBandwidthGbs = ramBandwidthGbs;
+      return resolved;
+    }
     if (hasMemory(browserHw)) return { ...browserHw, source: 'browser' };
     const unknown = emptyHardware();
     unknown.deviceName = gpuName;
@@ -403,7 +407,8 @@ export function resolveHardwareFromSources(sources: HardwareSources): HardwareIn
     hw.totalUsableRAM = systemRam;
     hw.ramGB = systemRam;
     hw.systemRAM = systemRam;
-    hw.memoryBandwidth = DEFAULT_SYSTEM_BANDWIDTH_GBS;
+    hw.ramBandwidthGbs = ramBandwidthGbs;
+    hw.memoryBandwidth = ramBandwidthGbs ?? DEFAULT_SYSTEM_BANDWIDTH_GBS;
     hw.platform = browserHw?.platform ?? null;
     return hw;
   }

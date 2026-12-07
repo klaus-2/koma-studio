@@ -203,6 +203,7 @@ export const modelManagerMessages: Readonly<Record<string, string>> = {
   "modelManager.stage.imageEdit": "Modifica Immagine (AI Clean / AIO IA)",
   "modelManager.hardware.title": "Il tuo hardware",
   "modelManager.hardware.status.detected": "Rilevato",
+  "modelManager.hardware.status.estimated": "Stimato",
   "modelManager.hardware.status.manual": "Manuale",
   "modelManager.hardware.status.detecting": "Rilevamento…",
   "modelManager.hardware.status.unknown": "Sconosciuto",

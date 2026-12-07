@@ -268,11 +268,16 @@ export const ModelCardNoir = ({
                 const offloading =
                   evaluation.status === "can-run-slow" || (evaluation.memPct ?? 0) > 100;
                 const toksStyle = getToksStyle(evaluation.toksPerSec, offloading);
+                const range = evaluation.toksPerSecRange;
+                const toksLabel =
+                  range && range[0] !== range[1]
+                    ? `~${range[0]}–${range[1]}`
+                    : `~${evaluation.toksPerSec}`;
                 return (
                   <>
                     <span aria-hidden className="text-crimson/60">/</span>
                     <span className={TOKS_TEXT_TONES[toksStyle.tone]}>
-                      ~{evaluation.toksPerSec} {t("modelCard.compat.toksUnit")}
+                      {toksLabel} {t("modelCard.compat.toksUnit")}
                     </span>
                   </>
                 );

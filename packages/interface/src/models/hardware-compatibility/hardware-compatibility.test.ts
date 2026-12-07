@@ -99,15 +99,19 @@ describe('canirun.ai core evaluation formulas', () => {
     expect(evaluateModel(64, hw)).toBe('cannot-run');
   });
 
-  it('scales VRAM and bandwidth with multi-GPU count', () => {
+  it('scales VRAM and sub-linear bandwidth with multi-GPU count', () => {
     const single = presetHw('gpu:RTX 4090', 64);
     const dual = applyHardwareOverrides(single, { gpuCount: 2 });
+    const eight = applyHardwareOverrides(single, { gpuCount: 8 });
     expect(memoryPercentage(24, single)).toBe(100);
     expect(memoryPercentage(24, dual)).toBe(50);
     const singleToks = estimateTokensPerSecond(12, single);
     const dualToks = estimateTokensPerSecond(12, dual);
+    const eightToks = estimateTokensPerSecond(12, eight);
     expect(singleToks).not.toBeNull();
-    expect(dualToks).toBe((singleToks ?? 0) * 2);
+    expect(dualToks).toBeGreaterThan(singleToks ?? 0);
+    expect(dualToks).toBeLessThan((singleToks ?? 0) * 2);
+    expect(eightToks).toBeLessThan((singleToks ?? 0) * 4);
   });
 
   it('evaluates Apple Silicon unified memory and suppresses tok/s for diffusion', () => {

@@ -248,9 +248,11 @@ def main() -> int:
     parser.add_argument("--include-heavy", action="store_true")
     parser.add_argument("--strict", action="store_true", help="treat SKIP statuses as failure")
     parser.add_argument("--timeout", type=float, default=5.0)
+    parser.add_argument("--export-tested-json", type=str, default=None, help="write validation results to JSON")
     args = parser.parse_args()
 
     exit_code = 0
+    static_failures: list[str] = []
     if args.static or not args.live:
         static_failures = run_static_checks()
         if static_failures:
@@ -261,6 +263,7 @@ def main() -> int:
         else:
             print("STATIC CHECKS: PASS")
 
+    rows: list[tuple[str, str, str, str]] = []
     if args.live:
         rows = run_live_smoke(args.timeout, include_heavy=args.include_heavy)
         print(f"\nLIVE SMOKE RESULTS ({len(rows)} installed models):")
@@ -268,6 +271,21 @@ def main() -> int:
             print(f"  [{status:14s}] {stage:10s} | {key:28s} | {detail}")
             if status == "FAIL" or (args.strict and status.startswith("SKIP")):
                 exit_code = 1
+
+    if args.export_tested_json:
+        import json as _json
+
+        out_path = Path(args.export_tested_json)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_payload = {
+            "static_passed": len(static_failures) == 0,
+            "static_failures": static_failures,
+            "live_results": [
+                {"stage": s, "key": k, "status": st, "detail": d}
+                for s, k, st, d in rows
+            ],
+        }
+        out_path.write_text(_json.dumps(out_payload, indent=2), encoding="utf-8")
 
     return exit_code
 

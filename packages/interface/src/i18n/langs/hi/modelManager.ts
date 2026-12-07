@@ -205,6 +205,7 @@ export const modelManagerMessages: Readonly<Record<string, string>> = {
   "modelManager.stage.imageEdit": "इमेज संपादन (AI Clean / AIO AI)",
   "modelManager.hardware.title": "आपका हार्डवेयर",
   "modelManager.hardware.status.detected": "स्वतः पहचाना गया",
+  "modelManager.hardware.status.estimated": "अनुमानित",
   "modelManager.hardware.status.manual": "मैनुअल",
   "modelManager.hardware.status.detecting": "पहचान हो रही है…",
   "modelManager.hardware.status.unknown": "अज्ञात",

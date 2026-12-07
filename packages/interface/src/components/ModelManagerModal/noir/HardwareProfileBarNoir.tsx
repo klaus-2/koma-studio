@@ -247,6 +247,16 @@ export const HardwareProfileBarNoir = ({ className }: HardwareProfileBarProps) =
           >
             {statusText}
           </span>
+          {effectiveHardware.gpuEstimated &&
+            !isManualOverride &&
+            effectiveHardware.source !== 'unknown' && (
+              <span
+                className="border border-gold/50 bg-gold/10 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.16em] text-gold"
+                data-testid="hardware-estimated-badge"
+              >
+                {t('modelManager.hardware.status.estimated')}
+              </span>
+            )}
         </div>
 
         {isManualOverride && (

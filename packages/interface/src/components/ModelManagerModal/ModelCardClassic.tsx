@@ -338,11 +338,16 @@ export const ModelCardClassic = ({
                 const offloading =
                   evaluation.status === 'can-run-slow' || (evaluation.memPct ?? 0) > 100;
                 const toksStyle = getToksStyle(evaluation.toksPerSec, offloading);
+                const range = evaluation.toksPerSecRange;
+                const toksLabel =
+                  range && range[0] !== range[1]
+                    ? `~${range[0]}–${range[1]}`
+                    : `~${evaluation.toksPerSec}`;
                 return (
                   <>
                     <span className={styles.metaDot} aria-hidden="true" />
                     <span style={{ color: toksStyle.color }}>
-                      ~{evaluation.toksPerSec} {t('modelCard.compat.toksUnit')}
+                      {toksLabel} {t('modelCard.compat.toksUnit')}
                     </span>
                   </>
                 );

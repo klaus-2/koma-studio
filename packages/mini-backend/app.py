@@ -65,6 +65,7 @@ from models.enhance.factory import clear_enhancer_cache
 from models.image_edit.factory import clear_image_edit_cache
 from models.inpainting.factory import clear_inpainter_cache, get_inpainter_cache_size
 from models.ocr.factory import clear_ocr_cache, get_ocr_cache_size
+from models.onnx_utils import count_live_onnx_sessions as _count_live_onnx_sessions
 from models.segmentation.factory import clear_segmenter_cache, get_segmenter_cache_size
 from models.translation.factory import clear_translator_cache, get_translator_cache_size
 from pipelines.batch.font_style import clear_font_style_detector
@@ -392,6 +393,7 @@ def _collect_memory_stats() -> MemoryStatsPayload:
             "translator": get_translator_cache_size(),
             "ocr_cache_manager": OCR_CACHE_MANAGER.stats(),
             "translation_cache_manager": TRANSLATION_CACHE_MANAGER.stats(),
+            "onnx_sessions": _count_live_onnx_sessions(),
             "engine_idle": EngineIdleStats(
                 timeout_seconds=get_config().engine_idle_timeout_seconds,
                 last_sweep_evicted=get_last_sweep_evicted(),

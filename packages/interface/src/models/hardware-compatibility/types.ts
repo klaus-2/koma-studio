@@ -27,6 +27,7 @@ export interface HardwareInfo {
 
   gpuCount: number;
   totalUsableRAM: number | null;
+  ramBandwidthGbs?: number | null;
   platform: string | null;
   deviceName: string | null;
 }
@@ -78,6 +79,7 @@ export interface ModelHardwareProfile {
 export interface ModelEvaluation {
   status: ModelStatus;
   toksPerSec: number | null;
+  toksPerSecRange: [number, number] | null;
   memPct: number | null;
   score: number;
   grade: Grade;

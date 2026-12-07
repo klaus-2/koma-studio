@@ -154,12 +154,30 @@ def _cuda_available() -> bool:
         return False
 
 
-def _reset_peak_vram() -> None:
+_BASELINE_DEVICE_USED_BYTES: int | None = None
+
+
+def _read_device_used_bytes() -> int | None:
     if not _cuda_available():
+        return None
+    try:
+        import torch
+
+        free_bytes, total_bytes = torch.cuda.mem_get_info(0)
+        return max(0, int(total_bytes - free_bytes))
+    except Exception:
+        return None
+
+
+def _reset_peak_vram() -> None:
+    global _BASELINE_DEVICE_USED_BYTES
+    if not _cuda_available():
+        _BASELINE_DEVICE_USED_BYTES = None
         return
     import torch
 
     torch.cuda.reset_peak_memory_stats(0)
+    _BASELINE_DEVICE_USED_BYTES = _read_device_used_bytes()
 
 
 def _read_peak_vram_mb() -> float | None:
@@ -167,7 +185,13 @@ def _read_peak_vram_mb() -> float | None:
         return None
     import torch
 
-    return round(torch.cuda.max_memory_allocated(0) / _MIB, 1)
+    torch_peak = float(torch.cuda.max_memory_allocated(0))
+    device_used = _read_device_used_bytes()
+    if device_used is not None:
+        baseline = _BASELINE_DEVICE_USED_BYTES if _BASELINE_DEVICE_USED_BYTES is not None else 0
+        device_delta = float(max(0, device_used - baseline))
+        return round(max(torch_peak, device_delta) / _MIB, 1)
+    return round(torch_peak / _MIB, 1)
 
 
 def _device_snapshot() -> CalibrationDeviceSnapshot:

@@ -205,6 +205,7 @@ export const modelManagerMessages: Readonly<Record<string, string>> = {
   "modelManager.stage.imageEdit": "이미지 편집 (AI Clean / AIO AI)",
   "modelManager.hardware.title": "내 하드웨어",
   "modelManager.hardware.status.detected": "자동 감지",
+  "modelManager.hardware.status.estimated": "추정됨",
   "modelManager.hardware.status.manual": "수동 설정",
   "modelManager.hardware.status.detecting": "감지 중…",
   "modelManager.hardware.status.unknown": "알 수 없음",

@@ -205,6 +205,7 @@ export const modelManagerMessages: Readonly<Record<string, string>> = {
   "modelManager.stage.imageEdit": "画像編集 (AI Clean / AIO AI)",
   "modelManager.hardware.title": "お使いのハードウェア",
   "modelManager.hardware.status.detected": "自動検出",
+  "modelManager.hardware.status.estimated": "推定",
   "modelManager.hardware.status.manual": "手動設定",
   "modelManager.hardware.status.detecting": "検出中…",
   "modelManager.hardware.status.unknown": "不明",

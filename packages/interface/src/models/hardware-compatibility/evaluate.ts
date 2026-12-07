@@ -11,8 +11,9 @@ import type {
   ModelStatus,
 } from './types';
 
-const MAX_IDENTICAL_GPUS = 8;
+const MAX_IDENTICAL_GPUS = 4;
 const SYSTEM_RAM_BW_GBS = 40;
+const MULTI_GPU_SCALING_EFFICIENCY = 0.72;
 
 export function usesUnifiedMemory(
   hw: Pick<HardwareInfo, 'isAppleSilicon' | 'isUnifiedMemory'>,
@@ -40,7 +41,9 @@ export function dedicatedVramGB(hw: HardwareInfo): number | null {
 
 export function scaledBandwidth(hw: HardwareInfo): number | null {
   if (hw.memoryBandwidth === null) return null;
-  return hw.memoryBandwidth * acceleratorCount(hw);
+  const count = acceleratorCount(hw);
+  if (count <= 1) return hw.memoryBandwidth;
+  return Math.round(hw.memoryBandwidth * (1 + (count - 1) * MULTI_GPU_SCALING_EFFICIENCY));
 }
 
 export function evaluateModel(vramNeeded: number, hw: HardwareInfo): ModelStatus {
@@ -95,14 +98,16 @@ export function estimateTokensPerSecond(
     options.residentModelGB ?? modelWorkingSetGB,
   );
 
+  const ramBw = hw.ramBandwidthGbs ?? SYSTEM_RAM_BW_GBS;
+
   if (vram && residentModelGB > vram && hw.systemRAM) {
     if (options.isMoE) {
-      const toks = (SYSTEM_RAM_BW_GBS / modelWorkingSetGB) * 0.4 * 0.75;
+      const toks = (ramBw / modelWorkingSetGB) * 0.4 * 0.75;
       return Math.max(1, Math.round(toks));
     }
     const fractionVRAM = Math.min(1, vram / residentModelGB);
     const fractionRAM = 1 - fractionVRAM;
-    const effectiveBW = 1 / (fractionVRAM / bandwidth + fractionRAM / SYSTEM_RAM_BW_GBS);
+    const effectiveBW = 1 / (fractionVRAM / bandwidth + fractionRAM / ramBw);
     const toks = (effectiveBW / modelWorkingSetGB) * 0.45 * 0.75;
     return Math.max(1, Math.round(toks));
   }
@@ -366,9 +371,19 @@ export function evaluateKomaModel(
     (isDownloadOnlyModel(model) ? -100 : 0) +
     (model.nonCommercial ? -6 : 0);
 
+  const spread = hw.gpuEstimated ? 0.3 : 0.2;
+  const toksPerSecRange: [number, number] | null =
+    toksPerSec !== null
+      ? [
+          Math.max(1, Math.round(toksPerSec * (1 - spread))),
+          Math.max(1, Math.round(toksPerSec * (1 + spread))),
+        ]
+      : null;
+
   return {
     status,
     toksPerSec,
+    toksPerSecRange,
     memPct,
     score,
     grade,

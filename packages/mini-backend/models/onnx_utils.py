@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib
 import logging
 import threading
+import weakref
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -43,6 +44,22 @@ from models.onnx_graph_cache import (
 )
 
 logger = logging.getLogger(__name__)
+
+_LIVE_ONNX_SESSIONS: weakref.WeakSet[ort.InferenceSession] = weakref.WeakSet()
+_LIVE_ONNX_SESSIONS_LOCK = threading.Lock()
+
+
+def _track_onnx_session(session: ort.InferenceSession) -> None:
+    try:
+        with _LIVE_ONNX_SESSIONS_LOCK:
+            _LIVE_ONNX_SESSIONS.add(session)
+    except TypeError:
+        pass
+
+
+def count_live_onnx_sessions() -> int:
+    with _LIVE_ONNX_SESSIONS_LOCK:
+        return len(_LIVE_ONNX_SESSIONS)
 
 type FloatArray = NDArray[np.float32]
 type SpatialShape = tuple[int, int]
@@ -454,6 +471,7 @@ def create_session_with_trt_fallback(
             providers=list(providers),
         )
         _settle_graph_cache(graph_cache_file, providers, session)
+        _track_onnx_session(session)
         _log_session_created(model_path, load_path, providers, session)
         return session
     except Exception as exc:
@@ -476,6 +494,7 @@ def create_session_with_trt_fallback(
                     sess_options=resolved_options,
                     providers=list(providers),
                 )
+                _track_onnx_session(session)
                 _log_session_created(model_path, model_path, providers, session)
                 return session
             except Exception as retry_exc:
@@ -502,6 +521,7 @@ def create_session_with_trt_fallback(
                 sess_options=resolved_options,
                 providers=degraded,
             )
+            _track_onnx_session(session)
             _log_session_created(model_path, model_path, degraded, session)
             return session
         except Exception as retry_exc:

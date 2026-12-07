@@ -257,6 +257,7 @@ export const modelManagerMessages = {
   "modelManager.stage.imageEdit": "Image Edit (AI Clean / AIO AI)",
   "modelManager.hardware.title": "Your hardware",
   "modelManager.hardware.status.detected": "Auto-detected",
+  "modelManager.hardware.status.estimated": "Estimated",
   "modelManager.hardware.status.manual": "Manual",
   "modelManager.hardware.status.detecting": "Detecting…",
   "modelManager.hardware.status.unknown": "Unknown",

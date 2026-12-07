@@ -521,6 +521,7 @@ class DeviceInfo:
     fallback_reason: str | None = None
     supported_model_families: tuple[str, ...] = SUPPORTED_MODEL_FAMILIES
     system_ram_gb: float | None = None
+    ram_bandwidth_gbs: float | None = None
 
 
 def _detect_system_ram_gb() -> float | None:
@@ -1161,6 +1162,9 @@ def build_device_payload(
     system_ram_gb = getattr(device_info, "system_ram_gb", None)
     if system_ram_gb is not None:
         payload["system_ram_gb"] = system_ram_gb
+    ram_bandwidth_gbs = getattr(device_info, "ram_bandwidth_gbs", None)
+    if ram_bandwidth_gbs is not None:
+        payload["ram_bandwidth_gbs"] = ram_bandwidth_gbs
     return payload
 
 

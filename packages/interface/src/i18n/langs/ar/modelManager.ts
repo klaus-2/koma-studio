@@ -205,6 +205,7 @@ export const modelManagerMessages: Readonly<Record<string, string>> = {
   "modelManager.stage.imageEdit": "تحرير الصور (AI Clean / AIO AI)",
   "modelManager.hardware.title": "عتاد جهازك",
   "modelManager.hardware.status.detected": "تم الكشف تلقائياً",
+  "modelManager.hardware.status.estimated": "تقديري",
   "modelManager.hardware.status.manual": "يدوي",
   "modelManager.hardware.status.detecting": "جاري الكشف…",
   "modelManager.hardware.status.unknown": "غير معروف",

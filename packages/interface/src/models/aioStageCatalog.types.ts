@@ -45,6 +45,8 @@ export interface AioDeviceInfo {
   amd_rocm_available?: boolean;
   /** Total system RAM reported by the backend (GB); absent on older backends. */
   system_ram_gb?: number | null;
+  /** Optional measured/inferred system RAM bandwidth (GB/s); absent on older backends. */
+  ram_bandwidth_gbs?: number | null;
 }
 
 export type AioStageOptionMap = Record<AioStageKey, AioStageOption[]>;
