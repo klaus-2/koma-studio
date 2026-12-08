@@ -277,3 +277,121 @@ def test_execution_http_endpoints_and_only_if_idle_clear_caches() -> None:
     idle_clear = client.post("/memory/clear-caches?only_if_idle=true")
     assert idle_clear.status_code == 200
     assert idle_clear.json()["status"] == "all_caches_cleared"
+
+
+def _png_bytes() -> bytes:
+    buf = BytesIO()
+    Image.new("RGB", (32, 32), (255, 255, 255)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_routes_map_execution_cancelled_error_to_http_499(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    from routers import inpainting as inpainting_router
+    from routers import ocr as ocr_router
+    from routers import segmentation as segmentation_router
+    from routers import translation as translation_router
+    from services import inpainting_execution
+
+    client = TestClient(app)
+    png = _png_bytes()
+
+    # 1. /segment
+    class _CancelSegmenter:
+        key = "sam2_text"
+
+        async def segment(self, **kwargs: object) -> object:
+            raise ExecutionCancelledError("segment cancelled")
+
+    monkeypatch.setattr(segmentation_router, "get_segmenter", lambda **kw: _CancelSegmenter())
+    seg_res = client.post(
+        "/segment",
+        data={"regions": json.dumps([{"id": "r1", "bbox": [0, 0, 10, 10]}])},
+        files={"file": ("page.png", png, "image/png")},
+    )
+    assert seg_res.status_code == 499
+
+    # 2. /segment/interactive
+    from models.segmentation.sam2_interactive import Sam2TextSegmenter
+
+    class _CancelInteractiveSegmenter(Sam2TextSegmenter):
+        def __init__(self) -> None:
+            self.key = "sam2_text"
+
+        def segment_interactive(self, *args: object, **kwargs: object) -> object:
+            raise ExecutionCancelledError("interactive segment cancelled")
+
+    monkeypatch.setattr(
+        segmentation_router, "get_segmenter", lambda **kw: _CancelInteractiveSegmenter()
+    )
+    inter_res = client.post(
+        "/segment/interactive",
+        data={"points": json.dumps([{"x": 5, "y": 5, "label": 1}])},
+        files={"file": ("page.png", png, "image/png")},
+    )
+    assert inter_res.status_code == 499
+
+    # 3. /translate
+    async def _cancel_translate(*args: object, **kwargs: object) -> object:
+        raise ExecutionCancelledError("translate cancelled")
+
+    monkeypatch.setattr(translation_router, "run_cached_translation", _cancel_translate)
+    tr_res = client.post(
+        "/translate",
+        data={
+            "source_language": "ja",
+            "target_language": "en",
+            "regions": json.dumps([{"id": "r1", "text": "こんにちは"}]),
+        },
+    )
+    assert tr_res.status_code == 499
+
+    # 4. /ocr (auto-detect path)
+    async def _cancel_detect_seeds(*args: object, **kwargs: object) -> object:
+        raise ExecutionCancelledError("ocr detect cancelled")
+
+    monkeypatch.setattr(ocr_router, "detect_text_seeds", _cancel_detect_seeds)
+    ocr_res = client.post(
+        "/ocr",
+        data={"language": "ja"},
+        files={"file": ("page.png", png, "image/png")},
+    )
+    assert ocr_res.status_code == 499
+
+    # 5. /inpaint (inpainter execution path)
+    class _CancelInpainter:
+        key = "lama_manga"
+
+        async def inpaint(self, *args: object, **kwargs: object) -> object:
+            raise ExecutionCancelledError("inpaint cancelled")
+
+    monkeypatch.setattr(inpainting_execution, "get_inpainter", lambda **kw: _CancelInpainter())
+    # Use a patterned image so solid-fill heuristic forwards to model inpaint.
+    arr = np.indices((32, 32)).sum(axis=0) % 2 * 255
+    rgb = np.stack([arr, (arr + 80) % 255, (arr + 160) % 255], axis=-1).astype(np.uint8)
+    buf = BytesIO()
+    Image.fromarray(rgb, mode="RGB").save(buf, format="PNG")
+    inpaint_res = client.post(
+        "/inpaint",
+        data={"regions": json.dumps([{"id": "r1", "bbox": [4, 4, 28, 28]}])},
+        files={"file": ("page.png", buf.getvalue(), "image/png")},
+    )
+    assert inpaint_res.status_code == 499
+
+    # 6. /inpaint (auto-segment path inside _auto_detect_regions)
+    class _StubDetector:
+        key = "stub_det"
+
+        async def detect(self, image: object) -> list[object]:
+            return [SimpleNamespace(bbox=(4, 4, 20, 20), model_key="stub_det")]
+
+    monkeypatch.setattr(inpainting_router, "get_detector", lambda **kw: _StubDetector())
+    monkeypatch.setattr(inpainting_router, "get_segmenter", lambda **kw: _CancelSegmenter())
+    inpaint_auto_res = client.post(
+        "/inpaint",
+        files={"file": ("page.png", buf.getvalue(), "image/png")},
+    )
+    assert inpaint_auto_res.status_code == 499

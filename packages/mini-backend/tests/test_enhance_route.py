@@ -105,6 +105,39 @@ class EnhanceRouteTests(unittest.TestCase):
         image = Image.open(BytesIO(response.content))
         self.assertEqual(image.size, (48, 48))
 
+    def test_enhance_route_maps_cancellation_to_499(self) -> None:
+        from core.cancellation import ExecutionCancelledError
+
+        class _CancelEnhancer:
+            key = "waifu2x_swin_unet_art_scan_2x"
+            scale = 2
+
+            async def enhance(self, image: np.ndarray) -> np.ndarray:
+                raise ExecutionCancelledError("Execution cancelled by client.")
+
+        client = TestClient(mini_app.app)
+        fake_device = SimpleNamespace(
+            has_gpu=True,
+            name="cuda",
+            onnx_provider="CUDAExecutionProvider",
+            available_onnx_providers=("CUDAExecutionProvider",),
+            vram_gb=4.0,
+            acceleration_profile="cuda",
+            fallback_reason=None,
+            supported_model_families=("ocr", "detection", "enhance", "inpainting", "translation"),
+        )
+        with (
+            patch.object(enhance_router, "get_device_info", return_value=fake_device),
+            patch.object(enhance_router, "get_enhancer", return_value=_CancelEnhancer()),
+        ):
+            response = client.post(
+                "/enhance",
+                data={"model_key": "waifu2x_swin_unet_art_scan_2x", "output_format": "png"},
+                files={"file": ("page.png", self._image_bytes(), "image/png")},
+            )
+
+        self.assertEqual(response.status_code, 499)
+
 
 if __name__ == "__main__":
     unittest.main()

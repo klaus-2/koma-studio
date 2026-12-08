@@ -15,7 +15,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, Response, Upl
 from PIL import Image, UnidentifiedImageError
 from pydantic import TypeAdapter, ValidationError
 
-from core.cancellation import run_cancellable_request
+from core.cancellation import ExecutionCancelledError, run_cancellable_request
 from core.cloud_registry import get_ocr_model_spec, list_cloud_ocr_models
 from core.config import get_config, normalize_stage_model_key
 from core.device import (
@@ -182,6 +182,8 @@ async def _recognize_cloud(
         ) from exc
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"Cloud OCR unreachable: {exc}") from exc
+    except ExecutionCancelledError:
+        raise
     except RuntimeError as exc:  # ModelError ⊂ RuntimeError; provider misconfiguration
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -267,6 +269,8 @@ async def recognize_text(
                 raise inference_busy_to_http(
                     exc, stage="ocr", model_key=model_key
                 ) from exc
+            except ExecutionCancelledError:
+                raise
             except Exception as exc:  # noqa: BLE001 — HTTP boundary; detector backends raise heterogeneous errors
                 raise HTTPException(
                     status_code=500, detail=f"Failed to detect regions for OCR: {exc}"

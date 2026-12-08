@@ -575,6 +575,7 @@ async def run_clean_stage(
     default_detection_model: str,
     store: StageStore | None = None,
     bypass_cache: bool = False,
+    allow_fallback_detect: bool = True,
 ) -> CleanStageResult:
     if has_gpu and should_evict_gpu_caches(get_device_info()):
         release_gpu_caches_for_clean()
@@ -584,7 +585,7 @@ async def run_clean_stage(
         raise InvalidImageError("The uploaded image is not valid RGB")
 
     mask_regions = mask_regions_from_records(regions_for_mask)
-    if not mask_regions:
+    if not mask_regions and allow_fallback_detect:
         detections = await _detect_plain(
             image, has_gpu=has_gpu, model_key=default_detection_model
         )

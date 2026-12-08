@@ -209,6 +209,8 @@ async def translate_text(
                 cache=CACHE_MANAGER,
             ),
         )
+    except HTTPException:
+        raise
     except _CLIENT_FIXABLE_MODEL_ERRORS as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ModelError as exc:

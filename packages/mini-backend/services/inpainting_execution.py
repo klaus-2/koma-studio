@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal
 
+from core.cancellation import ExecutionCancelledError
 from core.device import DeviceInfo
 from core.runtime_errors import is_insufficient_memory_error
 from models.execution import InferenceBusyError
@@ -291,6 +292,8 @@ async def _run_inpainter(
     except FileNotFoundError as exc:
         raise InpaintModelMissingError(str(exc)) from exc
     except InferenceBusyError:
+        raise
+    except ExecutionCancelledError:
         raise
     except Exception as exc:  # noqa: BLE001
         if is_insufficient_memory_error(exc):

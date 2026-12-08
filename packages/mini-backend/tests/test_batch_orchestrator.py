@@ -311,6 +311,113 @@ class BatchOrchestratorTests(unittest.TestCase):
             stages.run_clean_stage = original_clean
         return outcome, calls
 
+    def test_zero_detection_page_completes_every_stage_without_errors(self) -> None:
+        calls: list[str] = []
+        clean_kwargs: list[dict[str, object]] = []
+
+        async def fake_detect(**kwargs: object):
+            _ = kwargs
+            return StageOutput("det", [])
+
+        async def fake_ocr(**kwargs: object):
+            _ = kwargs
+            calls.append("ocr")
+            return StageOutput("ocr", [])
+
+        async def fake_translate(**kwargs: object):
+            _ = kwargs
+            calls.append("translate")
+            return StageOutput("mt", [])
+
+        async def fake_segment(**kwargs: object):
+            _ = kwargs
+            calls.append("segment")
+            return StageOutput("seg", [])
+
+        async def fake_clean(**kwargs: object):
+            calls.append("clean")
+            clean_kwargs.append(dict(kwargs))
+            return CleanStageResult("no-op", b"\x89PNG", "resize")
+
+        config = dataclasses.replace(
+            _config(neighbor=False),
+            stages=BatchStageConfig(
+                detect=True, ocr=True, translation=True, segment=True, clean=True
+            ),
+        )
+        originals = (
+            stages.run_detect_stage,
+            stages.run_ocr_stage,
+            stages.run_translation_stage,
+            stages.run_segment_stage,
+            stages.run_clean_stage,
+        )
+        (
+            stages.run_detect_stage,
+            stages.run_ocr_stage,
+            stages.run_translation_stage,
+            stages.run_segment_stage,
+            stages.run_clean_stage,
+        ) = (fake_detect, fake_ocr, fake_translate, fake_segment, fake_clean)
+        try:
+            tasks = [BatchImageTask(0, "splash.png", str(_spool(_png_bytes())))]
+            outcome = _run(BatchOrchestrator(config, asyncio.Event()).run(tasks))
+        finally:
+            (
+                stages.run_detect_stage,
+                stages.run_ocr_stage,
+                stages.run_translation_stage,
+                stages.run_segment_stage,
+                stages.run_clean_stage,
+            ) = originals
+
+        result = outcome.report.results[0]
+        self.assertEqual(result.status, "success")
+        self.assertEqual(result.errors, [])
+        self.assertEqual(
+            result.completed_without_work,
+            ["ocr", "translation", "segment"],
+        )
+        self.assertEqual(calls, ["clean"])
+        self.assertEqual(len(clean_kwargs), 1)
+        self.assertIs(clean_kwargs[0].get("allow_fallback_detect"), False)
+        self.assertEqual(list(clean_kwargs[0].get("regions_for_mask", ())), [])
+        self.assertEqual(len(outcome.cleaned), 1)
+        self.assertIsNotNone(result.clean)
+        assert result.clean is not None
+        self.assertIn("output_file", result.clean)
+        self.assertEqual(outcome.report.succeeded, 1)
+        self.assertEqual(outcome.report.partial, 0)
+
+    def test_run_clean_stage_skips_fallback_detect_when_disallowed(self) -> None:
+        detect_called = False
+
+        async def _unexpected_detect(*args: object, **kwargs: object):
+            nonlocal detect_called
+            detect_called = True
+            return []
+
+        image = Image.new("RGB", (16, 16), (255, 255, 255))
+        orig_detect_plain = stages._detect_plain
+        stages._detect_plain = _unexpected_detect
+        try:
+            result = _run(
+                stages.run_clean_stage(
+                    image=image,
+                    has_gpu=False,
+                    settings=_config(neighbor=False).clean,
+                    regions_for_mask=[],
+                    default_detection_model="det",
+                    allow_fallback_detect=False,
+                )
+            )
+        finally:
+            stages._detect_plain = orig_detect_plain
+
+        self.assertFalse(detect_called)
+        self.assertEqual(result.model_used, "no-op")
+        self.assertTrue(result.png.startswith(b"\x89PNG"))
+
     def test_page_without_regions_completes_stages_without_work(self) -> None:
         outcome, calls = self._run_without_regions(neighbor=False)
 

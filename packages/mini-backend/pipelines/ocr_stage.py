@@ -20,6 +20,7 @@ from typing import Callable
 
 from PIL import Image
 
+from core.cancellation import ExecutionCancelledError
 from core.config import get_config
 from core.device import DeviceInfo, release_gpu_memory
 from models.geometry import clip_bbox
@@ -376,6 +377,8 @@ async def run_cached_ocr(
                                     for item in alt_res:
                                         if item.text.strip() and item.score >= by_id[item.id].score:
                                             by_id[item.id] = item
+                                except ExecutionCancelledError:
+                                    raise
                                 except Exception:  # noqa: BLE001
                                     continue
                             results = [by_id[inp.id] for inp in inputs]

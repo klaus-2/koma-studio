@@ -900,6 +900,30 @@ class PipelineBatchRouteTests(unittest.TestCase):
         self.assertNotIn("fell_back_to_cpu", ocr_payload)
         self.assertNotIn("fallback_reason", ocr_payload)
 
+    def test_client_disconnect_sets_worker_cancel_event(self) -> None:
+        from core.cancellation import get_execution_registry
+
+        async def _run() -> tuple[bool, bool]:
+            cancellation_event = asyncio.Event()
+            registry = get_execution_registry()
+            entry = registry.register("pipeline_batch", execution_id="disconnect-test")
+
+            class _Request:
+                async def is_disconnected(self) -> bool:
+                    return True
+
+            try:
+                await pipeline_router._monitor_client_disconnect(
+                    _Request(), cancellation_event, entry.cancel_event
+                )
+                return cancellation_event.is_set(), entry.cancel_event.is_set()
+            finally:
+                registry.finish_request(entry.execution_id)
+
+        async_set, worker_set = asyncio.run(_run())
+        self.assertTrue(async_set)
+        self.assertTrue(worker_set)
+
     def test_per_image_budget_is_1200_seconds(self) -> None:
         self.assertEqual(PER_IMAGE_TIMEOUT_SECONDS, 1200.0)
         body = self.client.get("/pipeline/batch/capacity").json()

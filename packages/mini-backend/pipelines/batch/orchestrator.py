@@ -186,7 +186,8 @@ class _ImageState:
         return any(error.stage == stage for error in self.errors)
 
     def ocr_finished_empty(self) -> bool:
-        return self.ocr_payload is not None and not self.ocr
+        finished = self.ocr_payload is not None or "ocr" in self.completed_without_work
+        return finished and not self.ocr
 
     def complete_without_work(self, stage: str) -> None:
         self.successful_stages += 1
@@ -752,6 +753,11 @@ class BatchOrchestrator:
         except InvalidImageError as exc:
             state.fail("clean", f"Invalid image for the clean stage: {exc}")
             return
+        upstream_ran = (
+            state.detect_payload is not None
+            or state.ocr_payload is not None
+            or "ocr" in state.completed_without_work
+        )
         try:
             async def run_clean(use_gpu: bool) -> Any:
                 if use_gpu and is_low_vram_gpu(self._device):
@@ -763,6 +769,7 @@ class BatchOrchestrator:
                     regions_for_mask=_mask_source_records(state),
                     default_detection_model=cfg.default_detection_model,
                     bypass_cache="clean" in cfg.bypass_cache_stages,
+                    allow_fallback_detect=not upstream_ran,
                 )
 
             execution = await self._run_gpu_stage(

@@ -8,7 +8,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from PIL import Image, UnidentifiedImageError
 from pydantic import ValidationError
 
-from core.cancellation import run_cancellable_request
+from core.cancellation import ExecutionCancelledError, run_cancellable_request
 from core.device import build_device_payload, get_device_info, release_gpu_memory, should_evict_gpu_caches
 from pipelines.batch.stages import release_inpainting_gpu_cache_if_loaded
 from models.errors import UnimplementedModelSelectionError
@@ -140,12 +140,20 @@ async def segment_text(
             model_key=model_key,
             operation=_run,
         )
+    except HTTPException:
+        if not should_skip_gpu_release():
+            release_gpu_memory()
+        raise
     except InferenceBusyError as exc:
         raise inference_busy_to_http(exc, stage="segment", model_key=model_key) from exc
     except UnimplementedModelSelectionError as exc:
         if not should_skip_gpu_release():
             release_gpu_memory()
         raise unimplemented_selection_to_http(exc) from exc
+    except ExecutionCancelledError:
+        if not should_skip_gpu_release():
+            release_gpu_memory()
+        raise
     except RuntimeError as exc:
         if not should_skip_gpu_release():
             release_gpu_memory()
@@ -275,12 +283,20 @@ async def segment_interactive(
             model_key=model_key or "sam2_text",
             operation=_run,
         )
+    except HTTPException:
+        if not should_skip_gpu_release():
+            release_gpu_memory()
+        raise
     except InferenceBusyError as exc:
         raise inference_busy_to_http(exc, stage="segment", model_key=model_key) from exc
     except UnimplementedModelSelectionError as exc:
         if not should_skip_gpu_release():
             release_gpu_memory()
         raise unimplemented_selection_to_http(exc) from exc
+    except ExecutionCancelledError:
+        if not should_skip_gpu_release():
+            release_gpu_memory()
+        raise
     except RuntimeError as exc:
         if not should_skip_gpu_release():
             release_gpu_memory()

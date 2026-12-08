@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Resp
 from PIL import Image
 from pydantic import ValidationError
 
-from core.cancellation import run_cancellable_request
+from core.cancellation import ExecutionCancelledError, run_cancellable_request
 from core.config import get_config
 from core.device import DeviceInfo, build_device_payload, get_device_info, should_evict_gpu_caches
 from pipelines.batch.stages import release_gpu_caches_for_clean
@@ -175,6 +175,8 @@ async def _auto_detect_regions(
     try:
         segmenter = get_segmenter(has_gpu=has_gpu, model_key=AUTO_SEGMENTER_KEY)
         segmented = await segmenter.segment(image_bytes=image_bytes, regions=segment_inputs)
+    except ExecutionCancelledError:
+        raise
     except Exception:  # noqa: BLE001
         logger.warning(
             "inpaint.auto_segment_failed",

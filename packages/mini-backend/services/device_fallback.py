@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Final
 
+from core.cancellation import ExecutionCancelledError
 from core.device import (
     DeviceInfo,
     build_cpu_device_info,
@@ -97,6 +98,8 @@ async def run_with_cpu_fallback[T](
         # (or releasing VRAM for it) would mask the named busy signal that the
         # HTTP boundary maps to 503/INFERENCE_BUSY.
         raise
+    except ExecutionCancelledError:
+        raise
     # torch / onnxruntime / cuda raise heterogeneous exception types; OOM can
     # only be recognised by inspecting the instance, hence the broad catch here
     # and nowhere else.
@@ -113,6 +116,8 @@ async def run_with_cpu_fallback[T](
         )
         try:
             result = await operation(cpu_device, False)
+        except ExecutionCancelledError:
+            raise
         except Exception as cpu_error:  # noqa: BLE001 — same runtime boundary
             raise CpuFallbackFailedError(
                 gpu_error=gpu_error, cpu_error=cpu_error, stage=stage

@@ -5,6 +5,7 @@ import unittest.mock
 from typing import cast
 
 import services.device_fallback as fallback
+from core.cancellation import ExecutionCancelledError
 from core.device import DeviceInfo
 from services.device_fallback import (
     CpuFallbackFailedError,
@@ -83,6 +84,23 @@ class DeviceFallbackTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(FileNotFoundError):
             await run_with_cpu_fallback(op, device=self.device, use_gpu=True, stage="t")
+
+    async def test_cancellation_on_gpu_attempt_propagates_unwrapped(self) -> None:
+        async def op(device: DeviceInfo, has_gpu: bool) -> str:
+            raise ExecutionCancelledError("cancelled")
+
+        with self.assertRaises(ExecutionCancelledError):
+            await run_with_cpu_fallback(op, device=self.device, use_gpu=True, stage="t")
+
+    async def test_cancellation_during_cpu_fallback_propagates_unwrapped(self) -> None:
+        async def op(device: DeviceInfo, has_gpu: bool) -> str:
+            if has_gpu:
+                raise _OOM("CUDA out of memory")
+            raise ExecutionCancelledError("cancelled during fallback")
+
+        with self.assertRaises(ExecutionCancelledError) as ctx:
+            await run_with_cpu_fallback(op, device=self.device, use_gpu=True, stage="t")
+        self.assertEqual(str(ctx.exception), "cancelled during fallback")
 
 
 if __name__ == "__main__":

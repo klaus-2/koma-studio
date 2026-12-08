@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import tempfile
+import threading
 from pathlib import Path
 import logging
 from typing import Annotated, BinaryIO, cast
@@ -151,13 +152,17 @@ async def _spool_uploads(
 
 
 async def _monitor_client_disconnect(
-    request: Request, cancellation_event: asyncio.Event
+    request: Request,
+    cancellation_event: asyncio.Event,
+    worker_cancel: threading.Event | None = None,
 ) -> None:
     try:
         while not cancellation_event.is_set():
             if await request.is_disconnected():
                 logger.info("client disconnected, signalling cancellation")
                 cancellation_event.set()
+                if worker_cancel is not None:
+                    worker_cancel.set()
                 return
             await asyncio.sleep(_DISCONNECT_CHECK_INTERVAL_SECONDS)
     except (RuntimeError, OSError):
@@ -402,7 +407,9 @@ async def pipeline_batch(  # noqa: PLR0913
     id_token = _current_execution_id.set(reg_entry.execution_id)
     progress = get_batch_progress_registry()
     progress.start(resolved_batch_id, len(tasks))
-    monitor = asyncio.create_task(_monitor_client_disconnect(request, cancellation_event))
+    monitor = asyncio.create_task(
+        _monitor_client_disconnect(request, cancellation_event, reg_entry.cancel_event)
+    )
     try:
         outcome = await BatchOrchestrator(
             run_config, cancellation_event, progress=progress
