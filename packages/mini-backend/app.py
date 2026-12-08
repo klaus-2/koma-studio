@@ -50,6 +50,7 @@ from core.engine_idle import (
     get_last_sweep_evicted,
     get_last_sweep_status,
     idle_sweeper_loop,
+    set_idle_sweeper_task,
 )
 from core.ipc_compression import IpcGzipMiddleware
 from core.logging_setup import configure_logging, get_log_file_path, reset_request_id, set_request_id
@@ -517,6 +518,9 @@ def _request_id_from_state(request: Request) -> str | None:
 def create_app(settings: LocalApiSettings) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        from models.execution import reset_inference_workers
+
+        reset_inference_workers()
         if not settings.is_production and not tracemalloc.is_tracing():
             tracemalloc.start(25)
         _configure_torch_thread_limit()
@@ -537,6 +541,7 @@ def create_app(settings: LocalApiSettings) -> FastAPI:
         startup_reconcile_task = asyncio.create_task(asyncio.to_thread(_safe_reconcile_models))
         startup_sweep_task = asyncio.create_task(asyncio.to_thread(run_startup_sweep))
         idle_sweeper_task = asyncio.create_task(idle_sweeper_loop())
+        set_idle_sweeper_task(idle_sweeper_task)
         temp_sweeper_task = asyncio.create_task(temp_sweeper_loop())
         try:
             yield
@@ -552,6 +557,7 @@ def create_app(settings: LocalApiSettings) -> FastAPI:
                 task.cancel()
             await asyncio.gather(*background_tasks, return_exceptions=True)
             set_startup_warmup_task(None)
+            set_idle_sweeper_task(None)
             logger.info("engine_idle.sweeper_stopped")
             from models.execution import shutdown_inference_workers
             from models.translation.llama_server import shutdown_llama_server

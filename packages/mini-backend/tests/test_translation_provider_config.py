@@ -14,6 +14,9 @@ MINI_BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(MINI_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(MINI_BACKEND_DIR))
 
+from _import_guard import optional_import_error
+
+
 from core import translation_provider_config as provider_config
 from models.translation import http as http_mod
 from models.translation.errors import (
@@ -230,7 +233,7 @@ try:
     import app as mini_app
     from models.translation import factory as translation_factory
 except Exception as exc:  # pragma: no cover - optional runtime deps
-    IMPORT_ERROR = exc
+    IMPORT_ERROR = optional_import_error(exc)
 
 
 @unittest.skipIf(IMPORT_ERROR is not None, f"optional runtime dependencies missing: {IMPORT_ERROR}")

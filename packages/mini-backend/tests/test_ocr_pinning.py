@@ -9,11 +9,14 @@ MINI_BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(MINI_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(MINI_BACKEND_DIR))
 
+from _import_guard import optional_import_error
+
+
 IMPORT_ERROR: Exception | None = None
 try:
     from models.ocr.paddleocr_vl_manga import storage
 except Exception as exc:  # pragma: no cover - optional runtime deps
-    IMPORT_ERROR = exc
+    IMPORT_ERROR = optional_import_error(exc)
 
 
 @unittest.skipIf(IMPORT_ERROR is not None, f"optional runtime dependencies missing: {IMPORT_ERROR}")

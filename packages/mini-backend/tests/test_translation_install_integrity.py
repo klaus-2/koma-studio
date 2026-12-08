@@ -14,6 +14,8 @@ MINI_BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(MINI_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(MINI_BACKEND_DIR))
 
+from _import_guard import optional_import_error
+
 IMPORT_ERROR: Exception | None = None
 try:
     from core import hf_download
@@ -34,7 +36,7 @@ try:
     from models.image_edit import registry as image_edit_registry
     from models.translation import local_storage as translation_storage
 except Exception as exc:  # pragma: no cover - optional runtime deps
-    IMPORT_ERROR = exc
+    IMPORT_ERROR = optional_import_error(exc)
 
 JOBS_IMPORT_ERROR: Exception | None = None
 _MANAGED_JOB_MANAGER = None
@@ -44,7 +46,7 @@ if IMPORT_ERROR is None:
 
         _MANAGED_JOB_MANAGER = model_downloads_router._MANAGED_JOB_MANAGER
     except Exception as exc:  # pragma: no cover - optional runtime deps
-        JOBS_IMPORT_ERROR = exc
+        JOBS_IMPORT_ERROR = optional_import_error(exc)
 
 
 def _fake_bridge(events: list[tuple[str, object]]):

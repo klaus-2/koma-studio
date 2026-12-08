@@ -141,12 +141,22 @@ async def run_inference[T](operation: Callable[[], T]) -> T:
         raise
 
 
+def reset_inference_workers() -> None:
+    """Re-open inference workers after shutdown (e.g. across app lifespans/tests)."""
+    global _closed, _executor
+
+    with _lock:
+        _closed = False
+        _executor = None
+
+
 async def shutdown_inference_workers() -> None:
-    global _closed
+    global _closed, _executor
 
     with _lock:
         _closed = True
         executor = _executor
+        _executor = None
 
     if executor is not None:
         await asyncio.to_thread(

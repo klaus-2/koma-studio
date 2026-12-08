@@ -13,6 +13,9 @@ MINI_BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(MINI_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(MINI_BACKEND_DIR))
 
+from _import_guard import optional_import_error
+
+
 IMPORT_ERROR: Exception | None = None
 try:
     from models.translation import factory as translation_factory
@@ -25,7 +28,7 @@ try:
     )
     from models.translation.local_gguf import GGUFLocalTranslator
 except Exception as exc:  # pragma: no cover - optional runtime deps
-    IMPORT_ERROR = exc
+    IMPORT_ERROR = optional_import_error(exc)
 
 
 class _FakeLlama:

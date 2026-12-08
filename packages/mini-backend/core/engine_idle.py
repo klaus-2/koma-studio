@@ -135,6 +135,18 @@ async def _sweep_once() -> None:
         _record_last_sweep(evicted, None)
 
 
+_IDLE_SWEEPER_TASK: asyncio.Task[None] | None = None
+
+
+def set_idle_sweeper_task(task: asyncio.Task[None] | None) -> None:
+    global _IDLE_SWEEPER_TASK
+    _IDLE_SWEEPER_TASK = task
+
+
+def get_idle_sweeper_task() -> asyncio.Task[None] | None:
+    return _IDLE_SWEEPER_TASK
+
+
 async def idle_sweeper_loop(
     poll_interval_seconds: float = _DEFAULT_POLL_INTERVAL_SECONDS,
 ) -> None:

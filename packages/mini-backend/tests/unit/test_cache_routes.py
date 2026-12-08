@@ -12,9 +12,13 @@ from fastapi.testclient import TestClient
 
 os.environ["MINI_BACKEND_WARMUP_DETECTOR"] = "0"
 
-MINI_BACKEND_DIR = Path(__file__).resolve().parents[1]
-if str(MINI_BACKEND_DIR) not in sys.path:
-    sys.path.insert(0, str(MINI_BACKEND_DIR))
+TESTS_DIR = Path(__file__).resolve().parents[1]
+MINI_BACKEND_DIR = Path(__file__).resolve().parents[2]
+for _path_entry in (TESTS_DIR, MINI_BACKEND_DIR):
+    if str(_path_entry) not in sys.path:
+        sys.path.insert(0, str(_path_entry))
+
+from _import_guard import optional_import_error
 
 IMPORT_ERROR: Exception | None = None
 try:
@@ -26,7 +30,7 @@ try:
     from pipelines.batch.progress import get_batch_progress_registry
     from pipelines.translation_store import CacheRow, TMWrite
 except Exception as exc:  # pragma: no cover - optional runtime deps
-    IMPORT_ERROR = exc
+    IMPORT_ERROR = optional_import_error(exc)
 
 def _megabytes(count: int) -> bytes:
     return b"\x00" * (count * 1024 * 1024)

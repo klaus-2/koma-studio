@@ -16,6 +16,8 @@ MINI_BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(MINI_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(MINI_BACKEND_DIR))
 
+from _import_guard import optional_import_error
+
 IMPORT_ERROR: Exception | None = None
 try:
     import app as mini_app
@@ -26,7 +28,7 @@ try:
         set_warmup_state,
     )
 except Exception as exc:  # pragma: no cover
-    IMPORT_ERROR = exc
+    IMPORT_ERROR = optional_import_error(exc)
 
 
 @unittest.skipIf(IMPORT_ERROR is not None, f"optional runtime dependencies missing: {IMPORT_ERROR}")
@@ -40,15 +42,13 @@ class StartupReadinessTests(unittest.IsolatedAsyncioTestCase):
         set_warmup_state(status="idle", profile=None, elapsed_s=None, error=None)
 
     def tearDown(self) -> None:
-        from models import execution as model_execution
+        from models.execution import reset_inference_workers
 
-        with model_execution._lock:
-            model_execution._closed = False
+        reset_inference_workers()
         if self._allow_unauth is None:
             os.environ.pop("KOMA_ALLOW_UNAUTHENTICATED_LOCAL_API", None)
         else:
             os.environ["KOMA_ALLOW_UNAUTHENTICATED_LOCAL_API"] = self._allow_unauth
-            model_execution._executor = None
         mini_app.LOCAL_API_SESSION_SECRET = self._secret
         mini_app.ENVIRONMENT = self._environment
         mini_app.set_active_port(self._port)

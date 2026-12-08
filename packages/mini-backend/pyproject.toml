@@ -11,11 +11,22 @@ markers = [
 
 [tool.pyright]
 pythonVersion = "3.12"
-include = ["mini_backend_tools", "utils", "scripts"]
+include = ["app.py", "cli.py", "core", "mini_backend_tools", "models", "pipelines", "routers", "schemas", "services", "utils", "scripts"]
 extraPaths = ["."]
 reportMissingTypeStubs = false
 
 [tool.coverage.run]
 branch = true
-source = ["mini_backend_tools", "utils"]
+source = [
+    "app",
+    "cli",
+    "core",
+    "mini_backend_tools",
+    "models",
+    "pipelines",
+    "routers",
+    "schemas",
+    "services",
+    "utils",
+]
 relative_files = true

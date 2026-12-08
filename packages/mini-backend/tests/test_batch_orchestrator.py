@@ -21,6 +21,8 @@ MINI_BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(MINI_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(MINI_BACKEND_DIR))
 
+from _import_guard import optional_import_error
+
 IMPORT_ERROR: Exception | None = None
 try:
     from pipelines import detection_seeds
@@ -44,7 +46,7 @@ try:
     from models import execution as execution_module
     from schemas.pipeline_batch import BatchStageConfig
 except Exception as exc:  # pragma: no cover - optional runtime deps
-    IMPORT_ERROR = exc
+    IMPORT_ERROR = optional_import_error(exc)
 
 
 def _run(coro):  # noqa: ANN001, ANN202

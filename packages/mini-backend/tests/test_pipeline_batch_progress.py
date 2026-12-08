@@ -20,6 +20,8 @@ MINI_BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(MINI_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(MINI_BACKEND_DIR))
 
+from _import_guard import optional_import_error
+
 IMPORT_ERROR: Exception | None = None
 try:
     import app as mini_app
@@ -37,7 +39,7 @@ try:
     from routers import pipeline as pipeline_router
     from schemas.pipeline_batch import BatchStageConfig
 except Exception as exc:  # pragma: no cover - optional runtime deps
-    IMPORT_ERROR = exc
+    IMPORT_ERROR = optional_import_error(exc)
 
 
 PROGRESS_KEYS = {
