@@ -11,6 +11,9 @@ const DEFAULT_REPORTS_DIR = "/var/lib/koma-bug-reports";
 const DEFAULT_RETENTION_DAYS = 180;
 const DEFAULT_MAX_TOTAL_MB = 512;
 const DEFAULT_RATE_LIMIT_PER_HOUR = 5;
+const DEFAULT_GLOBAL_RATE_LIMIT_MULTIPLIER = 10;
+const MIN_GLOBAL_RATE_LIMIT_PER_HOUR = 50;
+const GLOBAL_RATE_LIMIT_KEY = "global";
 const RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
 const RATE_LIMITER_PRUNE_THRESHOLD = 10000;
 const RETENTION_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -47,6 +50,7 @@ function loadConfigFromEnv(env) {
   const port = parsePositiveIntegerEnv(env.PORT, "PORT");
   const retentionDays = parsePositiveIntegerEnv(env.KOMA_BUG_REPORTS_RETENTION_DAYS, "KOMA_BUG_REPORTS_RETENTION_DAYS");
   const rateLimitPerHour = parsePositiveIntegerEnv(env.KOMA_BUG_RATE_LIMIT_PER_HOUR, "KOMA_BUG_RATE_LIMIT_PER_HOUR");
+  const globalRateLimitPerHour = parsePositiveIntegerEnv(env.KOMA_BUG_GLOBAL_RATE_LIMIT_PER_HOUR, "KOMA_BUG_GLOBAL_RATE_LIMIT_PER_HOUR");
   const maxTotalMb = parsePositiveIntegerEnv(env.KOMA_BUG_REPORTS_MAX_TOTAL_MB, "KOMA_BUG_REPORTS_MAX_TOTAL_MB");
   return {
     host: DEFAULT_HOST,
@@ -54,6 +58,7 @@ function loadConfigFromEnv(env) {
     reportsDir: env.KOMA_BUG_REPORTS_DIR || DEFAULT_REPORTS_DIR,
     retentionDays: retentionDays ?? DEFAULT_RETENTION_DAYS,
     rateLimitPerHour: rateLimitPerHour ?? DEFAULT_RATE_LIMIT_PER_HOUR,
+    globalRateLimitPerHour: globalRateLimitPerHour ?? defaultGlobalRateLimit(rateLimitPerHour ?? DEFAULT_RATE_LIMIT_PER_HOUR),
     maxTotalBytes: (maxTotalMb ?? DEFAULT_MAX_TOTAL_MB) * 1024 * 1024,
     notifyWebhookUrl: env.KOMA_BUG_NOTIFY_DISCORD_WEBHOOK_URL || null,
   };
@@ -69,6 +74,10 @@ function parsePositiveIntegerEnv(raw, name) {
   return parsed;
 }
 
+function defaultGlobalRateLimit(rateLimitPerHour) {
+  return Math.max(rateLimitPerHour * DEFAULT_GLOBAL_RATE_LIMIT_MULTIPLIER, MIN_GLOBAL_RATE_LIMIT_PER_HOUR);
+}
+
 function normalizeConfig(config) {
   return {
     host: config.host ?? DEFAULT_HOST,
@@ -76,7 +85,10 @@ function normalizeConfig(config) {
     reportsDir: config.reportsDir ?? DEFAULT_REPORTS_DIR,
     retentionDays: config.retentionDays ?? DEFAULT_RETENTION_DAYS,
     rateLimitPerHour: config.rateLimitPerHour ?? DEFAULT_RATE_LIMIT_PER_HOUR,
-    maxTotalBytes: (config.maxTotalMb ?? DEFAULT_MAX_TOTAL_MB) * 1024 * 1024,
+    globalRateLimitPerHour:
+      config.globalRateLimitPerHour ??
+      defaultGlobalRateLimit(config.rateLimitPerHour ?? DEFAULT_RATE_LIMIT_PER_HOUR),
+    maxTotalBytes: config.maxTotalBytes ?? (config.maxTotalMb ?? DEFAULT_MAX_TOTAL_MB) * 1024 * 1024,
     notifyWebhookUrl: config.notifyWebhookUrl ?? null,
   };
 }
@@ -335,12 +347,30 @@ function parseRequestPath(request) {
   }
 }
 
-async function storeReport(reportsDir, id, received, report) {
-  const monthDirectory = path.join(reportsDir, received.slice(0, 7));
+async function storeReport(settings, id, received, report) {
+  const monthDirectory = path.join(settings.reportsDir, received.slice(0, 7));
   await fs.mkdir(monthDirectory, { recursive: true });
   const filePath = path.join(monthDirectory, `${id}.json`);
-  await fs.writeFile(filePath, JSON.stringify({ id, received, report }), { encoding: "utf8" });
+  const contents = JSON.stringify({ id, received, report });
+  await fs.writeFile(filePath, contents, { encoding: "utf8" });
+  settings.storage.totalBytes += Buffer.byteLength(contents, "utf8");
   return filePath;
+}
+
+async function enqueueStorageWrite(settings, writeReport) {
+  const completed = settings.storage.sweepChain.then(async () => {
+    const result = await writeReport();
+    if (settings.storage.totalBytes > settings.maxTotalBytes) await runStorageBudgetSweep(settings);
+    return result;
+  });
+  settings.storage.sweepChain = completed.catch(() => {});
+  return completed;
+}
+
+async function enqueueStorageSweep(settings) {
+  const completed = settings.storage.sweepChain.then(() => runStorageBudgetSweep(settings));
+  settings.storage.sweepChain = completed.catch(() => {});
+  return completed;
 }
 
 function discordSafeFilename(name) {
@@ -428,6 +458,17 @@ async function notifyDiscord(webhookUrl, id, received, report) {
   if (!webhookUrl) return;
   try {
     const { selected, omittedCount } = selectDiscordFiles(report);
+    const filesField = (attachmentsOmitted) => {
+      if (attachmentsOmitted) {
+        return selected.length
+          ? `${selected.length} attached, attachments omitted in fallback`
+          : "attachments omitted in fallback";
+      }
+      if (report.includeLogs === false && selected.length === 0) return "not included";
+      return omittedCount
+        ? `${selected.length} attached, ${omittedCount} omitted by size`
+        : `${selected.length} attached`;
+    };
     const payload = {
       content: `New bug report \`${id}\` received ${received}`,
       embeds: [
@@ -439,15 +480,7 @@ async function notifyDiscord(webhookUrl, id, received, report) {
             { name: "appVersion", value: report.client.appVersion || "unknown", inline: true },
             { name: "platform", value: `${report.client.platform}/${report.client.arch}`, inline: true },
             { name: "channel", value: report.client.channel || "unknown", inline: true },
-            {
-              name: "files",
-              value: report.includeLogs === false && selected.length === 0
-                ? "not included"
-                : omittedCount
-                  ? `${selected.length} attached, ${omittedCount} omitted by size`
-                  : `${selected.length} attached`,
-              inline: true,
-            },
+            { name: "files", value: filesField(false), inline: true },
           ],
         },
       ],
@@ -460,8 +493,26 @@ async function notifyDiscord(webhookUrl, id, received, report) {
       const multipart = buildDiscordMultipart(payload, selected);
       status = await postToDiscord(webhookUrl, multipart.contentType, multipart.body, DISCORD_NOTIFY_UPLOAD_TIMEOUT_MS);
     }
-    if (!selected.length || status === 400 || status === 413) {
-      status = await postToDiscord(webhookUrl, "application/json", JSON.stringify(payload), DISCORD_NOTIFY_TIMEOUT_MS);
+    const isFallback = selected.length > 0 && (status === 400 || status === 413);
+    if (!selected.length || isFallback) {
+      const jsonPayload = isFallback
+        ? {
+            ...payload,
+            embeds: payload.embeds.map((embed) => ({
+              ...embed,
+              fields: embed.fields.map((field) =>
+                field.name === "files" ? { ...field, value: filesField(true) } : field,
+              ),
+            })),
+          }
+        : { ...payload };
+      delete jsonPayload.attachments;
+      status = await postToDiscord(
+        webhookUrl,
+        "application/json",
+        JSON.stringify(jsonPayload),
+        DISCORD_NOTIFY_TIMEOUT_MS,
+      );
     }
     if (status >= 400) {
       console.error(`bug-report discord notify rejected id=${id}: HTTP ${status}`);
@@ -473,7 +524,8 @@ async function notifyDiscord(webhookUrl, id, received, report) {
 
 async function prepareStorage(settings) {
   await fs.mkdir(settings.reportsDir, { recursive: true });
-  await runRetentionSweep(settings.reportsDir, settings.retentionDays, Date.now(), settings.maxTotalBytes);
+  const sweep = await runRetentionSweep(settings.reportsDir, settings.retentionDays, Date.now(), settings.maxTotalBytes);
+  settings.storage.totalBytes = sweep.totalBytes;
 }
 
 export async function runRetentionSweep(reportsDir, retentionDays, now = Date.now(), maxTotalBytes = Number.POSITIVE_INFINITY) {
@@ -482,7 +534,7 @@ export async function runRetentionSweep(reportsDir, retentionDays, now = Date.no
   try {
     rootEntries = await fs.readdir(reportsDir, { withFileTypes: true });
   } catch (error) {
-    if (error.code === "ENOENT") return { deletedFiles: 0, deletedDirectories: 0 };
+    if (error.code === "ENOENT") return { deletedFiles: 0, deletedDirectories: 0, totalBytes: 0 };
     throw error;
   }
   let deletedFiles = 0;
@@ -510,12 +562,18 @@ export async function runRetentionSweep(reportsDir, retentionDays, now = Date.no
       fileEntries.push(entryPath);
     }
   }
-  deletedFiles += await enforceTotalBytesBudget(fileEntries, maxTotalBytes);
-  return { deletedFiles, deletedDirectories };
+  const budget = await enforceTotalBytesBudget(fileEntries, maxTotalBytes);
+  deletedFiles += budget.deletedFiles;
+  return { deletedFiles, deletedDirectories, totalBytes: budget.totalBytes };
+}
+
+async function runStorageBudgetSweep(settings) {
+  const sweep = await runRetentionSweep(settings.reportsDir, settings.retentionDays, Date.now(), settings.maxTotalBytes);
+  settings.storage.totalBytes = sweep.totalBytes;
+  return sweep;
 }
 
 async function enforceTotalBytesBudget(filePaths, maxTotalBytes) {
-  if (!Number.isFinite(maxTotalBytes) || maxTotalBytes <= 0) return 0;
   const sized = [];
   for (const filePath of filePaths) {
     try {
@@ -526,7 +584,9 @@ async function enforceTotalBytesBudget(filePaths, maxTotalBytes) {
     }
   }
   let totalBytes = sized.reduce((sum, file) => sum + file.size, 0);
-  if (totalBytes <= maxTotalBytes) return 0;
+  if (!Number.isFinite(maxTotalBytes) || maxTotalBytes <= 0 || totalBytes <= maxTotalBytes) {
+    return { deletedFiles: 0, totalBytes };
+  }
   sized.sort((a, b) => a.mtimeMs - b.mtimeMs);
   let deleted = 0;
   for (const file of sized) {
@@ -539,7 +599,7 @@ async function enforceTotalBytesBudget(filePaths, maxTotalBytes) {
       console.error(`bug-report retention sweep could not remove ${file.filePath}:`, error);
     }
   }
-  return deleted;
+  return { deletedFiles: deleted, totalBytes };
 }
 
 async function removeExpiredFile(filePath, cutoffMs) {
@@ -566,7 +626,7 @@ async function removeDirectoryIfEmpty(directoryPath) {
   }
 }
 
-function routeRequest(request, response, settings, rateLimiter) {
+function routeRequest(request, response, settings, rateLimiter, globalRateLimiter) {
   const pathname = parseRequestPath(request);
   if (pathname === null) {
     respondJson(response, 400, { error: "malformed request target" });
@@ -577,7 +637,7 @@ function routeRequest(request, response, settings, rateLimiter) {
       respondJson(response, 405, { error: "method not allowed" }, { Allow: "POST" });
       return;
     }
-    handleBugReportPost(request, response, settings, rateLimiter);
+    handleBugReportPost(request, response, settings, rateLimiter, globalRateLimiter);
     return;
   }
   if (pathname === "/api/bug-reports/healthz" || pathname === "/healthz") {
@@ -591,15 +651,24 @@ function routeRequest(request, response, settings, rateLimiter) {
   respondJson(response, 404, { error: "not found" });
 }
 
-async function handleBugReportPost(request, response, settings, rateLimiter) {
+async function handleBugReportPost(request, response, settings, rateLimiter, globalRateLimiter) {
   try {
     const clientKey = resolveClientKey(request);
+    const perIpRetryAfter = String(Math.ceil(rateLimiter.msUntilWindowEnd() / 1000));
     if (!rateLimiter.tryAcquire(clientKey)) {
       return respondJson(
         response,
         429,
         { error: "rate limit exceeded" },
-        { "Retry-After": String(Math.ceil(rateLimiter.msUntilWindowEnd() / 1000)) },
+        { "Retry-After": perIpRetryAfter },
+      );
+    }
+    if (!globalRateLimiter.tryAcquire(GLOBAL_RATE_LIMIT_KEY)) {
+      return respondJson(
+        response,
+        429,
+        { error: "rate limit exceeded" },
+        { "Retry-After": String(Math.ceil(globalRateLimiter.msUntilWindowEnd() / 1000)) },
       );
     }
     const contentLengthHeader = request.headers["content-length"];
@@ -629,7 +698,7 @@ async function handleBugReportPost(request, response, settings, rateLimiter) {
     }
     const id = crypto.randomUUID();
     const received = new Date().toISOString();
-    await storeReport(settings.reportsDir, id, received, parsedBody);
+    await enqueueStorageWrite(settings, () => storeReport(settings, id, received, parsedBody));
     respondJson(response, 201, { id, received });
     console.log(`bug-report stored id=${id} bytes=${requestBody.length} ip=${clientKey}`);
     void notifyDiscord(settings.notifyWebhookUrl, id, received, parsedBody);
@@ -641,10 +710,12 @@ async function handleBugReportPost(request, response, settings, rateLimiter) {
 
 export function createBugReportServer(config = {}) {
   const settings = normalizeConfig(config);
+  settings.storage = { totalBytes: 0, sweepChain: Promise.resolve() };
   const rateLimiter = new FixedWindowRateLimiter(settings.rateLimitPerHour, RATE_LIMIT_WINDOW_MS);
+  const globalRateLimiter = new FixedWindowRateLimiter(settings.globalRateLimitPerHour, RATE_LIMIT_WINDOW_MS);
   const server = http.createServer((request, response) => {
     try {
-      routeRequest(request, response, settings, rateLimiter);
+      routeRequest(request, response, settings, rateLimiter, globalRateLimiter);
     } catch (error) {
       console.error("bug-report request routing failed:", error);
       respondJson(response, 500, { error: "internal server error" });
@@ -654,12 +725,13 @@ export function createBugReportServer(config = {}) {
     if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
   });
   server.ready = prepareStorage(settings);
-  server.ready.catch(() => {});
+  settings.storage.sweepChain = server.ready.catch(() => {});
+  server.runSweep = () => enqueueStorageSweep(settings);
   return server;
 }
 
 async function main() {
-  const config = loadConfigFromEnv(process.env);
+  const config = normalizeConfig(loadConfigFromEnv(process.env));
   const server = createBugReportServer(config);
   try {
     await server.ready;
@@ -669,7 +741,7 @@ async function main() {
     return;
   }
   const retentionTimer = setInterval(() => {
-    runRetentionSweep(config.reportsDir, config.retentionDays, Date.now(), config.maxTotalBytes).catch((error) => {
+    server.runSweep().catch((error) => {
       console.error("bug-report retention sweep failed:", error);
     });
   }, RETENTION_SWEEP_INTERVAL_MS);

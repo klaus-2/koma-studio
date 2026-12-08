@@ -6,6 +6,7 @@ pub mod desktop;
 pub mod desktop_integrations;
 pub mod desktop_updater;
 pub mod discord;
+pub mod discord_webhook_secret;
 pub mod images;
 pub mod logging;
 pub mod models;

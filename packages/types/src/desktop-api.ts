@@ -600,6 +600,9 @@ export const desktopCommandChannels = {
     },
     discordWebhook: {
       send: "desktop-api:discord-webhook:send",
+      loadSecretUrl: "desktop-api:discord-webhook:secret-url:load",
+      saveSecretUrl: "desktop-api:discord-webhook:secret-url:save",
+      clearSecretUrl: "desktop-api:discord-webhook:secret-url:clear",
     },
     bugReport: {
       prepare: "desktop-api:bug-report:prepare",
@@ -772,6 +775,9 @@ export interface DesktopApiNamespace {
   };
   discordWebhook: {
     send(payload: DiscordWebhookPayload): Promise<DiscordWebhookSendResult>;
+    loadSecretUrl?(): Promise<string | null>;
+    saveSecretUrl?(url: string): Promise<void>;
+    clearSecretUrl?(): Promise<void>;
   };
   bugReport: {
     prepare(): Promise<DesktopBugReportPrepareResult>;

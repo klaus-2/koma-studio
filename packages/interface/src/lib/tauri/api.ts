@@ -775,6 +775,12 @@ const tauriDesktopBridge: IDesktopBridge = {
     discordWebhook: {
       send: (payload: DiscordWebhookPayload) =>
         invokeCommand(desktopCommandChannels.api.discordWebhook.send, { payload }),
+      loadSecretUrl: () =>
+        invokeCommand<string | null>(desktopCommandChannels.api.discordWebhook.loadSecretUrl),
+      saveSecretUrl: (url: string) =>
+        invokeCommand(desktopCommandChannels.api.discordWebhook.saveSecretUrl, { url }),
+      clearSecretUrl: () =>
+        invokeCommand(desktopCommandChannels.api.discordWebhook.clearSecretUrl),
     },
     bugReport: {
       prepare: () => invokeCommand(desktopCommandChannels.api.bugReport.prepare),

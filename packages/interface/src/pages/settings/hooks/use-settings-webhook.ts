@@ -1,12 +1,14 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import type { TranslationKey } from '../../../i18n/messages';
 import type { useI18n } from '../../../i18n';
 import {
   loadWebhookConfig,
+  loadWebhookConfigAsync,
   normalizeWebhookConfig,
   saveWebhookConfig,
   sendDiscordWebhookTest,
+  waitForWebhookConfigSave,
   validateDiscordWebhookUrl,
   type DiscordWebhookConfig,
   type DiscordWebhookEventKey,
@@ -27,6 +29,16 @@ export const useSettingsWebhook = ({ t }: UseSettingsWebhookArgs) => {
   const [webhookSaved, setWebhookSaved] = useState(false);
   const [webhookFeedback, setWebhookFeedback] = useState<WebhookFeedbackState>(null);
 
+  useEffect(() => {
+    let active = true;
+    void loadWebhookConfigAsync().then((config) => {
+      if (active) setWebhook(config);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const updateWebhook = useCallback(<K extends keyof DiscordWebhookConfig>(key: K, val: DiscordWebhookConfig[K]) => {
     setWebhook((prev) => ({ ...prev, [key]: val }));
     setWebhookSaved(false);
@@ -42,7 +54,7 @@ export const useSettingsWebhook = ({ t }: UseSettingsWebhookArgs) => {
     setWebhookFeedback(null);
   }, []);
 
-  const saveWebhook = useCallback(() => {
+  const saveWebhook = useCallback(async () => {
     const normalized = normalizeWebhookConfig(webhook);
     const shouldValidateUrl = normalized.enabled || normalized.url.trim().length > 0;
     if (shouldValidateUrl) {
@@ -57,6 +69,12 @@ export const useSettingsWebhook = ({ t }: UseSettingsWebhookArgs) => {
     }
 
     const savedConfig = saveWebhookConfig(normalized);
+    try {
+      await waitForWebhookConfigSave();
+    } catch {
+      setWebhookFeedback({ type: "error", message: t("settings.integrations.discord.error") });
+      return;
+    }
     setWebhook(savedConfig);
     setWebhookSaved(true);
     setWebhookFeedback({ type: "success", message: t("settings.integrations.discord.success") });

@@ -16,6 +16,7 @@ from starlette.background import BackgroundTask
 from PIL import Image, UnidentifiedImageError
 
 from routers._boundary import read_upload_bytes
+from utils.pdf_lossless import ArchiveEntryLimitError
 
 try:
     import py7zr  # type: ignore[import-not-found]
@@ -149,6 +150,14 @@ def _select_image_entries(
             continue
         kept.append(entry_name)
     return kept
+
+
+def _archive_limit_kwargs(budget_bytes: int) -> dict[str, int]:
+    return {
+        "max_entries": _MAX_ENTRIES,
+        "max_entry_bytes": _MAX_ENTRY_BYTES,
+        "budget_bytes": min(budget_bytes, _MAX_REQUEST_OUTPUT_BYTES),
+    }
 
 
 def _read_factory_payload(entry_file: Any) -> bytes:
@@ -362,7 +371,9 @@ async def _read_upload_items(
     if file_ext in RAR_ARCHIVE_EXTENSIONS:
         from utils.pdf_lossless import extract_rar_images
 
-        rar_items = await asyncio.to_thread(extract_rar_images, payload)
+        rar_items = await asyncio.to_thread(
+            extract_rar_images, payload, **_archive_limit_kwargs(budget_bytes)
+        )
         return [
             {
                 "source_file": source_file,
@@ -375,7 +386,9 @@ async def _read_upload_items(
     if file_ext == ".epub":
         from utils.pdf_lossless import extract_epub_images
 
-        epub_items = await asyncio.to_thread(extract_epub_images, payload)
+        epub_items = await asyncio.to_thread(
+            extract_epub_images, payload, **_archive_limit_kwargs(budget_bytes)
+        )
         return [
             {
                 "source_file": source_file,
@@ -421,6 +434,8 @@ async def ingest_images(files: list[UploadFile] = File(...)):
                 file_ext=file_ext,
                 budget_bytes=remaining_bytes,
             )
+        except ArchiveEntryLimitError as exc:
+            raise HTTPException(status_code=413, detail=f"{source_file}: {exc}") from exc
         except RuntimeError as exc:
             warnings.append(f"{source_file}: {exc}")
             continue

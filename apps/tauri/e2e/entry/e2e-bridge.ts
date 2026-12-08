@@ -186,6 +186,10 @@ const desktop: IDesktopBridge = {
     discordWebhook: {
       send: (payload) =>
         call(channels.api.discordWebhook.send, { payload }),
+      loadSecretUrl: () => call(channels.api.discordWebhook.loadSecretUrl),
+      saveSecretUrl: (url) =>
+        call(channels.api.discordWebhook.saveSecretUrl, { url }),
+      clearSecretUrl: () => call(channels.api.discordWebhook.clearSecretUrl),
     },
     bugReport: {
       prepare: () => call(channels.api.bugReport.prepare),

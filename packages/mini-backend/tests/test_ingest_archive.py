@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from PIL import Image
@@ -19,6 +20,12 @@ if str(MINI_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(MINI_BACKEND_DIR))
 
 from _import_guard import optional_import_error
+import utils.pdf_lossless as pdf_lossless
+EPUB_IMPORT_ERROR: Exception | None = None
+try:
+    from utils.pdf_lossless import ArchiveEntryLimitError, extract_epub_images
+except Exception as exc:  # pragma: no cover - optional runtime deps
+    EPUB_IMPORT_ERROR = optional_import_error(exc)
 
 IMPORT_ERROR: Exception | None = None
 try:
@@ -196,6 +203,175 @@ class ZipIngestTests(unittest.TestCase):
 
         self.assertEqual(items, [])
         self.assertEqual(warnings, ["chapter.cbz: output exceeds the supported size, remaining items skipped"])
+
+
+@unittest.skipIf(
+    IMPORT_ERROR is not None or EPUB_IMPORT_ERROR is not None,
+    f"optional runtime dependencies missing: {IMPORT_ERROR or EPUB_IMPORT_ERROR}",
+)
+class EpubIngestTests(unittest.TestCase):
+    def test_valid_epub_returns_png_items(self) -> None:
+        payload = _build_zip([("p0.png", _png_bytes(30)), ("p1.png", _png_bytes(31))])
+
+        items = extract_epub_images(
+            payload, max_entries=10, max_entry_bytes=1024 * 1024, budget_bytes=1024 * 1024
+        )
+
+        self.assertEqual([name for name, _ in items], ["p0.png", "p1.png"])
+        for _, png_bytes in items:
+            with Image.open(BytesIO(png_bytes)) as image:
+                self.assertEqual(image.format, "PNG")
+
+    def test_entry_count_limit_rejects_before_decoding(self) -> None:
+        payload = _build_zip([(f"p{index}.png", _png_bytes(40 + index)) for index in range(3)])
+
+        with self.assertRaises(ArchiveEntryLimitError):
+            extract_epub_images(
+                payload, max_entries=2, max_entry_bytes=1024 * 1024, budget_bytes=1024 * 1024
+            )
+
+    def test_non_image_entries_count_toward_entry_limit(self) -> None:
+        payload = _build_zip(
+            [
+                ("meta0.xhtml", b"<html/>"),
+                ("meta1.xhtml", b"<html/>"),
+                ("p0.png", _png_bytes(44)),
+            ]
+        )
+
+        with self.assertRaises(ArchiveEntryLimitError):
+            extract_epub_images(
+                payload, max_entries=2, max_entry_bytes=1024 * 1024, budget_bytes=1024 * 1024
+            )
+
+    def test_declared_entry_size_limit_rejects_before_reading(self) -> None:
+        png = _png_bytes(41)
+        payload = _build_zip([("big.png", png)])
+
+        with self.assertRaises(ArchiveEntryLimitError):
+            extract_epub_images(
+                payload, max_entries=10, max_entry_bytes=len(png) - 1, budget_bytes=1024 * 1024
+            )
+
+    def test_total_budget_limit_rejects_second_entry(self) -> None:
+        first = _png_bytes(42)
+        second = _png_bytes(43)
+        payload = _build_zip([("p0.png", first), ("p1.png", second)])
+
+        with self.assertRaises(ArchiveEntryLimitError):
+            extract_epub_images(
+                payload,
+                max_entries=10,
+                max_entry_bytes=1024 * 1024,
+                budget_bytes=len(first) + 1,
+            )
+
+    def test_http_large_archive_returns_413(self) -> None:
+        if APP_IMPORT_ERROR is not None:
+            self.skipTest(f"backend app unavailable: {APP_IMPORT_ERROR}")
+        payload = _build_zip([(f"p{index}.png", _png_bytes(50 + index)) for index in range(3)])
+        client = TestClient(mini_app.app)
+        with patch.object(ingest, "_MAX_ENTRIES", 2):
+            response = client.post(
+                "/ingest/images",
+                files=[("files", ("chapter.epub", payload, "application/epub+zip"))],
+            )
+
+        self.assertEqual(response.status_code, 413)
+        self.assertIn("archive", response.json()["detail"])
+
+
+@unittest.skipIf(IMPORT_ERROR is not None, f"optional runtime dependencies missing: {IMPORT_ERROR}")
+class RarIngestTests(unittest.TestCase):
+    @staticmethod
+    def _fake_rar(payloads: list[tuple[str, bytes]], *, declared_sizes: dict[str, int] | None = None):
+        sizes = declared_sizes or {}
+
+        class FakeInfo:
+            def __init__(self, name: str, data: bytes) -> None:
+                self.filename = name
+                self.is_dir = False
+                self.file_size = sizes.get(name, len(data))
+
+        class FakeRarFile:
+            def __init__(self, _payload: bytes) -> None:
+                self.payloads = payloads
+
+            def __enter__(self) -> "FakeRarFile":
+                return self
+
+            def __exit__(self, *_args: object) -> bool:
+                return False
+
+            def infolist(self) -> list[FakeInfo]:
+                return [FakeInfo(name, data) for name, data in payloads]
+
+            def open(self, info: FakeInfo, mode: str = "r") -> BytesIO:
+                data = next(data for name, data in payloads if name == info.filename)
+                return BytesIO(data + b"x" * 32)
+
+        return SimpleNamespace(RarFile=FakeRarFile)
+
+    def _extract(self, payloads: list[tuple[str, bytes]], *, max_entries: int, max_entry_bytes: int, budget_bytes: int, declared_sizes: dict[str, int] | None = None):
+        fake_rar = self._fake_rar(payloads, declared_sizes=declared_sizes)
+        with patch.dict(sys.modules, {"rarfile": fake_rar}), patch.object(
+            pdf_lossless, "_HAS_RARFILE", True
+        ):
+            from utils.pdf_lossless import extract_rar_images
+
+            return extract_rar_images(
+                b"fake-rar",
+                max_entries=max_entries,
+                max_entry_bytes=max_entry_bytes,
+                budget_bytes=budget_bytes,
+            )
+
+    def test_valid_rar_bytes_become_png_items(self) -> None:
+        items = self._extract(
+            [("p0.png", _png_bytes(60)), ("p1.png", _png_bytes(61))],
+            max_entries=10,
+            max_entry_bytes=1024 * 1024,
+            budget_bytes=1024 * 1024,
+        )
+        self.assertEqual([name for name, _ in items], ["p0.png", "p1.png"])
+
+    def test_entry_count_and_declared_size_limits_apply(self) -> None:
+        png = _png_bytes(62)
+        with self.assertRaises(ArchiveEntryLimitError):
+            self._extract(
+                [("p0.png", png), ("p1.png", png), ("p2.png", png)],
+                max_entries=2,
+                max_entry_bytes=1024 * 1024,
+                budget_bytes=1024 * 1024,
+            )
+        with self.assertRaises(ArchiveEntryLimitError):
+            self._extract(
+                [("p0.png", png)],
+                max_entries=10,
+                max_entry_bytes=len(png) - 1,
+                budget_bytes=1024 * 1024,
+            )
+
+    def test_chunked_read_enforces_cap_when_header_understates_size(self) -> None:
+        png = _png_bytes(63)
+        with self.assertRaises(ArchiveEntryLimitError):
+            self._extract(
+                [("p0.png", png)],
+                max_entries=10,
+                max_entry_bytes=len(png) - 1,
+                budget_bytes=1024 * 1024,
+                declared_sizes={"p0.png": 1},
+            )
+
+    def test_non_image_entries_count_toward_rar_entry_limit(self) -> None:
+        png = _png_bytes(64)
+        with self.assertRaises(ArchiveEntryLimitError):
+            self._extract(
+                [("note1.txt", b"a"), ("note2.txt", b"b"), ("p0.png", png)],
+                max_entries=2,
+                max_entry_bytes=1024 * 1024,
+                budget_bytes=1024 * 1024,
+            )
 
 
 @unittest.skipIf(IMPORT_ERROR is not None, f"optional runtime dependencies missing: {IMPORT_ERROR}")

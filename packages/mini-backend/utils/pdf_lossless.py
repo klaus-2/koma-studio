@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from io import BytesIO
 import importlib.util
+from typing import IO
 import zipfile
 
 from PIL import Image
@@ -97,37 +98,119 @@ def extract_pdf_images_lossless(
     return extracted
 
 
-def extract_epub_images(payload: bytes) -> list[tuple[str, bytes]]:
+class ArchiveEntryLimitError(Exception):
+    """An archive exceeds the caller's entry count or byte budget."""
+
+
+def _read_limited_entry(
+    handle: IO[bytes],
+    *,
+    max_entry_bytes: int,
+    budget_bytes: int,
+    consumed_bytes: int,
+    chunk_size: int = 64 * 1024,
+) -> tuple[bytes, int]:
+    """Read one entry in bounded chunks without trusting its declared size."""
+    chunks: list[bytes] = []
+    entry_bytes = 0
+    while True:
+        chunk = handle.read(chunk_size)
+        if not chunk:
+            break
+        entry_bytes += len(chunk)
+        if entry_bytes > max_entry_bytes or consumed_bytes + entry_bytes > budget_bytes:
+            raise ArchiveEntryLimitError(
+                f"entry exceeds the extraction limit after {entry_bytes} bytes"
+            )
+        chunks.append(chunk)
+    return b"".join(chunks), consumed_bytes + entry_bytes
+
+
+def _is_archive_dir(info: object) -> bool:
+    is_dir = getattr(info, "is_dir", None)
+    if callable(is_dir):
+        return bool(is_dir())
+    if isinstance(is_dir, bool):
+        return is_dir
+    filename = str(getattr(info, "filename", ""))
+    return filename.endswith(("/", "\\"))
+
+
+def extract_epub_images(
+    payload: bytes,
+    *,
+    max_entries: int,
+    max_entry_bytes: int,
+    budget_bytes: int,
+) -> list[tuple[str, bytes]]:
     items: list[tuple[str, bytes]] = []
+    consumed_bytes = 0
     with zipfile.ZipFile(BytesIO(payload), mode="r") as zf:
-        names = sorted(
-            (n for n in zf.namelist() if n.lower().endswith(_IMAGE_EXTS)),
-            key=str.lower,
+        all_infos = zf.infolist()
+        if len(all_infos) > max_entries:
+            raise ArchiveEntryLimitError("archive contains too many entries")
+        infos = sorted(
+            (
+                info
+                for info in all_infos
+                if not _is_archive_dir(info) and info.filename.lower().endswith(_IMAGE_EXTS)
+            ),
+            key=lambda info: info.filename.lower(),
         )
-        for name in names:
-            raw = zf.read(name)
+        for info in infos:
+            if info.file_size > max_entry_bytes or consumed_bytes + info.file_size > budget_bytes:
+                raise ArchiveEntryLimitError("archive entry exceeds the maximum entry size")
+            with zf.open(info, mode="r") as handle:
+                raw, consumed_bytes = _read_limited_entry(
+                    handle,
+                    max_entry_bytes=max_entry_bytes,
+                    budget_bytes=budget_bytes,
+                    consumed_bytes=consumed_bytes,
+                )
             with Image.open(BytesIO(raw)) as img:
                 buf = BytesIO()
                 img.convert("RGB").save(buf, format="PNG")
-                items.append((name, buf.getvalue()))
+                items.append((info.filename, buf.getvalue()))
     return items
 
 
-def extract_rar_images(payload: bytes) -> list[tuple[str, bytes]]:
+def extract_rar_images(
+    payload: bytes,
+    *,
+    max_entries: int,
+    max_entry_bytes: int,
+    budget_bytes: int,
+) -> list[tuple[str, bytes]]:
     if not _HAS_RARFILE:
         raise RuntimeError("CBR/RAR support requires optional 'rarfile' dependency")
     import rarfile  # type: ignore[import-not-found]
 
     items: list[tuple[str, bytes]] = []
+    consumed_bytes = 0
     with rarfile.RarFile(BytesIO(payload)) as rf:
-        names = sorted(
-            (n for n in rf.namelist() if n.lower().endswith(_IMAGE_EXTS)),
-            key=str.lower,
+        all_infos = rf.infolist()
+        if len(all_infos) > max_entries:
+            raise ArchiveEntryLimitError("archive contains too many entries")
+        infos = sorted(
+            (
+                info
+                for info in all_infos
+                if not _is_archive_dir(info) and info.filename.lower().endswith(_IMAGE_EXTS)
+            ),
+            key=lambda info: info.filename.lower(),
         )
-        for name in names:
-            raw = rf.read(name)
+        for info in infos:
+            if info.file_size > max_entry_bytes or consumed_bytes + info.file_size > budget_bytes:
+                raise ArchiveEntryLimitError("archive entry exceeds the maximum entry size")
+            with rf.open(info, mode="r") as handle:
+                raw, consumed_bytes = _read_limited_entry(
+                    handle,
+                    max_entry_bytes=max_entry_bytes,
+                    budget_bytes=budget_bytes,
+                    consumed_bytes=consumed_bytes,
+                )
             with Image.open(BytesIO(raw)) as img:
                 buf = BytesIO()
                 img.convert("RGB").save(buf, format="PNG")
-                items.append((name, buf.getvalue()))
+                items.append((info.filename, buf.getvalue()))
     return items

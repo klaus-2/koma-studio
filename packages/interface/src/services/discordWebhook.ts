@@ -80,6 +80,7 @@ const MAX_DEDUPE_ENTRIES = 300;
 const MAX_ERROR_LENGTH = 300;
 const MAX_FIELD_VALUE_LENGTH = 500;
 
+
 const WEBHOOK_EVENT_META: Record<DiscordWebhookEventKey, DiscordWebhookEventMeta> = {
   processStart: {
     title: "Processamento iniciado",
@@ -139,6 +140,31 @@ export const DEFAULT_WEBHOOK_CONFIG: DiscordWebhookConfig = {
     updateError: true,
   },
 };
+
+type DiscordWebhookSecretApi = {
+  loadSecretUrl(): Promise<string | null>;
+  saveSecretUrl(url: string): Promise<void>;
+  clearSecretUrl(): Promise<void>;
+};
+
+interface DiscordWebhookLocalRecord {
+  enabled: boolean;
+  botName: string;
+  events: DiscordWebhookEventsConfig;
+  url?: string;
+}
+
+let hydratedConfig: DiscordWebhookConfig | null = null;
+let hydratePromise: Promise<DiscordWebhookConfig> | null = null;
+let pendingSave: Promise<DiscordWebhookConfig> = Promise.resolve({
+  ...DEFAULT_WEBHOOK_CONFIG,
+  events: { ...DEFAULT_WEBHOOK_CONFIG.events },
+});
+
+const cloneDefaultConfig = (): DiscordWebhookConfig => ({
+  ...DEFAULT_WEBHOOK_CONFIG,
+  events: { ...DEFAULT_WEBHOOK_CONFIG.events },
+});
 
 const sanitizeText = (value: unknown, maxLength: number): string => {
   if (typeof value !== "string") {
@@ -255,29 +281,122 @@ export const normalizeWebhookConfig = (value: unknown): DiscordWebhookConfig => 
   };
 };
 
-export const loadWebhookConfig = (): DiscordWebhookConfig => {
-  if (typeof window === "undefined" || !window.localStorage) {
-    return { ...DEFAULT_WEBHOOK_CONFIG, events: { ...DEFAULT_WEBHOOK_CONFIG.events } };
-  }
-
+const readLocalConfig = (): DiscordWebhookConfig => {
+  if (typeof window === "undefined" || !window.localStorage) return cloneDefaultConfig();
   try {
     const raw = window.localStorage.getItem(WEBHOOK_STORAGE_KEY);
-    if (!raw) {
-      return { ...DEFAULT_WEBHOOK_CONFIG, events: { ...DEFAULT_WEBHOOK_CONFIG.events } };
-    }
+    if (!raw) return cloneDefaultConfig();
     return normalizeWebhookConfig(JSON.parse(raw));
   } catch {
-    return { ...DEFAULT_WEBHOOK_CONFIG, events: { ...DEFAULT_WEBHOOK_CONFIG.events } };
+    return cloneDefaultConfig();
   }
+};
+
+const writeLocalConfig = (config: DiscordWebhookConfig): void => {
+  if (typeof window === "undefined" || !window.localStorage) return;
+  const record: DiscordWebhookLocalRecord = {
+    enabled: config.enabled,
+    botName: config.botName,
+    events: config.events,
+    url: "",
+  };
+  window.localStorage.setItem(WEBHOOK_STORAGE_KEY, JSON.stringify(record));
+};
+
+const getSecretApi = (): DiscordWebhookSecretApi | null => {
+  const api = desktopBridge.desktop?.api?.discordWebhook;
+  if (!api) return null;
+  if (
+    typeof api.loadSecretUrl !== "function" ||
+    typeof api.saveSecretUrl !== "function" ||
+    typeof api.clearSecretUrl !== "function"
+  ) {
+    return null;
+  }
+  return {
+    loadSecretUrl: api.loadSecretUrl,
+    saveSecretUrl: api.saveSecretUrl,
+    clearSecretUrl: api.clearSecretUrl,
+  };
+};
+
+const hydrateWebhookConfig = (): Promise<DiscordWebhookConfig> => {
+  if (hydratedConfig !== null) return Promise.resolve(hydratedConfig);
+  if (hydratePromise !== null) return hydratePromise;
+  const local = readLocalConfig();
+  const api = getSecretApi();
+  if (!api) {
+    hydratedConfig = local;
+    return Promise.resolve(local);
+  }
+  hydratePromise = (async () => {
+    try {
+      const secretUrl = await api.loadSecretUrl();
+      const legacyUrl = local.url.trim();
+      if (secretUrl === null && legacyUrl.length > 0) {
+        await api.saveSecretUrl(legacyUrl);
+        if (hydratedConfig !== null) return hydratedConfig;
+        const migrated = normalizeWebhookConfig({ ...local, url: legacyUrl });
+        writeLocalConfig(migrated);
+        hydratedConfig = migrated;
+        return migrated;
+      }
+      if (hydratedConfig !== null) return hydratedConfig;
+      const config = normalizeWebhookConfig({ ...local, url: secretUrl ?? "" });
+      if (legacyUrl.length > 0) {
+        writeLocalConfig(config);
+      }
+      hydratedConfig = config;
+      return config;
+    } catch {
+      // Keep any legacy localStorage URL untouched when keychain migration fails.
+      return hydratedConfig ?? local;
+    } finally {
+      hydratePromise = null;
+    }
+  })();
+  return hydratePromise;
+};
+
+export const loadWebhookConfig = (): DiscordWebhookConfig => {
+  if (hydratedConfig !== null) return { ...hydratedConfig, events: { ...hydratedConfig.events } };
+  return readLocalConfig();
+};
+
+export const loadWebhookConfigAsync = async (): Promise<DiscordWebhookConfig> => {
+  const config = await hydrateWebhookConfig();
+  return { ...config, events: { ...config.events } };
 };
 
 export const saveWebhookConfig = (config: DiscordWebhookConfig): DiscordWebhookConfig => {
   const normalized = normalizeWebhookConfig(config);
-  if (typeof window === "undefined" || !window.localStorage) {
-    return normalized;
+  hydratedConfig = { ...normalized, events: { ...normalized.events } };
+  writeLocalConfig(normalized);
+  const api = getSecretApi();
+  if (!api) {
+    pendingSave = Promise.resolve(hydratedConfig);
+    return { ...normalized, events: { ...normalized.events } };
   }
-  window.localStorage.setItem(WEBHOOK_STORAGE_KEY, JSON.stringify(normalized));
-  return normalized;
+  pendingSave = pendingSave
+    .catch(() => undefined)
+    .then(async () => {
+      if (normalized.url.trim()) await api.saveSecretUrl(normalized.url);
+      else await api.clearSecretUrl();
+      return hydratedConfig ?? normalized;
+    });
+  pendingSave.catch(() => undefined);
+  return { ...normalized, events: { ...normalized.events } };
+};
+
+export const waitForWebhookConfigSave = async (): Promise<DiscordWebhookConfig> => {
+  const config = await pendingSave;
+  return { ...config, events: { ...config.events } };
+};
+
+export const resetWebhookConfigCacheForTests = (): void => {
+  hydratedConfig = null;
+  hydratePromise = null;
+  pendingSave = Promise.resolve(cloneDefaultConfig());
 };
 
 const readDedupeCache = (): Record<string, number> => {
@@ -541,6 +660,8 @@ export const sendDiscordWebhookEvent = async (
   eventKey: DiscordWebhookEventKey,
   context: DiscordWebhookEventContext = {},
 ): Promise<{ sent: boolean; reason?: string; result?: DiscordWebhookSendResult }> => {
+  await hydrateWebhookConfig();
+  await waitForWebhookConfigSave();
   const config = loadWebhookConfig();
   if (!config.enabled) {
     return { sent: false, reason: "disabled" };

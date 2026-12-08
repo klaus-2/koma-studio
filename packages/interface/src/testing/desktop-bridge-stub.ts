@@ -25,6 +25,7 @@ export interface DesktopBridgeStubExtras {
   workspaceListBackups?: IDesktopBridge["workspace"]["listBackups"];
   workspaceRestoreBackup?: IDesktopBridge["workspace"]["restoreBackup"];
   sessionLog?: IDesktopBridge["sessionLog"];
+  discordWebhook?: IDesktopBridge["api"]["discordWebhook"];
   filesReadForwarded?: IDesktopBridge["files"]["readForwarded"];
   files?: IDesktopBridge["files"];
 }
@@ -109,8 +110,11 @@ export const createDesktopBridgeStub = (
       saveConfig: async () => unavailable("api.imgur.saveConfig"),
       uploadImages: async () => unavailable("api.imgur.uploadImages"),
     },
-    discordWebhook: {
+    discordWebhook: extras?.discordWebhook ?? {
       send: async () => unavailable("api.discordWebhook.send"),
+      loadSecretUrl: async () => unavailable("api.discordWebhook.loadSecretUrl"),
+      saveSecretUrl: async () => unavailable("api.discordWebhook.saveSecretUrl"),
+      clearSecretUrl: async () => unavailable("api.discordWebhook.clearSecretUrl"),
     },
     bugReport: {
       prepare: async () => unavailable("api.bugReport.prepare"),

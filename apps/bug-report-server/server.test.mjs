@@ -259,7 +259,7 @@ test("retention sweep removes expired files, keeps fresh files, prunes emptied m
   await fs.writeFile(survivingFile, "{}");
   await fs.utimes(survivingFile, now / 1000, now / 1000);
   const result = await runRetentionSweep(reportsDir, 180, now);
-  assert.deepEqual(result, { deletedFiles: 1, deletedDirectories: 1 });
+  assert.deepEqual(result, { deletedFiles: 1, deletedDirectories: 1, totalBytes: 2 });
   await assert.rejects(() => fs.access(expiredFile), /ENOENT/);
   await assert.rejects(() => fs.access(expiredDirectory), /ENOENT/);
   await assert.doesNotReject(() => fs.access(survivingFile));
@@ -281,10 +281,10 @@ test("retention sweep enforces the total bytes budget oldest-first", async (t) =
   const newest = await makeFile("newest.json", 100, now - 1 * 24 * 60 * 60 * 1000);
 
   const withinBudget = await runRetentionSweep(reportsDir, 180, now, 400);
-  assert.deepEqual(withinBudget, { deletedFiles: 0, deletedDirectories: 0 });
+  assert.deepEqual(withinBudget, { deletedFiles: 0, deletedDirectories: 0, totalBytes: 300 });
 
   const overBudget = await runRetentionSweep(reportsDir, 180, now, 250);
-  assert.deepEqual(overBudget, { deletedFiles: 1, deletedDirectories: 0 });
+  assert.deepEqual(overBudget, { deletedFiles: 1, deletedDirectories: 0, totalBytes: 200 });
   await assert.rejects(() => fs.access(oldest), /ENOENT/);
   await assert.doesNotReject(() => fs.access(middle));
   await assert.doesNotReject(() => fs.access(newest));
@@ -339,7 +339,6 @@ test("discord notify posts multipart files to a reachable webhook", async (t) =>
   const { id } = await response.json();
   await waitFor(() => deliveries.length > 0, 2000, 25);
   assert.equal(deliveries.length, 1, "multipart delivery only");
-  const boundary = /boundary=([^;]+)/.exec(deliveries[0].contentType)[1];
   assert.ok(deliveries[0].body.includes(`name="files[0]"; filename="screenshot.png"`));
   assert.ok(deliveries[0].body.includes(`name="files[1]"; filename="session.log"`));
   assert.ok(deliveries[0].body.includes("log line"));
@@ -388,6 +387,40 @@ test("discord notify falls back to the plain embed when multipart is rejected", 
   assert.equal(deliveries[1].multipart, false);
   const delivery = JSON.parse(deliveries[1].body);
   assert.equal(delivery.embeds[0].title, "Renderer crash while exporting");
+  assert.equal(delivery.attachments, undefined);
+  assert.match(
+    delivery.embeds[0].fields.find((field) => field.name === "files").value,
+    /attachments omitted in fallback/,
+  );
+});
+
+test("discord notify preserves non-fallback files label when report has no attachments", async (t) => {
+  const deliveries = [];
+  const webhook = http.createServer((request, response) => {
+    const chunks = [];
+    request.on("data", (chunk) => chunks.push(chunk));
+    request.on("end", () => {
+      deliveries.push(Buffer.concat(chunks).toString("utf8"));
+      response.writeHead(204);
+      response.end();
+    });
+  });
+  await new Promise((resolve) => webhook.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    webhook.closeAllConnections();
+    return new Promise((resolve) => webhook.close(resolve));
+  });
+  const webhookUrl = `http://127.0.0.1:${webhook.address().port}/hook`;
+  const { base } = await withServer(t, { notifyWebhookUrl: webhookUrl });
+  const response = await postJson(base, minimalReport());
+  assert.equal(response.status, 201);
+  await waitFor(() => deliveries.length === 1, 2000, 25);
+  const delivery = JSON.parse(deliveries[0]);
+  assert.equal(delivery.attachments, undefined);
+  assert.equal(
+    delivery.embeds[0].fields.find((field) => field.name === "files").value,
+    "not included",
+  );
 });
 
 test("selectDiscordFiles sanitizes names, enforces count and byte budget", () => {
@@ -410,6 +443,40 @@ test("selectDiscordFiles sanitizes names, enforces count and byte budget", () =>
   assert.ok(result.selected.every((file) => !file.filename.includes("/")));
   assert.ok(result.selected.every((file) => !file.filename.includes("/")));
   assert.equal(result.omittedCount, 6);
+});
+
+async function listStoredFiles(reportsDir) {
+  const files = [];
+  const months = await fs.readdir(reportsDir, { withFileTypes: true });
+  for (const month of months) {
+    if (!month.isDirectory()) continue;
+    const monthPath = path.join(reportsDir, month.name);
+    for (const entry of await fs.readdir(monthPath, { withFileTypes: true })) {
+      if (entry.isFile()) files.push(path.join(monthPath, entry.name));
+    }
+  }
+  return files;
+}
+
+test("enforces maxTotalBytes on write without exceeding the configured budget", async (t) => {
+  const { base, reportsDir } = await withServer(t, { maxTotalBytes: 700 });
+  for (let index = 0; index < 5; index += 1) {
+    const response = await postJson(base, minimalReport(), { "x-forwarded-for": `203.0.113.${index + 20}` });
+    assert.equal(response.status, 201);
+  }
+  const stored = await listStoredFiles(reportsDir);
+  const sizes = await Promise.all(stored.map(async (filePath) => (await fs.stat(filePath)).size));
+  assert.ok(sizes.reduce((sum, size) => sum + size, 0) <= 700);
+});
+
+test("enforces the global hourly intake limit", async (t) => {
+  const { base } = await withServer(t, { globalRateLimitPerHour: 2 });
+  for (let index = 0; index < 2; index += 1) {
+    const response = await postJson(base, minimalReport(), { "x-forwarded-for": `203.0.113.${index + 40}` });
+    assert.equal(response.status, 201);
+  }
+  const limited = await postJson(base, minimalReport(), { "x-forwarded-for": "203.0.113.42" });
+  assert.equal(limited.status, 429);
 });
 
 test("health endpoints return ok on both paths", async (t) => {
