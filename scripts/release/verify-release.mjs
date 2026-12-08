@@ -48,20 +48,38 @@ const runGhJson = (args, { allowFailure = false } = {}) => {
   return JSON.parse(res.stdout);
 };
 
-const compareSemver = (a, b) => {
-  const parse = (raw) => {
-    const [core, pre = ""] = String(raw || "").trim().replace(/^v/i, "").split("-", 2);
-    const nums = core.split(".").map((n) => Number.parseInt(n, 10) || 0);
-    return { nums: [nums[0] || 0, nums[1] || 0, nums[2] || 0], pre };
-  };
-  const pa = parse(a);
-  const pb = parse(b);
+const parseSemver = (raw) => {
+  const [core, pre = ""] = String(raw || "").trim().replace(/^v/i, "").split("-", 2);
+  const nums = core.split(".").map((n) => Number.parseInt(n, 10) || 0);
+  return { nums: [nums[0] || 0, nums[1] || 0, nums[2] || 0], pre };
+};
+
+export const compareSemver = (a, b) => {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
   for (let i = 0; i < 3; i += 1) {
     if (pa.nums[i] !== pb.nums[i]) return pa.nums[i] - pb.nums[i];
   }
   if (!pa.pre && pb.pre) return 1;
   if (pa.pre && !pb.pre) return -1;
   return pa.pre.localeCompare(pb.pre);
+};
+
+const rejectAssetUrl = (modelId, asset) => {
+  if (!asset || typeof asset !== "object" || !Object.hasOwn(asset, "url") || asset.url == null) {
+    return null;
+  }
+  const url = String(asset.url).trim();
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return `invalid asset url in ${modelId}`;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return `invalid asset url in ${modelId}`;
+  }
+  return null;
 };
 
 export const validateModelAssetsJson = (rawText) => {
@@ -87,6 +105,10 @@ export const validateModelAssetsJson = (rawText) => {
       const size = Number(asset?.size || 0);
       if (!/^[0-9a-f]{64}$/i.test(sha) || !Number.isFinite(size) || size <= 0) {
         return { ok: false, reason: `invalid asset metadata in ${modelId}` };
+      }
+      const urlError = rejectAssetUrl(modelId, asset);
+      if (urlError) {
+        return { ok: false, reason: urlError };
       }
     }
   }

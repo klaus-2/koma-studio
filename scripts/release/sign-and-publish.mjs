@@ -101,8 +101,8 @@ const ghApiJsonOptional = (endpoint) => {
   }
 };
 
-export const extractReleaseNotes = (version) => {
-  const raw = fs.readFileSync(path.join(REPO_ROOT, "CHANGELOG.md"), "utf8");
+export const extractReleaseNotes = (version, repoRoot = REPO_ROOT) => {
+  const raw = fs.readFileSync(path.join(repoRoot, "CHANGELOG.md"), "utf8");
   const lines = raw.split(/\r?\n/);
   const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const startPattern = new RegExp(`^## \\[(?:v)?${escaped}\\]`);

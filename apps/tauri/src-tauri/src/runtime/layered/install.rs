@@ -24,6 +24,10 @@ use crate::runtime::profiles::{
     resolve_runtime_transfer_timeout, sha512_base64_file, write_runtime_selection,
 };
 
+#[path = "engine_stage.rs"]
+mod engine_stage;
+
+use self::engine_stage::extract_layered_engine_parts;
 use super::{
     manifest::{
         LayeredArtifactPart, LayeredOverlayDescriptor, LayeredRuntimeManifest, LayeredStateLedger,
@@ -36,7 +40,7 @@ use super::{
         read_bundled_overlay_metadata, verify_overlay_download_url,
     },
     resolve_active_layered_runtime,
-    tar_zst::{extract_tar_zst_file, sha256_hex_file},
+    tar_zst::sha256_hex_file,
 };
 
 pub(crate) use super::reconcile::reconcile_startup_overlay;
@@ -260,6 +264,50 @@ async fn download_once_with_resume<R: Runtime>(
     completed_bytes: u64,
     total_bytes: u64,
 ) -> Result<(), RuntimeError> {
+    let client = crate::security::cert_pinning::pinned_http_client(
+        app,
+        resolve_runtime_transfer_timeout(expected_size),
+    )
+    .map_err(|error| RuntimeError::Message(error.to_string()))?;
+    download_once_with_resume_with_client(
+        &client,
+        archive_url,
+        output_path,
+        expected_size,
+        || store.is_cancelled(),
+        |transferred, speed| {
+            patch_runtime_state(
+                app,
+                store,
+                MiniBackendRuntimePatch {
+                    status: Some("downloading".to_string()),
+                    progress: Some(Some(progress_snapshot(
+                        completed_bytes + transferred,
+                        total_bytes,
+                        speed,
+                    ))),
+                    last_error: Some(None),
+                    ..Default::default()
+                },
+            )?;
+            Ok(())
+        },
+    )
+    .await
+}
+
+pub(crate) async fn download_once_with_resume_with_client<C, F>(
+    client: &reqwest::Client,
+    archive_url: &str,
+    output_path: &Path,
+    expected_size: u64,
+    mut is_cancelled: C,
+    mut on_progress: F,
+) -> Result<(), RuntimeError>
+where
+    C: FnMut() -> bool,
+    F: FnMut(u64, f64) -> Result<(), RuntimeError>,
+{
     use std::io::Write;
 
     if let Some(parent) = output_path.parent() {
@@ -285,11 +333,6 @@ async fn download_once_with_resume<R: Runtime>(
             output_path.display()
         )));
     }
-    let client = crate::security::cert_pinning::pinned_http_client(
-        app,
-        resolve_runtime_transfer_timeout(expected_size),
-    )
-    .map_err(|error| RuntimeError::Message(error.to_string()))?;
     let mut request = client
         .get(archive_url)
         .timeout(resolve_runtime_transfer_timeout(expected_size));
@@ -323,7 +366,7 @@ async fn download_once_with_resume<R: Runtime>(
         .await
         .map_err(|_| RuntimeError::Message("HTTP 408 download chunk timed out after 30s.".into()))?
     {
-        if store.is_cancelled() {
+        if is_cancelled() {
             writer.flush()?;
             return Err(RuntimeError::Message(
                 "Runtime installation cancelled.".to_string(),
@@ -339,39 +382,13 @@ async fn download_once_with_resume<R: Runtime>(
             last_emit = Instant::now();
             let elapsed = ((now_millis().saturating_sub(started_at)).max(1) as f64) / 1000.0;
             let speed = (session_bytes as f64 / elapsed).round();
-            patch_runtime_state(
-                app,
-                store,
-                MiniBackendRuntimePatch {
-                    status: Some("downloading".to_string()),
-                    progress: Some(Some(progress_snapshot(
-                        completed_bytes + transferred,
-                        total_bytes,
-                        speed,
-                    ))),
-                    last_error: Some(None),
-                    ..Default::default()
-                },
-            )?;
+            on_progress(transferred, speed)?;
         }
     }
     writer.flush()?;
     let elapsed = ((now_millis().saturating_sub(started_at)).max(1) as f64) / 1000.0;
     let speed = (session_bytes as f64 / elapsed).round();
-    patch_runtime_state(
-        app,
-        store,
-        MiniBackendRuntimePatch {
-            status: Some("downloading".to_string()),
-            progress: Some(Some(progress_snapshot(
-                completed_bytes + transferred,
-                total_bytes,
-                speed,
-            ))),
-            last_error: Some(None),
-            ..Default::default()
-        },
-    )?;
+    on_progress(transferred, speed)?;
     Ok(())
 }
 
@@ -707,28 +724,8 @@ pub(crate) async fn install_layered_runtime_from_manifest<R: Runtime>(
             let py_rel_clone = python_rel.clone();
             let engine_dir_clone = engine_dir.clone();
             tokio::task::spawn_blocking(move || {
-                if tmp_clone.exists() {
-                    fs::remove_dir_all(&tmp_clone)?;
-                }
-                for part_path in &parts_clone {
-                    extract_tar_zst_file(part_path, &tmp_clone)?;
-                }
-                let staged_python = tmp_clone.join(&py_rel_clone);
-                if !staged_python.is_file() {
-                    return Err(RuntimeError::Integrity(format!(
-                        "extracted engine missing python entry: {}",
-                        py_rel_clone.display()
-                    )));
-                }
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let mut perms = fs::metadata(&staged_python)?.permissions();
-                    if perms.mode() & 0o111 == 0 {
-                        perms.set_mode(perms.mode() | 0o755);
-                        fs::set_permissions(&staged_python, perms)?;
-                    }
-                }
+                let staged_python =
+                    extract_layered_engine_parts(&parts_clone, &tmp_clone, &py_rel_clone)?;
                 // Proof-of-life import probe before swapping the new engine into place.
                 let mut probe_cmd = std::process::Command::new(&staged_python);
                 probe_cmd.args(["-c", "import fastapi, onnxruntime"]);

@@ -126,23 +126,21 @@ pub fn decide_update_strategy(
         return UpdateStrategy::UpToDate;
     }
 
-    if allow_hotswap {
-        if let Some(ui_bundle) = &manifest.ui_bundle {
-            let abi_ok = manifest.native_abi_version == current_native_abi
-                && ui_bundle.native_abi_version == current_native_abi;
-            let min_native_ok = match (
-                parse_semver_lenient(native_binary_version),
-                parse_semver_lenient(&manifest.min_native_version),
-                parse_semver_lenient(&ui_bundle.min_native_version),
-            ) {
-                (Some(native_v), Some(m_min), Some(ui_min)) => {
-                    native_v >= m_min && native_v >= ui_min
-                }
-                _ => false,
-            };
-            if abi_ok && min_native_ok {
-                return UpdateStrategy::UiHotswap(ui_bundle.clone());
+    if allow_hotswap && let Some(ui_bundle) = &manifest.ui_bundle {
+        let abi_ok = manifest.native_abi_version == current_native_abi
+            && ui_bundle.native_abi_version == current_native_abi;
+        let min_native_ok = match (
+            parse_semver_lenient(native_binary_version),
+            parse_semver_lenient(&manifest.min_native_version),
+            parse_semver_lenient(&ui_bundle.min_native_version),
+        ) {
+            (Some(native_v), Some(m_min), Some(ui_min)) => {
+                native_v >= m_min && native_v >= ui_min
             }
+            _ => false,
+        };
+        if abi_ok && min_native_ok {
+            return UpdateStrategy::UiHotswap(ui_bundle.clone());
         }
     }
 
@@ -154,12 +152,11 @@ fn decode_minisign_pubkey(raw: &str) -> Result<PublicKey, String> {
     if trimmed.contains("untrusted comment:") {
         return PublicKey::decode(trimmed).map_err(|error| format!("invalid public key: {error}"));
     }
-    if let Ok(bytes) = BASE64.decode(trimmed) {
-        if let Ok(text) = String::from_utf8(bytes) {
-            if let Ok(pk) = PublicKey::decode(&text) {
-                return Ok(pk);
-            }
-        }
+    if let Ok(bytes) = BASE64.decode(trimmed)
+        && let Ok(text) = String::from_utf8(bytes)
+        && let Ok(pk) = PublicKey::decode(&text)
+    {
+        return Ok(pk);
     }
     PublicKey::from_base64(trimmed).map_err(|error| format!("invalid public key: {error}"))
 }
@@ -331,6 +328,10 @@ pub async fn fetch_release_manifest<R: Runtime>(
         url,
     })
 }
+
+#[cfg(test)]
+#[path = "release_manifest_tests.rs"]
+pub(crate) mod crypto_tests;
 
 #[cfg(test)]
 mod tests {

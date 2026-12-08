@@ -166,7 +166,10 @@ pub fn extract_verified_overlay_atomic(
     if tmp_dir.exists() {
         let _ = fs::remove_dir_all(&tmp_dir);
     }
-    extract_tar_zst_file(archive_path, &tmp_dir)?;
+    if let Err(error) = extract_tar_zst_file(archive_path, &tmp_dir) {
+        let _ = fs::remove_dir_all(&tmp_dir);
+        return Err(error);
+    }
     if !is_overlay_dir_valid(&tmp_dir, entry, required_files) {
         let _ = fs::remove_dir_all(&tmp_dir);
         return Err(RuntimeError::Integrity(format!(

@@ -181,14 +181,14 @@ impl<R: Runtime> tauri::Assets<R> for HotswapAssets<R> {
     }
 
     fn get(&self, key: &AssetKey) -> Option<Cow<'_, [u8]>> {
-        if let Some(bundle_dir) = self.handle.active_bundle_dir() {
-            if let Some(rel) = sanitize_asset_key(key.as_ref()) {
-                let candidate = bundle_dir.join(rel);
-                if candidate.is_file() {
-                    if let Ok(bytes) = fs::read(&candidate) {
-                        return Some(Cow::Owned(bytes));
-                    }
-                }
+        if let Some(bundle_dir) = self.handle.active_bundle_dir()
+            && let Some(rel) = sanitize_asset_key(key.as_ref())
+        {
+            let candidate = bundle_dir.join(rel);
+            if candidate.is_file()
+                && let Ok(bytes) = fs::read(&candidate)
+            {
+                return Some(Cow::Owned(bytes));
             }
         }
         self.embedded.get(key)
@@ -274,16 +274,15 @@ pub fn resolve_startup_decision(
     if let (Some(native_v), Some(active_v)) = (
         parse_semver_lenient(native_pkg_version),
         parse_semver_lenient(&active),
-    ) {
-        if native_v >= active_v {
-            state.active_version = None;
-            state.previous_version = None;
-            state.pending_ack = false;
-            state.boot_failures = 0;
-            return StartupDecision::UseEmbedded {
-                state_changed: true,
-            };
-        }
+    ) && native_v >= active_v
+    {
+        state.active_version = None;
+        state.previous_version = None;
+        state.pending_ack = false;
+        state.boot_failures = 0;
+        return StartupDecision::UseEmbedded {
+            state_changed: true,
+        };
     }
 
     let mut changed = false;
@@ -298,14 +297,14 @@ pub fn resolve_startup_decision(
             state.active_version = state.previous_version.take();
             state.pending_ack = false;
             state.boot_failures = 0;
-            if let Some(ref fallback) = state.active_version {
-                if let Some(dir) = valid_bundle_dir(bundles_root, fallback, native_pkg_version) {
-                    return StartupDecision::UseBundle {
-                        version: fallback.clone(),
-                        dir,
-                        state_changed: true,
-                    };
-                }
+            if let Some(ref fallback) = state.active_version
+                && let Some(dir) = valid_bundle_dir(bundles_root, fallback, native_pkg_version)
+            {
+                return StartupDecision::UseBundle {
+                    version: fallback.clone(),
+                    dir,
+                    state_changed: true,
+                };
             }
             state.active_version = None;
             return StartupDecision::UseEmbedded {
@@ -325,15 +324,15 @@ pub fn resolve_startup_decision(
     state.active_version = None;
     state.pending_ack = false;
     state.boot_failures = 0;
-    if let Some(fallback) = state.previous_version.take() {
-        if let Some(dir) = valid_bundle_dir(bundles_root, &fallback, native_pkg_version) {
-            state.active_version = Some(fallback.clone());
-            return StartupDecision::UseBundle {
-                version: fallback,
-                dir,
-                state_changed: true,
-            };
-        }
+    if let Some(fallback) = state.previous_version.take()
+        && let Some(dir) = valid_bundle_dir(bundles_root, &fallback, native_pkg_version)
+    {
+        state.active_version = Some(fallback.clone());
+        return StartupDecision::UseBundle {
+            version: fallback,
+            dir,
+            state_changed: true,
+        };
     }
 
     StartupDecision::UseEmbedded {
@@ -352,10 +351,9 @@ fn valid_bundle_dir(
     if let (Some(native_v), Some(ver)) = (
         parse_semver_lenient(native_pkg_version),
         parse_semver_lenient(version),
-    ) {
-        if native_v >= ver {
-            return None;
-        }
+    ) && native_v >= ver
+    {
+        return None;
     }
     let dir = bundles_root.join(version);
     if dir.join("index.html").is_file() {
@@ -387,8 +385,8 @@ pub fn write_ui_state(root: &Path, state: &UiHotswapStateFile) -> Result<(), Str
     Ok(())
 }
 
-pub fn stage_ui_bundle<R: Runtime>(
-    app: &AppHandle<R>,
+pub fn stage_ui_bundle_in_dir(
+    root: &Path,
     archive_path: &Path,
     expected_sha256: &str,
     version: &str,
@@ -404,7 +402,6 @@ pub fn stage_ui_bundle<R: Runtime>(
         }
     }
 
-    let root = ui_bundles_root(app)?;
     let bundles_root = root.join("bundles");
     fs::create_dir_all(&bundles_root).map_err(|error| error.to_string())?;
 
@@ -413,14 +410,17 @@ pub fn stage_ui_bundle<R: Runtime>(
     if tmp_dir.exists() {
         let _ = fs::remove_dir_all(&tmp_dir);
     }
-    extract_tar_zst_file(archive_path, &tmp_dir).map_err(|error| error.to_string())?;
+    if let Err(error) = extract_tar_zst_file(archive_path, &tmp_dir) {
+        let _ = fs::remove_dir_all(&tmp_dir);
+        return Err(error.to_string());
+    }
     if !tmp_dir.join("index.html").is_file() {
         let _ = fs::remove_dir_all(&tmp_dir);
         return Err("Extracted UI bundle missing index.html".to_string());
     }
     swap_dir_two_phase(&tmp_dir, &target_dir).map_err(|error| error.to_string())?;
 
-    let mut state = read_ui_state(&root).unwrap_or_default();
+    let mut state = read_ui_state(root).unwrap_or_default();
     if state.active_version.as_deref() != Some(version) {
         state.previous_version = state.active_version.take();
     }
@@ -428,7 +428,7 @@ pub fn stage_ui_bundle<R: Runtime>(
     state.pending_ack = true;
     state.boot_failures = 0;
     state.native_abi_version = native_abi_version;
-    write_ui_state(&root, &state)?;
+    write_ui_state(root, &state)?;
 
     if let Ok(entries) = fs::read_dir(&bundles_root) {
         for entry in entries.flatten() {
@@ -450,7 +450,11 @@ pub fn ack_ui_ready<R: Runtime>(app: &AppHandle<R>) -> bool {
     let Ok(root) = ui_bundles_root(app) else {
         return false;
     };
-    let Some(mut state) = read_ui_state(&root) else {
+    ack_ui_ready_in_dir(&root)
+}
+
+pub fn ack_ui_ready_in_dir(root: &Path) -> bool {
+    let Some(mut state) = read_ui_state(root) else {
         return false;
     };
     if !state.pending_ack && state.boot_failures == 0 {
@@ -458,7 +462,7 @@ pub fn ack_ui_ready<R: Runtime>(app: &AppHandle<R>) -> bool {
     }
     state.pending_ack = false;
     state.boot_failures = 0;
-    write_ui_state(&root, &state).is_ok()
+    write_ui_state(root, &state).is_ok()
 }
 
 pub fn apply_staged_ui_hotswap<R: Runtime>(
@@ -509,6 +513,39 @@ pub async fn download_and_stage_ui_bundle_with_cancel<R: Runtime, F>(
     descriptor: &UiBundleDescriptor,
     version: &str,
     cancel: Option<&AtomicBool>,
+    on_progress: F,
+) -> Result<(), String>
+where
+    F: FnMut(u64, u64, f64),
+{
+    let downloads_dir = env::temp_dir().join("koma-ui-downloads");
+    let root = ui_bundles_root(app)?;
+    let client = crate::security::cert_pinning::pinned_http_client(app, Duration::from_secs(60))
+        .map_err(|error| error.to_string())?;
+    download_and_stage_ui_bundle_with_client(
+        &client,
+        &downloads_dir,
+        &root,
+        manifest_url,
+        descriptor,
+        version,
+        UPDATER_MINISIGN_PUBKEY,
+        cancel,
+        on_progress,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn download_and_stage_ui_bundle_with_client<F>(
+    client: &reqwest::Client,
+    downloads_dir: &Path,
+    bundles_root: &Path,
+    manifest_url: &str,
+    descriptor: &UiBundleDescriptor,
+    version: &str,
+    pubkey: &str,
+    cancel: Option<&AtomicBool>,
     mut on_progress: F,
 ) -> Result<(), String>
 where
@@ -518,8 +555,7 @@ where
     validate_manifest_relative_path(version).map_err(|error| error.to_string())?;
     ensure_runtime_archive_url(manifest_url, &descriptor.url).map_err(|error| error.to_string())?;
 
-    let downloads_dir = env::temp_dir().join("koma-ui-downloads");
-    tokio::fs::create_dir_all(&downloads_dir)
+    tokio::fs::create_dir_all(downloads_dir)
         .await
         .map_err(|error| error.to_string())?;
     let temp_archive = downloads_dir.join(&descriptor.file);
@@ -529,9 +565,6 @@ where
         .map(|meta| meta.len())
         .unwrap_or(0);
     let already_complete = descriptor.size > 0 && existing_len == descriptor.size;
-
-    let client = crate::security::cert_pinning::pinned_http_client(app, Duration::from_secs(60))
-        .map_err(|error| error.to_string())?;
 
     if !already_complete {
         let mut request = client.get(&descriptor.url).timeout(Duration::from_secs(60));
@@ -648,36 +681,64 @@ where
         sig_res.text().await.map_err(|error| error.to_string())?
     };
 
-    let verify_path = temp_archive.clone();
-    let expected_sha = descriptor.sha256.trim().to_string();
+    accept_downloaded_ui_bundle(
+        bundles_root,
+        &temp_archive,
+        &signature_text,
+        descriptor.sha256.trim(),
+        version,
+        descriptor.native_abi_version,
+        pubkey,
+    )
+    .await
+}
+
+pub(crate) async fn accept_downloaded_ui_bundle(
+    bundles_root: &Path,
+    temp_archive: &Path,
+    signature_text: &str,
+    expected_sha: &str,
+    version: &str,
+    native_abi_version: u32,
+    pubkey: &str,
+) -> Result<(), String> {
+    let verify_path = temp_archive.to_path_buf();
+    let signature_owned = signature_text.to_string();
+    let pubkey_owned = pubkey.to_string();
     let (trusted_comment, actual_sha) = tokio::task::spawn_blocking(move || {
-        verify_minisign_file_and_sha256(UPDATER_MINISIGN_PUBKEY, &verify_path, &signature_text)
+        verify_minisign_file_and_sha256(&pubkey_owned, &verify_path, &signature_owned)
     })
     .await
     .map_err(|error| error.to_string())??;
 
-    if !expected_sha.is_empty() && !actual_sha.eq_ignore_ascii_case(&expected_sha) {
-        let _ = fs::remove_file(&temp_archive);
+    if !expected_sha.is_empty() && !actual_sha.eq_ignore_ascii_case(expected_sha) {
+        let _ = fs::remove_file(temp_archive);
         return Err(format!(
             "UI bundle sha256 mismatch: expected {expected_sha}, got {actual_sha}"
         ));
     }
-    verify_minisign_trusted_version(&trusted_comment, version, false)?;
+    if let Err(error) = verify_minisign_trusted_version(&trusted_comment, version, false) {
+        let _ = fs::remove_file(temp_archive);
+        return Err(error);
+    }
 
-    let app_clone = app.clone();
-    let temp_clone = temp_archive.clone();
+    let root = bundles_root.to_path_buf();
+    let archive = temp_archive.to_path_buf();
     let version_owned = version.to_string();
-    let abi = descriptor.native_abi_version;
     let stage_res = tokio::task::spawn_blocking(move || {
         // SHA-256 was already verified in the single streaming pass above.
-        stage_ui_bundle(&app_clone, &temp_clone, "", &version_owned, abi)
+        stage_ui_bundle_in_dir(&root, &archive, "", &version_owned, native_abi_version)
     })
     .await
     .map_err(|error| error.to_string())?;
 
-    let _ = fs::remove_file(&temp_archive);
+    let _ = fs::remove_file(temp_archive);
     stage_res.map(|_| ())
 }
+
+#[cfg(test)]
+#[path = "ui_hotswap_tests.rs"]
+mod extra_tests;
 
 #[cfg(test)]
 mod tests {
