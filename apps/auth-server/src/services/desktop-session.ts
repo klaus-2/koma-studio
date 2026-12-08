@@ -1,6 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { and, eq, gt, isNull } from "drizzle-orm";
 
+import { env } from "../config/env.js";
 import { db } from "../db/client.js";
 import { desktopAuthDevice, desktopTravelToken } from "../db/schema.js";
 import { safeTokenEquals, sha256Hex } from "../utils/crypto.js";
@@ -85,6 +86,12 @@ export const maskEmailAddress = (value: string): string => {
 
 export const isSafeDesktopIdentifier = (value: string): boolean =>
   /^[A-Za-z0-9:_-]{12,128}$/.test(value);
+
+/** Same derivation persisted as `desktopAuthDevice.hwidHmac`. */
+export const computeDesktopHwidHmac = (deviceId: string): string =>
+  createHmac("sha256", env.betterAuthSecret)
+    .update(`desktop-hwid-v1:${deviceId}`)
+    .digest("hex");
 
 export const normalizeDesktopSlot = (value: string | null | undefined): DesktopDeviceSlot | null => {
   if (value === DESKTOP_PRIMARY_SLOT || value === DESKTOP_TRAVEL_SLOT) {

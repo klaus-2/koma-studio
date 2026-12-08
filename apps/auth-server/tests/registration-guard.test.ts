@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { Request } from "express";
-
 import {
   assertRegistrationAllowed,
   computeRegistrationIdentityHmac,
@@ -13,6 +11,7 @@ import {
   normalizeIpSubnet,
   persistRegistrationIdentity,
   RegistrationIdentityConflictError,
+  type RegistrationSignalRequest,
 } from "../src/security/registration-guard.ts";
 
 // Contract of the open-source build: device-fingerprint identity collection
@@ -22,14 +21,13 @@ import {
 // empty, and nothing is ever persisted. These tests pin that contract — if
 // they ever fail, identity collection is being reintroduced.
 
-const makeRequest = (ip: string): Request =>
-  ({
-    headers: {},
-    ip,
-    socket: {
-      remoteAddress: ip,
-    },
-  } as unknown as Request);
+const makeRequest = (ip: string): RegistrationSignalRequest => ({
+  headers: {},
+  ip,
+  socket: {
+    remoteAddress: ip,
+  },
+});
 
 test("normalizeIpSubnet is a no-op returning null", () => {
   assert.equal(normalizeIpSubnet("192.168.10.44"), null);

@@ -1,4 +1,12 @@
-import type { Request } from "express";
+import type { IncomingHttpHeaders } from "node:http";
+
+export interface RegistrationSignalRequest {
+  headers: IncomingHttpHeaders;
+  ip?: string;
+  socket?: {
+    remoteAddress?: string | null;
+  };
+}
 
 export type RegistrationIdentityType = "desktop_hwid" | "desktop_mac" | "ip_subnet";
 
@@ -51,7 +59,7 @@ export const computeRegistrationIdentityHmac = (
 ): string => "";
 
 export const extractDesktopRegistrationSignals = (
-  _req: Request,
+  _req: RegistrationSignalRequest,
   _body: unknown,
 ): DesktopSignalValidationResult => ({ ok: false, error: "missing" });
 

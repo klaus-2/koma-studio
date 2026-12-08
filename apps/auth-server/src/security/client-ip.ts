@@ -1,6 +1,11 @@
 import { isIP } from "node:net";
 
-import type { Request } from "express";
+export interface ClientIpRequest {
+  ip?: string;
+  socket?: {
+    remoteAddress?: string | null;
+  };
+}
 
 const trimIpCandidate = (value: string): string => {
   const normalized = value.trim();
@@ -100,7 +105,7 @@ export const resolveTrustProxy = (rawValue: string | undefined): TrustProxySetti
  * direct connection the socket address wins, and behind a trusted proxy the
  * rightmost hop that proxy appended wins (the client-supplied prefix cannot).
  */
-export const getClientIp = (request: Request): string => {
+export const getClientIp = (request: ClientIpRequest): string => {
   const resolved = trimIpCandidate(request.ip ?? "");
   if (resolved) {
     return resolved;

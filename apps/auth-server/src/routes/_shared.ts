@@ -1,3 +1,4 @@
+import type { IncomingHttpHeaders } from "node:http";
 import { createHmac, randomBytes } from "node:crypto";
 import {
   DESKTOP_APP_VERSION_HEADER,
@@ -73,6 +74,7 @@ import {
 } from "../security/waf.js";
 import { applySensitiveResponseHeaders } from "../security/response-headers.js";
 import { closeRedis, connectRedis } from "../services/redis.js";
+import { isSafeDesktopIdentifier } from "../services/desktop-session.js";
 import { isEmailDeliveryEnabled, sendDesktopTravelTokenEmail } from "../services/email.js";
 import {
   detectLocaleFromAcceptLanguage,
@@ -482,8 +484,24 @@ export const ensureFeedViewerContext = async (userId: string): Promise<FeedViewe
   };
 };
 
-export const getRequestDesktopDeviceId = (_req: Request, _body?: Record<string, unknown> | null): string | null =>
-  null;
+const readSafeDesktopDeviceId = (value: unknown): string | null => {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const trimmed = value.trim();
+  return isSafeDesktopIdentifier(trimmed) ? trimmed : null;
+};
+
+export interface DesktopDeviceIdRequest {
+  headers: IncomingHttpHeaders;
+}
+
+export const getRequestDesktopDeviceId = (
+  req: DesktopDeviceIdRequest,
+  body?: Record<string, unknown> | null,
+): string | null =>
+  readSafeDesktopDeviceId(readHeaderValue(req.headers[DESKTOP_DEVICE_ID_HEADER])) ??
+  readSafeDesktopDeviceId(body?.desktopDeviceId);
 
 export const getRequestDesktopMacFingerprint = (_body?: Record<string, unknown> | null): string | null =>
   null;
@@ -722,21 +740,15 @@ export {
   DESKTOP_UPDATE_CHANNEL_HEADER,
 };
 
-export const ADMIN_WEB_CLIENT_HEADER = "x-koma-admin-client";
-
-export const isAdminWebRequest = (req: Request): boolean =>
-  readHeaderValue(req.headers[ADMIN_WEB_CLIENT_HEADER]) === "web-admin";
-
-export const getDesktopClientVersion = (req: Request): string | null =>
+export const getDesktopClientVersion = (req: DesktopDeviceIdRequest): string | null =>
   readHeaderValue(req.headers[DESKTOP_APP_VERSION_HEADER]);
 
-export const isDesktopCaptchaBypassRequest = (req: Request, body: unknown): boolean => {
-  const bodyRecord = asObject(body);
+export const isDesktopCaptchaBypassRequest = (
+  req: DesktopDeviceIdRequest,
+  body: unknown,
+): boolean => {
   const desktopSignalValidation = extractDesktopRegistrationSignals(req, body);
-  const hasDesktopIdentityPayload = Boolean(
-    getRequestDesktopDeviceId(req, bodyRecord) || getRequestDesktopMacFingerprint(bodyRecord),
-  );
-  return hasDesktopIdentityPayload && (Boolean(getDesktopClientVersion(req)) || desktopSignalValidation.ok);
+  return Boolean(getDesktopClientVersion(req)) && desktopSignalValidation.ok;
 };
 
 export const DESKTOP_ENFORCEMENT_BYPASS_AUTH_PATHS = new Set<string>([

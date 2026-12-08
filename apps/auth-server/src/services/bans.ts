@@ -56,23 +56,23 @@ export const collectBanTargetHashes = (
   identities: BanIdentityRecord[],
 ): BanTargetRecord[] => {
   const targets: BanTargetRecord[] = [{ targetType: "account", targetHash: userId }];
-  const identityMap = new Map(identities.map((item) => [item.identityType, item.identityHash]));
+  const includeHwid = scope === "account_hwid" || scope === "account_hwid_mac_ip";
+  const includeNetwork = scope === "account_hwid_mac_ip";
 
-  if (scope === "account_hwid" || scope === "account_hwid_mac_ip") {
-    const hwid = identityMap.get("desktop_hwid");
-    if (hwid) {
-      targets.push({ targetType: "desktop_hwid", targetHash: hwid });
+  for (const identity of identities) {
+    if (identity.identityType === "desktop_hwid") {
+      if (includeHwid && identity.identityHash.length > 0) {
+        targets.push({ targetType: "desktop_hwid", targetHash: identity.identityHash });
+      }
+      continue;
     }
-  }
-
-  if (scope === "account_hwid_mac_ip") {
-    const mac = identityMap.get("desktop_mac");
-    const ip = identityMap.get("ip_subnet");
-    if (mac) {
-      targets.push({ targetType: "desktop_mac", targetHash: mac });
+    if (!includeNetwork || identity.identityHash.length === 0) {
+      continue;
     }
-    if (ip) {
-      targets.push({ targetType: "ip_subnet", targetHash: ip });
+    if (identity.identityType === "desktop_mac") {
+      targets.push({ targetType: "desktop_mac", targetHash: identity.identityHash });
+    } else if (identity.identityType === "ip_subnet") {
+      targets.push({ targetType: "ip_subnet", targetHash: identity.identityHash });
     }
   }
 

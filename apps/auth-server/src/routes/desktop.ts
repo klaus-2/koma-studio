@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { eq } from "drizzle-orm";
 
@@ -6,7 +6,7 @@ import { auth } from "../auth/config.js";
 import { buildAuthForwardHeaders } from "../auth/forward-headers.js";
 import { env, isWebRequest } from "../config/env.js";
 import { db } from "../db/client.js";
-import { desktopAuthDevice, desktopTravelToken } from "../db/schema.js";
+import { desktopTravelToken } from "../db/schema.js";
 import { recordSecurityLog } from "../security/anomaly.js";
 import { getClientIp } from "../security/client-ip.js";
 import { desktopBootstrapLimiter } from "../security/rate-limiter.js";
@@ -24,6 +24,7 @@ import {
   clampDesktopTokenTtlSec,
   clampDesktopTravelDurationDays,
   clampDesktopTravelTokenTtlMinutes,
+  computeDesktopHwidHmac,
   consumeDesktopTravelToken,
   findDesktopDeviceByCredential,
   getDesktopDeviceByUserAndSlot,
@@ -59,7 +60,6 @@ import {
   asObject,
   detectRequestLocale,
   getUserById,
-  isAdminWebRequest,
   jsonParser,
   resolveSessionUser,
   sendActiveBanResponse,
@@ -67,11 +67,6 @@ import {
   shouldBypassDesktopClientEnforcement,
   syncUserLocaleIfNeeded,
 } from "./_shared.js";
-
-const computeDesktopHwidHmac = (deviceId: string): string =>
-  createHmac("sha256", env.betterAuthSecret)
-    .update(`desktop-hwid-v1:${deviceId}`)
-    .digest("hex");
 
 export function registerDesktopRoutes(app: express.Express): void {
     app.post(
@@ -355,11 +350,6 @@ export function registerDesktopRoutes(app: express.Express): void {
 
     app.use(async (req: Request, res: Response, next: NextFunction) => {
       if (!env.enforceDesktopClient) {
-        next();
-        return;
-      }
-
-      if (isAdminWebRequest(req)) {
         next();
         return;
       }

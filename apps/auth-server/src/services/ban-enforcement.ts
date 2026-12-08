@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 
-import type { Request } from "express";
+import type { IncomingHttpHeaders } from "node:http";
 import { and, desc, eq, gt, inArray, isNull, lte, or } from "drizzle-orm";
 
 import { db } from "../db/client.js";
 import {
   banTarget,
+  desktopAuthDevice,
   type FeedReportEvidence,
   registrationIdentity,
   session,
@@ -17,6 +18,7 @@ import {
   computeRegistrationIdentityHmac,
   normalizeIpSubnet,
 } from "../security/registration-guard.js";
+import { computeDesktopHwidHmac, isSafeDesktopIdentifier } from "./desktop-session.js";
 import {
   collectBanTargetHashes,
   getBanPresentation,
@@ -102,8 +104,16 @@ const toBanMatch = (rows: BanLookupRow[]): ActiveBanMatch | null => {
   };
 };
 
+export interface BanCheckRequest {
+  ip?: string;
+  headers: IncomingHttpHeaders;
+  socket?: {
+    remoteAddress?: string;
+  };
+}
+
 export const buildBanCheckSignalsForRequest = (
-  req: Request,
+  req: BanCheckRequest,
   options: {
     userId?: string | null;
     desktopDeviceId?: string | null;
@@ -112,10 +122,12 @@ export const buildBanCheckSignalsForRequest = (
 ): BanCheckSignals => {
   const ipSubnet = normalizeIpSubnet(getClientIp(req));
 
+  const desktopDeviceId = options.desktopDeviceId?.trim() ?? "";
+
   return {
     userId: options.userId ?? null,
-    desktopHwidHmac: options.desktopDeviceId
-      ? computeRegistrationIdentityHmac("desktop_hwid", options.desktopDeviceId)
+    desktopHwidHmac: isSafeDesktopIdentifier(desktopDeviceId)
+      ? computeDesktopHwidHmac(desktopDeviceId)
       : null,
     desktopMacHmac: options.desktopMacFingerprint
       ? computeRegistrationIdentityHmac("desktop_mac", options.desktopMacFingerprint)
@@ -135,16 +147,46 @@ export const listRegistrationIdentitiesForUser = async (
     .from(registrationIdentity)
     .where(eq(registrationIdentity.userId, userId));
 
-  return rows
-    .filter((row) =>
+  const identities: BanIdentityRecord[] = [];
+  const seenHwidHashes = new Set<string>();
+
+  for (const row of rows) {
+    if (
       row.identityType === "desktop_hwid" ||
       row.identityType === "desktop_mac" ||
-      row.identityType === "ip_subnet",
-    )
-    .map((row) => ({
-      identityType: row.identityType as BanIdentityRecord["identityType"],
-      identityHash: row.identityHash,
-    }));
+      row.identityType === "ip_subnet"
+    ) {
+      if (row.identityType === "desktop_hwid") {
+        if (seenHwidHashes.has(row.identityHash)) {
+          continue;
+        }
+        seenHwidHashes.add(row.identityHash);
+      }
+      identities.push({
+        identityType: row.identityType,
+        identityHash: row.identityHash,
+      });
+    }
+  }
+
+  const devices = await db
+    .select({ hwidHmac: desktopAuthDevice.hwidHmac })
+    .from(desktopAuthDevice)
+    .where(eq(desktopAuthDevice.userId, userId));
+
+  for (const device of devices) {
+    const hwidHmac = device.hwidHmac.trim();
+    if (hwidHmac.length === 0 || seenHwidHashes.has(hwidHmac)) {
+      continue;
+    }
+    seenHwidHashes.add(hwidHmac);
+    identities.push({
+      identityType: "desktop_hwid",
+      identityHash: hwidHmac,
+    });
+  }
+
+  return identities;
 };
 
 export const findActiveBanForSignals = async (
