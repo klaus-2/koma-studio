@@ -346,6 +346,7 @@ interface WorkspaceManualImageEditInput {
   readonly paintLayerDataUrl: WorkspaceDataUrlInput | null;
   readonly baseImageDataUrl: WorkspaceDataUrlInput | null;
   readonly wandMaskDataUrl: WorkspaceDataUrlInput | null;
+  readonly segmentBrushDataUrl?: WorkspaceDataUrlInput | null;
 }
 
 const toManualImageEditDocument = async (
@@ -353,12 +354,18 @@ const toManualImageEditDocument = async (
   imageId: string,
   state: WorkspaceManualImageEditInput,
 ): Promise<WorkspaceManualImageEditDocument> => {
-  const [paintLayer, baseImage, wandMask] = await Promise.all([
+  const [paintLayer, baseImage, wandMask, segmentBrush] = await Promise.all([
     collector.addDataUrl("manual-edits", `${imageId}-paint.png`, state.paintLayerDataUrl),
     collector.addDataUrl("manual-edits", `${imageId}-base.png`, state.baseImageDataUrl),
     collector.addDataUrl("manual-edits", `${imageId}-wand.png`, state.wandMaskDataUrl),
+    collector.addDataUrl("manual-edits", `${imageId}-segment.png`, state.segmentBrushDataUrl ?? null),
   ]);
-  return { paintLayer, baseImage, wandMask };
+  return {
+    paintLayer,
+    baseImage,
+    wandMask,
+    ...(segmentBrush ? { segmentBrush } : {}),
+  };
 };
 
 const toAioPipelineSnapshotDocument = async (
@@ -689,16 +696,17 @@ const restoreManualImageEdit = async (
   assetMap: Map<string, WorkspaceBinaryAssetPayload>,
   item: WorkspaceManualImageEditDocument | null | undefined,
 ): Promise<AioManualImageEditState> => {
-  const [paintLayerDataUrl, baseImageDataUrl, wandMaskDataUrl] = await Promise.all([
+  const [paintLayerDataUrl, baseImageDataUrl, wandMaskDataUrl, segmentBrushDataUrl] = await Promise.all([
     item?.paintLayer ? toDataUrlFromAsset(assetMap, item.paintLayer.assetId) : Promise.resolve(null),
     item?.baseImage ? toDataUrlFromAsset(assetMap, item.baseImage.assetId) : Promise.resolve(null),
     item?.wandMask ? toDataUrlFromAsset(assetMap, item.wandMask.assetId) : Promise.resolve(null),
+    item?.segmentBrush ? toDataUrlFromAsset(assetMap, item.segmentBrush.assetId) : Promise.resolve(null),
   ]);
   return {
     paintLayerDataUrl,
     baseImageDataUrl,
     wandMaskDataUrl,
-    segmentBrushDataUrl: null,
+    segmentBrushDataUrl,
   };
 };
 

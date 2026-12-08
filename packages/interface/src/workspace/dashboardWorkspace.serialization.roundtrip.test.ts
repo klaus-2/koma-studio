@@ -380,12 +380,13 @@ describe('workspace document round trip', () => {
   it('captures all 10 asset-bearing fields into distinct collected assets', async () => {
     const { payload } = await roundTrip();
 
-    expect(payload.assets).toHaveLength(11);
+    expect(payload.assets).toHaveLength(12);
     const paths = payload.assets.map((asset) => asset.path);
     expect(paths.some((p) => p.startsWith('assets/images/'))).toBe(true);
     expect(paths.some((p) => p.startsWith('assets/downloads/'))).toBe(true);
     expect(paths.some((p) => p.startsWith('assets/aio-downloads/'))).toBe(true);
-    expect(paths.filter((p) => p.startsWith('assets/manual-edits/'))).toHaveLength(3);
+    expect(paths.filter((p) => p.startsWith('assets/manual-edits/'))).toHaveLength(4);
+    expect(paths.some((p) => p.endsWith('-segment.png'))).toBe(true);
     expect(paths.filter((p) => p.startsWith('assets/cleaner-base/'))).toHaveLength(2);
     expect(paths.some((p) => p.startsWith('assets/watermark-source/'))).toBe(true);
     expect(paths.some((p) => p.startsWith('assets/watermark-results/'))).toBe(true);
@@ -513,14 +514,14 @@ describe('workspace document round trip', () => {
     expect(await readBlobBytes(requireBlob(download.blob, 'aio download blob'))).toEqual(AIO_DOWNLOAD_BYTES);
   });
 
-  it('round-trips manual image edits as data urls and drops v1-unserialized segment brush', async () => {
+  it('round-trips manual image edits including the segment brush', async () => {
     const { restored } = await roundTrip();
 
     expect(restored.aio.manualImageEditsByImage['img-1']).toEqual({
       paintLayerDataUrl: DATA_URL_PNG_HEADER,
       baseImageDataUrl: DATA_URL_TEXT,
       wandMaskDataUrl: null,
-      segmentBrushDataUrl: null,
+      segmentBrushDataUrl: DATA_URL_SEGMENT_BRUSH,
     });
   });
 
@@ -757,5 +758,30 @@ describe('workspace document round trip', () => {
     };
     const restored = await restoreWorkspaceDocument(legacyPayload);
     expect(restored.translator.translatorProcessedBaseByImage['img-1']).toBe(legacyDataUrl);
+  });
+
+  it('restores a legacy manual edit without segmentBrush as null', async () => {
+    const { payload } = await roundTrip();
+    const edits = payload.manifest.document.aio.manualImageEditsByImage;
+    const current = edits['img-1'];
+    if (!current) throw new Error('expected the serialized aio edit');
+    expect(current.segmentBrush?.assetId).toEqual(expect.any(String));
+    const { segmentBrush: _segmentBrush, ...legacyEdit } = current;
+    const legacyPayload: WorkspacePackagePayload = {
+      ...payload,
+      manifest: {
+        ...payload.manifest,
+        document: {
+          ...payload.manifest.document,
+          aio: {
+            ...payload.manifest.document.aio,
+            manualImageEditsByImage: { 'img-1': legacyEdit },
+          },
+        },
+      },
+    };
+    const restored = await restoreWorkspaceDocument(legacyPayload);
+    expect(restored.aio.manualImageEditsByImage['img-1']?.segmentBrushDataUrl).toBeNull();
+    expect(restored.aio.manualImageEditsByImage['img-1']?.paintLayerDataUrl).toBe(DATA_URL_PNG_HEADER);
   });
 });

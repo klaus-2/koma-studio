@@ -36,6 +36,9 @@ export function useWorkspaceHistory<T>({
   const currentRef = useRef<T | null>(null);
   const pendingTimerRef = useRef<number | null>(null);
   const isRestoringRef = useRef(false);
+  const restoreGenerationRef = useRef(0);
+  const disposeSnapshotRef = useRef(disposeSnapshot);
+  disposeSnapshotRef.current = disposeSnapshot;
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
 
@@ -46,10 +49,11 @@ export function useWorkspaceHistory<T>({
 
   const disposeSnapshotSafe = useCallback(
     (snapshot: T | null | undefined) => {
-      if (snapshot == null || !disposeSnapshot) return;
-      disposeSnapshot(snapshot);
+      const dispose = disposeSnapshotRef.current;
+      if (snapshot == null || !dispose) return;
+      dispose(snapshot);
     },
-    [disposeSnapshot],
+    [],
   );
 
   const disposeSnapshotList = useCallback(
@@ -69,13 +73,18 @@ export function useWorkspaceHistory<T>({
   }, []);
 
   const setBaseline = useCallback((snapshot: T) => {
+    restoreGenerationRef.current += 1;
+    isRestoringRef.current = false;
     cancelPendingCommit();
-    disposeSnapshotSafe(currentRef.current);
-    disposeSnapshotList(undoStackRef.current);
-    disposeSnapshotList(redoStackRef.current);
+    const previousCurrent = currentRef.current;
+    const previousUndo = undoStackRef.current;
+    const previousRedo = redoStackRef.current;
     currentRef.current = snapshot;
     undoStackRef.current = [];
     redoStackRef.current = [];
+    disposeSnapshotSafe(previousCurrent);
+    disposeSnapshotList(previousUndo);
+    disposeSnapshotList(previousRedo);
     syncAvailability();
   }, [
     cancelPendingCommit,
@@ -85,13 +94,18 @@ export function useWorkspaceHistory<T>({
   ]);
 
   const reset = useCallback((snapshot?: T | null) => {
+    restoreGenerationRef.current += 1;
+    isRestoringRef.current = false;
     cancelPendingCommit();
-    disposeSnapshotSafe(currentRef.current);
-    disposeSnapshotList(undoStackRef.current);
-    disposeSnapshotList(redoStackRef.current);
+    const previousCurrent = currentRef.current;
+    const previousUndo = undoStackRef.current;
+    const previousRedo = redoStackRef.current;
     currentRef.current = snapshot ?? null;
     undoStackRef.current = [];
     redoStackRef.current = [];
+    disposeSnapshotSafe(previousCurrent);
+    disposeSnapshotList(previousUndo);
+    disposeSnapshotList(previousRedo);
     syncAvailability();
   }, [
     cancelPendingCommit,
@@ -133,46 +147,69 @@ export function useWorkspaceHistory<T>({
     }, delayMs);
   }, [cancelPendingCommit, commit]);
 
-  const restoreSnapshot = useCallback(async (snapshot: T) => {
+  const moveHistory = useCallback(async (
+    source: MutableRefObject<T[]>,
+    destination: MutableRefObject<T[]>,
+  ): Promise<boolean> => {
+    if (
+      isRestoringRef.current
+      || source.current.length === 0
+      || currentRef.current === null
+    ) {
+      return false;
+    }
+    const target = source.current[source.current.length - 1];
+    if (target === undefined) return false;
+    const previous = currentRef.current;
+    const generation = restoreGenerationRef.current + 1;
+    restoreGenerationRef.current = generation;
     cancelPendingCommit();
     isRestoringRef.current = true;
     try {
-      await onRestore(snapshot);
-      currentRef.current = snapshot;
+      await onRestore(target);
+      if (restoreGenerationRef.current !== generation) return false;
+      source.current.pop();
+      destination.current.push(previous);
+      currentRef.current = target;
+      return true;
+    } catch {
+      return false;
     } finally {
-      isRestoringRef.current = false;
-      syncAvailability();
+      if (restoreGenerationRef.current === generation) {
+        isRestoringRef.current = false;
+        syncAvailability();
+      }
     }
   }, [cancelPendingCommit, onRestore, syncAvailability]);
 
-  const undo = useCallback(async (): Promise<boolean> => {
-    if (undoStackRef.current.length === 0 || currentRef.current === null) {
-      return false;
-    }
+  const undo = useCallback(
+    () => moveHistory(undoStackRef, redoStackRef),
+    [moveHistory],
+  );
 
-    const previous = undoStackRef.current.pop() as T;
-    redoStackRef.current.push(currentRef.current);
-    await restoreSnapshot(previous);
-    return true;
-  }, [restoreSnapshot]);
-
-  const redo = useCallback(async (): Promise<boolean> => {
-    if (redoStackRef.current.length === 0 || currentRef.current === null) {
-      return false;
-    }
-
-    const next = redoStackRef.current.pop() as T;
-    undoStackRef.current.push(currentRef.current);
-    await restoreSnapshot(next);
-    return true;
-  }, [restoreSnapshot]);
+  const redo = useCallback(
+    () => moveHistory(redoStackRef, undoStackRef),
+    [moveHistory],
+  );
 
   useEffect(() => () => {
+    restoreGenerationRef.current += 1;
+    isRestoringRef.current = false;
     cancelPendingCommit();
-    disposeSnapshotSafe(currentRef.current);
-    disposeSnapshotList(undoStackRef.current);
-    disposeSnapshotList(redoStackRef.current);
-  }, [cancelPendingCommit, disposeSnapshotList, disposeSnapshotSafe]);
+    const dispose = disposeSnapshotRef.current;
+    const snapshots = [
+      currentRef.current,
+      ...undoStackRef.current,
+      ...redoStackRef.current,
+    ];
+    currentRef.current = null;
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+    if (!dispose) return;
+    snapshots.forEach((snapshot) => {
+      if (snapshot !== null) dispose(snapshot);
+    });
+  }, [cancelPendingCommit]);
 
   const handle = useMemo(
     () => ({

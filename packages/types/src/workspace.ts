@@ -65,6 +65,7 @@ export interface WorkspaceManualImageEditDocument {
   paintLayer?: WorkspaceAssetRef | null;
   baseImage?: WorkspaceAssetRef | null;
   wandMask?: WorkspaceAssetRef | null;
+  segmentBrush?: WorkspaceAssetRef | null;
 }
 
 export interface WorkspaceStitchStateDocument {

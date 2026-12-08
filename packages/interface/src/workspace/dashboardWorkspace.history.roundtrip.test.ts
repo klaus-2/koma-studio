@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   captureWorkspaceHistorySnapshot,
+  historyAssetPoolSize,
   releaseWorkspaceHistorySnapshot,
   restoreWorkspaceHistorySnapshot,
 } from './dashboardWorkspace.history';
@@ -468,7 +469,7 @@ describe('workspace history round trip', () => {
         paintLayerDataUrl: DATA_URL_PNG_HEADER,
         baseImageDataUrl: DATA_URL_TEXT,
         wandMaskDataUrl: null,
-        segmentBrushDataUrl: null,
+        segmentBrushDataUrl: DATA_URL_SEGMENT_BRUSH,
       });
 
       expect(restored.cleaner.processedBaseByImage['img-1']).toBe(DATA_URL_PNG_HEADER);
@@ -542,6 +543,40 @@ describe('workspace history round trip', () => {
     await expect(restoreWorkspaceHistorySnapshot(snapshot)).rejects.toThrow(
       'The binary history asset is no longer available for restoration.',
     );
+  });
+
+  it('retains the segment brush across history capture and releases it once', async () => {
+    const pooledBefore = historyAssetPoolSize();
+    const state = buildCaptureState();
+    const cleanerSegmentBrush = 'data:image/png;base64,WFlZMTIz';
+    const cleanerEdit = requireValue(
+      state.cleaner.manualImageEditsByImage['img-1'],
+      'cleaner edit',
+    );
+    cleanerEdit.segmentBrushDataUrl = cleanerSegmentBrush;
+    const snapshot = captureWorkspaceHistorySnapshot(state);
+    const aioHandle = snapshot.aio.manualImageEditsByImage['img-1']?.segmentBrushDataUrl;
+    const cleanerHandle = snapshot.cleaner.manualImageEditsByImage['img-1']?.segmentBrushDataUrl;
+    expect(aioHandle?.__historyKind).toBe('data-url');
+    expect(cleanerHandle?.__historyKind).toBe('data-url');
+
+    const restored = await restoreWorkspaceHistorySnapshot(snapshot);
+    expect(restored.aio.manualImageEditsByImage['img-1']?.segmentBrushDataUrl).toBe(
+      DATA_URL_SEGMENT_BRUSH,
+    );
+    expect(restored.cleaner.manualImageEditsByImage['img-1']?.segmentBrushDataUrl).toBe(
+      cleanerSegmentBrush,
+    );
+
+    releaseWorkspaceHistorySnapshot(snapshot);
+    expect(historyAssetPoolSize()).toBe(pooledBefore);
+    await expect(restoreWorkspaceHistorySnapshot(snapshot)).rejects.toThrow(
+      /no longer available for restoration/,
+    );
+    const again = captureWorkspaceHistorySnapshot(state);
+    expect(historyAssetPoolSize()).toBeGreaterThan(pooledBefore);
+    releaseWorkspaceHistorySnapshot(again);
+    expect(historyAssetPoolSize()).toBe(pooledBefore);
   });
 
   it('preserves optional chapterId and chapterLabel across history capture and restore', async () => {

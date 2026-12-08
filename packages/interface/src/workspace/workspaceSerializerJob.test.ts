@@ -9,7 +9,10 @@ import { openArchiveChapter } from '../utils/archive-chapter-reader';
 import { buildWorkspaceCaptureState } from '../pages/dashboard/hooks/workspace-persistence.registry';
 import { useImageCollectionStore } from '../pages/dashboard/stores/image-collection-store';
 import type { DashboardWorkspaceCaptureState } from './dashboardWorkspace';
-import { captureWorkspaceDocument } from './dashboardWorkspace.serialization';
+import {
+  captureWorkspaceDocument,
+  restoreWorkspaceDocument,
+} from './dashboardWorkspace.serialization';
 import {
   buildWorkspaceAutosaveSignature,
   buildWorkspaceHistorySignature,
@@ -492,6 +495,7 @@ describe('workspaceSerializerWorker (real module, same-thread driver)', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     clearImageStore();
   });
 
@@ -559,7 +563,7 @@ describe('workspaceSerializerWorker (real module, same-thread driver)', () => {
       paintLayerDataUrl: makeLargeDataUrl('A'),
       baseImageDataUrl: makeLargeDataUrl('B'),
       wandMaskDataUrl: SMALL_DATA_URL,
-      segmentBrushDataUrl: null,
+      segmentBrushDataUrl: makeLargeDataUrl('F'),
     };
     return {
       ...state,
@@ -571,7 +575,11 @@ describe('workspaceSerializerWorker (real module, same-thread driver)', () => {
         ...state.cleaner,
         processedBaseByImage: { 'serialize-direct-1': makeLargeDataUrl('C') },
         manualImageEditsByImage: {
-          'serialize-direct-1': { ...edit, paintLayerDataUrl: makeLargeDataUrl('D') },
+          'serialize-direct-1': {
+            ...edit,
+            paintLayerDataUrl: makeLargeDataUrl('D'),
+            segmentBrushDataUrl: makeLargeDataUrl('G'),
+          },
         },
       },
       translator: {
@@ -599,8 +607,10 @@ describe('workspaceSerializerWorker (real module, same-thread driver)', () => {
     expect(worker.postedTransfers[0]).toEqual([]);
     expect(request.state.cleaner.processedBaseByImage['serialize-direct-1']?.kind).toBe('fingerprint');
     expect(request.state.cleaner.manualImageEditsByImage['serialize-direct-1']?.paintLayerDataUrl?.kind).toBe('fingerprint');
+    expect(request.state.cleaner.manualImageEditsByImage['serialize-direct-1']?.segmentBrushDataUrl?.kind).toBe('fingerprint');
     expect(request.state.translator.translatorProcessedBaseByImage['serialize-direct-1']?.kind).toBe('fingerprint');
     expect(request.state.aio.manualImageEditsByImage['serialize-direct-1']?.paintLayerDataUrl?.kind).toBe('fingerprint');
+    expect(request.state.aio.manualImageEditsByImage['serialize-direct-1']?.segmentBrushDataUrl?.kind).toBe('fingerprint');
     expect(decodeSpy).not.toHaveBeenCalled();
     expect(encodeSpy).not.toHaveBeenCalled();
 
@@ -646,6 +656,28 @@ describe('workspaceSerializerWorker (real module, same-thread driver)', () => {
     expect(first.response.autosaveSignature).toBe(buildWorkspaceAutosaveSignature(state));
     expect(first.response.historySignature).toBe(buildWorkspaceHistorySignature(state));
     expect(toComparablePayload(first.response.payload)).toEqual(toComparablePayload(reference));
+    expect(
+      first.response.payload.manifest.document.aio.manualImageEditsByImage['serialize-direct-1']?.segmentBrush?.assetId,
+    ).toEqual(expect.any(String));
+    expect(
+      first.response.payload.manifest.document.cleaner.manualImageEditsByImage['serialize-direct-1']?.segmentBrush?.assetId,
+    ).toEqual(expect.any(String));
+  });
+
+  it('round-trips non-null aio and cleaner segmentBrushDataUrl through the worker binary path', async () => {
+    const state = seedImageDataUrls(seedStateWithDirectPage());
+    const captured = await driveWorkerEntry(state);
+    const first = captured[0];
+    if (first?.response.kind !== 'serialize-success') {
+      throw new Error('worker did not serialize');
+    }
+    const restored = await restoreWorkspaceDocument(first.response.payload);
+    expect(restored.aio.manualImageEditsByImage['serialize-direct-1']?.segmentBrushDataUrl).toBe(
+      state.aio.manualImageEditsByImage['serialize-direct-1']?.segmentBrushDataUrl,
+    );
+    expect(restored.cleaner.manualImageEditsByImage['serialize-direct-1']?.segmentBrushDataUrl).toBe(
+      state.cleaner.manualImageEditsByImage['serialize-direct-1']?.segmentBrushDataUrl,
+    );
   });
 
   it('handles signature requests in the worker and returns byte-identical signatures', async () => {

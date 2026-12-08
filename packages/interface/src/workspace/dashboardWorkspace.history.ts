@@ -53,6 +53,8 @@ type HistoryAssetEntry =
     };
 
 const historyAssetPool = new Map<string, HistoryAssetEntry>();
+
+export const historyAssetPoolSize = (): number => historyAssetPool.size;
 const historyBlobAssetIds = new WeakMap<Blob, string>();
 const historyDataUrlAssetIds = new Map<string, string>();
 
@@ -183,6 +185,15 @@ const releaseHistoryDataUrl = (
   }
 };
 
+const releaseManualImageEditHandles = (
+  editState: HistoryManualImageEditState,
+): void => {
+  releaseHistoryDataUrl(editState.paintLayerDataUrl);
+  releaseHistoryDataUrl(editState.baseImageDataUrl);
+  releaseHistoryDataUrl(editState.wandMaskDataUrl);
+  releaseHistoryDataUrl(editState.segmentBrushDataUrl);
+};
+
 const cloneTypographyQueueForHistory = (
   queue: TypographySession["queue"],
 ): TypographySession["queue"] => queue.map((item) => ({ ...item }));
@@ -251,6 +262,7 @@ const cloneManualImageEditMapForHistory = (
         paintLayerDataUrl: retainHistoryDataUrl(editState.paintLayerDataUrl),
         baseImageDataUrl: retainHistoryDataUrl(editState.baseImageDataUrl),
         wandMaskDataUrl: retainHistoryDataUrl(editState.wandMaskDataUrl),
+        segmentBrushDataUrl: retainHistoryDataUrl(editState.segmentBrushDataUrl),
       },
     ]),
   );
@@ -681,9 +693,7 @@ export const releaseWorkspaceHistorySnapshot = (
   });
 
   Object.values(snapshot.aio.manualImageEditsByImage).forEach((editState) => {
-    releaseHistoryDataUrl(editState.paintLayerDataUrl);
-    releaseHistoryDataUrl(editState.baseImageDataUrl);
-    releaseHistoryDataUrl(editState.wandMaskDataUrl);
+    releaseManualImageEditHandles(editState);
   });
 
   snapshot.aio.pipelineSnapshots.forEach((pipelineSnapshot) => {
@@ -704,9 +714,7 @@ export const releaseWorkspaceHistorySnapshot = (
 
   Object.values(snapshot.cleaner.manualImageEditsByImage).forEach(
     (editState) => {
-      releaseHistoryDataUrl(editState.paintLayerDataUrl);
-      releaseHistoryDataUrl(editState.baseImageDataUrl);
-      releaseHistoryDataUrl(editState.wandMaskDataUrl);
+      releaseManualImageEditHandles(editState);
     },
   );
 

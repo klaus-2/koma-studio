@@ -22,6 +22,7 @@ export const DOM_TS_TESTS: readonly string[] = [
   "src/hooks/usePageTransition.test.ts",
   "src/hooks/useRenderFontCatalog.test.ts",
   "src/hooks/useUpdater.test.ts",
+  "src/hooks/useWorkspaceHistory.test.ts",
   "src/i18n/aioManualKeys.test.ts",
   "src/i18n/keyCoverage.test.ts",
   "src/i18n/plural.test.ts",
