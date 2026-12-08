@@ -29,7 +29,7 @@ cd koma-studio
 
 bun install                          # Bun is the ONLY supported package manager
 cd apps/tauri && bun run mini:install-deps && cd ../..   # Python sidecar (several GB)
-bun run dev:tauri                    # or dev:electron / dev:landing / dev:auth
+bun run dev:tauri                    # or dev:desktop / dev:tauri:window / dev:landing / dev:auth
 ```
 
 If the sidecar venv was left half-installed (a cancelled install), rebuild it:

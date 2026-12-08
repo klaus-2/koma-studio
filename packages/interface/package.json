@@ -19,7 +19,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
     "lint": "node ../config/node_modules/eslint/bin/eslint.js .",
     "i18n:check": "node ../../scripts/i18n-check.mjs",
-    "prepublishOnly": "npm test && npm run typecheck"
+    "prepublishOnly": "bun run test && bun run typecheck"
   },
   "peerDependencies": {
     "@tauri-apps/api": ">=2",

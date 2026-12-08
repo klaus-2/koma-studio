@@ -8,7 +8,7 @@
 
 [English](./README.md) · **Português (BR)** · [Español](./README.es.md) · [日本語](./README.ja.md)
 
-> ### 🚀 Shell Desktop Ativo (v2 · `1.5.0`)
+> ### 🚀 Shell Desktop Ativo (v2 · `1.6.0`)
 > O KŌMA Studio v2 roda em **Tauri 2 + React 19** com sidecar Python de IA em 2 camadas,
 > atualizações híbridas OTA de UI/backend e deltas binários Zstd.
 
@@ -54,7 +54,7 @@ atalhos de teclado, Discord Rich Presence e atualizador híbrido OTA/Zstd.
 │ Shell desktop — Tauri 2 (Rust)                            │
 │  · janela/updater/deep links · IPC seguro · cert pinning  │
 │  ┌─────────────────────────────────────────────────────┐  │
-│  │ UI — React 19 + Vite 6 + TypeScript + Zustand       │  │
+│  │ UI — React 19 + Vite 8 + TypeScript + Zustand       │  │
 │  └─────────────────────────────────────────────────────┘  │
 │  ┌─────────────────────────────────────────────────────┐  │
 │  │ Sidecar — FastAPI "mini-backend" (127.0.0.1)        │  │
@@ -77,7 +77,7 @@ atalhos de teclado, Discord Rich Presence e atualizador híbrido OTA/Zstd.
 
 - **[Bun](https://bun.sh) ≥ 1.4**: único gerenciador de pacotes e executor de scripts suportado
 - **Node.js ≥ 22.18**: usado pelos scripts em `scripts/`
-- **Rust ≥ 1.77** + os [pré-requisitos do Tauri 2](https://v2.tauri.app/start/prerequisites/)
+- **Rust ≥ 1.89** + os [pré-requisitos do Tauri 2](https://v2.tauri.app/start/prerequisites/)
 - **Python 3.11+** — para o sidecar mini-backend (a CI usa 3.12)
 - GPU é opcional; tudo tem fallback para CPU (mais lento)
 

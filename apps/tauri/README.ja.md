@@ -8,7 +8,7 @@
 
 [English](./README.md) · [Português (BR)](./README.pt-BR.md) · [Español](./README.es.md) · **日本語**
 
-> ### 🚀 アクティブデスクトップシェル (v2 · `1.5.0`)
+> ### 🚀 アクティブデスクトップシェル (v2 · `1.6.0`)
 > KŌMA Studio v2 は **Tauri 2 + React 19** 上で動作し、2 層構造の Python AI サイドカー、
 > ハイブリッド OTA UI/バックエンド更新、Zstd バイナリ差分アップデートを備えています。
 
@@ -54,7 +54,7 @@ ModelScope、GitHub リリース）から必要に応じてダウンロードさ
 │ デスクトップシェル — Tauri 2 (Rust)                         │
 │  · ウィンドウ/更新/ディープリンク · 安全な IPC · 証明書ピン留め │
 │  ┌─────────────────────────────────────────────────────┐  │
-│  │ UI — React 19 + Vite 6 + TypeScript + Zustand       │  │
+│  │ UI — React 19 + Vite 8 + TypeScript + Zustand       │  │
 │  └─────────────────────────────────────────────────────┘  │
 │  ┌─────────────────────────────────────────────────────┐  │
 │  │ サイドカー — FastAPI "mini-backend" (127.0.0.1)      │  │
@@ -77,7 +77,7 @@ ModelScope、GitHub リリース）から必要に応じてダウンロードさ
 
 - **[Bun](https://bun.sh) ≥ 1.4**：唯一サポートされるパッケージマネージャー兼スクリプトランナー
 - **Node.js ≥ 22.18**：`scripts/` 配下のビルドスクリプトで使用
-- **Rust ≥ 1.77** と OS ごとの [Tauri 2 の前提条件](https://v2.tauri.app/start/prerequisites/)
+- **Rust ≥ 1.89** と OS ごとの [Tauri 2 の前提条件](https://v2.tauri.app/start/prerequisites/)
 - **Python 3.11+** — mini-backend サイドカー用 (CI は 3.12 を使用)
 - GPU は任意です。すべて CPU にフォールバックします（低速）
 
