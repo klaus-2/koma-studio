@@ -459,19 +459,37 @@ class GGUFLocalTranslator(LocalTranslatorBase):
                 f"Failed to load GGUF model '{self.key}' in-process: {exc}"
             ) from exc
 
-    def close(self) -> None:
-        acquired = self._inference_lock.acquire(timeout=0.5)
-        try:
-            llm = self._llm
-            self._llm = None
-        finally:
-            if acquired:
-                self._inference_lock.release()
+    def _close_llm(self, llm: _ChatModel | None) -> None:
         if llm is None:
             return
         close_fn = getattr(llm, "close", None)
-        if callable(close_fn):
+        if not callable(close_fn):
+            return
+        try:
             close_fn()
+        except Exception:  # noqa: BLE001
+            logger.warning("translation.gguf.close_failed", exc_info=True)
+
+    def _exit_inference(self) -> None:
+        with self._close_lock:
+            self._in_inference = False
+            if not self._close_pending:
+                return
+            llm = self._llm
+            self._llm = None
+            self._close_pending = False
+        self._close_llm(llm)
+
+    def close(self) -> None:
+        """Drop the runtime. A live inference call closes it when it exits."""
+        with self._close_lock:
+            if self._in_inference:
+                self._close_pending = True
+                return
+            llm = self._llm
+            self._llm = None
+            self._close_pending = False
+        self._close_llm(llm)
 
     def _infer_simple_per_region(
         self,

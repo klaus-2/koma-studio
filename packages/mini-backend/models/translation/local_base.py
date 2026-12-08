@@ -34,6 +34,9 @@ class LocalTranslatorBase(BaseTranslator):
             raise LocalModelError(f"Managed models directory is not configured for {key}.")
         self.model_dir: Path = resolved
         self._inference_lock = threading.Lock()
+        self._close_lock = threading.Lock()
+        self._in_inference = False
+        self._close_pending = False
 
     def _validate_language_pair(self, request: TranslationRequest) -> None:
         return None
@@ -44,10 +47,20 @@ class LocalTranslatorBase(BaseTranslator):
     @abstractmethod
     def _infer(self, request: TranslationRequest) -> list[TranslationTextResult]: ...
 
+    def _exit_inference(self) -> None:
+        """Mark inference exited and close any runtime deferred during the call."""
+        with self._close_lock:
+            self._in_inference = False
+
     def _translate_blocking(self, request: TranslationRequest) -> list[TranslationTextResult]:
         with self._inference_lock:
-            self._ensure_runtime()
-            return self._infer(request)
+            with self._close_lock:
+                self._in_inference = True
+            try:
+                self._ensure_runtime()
+                return self._infer(request)
+            finally:
+                self._exit_inference()
 
     async def _translate(self, request: TranslationRequest) -> list[TranslationTextResult]:
         if not request.regions:

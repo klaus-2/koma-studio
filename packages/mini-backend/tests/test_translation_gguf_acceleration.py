@@ -441,6 +441,149 @@ class LLMChunkingTests(unittest.TestCase):
         self.assertEqual(len(excluded_calls), 1)
         self.assertIn(translation_factory.clear_translator_cache, excluded_calls[0])
 
+    def test_close_during_inference_defers_until_the_call_exits(self) -> None:
+        self._assert_deferred_close(fail=False)
+
+    def test_close_during_failing_inference_still_closes_once(self) -> None:
+        self._assert_deferred_close(fail=True)
+
+    def _assert_deferred_close(self, *, fail: bool) -> None:
+        closed = threading.Event()
+        inside = threading.Event()
+        release = threading.Event()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self._run_deferred_close(Path(tmp), fail, closed, inside, release)
+
+    def _run_deferred_close(
+        self,
+        model_dir: Path,
+        fail: bool,
+        closed: threading.Event,
+        inside: threading.Event,
+        release: threading.Event,
+    ) -> None:
+        class _HeldModel:
+            def create_chat_completion(
+                self, *, messages: list[dict[str, str]], temperature: float, max_tokens: int
+            ) -> JsonValue:
+                del messages, temperature, max_tokens
+                inside.set()
+                assert release.wait(timeout=5)
+                if fail:
+                    raise RuntimeError("inference failed")
+                return {"choices": [{"message": {"content": "ok"}}]}
+
+            def close(self) -> None:
+                closed.set()
+
+        translator = GGUFLocalTranslator("lfm2_350m_enjp_mt", model_dir=model_dir)
+        translator._llm = _HeldModel()  # type: ignore[assignment]
+        request = TranslationRequest(
+            regions=(_region(0, "hello"),),
+            source_language="en",
+            target_language="ja",
+        )
+        errors: list[BaseException] = []
+
+        def _infer() -> None:
+            try:
+                translator._translate_blocking(request)
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        worker = threading.Thread(target=_infer)
+        worker.start()
+        self.assertTrue(inside.wait(timeout=5))
+        translator.close()
+        self.assertFalse(closed.is_set())
+        self.assertIsNotNone(translator._llm)
+        release.set()
+        worker.join(timeout=5)
+        self.assertFalse(worker.is_alive())
+        self.assertTrue(closed.is_set())
+        self.assertIsNone(translator._llm)
+        if fail:
+            self.assertEqual(len(errors), 1)
+            self.assertIsInstance(errors[0], RuntimeError)
+        else:
+            self.assertEqual(errors, [])
+
+    def test_queued_inference_reloads_after_deferred_close_and_closes_once(self) -> None:
+        inside_first = threading.Event()
+        release_first = threading.Event()
+        close_counts: list[str] = []
+
+        class _TrackedModel:
+            def __init__(self, tag: str) -> None:
+                self.tag = tag
+
+            def create_chat_completion(
+                self, *, messages: list[dict[str, str]], temperature: float, max_tokens: int
+            ) -> JsonValue:
+                del messages, temperature, max_tokens
+                if self.tag == "first":
+                    inside_first.set()
+                    assert release_first.wait(timeout=5)
+                return {"choices": [{"message": {"content": self.tag}}]}
+
+            def close(self) -> None:
+                close_counts.append(self.tag)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            translator = GGUFLocalTranslator("lfm2_350m_enjp_mt", model_dir=Path(tmp))
+            first_model = _TrackedModel("first")
+            second_model = _TrackedModel("second")
+            translator._llm = first_model  # type: ignore[assignment]
+
+            def _reload() -> None:
+                if translator._llm is None:
+                    translator._llm = second_model  # type: ignore[assignment]
+
+            request = TranslationRequest(
+                regions=(_region(0, "hello"),),
+                source_language="en",
+                target_language="ja",
+            )
+            results: dict[str, str] = {}
+            errors: list[BaseException] = []
+
+            def _call(name: str) -> None:
+                try:
+                    out = translator._translate_blocking(request)
+                    results[name] = out[0].translated_text
+                except BaseException as exc:  # noqa: BLE001
+                    errors.append(exc)
+
+            with patch.object(translator, "_ensure_runtime", side_effect=_reload):
+                t1 = threading.Thread(target=_call, args=("t1",))
+                t1.start()
+                self.assertTrue(inside_first.wait(timeout=5))
+
+                # Duplicate close() calls while inference is active must close once.
+                translator.close()
+                translator.close()
+                self.assertEqual(close_counts, [])
+
+                t2 = threading.Thread(target=_call, args=("t2",))
+                t2.start()
+
+                release_first.set()
+                t1.join(timeout=5)
+                t2.join(timeout=5)
+
+            self.assertFalse(t1.is_alive())
+            self.assertFalse(t2.is_alive())
+            self.assertEqual(errors, [])
+            self.assertEqual(results, {"t1": "first", "t2": "second"})
+            self.assertEqual(close_counts, ["first"])
+            self.assertIs(translator._llm, second_model)
+
+            translator.close()
+            translator.close()
+            self.assertEqual(close_counts, ["first", "second"])
+            self.assertIsNone(translator._llm)
+
     def test_streaming_chat_completion_aborts_immediately_on_cancel(self) -> None:
         from core.cancellation import ExecutionCancelledError, _current_cancel_event
 

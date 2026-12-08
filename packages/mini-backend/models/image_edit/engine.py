@@ -14,6 +14,7 @@ from core.cancellation import (
     raise_if_cancelled,
 )
 from core.device import release_gpu_memory
+from models.engine_cache import lease_cached_engine
 from models.errors import GpuOutOfMemoryError, InferenceError
 from models.execution import run_inference
 from models.image_edit.registry import LocalImageEditModelSpec, get_local_image_edit_spec
@@ -754,13 +755,14 @@ class LocalImageEditEngine:
                 if model_config and model_config.guidance_scale is not None
                 else self.spec.default_guidance_scale
             )
-            raw_bytes = get_sdcpp_manager().edit_image(
-                model_path=model_path,
-                image=work_image,
-                prompt=prompt,
-                steps=int(steps),
-                cfg_scale=float(cfg_scale),
-            )
+            with lease_cached_engine(self):
+                raw_bytes = get_sdcpp_manager().edit_image(
+                    model_path=model_path,
+                    image=work_image,
+                    prompt=prompt,
+                    steps=int(steps),
+                    cfg_scale=float(cfg_scale),
+                )
             with Image.open(BytesIO(raw_bytes)) as sd_img:
                 restored = _restore_edited_image(
                     sd_img.convert("RGB"),

@@ -6,18 +6,23 @@ build-once-per-key guarantee, clear/rebuild behaviour and LRU eviction order.
 
 from __future__ import annotations
 
+import asyncio
+import functools
+import gc
 from pathlib import Path
 import sys
 import threading
 import time
 import unittest
 from unittest import mock
+import weakref
 
 MINI_BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(MINI_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(MINI_BACKEND_DIR))
 
 from models.engine_cache import LruEngineCache  # noqa: E402
+from models.execution import run_inference  # noqa: E402
 
 
 class LruEngineCacheTests(unittest.TestCase):
@@ -189,6 +194,146 @@ class LruEngineCacheTests(unittest.TestCase):
         self.assertEqual(len(builds), 3)
         self.assertIs(rebuilt, builds[-1])
         self.assertIsNot(rebuilt, first)
+
+    def test_evict_idle_skips_leased_engine_and_refreshes_last_used(self) -> None:
+        disposed: list[str] = []
+
+        class _Engine:
+            def close(self) -> None:
+                disposed.append("closed")
+
+        cache: LruEngineCache[str, _Engine] = LruEngineCache(max_size=4, exempt_mru=False)
+        decoy = cache.get_or_build("decoy", _Engine)
+        engine = cache.get_or_build("live", _Engine)
+        entered = threading.Event()
+        release = threading.Event()
+        exited = threading.Event()
+
+        def _borrow() -> None:
+            with cache.lease(engine):
+                entered.set()
+                self.assertTrue(release.wait(timeout=5))
+            exited.set()
+
+        borrower = threading.Thread(target=_borrow)
+        borrower.start()
+        self.assertTrue(entered.wait(timeout=5))
+        try:
+            with mock.patch("time.monotonic", return_value=time.monotonic() + 1_000.0):
+                self.assertEqual(cache.evict_idle(idle_seconds=0.0), [decoy])
+            self.assertEqual(disposed, ["closed"])
+            disposed.clear()
+            self.assertEqual(len(cache), 1)
+            self.assertIs(cache.get_or_build("live", _Engine), engine)
+        finally:
+            with mock.patch("models.engine_cache.time.monotonic", return_value=50.0):
+                release.set()
+                self.assertTrue(exited.wait(timeout=5))
+                borrower.join(timeout=5)
+
+        with mock.patch("models.engine_cache.time.monotonic", return_value=55.0):
+            self.assertEqual(cache.evict_idle(idle_seconds=10.0), [])
+        self.assertIs(cache.get_or_build("live", _Engine), engine)
+
+    def test_lru_and_clear_dispose_leased_engine_once_on_last_exit(self) -> None:
+        disposed: list[str] = []
+
+        class _Engine:
+            def __init__(self, name: str) -> None:
+                self.name = name
+
+            def close(self) -> None:
+                disposed.append(self.name)
+
+        cache: LruEngineCache[str, _Engine] = LruEngineCache(max_size=1)
+        engine = cache.get_or_build("only", lambda: _Engine("only"))
+        entered = threading.Barrier(3)
+        release = threading.Event()
+
+        def _borrow() -> None:
+            with cache.lease(engine):
+                entered.wait(timeout=5)
+                release.wait(timeout=5)
+
+        borrowers = [threading.Thread(target=_borrow) for _ in range(2)]
+        for borrower in borrowers:
+            borrower.start()
+        entered.wait(timeout=5)
+        try:
+            cache.get_or_build("next", lambda: _Engine("next"))
+            self.assertEqual(len(cache), 1)
+            self.assertEqual(disposed, [])
+            cache.clear()
+            self.assertEqual(len(cache), 0)
+            self.assertEqual(disposed, ["next"])
+        finally:
+            release.set()
+            for borrower in borrowers:
+                borrower.join(timeout=5)
+
+        self.assertEqual(disposed, ["next", "only"])
+
+    def test_temporary_caches_are_garbage_collected(self) -> None:
+        cache: LruEngineCache[str, object] | None = LruEngineCache(max_size=2)
+        cache.get_or_build("k", object)
+        ref = weakref.ref(cache)
+        cache = None
+        gc.collect()
+        self.assertIsNone(ref())
+
+    def test_run_inference_leases_cached_engine_for_closures_and_partials(self) -> None:
+        disposed: list[str] = []
+
+        class _Engine:
+            def __init__(self, name: str) -> None:
+                self.name = name
+
+            def run(self, entered: threading.Event, release: threading.Event) -> str:
+                entered.set()
+                assert release.wait(timeout=5)
+                return self.name
+
+            def close(self) -> None:
+                disposed.append(self.name)
+
+        async def _run_case(mode: str) -> None:
+            cache: LruEngineCache[str, _Engine] = LruEngineCache(
+                max_size=4, exempt_mru=False
+            )
+            engine = cache.get_or_build(mode, lambda: _Engine(mode))
+            entered = threading.Event()
+            release = threading.Event()
+
+            if mode == "lambda_direct":
+                op = lambda: engine.run(entered, release)  # noqa: E731
+            elif mode == "lambda_bound":
+                bound = engine.run
+                op = lambda: bound(entered, release)  # noqa: E731
+            elif mode == "partial":
+                op = functools.partial(engine.run, entered, release)
+            else:
+                raise AssertionError(f"Unexpected mode: {mode}")
+
+            task = asyncio.create_task(run_inference(op))
+            self.assertTrue(await asyncio.to_thread(entered.wait, 5))
+            try:
+                with mock.patch(
+                    "models.engine_cache.time.monotonic",
+                    return_value=time.monotonic() + 1_000.0,
+                ):
+                    self.assertEqual(cache.evict_idle(idle_seconds=0.0), [])
+                cache.clear()
+                self.assertEqual(len(cache), 0)
+                self.assertNotIn(mode, disposed)
+            finally:
+                release.set()
+
+            result = await task
+            self.assertEqual(result, mode)
+            self.assertEqual(disposed.count(mode), 1)
+
+        for mode in ("lambda_direct", "lambda_bound", "partial"):
+            asyncio.run(_run_case(mode))
 
 
 if __name__ == "__main__":
