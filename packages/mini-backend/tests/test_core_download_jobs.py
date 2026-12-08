@@ -147,6 +147,47 @@ class ClassifyErrorTests(unittest.TestCase):
             with self.subTest(exc=type(exc).__name__):
                 self.assertIs(classify_error(exc)[0], expected)
 
+    def test_cancel_observed_inside_run_lock_skips_installer(self) -> None:
+        job = DownloadJob(model_id="m")
+        entered = threading.Event()
+        release = threading.Event()
+        inner = threading.Lock()
+        calls: list[str] = []
+
+        class _Gate:
+            def __enter__(self) -> threading.Lock:
+                entered.set()
+                self.assert_wait = release.wait(timeout=5)
+                assert self.assert_wait
+                return inner.__enter__()
+
+            def __exit__(self, exc_type, exc, tb) -> bool | None:
+                return inner.__exit__(exc_type, exc, tb)
+
+        job.lock = _Gate()
+
+        def installer(model_id: str, _lang: str | None, _extras: object) -> dict[str, object]:
+            calls.append(model_id)
+            return {}
+
+        worker = threading.Thread(target=lambda: job.run(installer))
+        worker.start()
+        self.assertTrue(entered.wait(timeout=5))
+        job.cancel_event.set()
+        job.state = JobState.CANCELLED
+        job.done_event.set()
+        release.set()
+        worker.join(timeout=5)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(calls, [])
+        self.assertIs(job.state, JobState.CANCELLED)
+
+    def test_fail_before_run_sets_done_event(self) -> None:
+        job = DownloadJob(model_id="m")
+        job.fail(RuntimeError("installer missing"))
+        self.assertTrue(job.wait(timeout=0.2))
+        self.assertIs(job.state, JobState.ERROR)
+
 
 if __name__ == "__main__":
     unittest.main()

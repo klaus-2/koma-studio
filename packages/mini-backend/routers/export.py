@@ -145,7 +145,7 @@ def _build_export_request(
             text_layer_engine=TextLayerEngine(text_layer_engine),
             dpi=dpi,
         )
-    except ValidationError as exc:
+    except (ValidationError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 

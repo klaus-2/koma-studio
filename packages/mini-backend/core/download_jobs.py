@@ -342,11 +342,14 @@ class DownloadJob:
 
     def run(self, installer: Installer, extras: dict[str, object] | None = None) -> None:
         """Body executed by the worker thread (never on the event loop)."""
-        if self.cancel_event.is_set():
-            self.request_cancel()
-            return
-
         with self.lock:
+            if self.cancel_event.is_set() or self.state in TERMINAL_STATES:
+                if self.state not in TERMINAL_STATES:
+                    self.state = JobState.CANCELLED
+                    self.error_code = DownloadErrorCode.CANCELLED
+                    self.finished_at = time.time()
+                self.done_event.set()
+                return
             self.started_at = time.time()
             self.state = JobState.DOWNLOADING
 
@@ -386,6 +389,7 @@ class DownloadJob:
             self.error_message = message
             self.http_status = status
             self.finished_at = time.time()
+            self.done_event.set()
 
     def _precheck_disk(self) -> None:
         if self.required_disk_bytes <= 0:

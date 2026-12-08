@@ -452,6 +452,14 @@ def _configure_stdio_utf8() -> None:
 _CRASH_LOG_HANDLE: io.TextIOWrapper | None = None
 
 
+def _append_crash_log(crash_log: str, write: Callable[[io.TextIOWrapper], None]) -> None:
+    try:
+        with open(crash_log, "a", encoding="utf-8") as handle:
+            write(handle)
+    except OSError:
+        return
+
+
 def _configure_crash_logging() -> None:
     global _CRASH_LOG_HANDLE
     import atexit
@@ -477,12 +485,14 @@ def _configure_crash_logging() -> None:
             _CRASH_LOG_HANDLE = None
 
     def _global_exception_hook(exc_type, exc_value, exc_traceback):
-        with open(crash_log, "a", encoding="utf-8") as f:
-            f.write(
+        def _write(handle: io.TextIOWrapper) -> None:
+            handle.write(
                 f"\n=== UNHANDLED EXCEPTION at {time.strftime('%Y-%m-%d %H:%M:%S')} ===\n"
             )
-            traceback.print_exception(exc_type, exc_value, exc_traceback, file=f)
-            f.write("\n")
+            traceback.print_exception(exc_type, exc_value, exc_traceback, file=handle)
+            handle.write("\n")
+
+        _append_crash_log(crash_log, _write)
         logger.critical(
             "Unhandled exception: %s",
             "".join(traceback.format_exception(exc_type, exc_value, exc_traceback)),
@@ -502,10 +512,12 @@ def _configure_crash_logging() -> None:
             except Exception:
                 pass
             _CRASH_LOG_HANDLE = None
-        with open(crash_log, "a", encoding="utf-8") as f:
-            f.write(
+        _append_crash_log(
+            crash_log,
+            lambda handle: handle.write(
                 f"\n=== EXIT at {time.strftime('%Y-%m-%d %H:%M:%S')} (pid={os.getpid()}) ===\n"
-            )
+            ),
+        )
 
     atexit.register(_atexit_log)
 

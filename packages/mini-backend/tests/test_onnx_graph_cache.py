@@ -197,7 +197,10 @@ def test_apply_graph_cache_assigns_tmp_path_for_cpu_only(
     cache_dir = onnx_graph_cache.graph_cache_dir()
     assigned = Path(options.optimized_model_filepath)
     assert assigned.parent == cache_dir
-    assert assigned.name.endswith(".onnx.tmp-4242")
+    _stem, separator, suffix = assigned.name.rpartition(".tmp-")
+    assert separator == ".tmp-"
+    assert _stem.endswith(".onnx")
+    assert suffix.startswith("4242-")
 
 
 def test_apply_graph_cache_gate_blocks_unmeasured_providers(tmp_path: Path) -> None:

@@ -169,14 +169,23 @@ def _assigned_cache_name(model_path: Path, providers: list[object]) -> str:
     return Path(options.optimized_model_filepath).name
 
 
+def _cache_stem(assigned_name: str) -> str:
+    stem, separator, _suffix = assigned_name.rpartition(".tmp-")
+    assert separator == ".tmp-"
+    assert stem.endswith(".onnx")
+    return stem
+
+
 def test_cuda_loads_get_a_cache_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(onnx_graph_cache, "accelerator_identity", lambda: "nvidia|GTX|4.0")
     model_path = tmp_path / "model.onnx"
     model_path.write_bytes(b"weights")
 
-    assert _assigned_cache_name(model_path, [_cuda_spec(), _CPU]).endswith(
-        f".onnx.tmp-{os.getpid()}"
-    )
+    assigned = _assigned_cache_name(model_path, [_cuda_spec(), _CPU])
+    stem, separator, suffix = assigned.rpartition(".tmp-")
+    assert separator == ".tmp-"
+    assert stem.endswith(".onnx")
+    assert suffix.startswith(f"{os.getpid()}-")
 
 
 def test_cuda_cache_key_tracks_provider_options_and_the_gpu(
@@ -187,12 +196,12 @@ def test_cuda_cache_key_tracks_provider_options_and_the_gpu(
     gpu = {"identity": "nvidia-cuda-legacy|GTX 1050 Ti|4.0"}
     monkeypatch.setattr(onnx_graph_cache, "accelerator_identity", lambda: gpu["identity"])
 
-    base = _assigned_cache_name(model_path, [_cuda_spec(), _CPU])
-    same = _assigned_cache_name(model_path, [_cuda_spec(), _CPU])
-    other_options = _assigned_cache_name(model_path, [_cuda_spec("EXHAUSTIVE"), _CPU])
+    base = _cache_stem(_assigned_cache_name(model_path, [_cuda_spec(), _CPU]))
+    same = _cache_stem(_assigned_cache_name(model_path, [_cuda_spec(), _CPU]))
+    other_options = _cache_stem(_assigned_cache_name(model_path, [_cuda_spec("EXHAUSTIVE"), _CPU]))
     gpu["identity"] = "nvidia-cuda|RTX 4090|24.0"
-    other_gpu = _assigned_cache_name(model_path, [_cuda_spec(), _CPU])
-    cpu_only = _assigned_cache_name(model_path, [_CPU])
+    other_gpu = _cache_stem(_assigned_cache_name(model_path, [_cuda_spec(), _CPU]))
+    cpu_only = _cache_stem(_assigned_cache_name(model_path, [_CPU]))
 
     assert base == same
     assert len({base, other_options, other_gpu, cpu_only}) == 4
@@ -257,7 +266,9 @@ def test_a_leftover_tmp_is_never_promoted_without_a_verified_load(tmp_path: Path
     leftover = onnx_graph_cache.graph_cache_dir() / _assigned_cache_name(model_path, [_CPU])
     leftover.write_bytes(b"graph from a load that never finished")
 
-    assert _assigned_cache_name(model_path, [_CPU]) == leftover.name
+    next_assigned = _assigned_cache_name(model_path, [_CPU])
+    assert _cache_stem(next_assigned) == _cache_stem(leftover.name)
+    assert next_assigned != leftover.name
     assert [p.name for p in _cache_entries()] == [leftover.name]
 
 

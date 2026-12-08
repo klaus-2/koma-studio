@@ -2,10 +2,13 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+import contextlib
 import hashlib
 import json
+import os
 from pathlib import Path
 import sqlite3
+from uuid import uuid4
 from typing import Any
 import zlib
 
@@ -116,8 +119,7 @@ def save_koma_sqlite_project(
     pages: Sequence[KomaSqlitePageInput],
 ) -> KomaSqliteSaveStats:
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        path.unlink()
+    tmp_path = path.with_name(f".{path.name}.{uuid4().hex[:8]}.tmp")
 
     dedup_hits = 0
     stored_tiles = 0
@@ -137,42 +139,48 @@ def save_koma_sqlite_project(
         )
         return digest
 
-    with sqlite3.connect(str(path)) as conn:
-        _init_schema(conn)
-        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", ("schema_version", KOMA_SQLITE_SCHEMA_VERSION))
-        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", ("format", "koma-sqlite"))
-        conn.execute(
-            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-            ("document_meta", json.dumps(document_meta, ensure_ascii=False)),
-        )
-
-        for idx, page in enumerate(pages):
-            orig_sha = _put_blob(conn, page.original_bytes, "image/png") if page.original_bytes is not None else None
-            clean_sha = _put_blob(conn, page.cleaned_bytes, "image/png") if page.cleaned_bytes is not None else None
+    try:
+        with contextlib.closing(sqlite3.connect(str(tmp_path))) as conn:
+            _init_schema(conn)
+            conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", ("schema_version", KOMA_SQLITE_SCHEMA_VERSION))
+            conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", ("format", "koma-sqlite"))
             conn.execute(
-                "INSERT INTO pages (page_index, page_id, width, height, original_sha256, cleaned_sha256, metadata_json) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (
-                    idx,
-                    page.page_id,
-                    int(page.width),
-                    int(page.height),
-                    orig_sha,
-                    clean_sha,
-                    json.dumps(page.metadata, ensure_ascii=False),
-                ),
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                ("document_meta", json.dumps(document_meta, ensure_ascii=False)),
             )
-            for layer_name, rgba in page.sparse_layers.items():
-                tiles, skipped = encode_sparse_tiles_64(rgba)
-                skipped_empty += skipped
-                for (tx, ty), compressed in tiles.items():
-                    tile_sha = _put_blob(conn, compressed, "application/zlib-rgba64")
-                    conn.execute(
-                        "INSERT INTO sparse_tiles (page_id, layer, tile_x, tile_y, blob_sha256) VALUES (?, ?, ?, ?, ?)",
-                        (page.page_id, layer_name, tx, ty, tile_sha),
-                    )
-                    stored_tiles += 1
-        conn.commit()
+
+            for idx, page in enumerate(pages):
+                orig_sha = _put_blob(conn, page.original_bytes, "image/png") if page.original_bytes is not None else None
+                clean_sha = _put_blob(conn, page.cleaned_bytes, "image/png") if page.cleaned_bytes is not None else None
+                conn.execute(
+                    "INSERT INTO pages (page_index, page_id, width, height, original_sha256, cleaned_sha256, metadata_json) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        idx,
+                        page.page_id,
+                        int(page.width),
+                        int(page.height),
+                        orig_sha,
+                        clean_sha,
+                        json.dumps(page.metadata, ensure_ascii=False),
+                    ),
+                )
+                for layer_name, rgba in page.sparse_layers.items():
+                    tiles, skipped = encode_sparse_tiles_64(rgba)
+                    skipped_empty += skipped
+                    for (tx, ty), compressed in tiles.items():
+                        tile_sha = _put_blob(conn, compressed, "application/zlib-rgba64")
+                        conn.execute(
+                            "INSERT INTO sparse_tiles (page_id, layer, tile_x, tile_y, blob_sha256) VALUES (?, ?, ?, ?, ?)",
+                            (page.page_id, layer_name, tx, ty, tile_sha),
+                        )
+                        stored_tiles += 1
+            conn.commit()
+        os.replace(tmp_path, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink(missing_ok=True)
+        raise
 
     return KomaSqliteSaveStats(
         unique_blobs=len(seen_hashes),
@@ -183,7 +191,7 @@ def save_koma_sqlite_project(
 
 
 def load_koma_sqlite_project(path: Path) -> KomaSqliteProject:
-    with sqlite3.connect(str(path)) as conn:
+    with contextlib.closing(sqlite3.connect(str(path))) as conn:
         meta_row = conn.execute("SELECT value FROM meta WHERE key = 'document_meta'").fetchone()
         doc_meta = json.loads(meta_row[0]) if meta_row else {}
         rows = conn.execute(
@@ -210,7 +218,7 @@ def materialize_koma_page(
     page_id: str,
     layer: str,
 ) -> np.ndarray | None:
-    with sqlite3.connect(str(path)) as conn:
+    with contextlib.closing(sqlite3.connect(str(path))) as conn:
         page_row = conn.execute(
             "SELECT width, height FROM pages WHERE page_id = ?",
             (page_id,),

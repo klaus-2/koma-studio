@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import contextlib
 from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
 import re
+import threading
+from uuid import uuid4
 
 
 MODEL_ROOT_ENV = "KOMA_MODELS_ROOT"
@@ -125,9 +128,16 @@ def write_install_marker(
     if failure_reason:
         payload["failureReason"] = failure_reason[:_MAX_FAILURE_REASON_CHARS]
 
-    tmp_path = model_dir / f".{MANIFEST_FILE_NAME}.{os.getpid()}.tmp"
-    tmp_path.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
-    os.replace(tmp_path, manifest_path)
+    tmp_path = model_dir / (
+        f".{MANIFEST_FILE_NAME}.{os.getpid()}.{threading.get_ident()}.{uuid4().hex[:8]}.tmp"
+    )
+    try:
+        tmp_path.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp_path, manifest_path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink(missing_ok=True)
+        raise
     return manifest_path
 
 

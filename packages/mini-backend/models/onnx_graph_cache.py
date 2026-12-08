@@ -4,11 +4,13 @@ import hashlib
 import logging
 import os
 import platform
+import threading
 import time
 from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import Final
+from uuid import uuid4
 
 import onnxruntime as ort
 
@@ -23,7 +25,7 @@ _CACHE_DIRNAME: Final = "onnx-graph-cache"
 _CACHE_SUFFIX: Final = ".onnx"
 _TMP_GLOB: Final = "*.tmp-*"
 _TMP_SWEEPER_MIN_AGE_SECONDS: Final[int] = 24 * 3600
-_TMP_NAME_TEMPLATE: Final = "{name}.tmp-{pid}"
+_TMP_NAME_TEMPLATE: Final = "{name}.tmp-{pid}-{ident}-{nonce}"
 _CHUNK_BYTES: Final = 1024 * 1024
 _CPU_PROVIDER: Final = "CPUExecutionProvider"
 _CUDA_PROVIDER: Final = "CUDAExecutionProvider"
@@ -196,7 +198,10 @@ def apply_graph_cache(
         options.optimized_model_filepath = str(cache_file)
         return
     tmp_file = cache_dir / _TMP_NAME_TEMPLATE.format(
-        name=f"{key}{_CACHE_SUFFIX}", pid=os.getpid()
+        name=f"{key}{_CACHE_SUFFIX}",
+        pid=os.getpid(),
+        ident=threading.get_ident(),
+        nonce=uuid4().hex[:8],
     )
     options.optimized_model_filepath = str(tmp_file)
 
@@ -218,6 +223,10 @@ def promote_graph_cache(cache_path: Path | None) -> None:
         os.replace(cache_path, final_path)
     except OSError as exc:
         _log_write_failed(final_path, str(exc))
+        try:
+            cache_path.unlink(missing_ok=True)
+        except OSError:
+            pass
         return
     logger.info("onnx.graph_cache.stored", extra={"cache_file": str(final_path)})
 

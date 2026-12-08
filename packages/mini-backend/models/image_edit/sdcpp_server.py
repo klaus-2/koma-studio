@@ -7,6 +7,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 from io import BytesIO
@@ -63,6 +64,7 @@ def find_sd_server_binary() -> Path | None:
 class SdCppServerManager:
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        self._stop_event = threading.Event()
         self._proc: subprocess.Popen[bytes] | None = None
         self._port: int | None = None
         self._model_path: Path | None = None
@@ -81,12 +83,18 @@ class SdCppServerManager:
                 pass
         except Exception:  # noqa: BLE001
             pass
+        finally:
+            try:
+                stream.close()
+            except Exception:  # noqa: BLE001
+                pass
 
     def ensure_started(self, model_path: Path) -> str:
         with self._lock:
             if self.is_running and self._model_path == model_path and self._port is not None:
                 return f"http://127.0.0.1:{self._port}"
             self.stop_locked()
+            self._stop_event.clear()
             binary = find_sd_server_binary()
             if binary is None:
                 raise RuntimeError(
@@ -107,6 +115,9 @@ class SdCppServerManager:
                 cmd,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
+                creationflags=(
+                    subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+                ),
             )
             threading.Thread(
                 target=self._drain_stderr,
@@ -117,21 +128,28 @@ class SdCppServerManager:
             self._proc = proc
             self._port = port
             self._model_path = model_path
-
-        base_url = f"http://127.0.0.1:{port}"
-        deadline = time.monotonic() + _START_TIMEOUT_SECONDS
-        while time.monotonic() < deadline:
-            raise_if_cancelled()
-            if proc.poll() is not None:
-                raise RuntimeError(f"sd-server exited prematurely with code {proc.returncode}")
+            base_url = f"http://127.0.0.1:{port}"
             try:
-                resp = httpx.get(f"{base_url}/health", timeout=1.0)
-                if resp.status_code < 500:
-                    return base_url
-            except httpx.HTTPError:
-                time.sleep(0.2)
-        self.stop()
-        raise RuntimeError("Timed out waiting for sd-server to become ready")
+                deadline = time.monotonic() + _START_TIMEOUT_SECONDS
+                while time.monotonic() < deadline:
+                    raise_if_cancelled()
+                    if self._stop_event.is_set():
+                        raise RuntimeError("sd-server stop requested during startup")
+                    if proc.poll() is not None:
+                        raise RuntimeError(
+                            f"sd-server exited prematurely with code {proc.returncode}"
+                        )
+                    try:
+                        resp = httpx.get(f"{base_url}/health", timeout=1.0)
+                        if resp.status_code < 500:
+                            return base_url
+                    except httpx.HTTPError:
+                        pass
+                    self._stop_event.wait(0.2)
+                raise RuntimeError("Timed out waiting for sd-server to become ready")
+            except BaseException:
+                self.stop_locked()
+                raise
 
     def edit_image(
         self,
@@ -184,8 +202,13 @@ class SdCppServerManager:
                 proc.wait(timeout=3.0)
             except subprocess.TimeoutExpired:
                 proc.kill()
+                try:
+                    proc.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    pass
 
     def stop(self) -> None:
+        self._stop_event.set()
         with self._lock:
             self.stop_locked()
 

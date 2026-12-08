@@ -129,26 +129,29 @@ async def _spool_uploads(
 ) -> list[BatchImageTask]:
     spool_dir = Path(tempfile.mkdtemp(prefix="koma_batch_"))
     tasks: list[BatchImageTask] = []
-    for index, upload in enumerate(files):
-        target = spool_dir / f"{index:04d}.img"
-        try:
-            await asyncio.to_thread(
-                _spool_upload_sync, upload.file, target, limit_bytes=limit_bytes
+    try:
+        for index, upload in enumerate(files):
+            target = spool_dir / f"{index:04d}.img"
+            try:
+                await asyncio.to_thread(
+                    _spool_upload_sync, upload.file, target, limit_bytes=limit_bytes
+                )
+            except _SpoolLimitExceededError as exc:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"File #{index + 1} exceeds {limit_bytes // (1024 * 1024)} MiB.",
+                ) from exc
+            tasks.append(
+                BatchImageTask(
+                    index=index,
+                    filename=upload.filename or f"image-{index + 1}.png",
+                    image_path=str(target),
+                )
             )
-        except _SpoolLimitExceededError as exc:
-            shutil.rmtree(spool_dir, ignore_errors=True)
-            raise HTTPException(
-                status_code=413,
-                detail=f"File #{index + 1} exceeds {limit_bytes // (1024 * 1024)} MiB.",
-            ) from exc
-        tasks.append(
-            BatchImageTask(
-                index=index,
-                filename=upload.filename or f"image-{index + 1}.png",
-                image_path=str(target),
-            )
-        )
-    return tasks
+        return tasks
+    except BaseException:
+        shutil.rmtree(spool_dir, ignore_errors=True)
+        raise
 
 
 async def _monitor_client_disconnect(
