@@ -8,6 +8,8 @@ import { captureWorkspaceDocument } from "./dashboardWorkspace.serialization";
 import {
   buildWorkspaceAutosaveSignature,
   buildWorkspaceHistorySignature,
+  fingerprintDataUrl,
+  type DataUrlFingerprint,
 } from "./dashboardWorkspace.signature";
 
 /**
@@ -42,6 +44,11 @@ export type WireDataUrl =
       readonly kind: 'bytes';
       readonly mimeType: string;
       readonly bytes: Uint8Array<ArrayBuffer>;
+      readonly fingerprint: DataUrlFingerprint;
+    }
+  | {
+      readonly kind: 'fingerprint';
+      readonly fingerprint: DataUrlFingerprint;
     }
   | {
       readonly kind: 'raw';
@@ -57,9 +64,15 @@ export interface WireManualImageEditState {
 
 export type WireCaptureState = Omit<
   DashboardWorkspaceCaptureState,
-  'images' | 'cleaner' | 'translator'
+  'images' | 'aio' | 'cleaner' | 'translator'
 > & {
   readonly images: WireLoadedImage[];
+  readonly aio: Omit<
+    DashboardWorkspaceCaptureState['aio'],
+    'manualImageEditsByImage'
+  > & {
+    readonly manualImageEditsByImage: Record<string, WireManualImageEditState>;
+  };
   readonly cleaner: Omit<
     DashboardWorkspaceCaptureState['cleaner'],
     'processedBaseByImage' | 'manualImageEditsByImage'
@@ -78,31 +91,47 @@ export type WireCaptureState = Omit<
 const encodeWireDataUrl = (
   value: string,
   transfers: Transferable[],
+  mode: 'bytes' | 'fingerprint',
 ): WireDataUrl => {
-  if (value.startsWith('data:')) {
-    const markerIndex = value.indexOf(';base64,');
-    if (markerIndex > 5) {
-      const mimeType = value.slice(5, markerIndex);
-      const payload = value.slice(markerIndex + ';base64,'.length);
-      try {
-        const bytes = decodeBase64ToBytes(payload);
-        transfers.push(bytes.buffer);
-        return { kind: 'bytes', mimeType, bytes };
-      } catch {
-        return { kind: 'raw', value };
-      }
-    }
+  if (!value.startsWith('data:')) {
+    return { kind: 'raw', value };
   }
-  return { kind: 'raw', value };
+  const fingerprint = fingerprintDataUrl(value);
+  if (mode === 'fingerprint') {
+    return { kind: 'fingerprint', fingerprint };
+  }
+  const commaIndex = value.indexOf(',');
+  if (commaIndex <= 4) {
+    return { kind: 'raw', value };
+  }
+  const meta = value.slice(5, commaIndex);
+  const metaParts = meta
+    .split(';')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (!metaParts.includes('base64')) {
+    return { kind: 'raw', value };
+  }
+  const mimeType =
+    metaParts.find((part) => part.includes('/')) || 'application/octet-stream';
+  const payload = value.slice(commaIndex + 1);
+  try {
+    const bytes = decodeBase64ToBytes(payload);
+    transfers.push(bytes.buffer);
+    return { kind: 'bytes', mimeType, bytes, fingerprint };
+  } catch {
+    return { kind: 'raw', value };
+  }
 };
 
 const encodeWireDataUrlMap = (
   map: Record<string, string>,
   transfers: Transferable[],
+  mode: 'bytes' | 'fingerprint',
 ): Record<string, WireDataUrl> => {
   const out: Record<string, WireDataUrl> = {};
   for (const [key, value] of Object.entries(map)) {
-    out[key] = encodeWireDataUrl(value, transfers);
+    out[key] = encodeWireDataUrl(value, transfers, mode);
   }
   return out;
 };
@@ -110,25 +139,26 @@ const encodeWireDataUrlMap = (
 const encodeWireManualEditsMap = (
   map: Record<string, AioManualImageEditState>,
   transfers: Transferable[],
+  mode: 'bytes' | 'fingerprint',
 ): Record<string, WireManualImageEditState> => {
   const out: Record<string, WireManualImageEditState> = {};
   for (const [key, edit] of Object.entries(map)) {
     out[key] = {
       paintLayerDataUrl:
         edit.paintLayerDataUrl !== null
-          ? encodeWireDataUrl(edit.paintLayerDataUrl, transfers)
+          ? encodeWireDataUrl(edit.paintLayerDataUrl, transfers, mode)
           : null,
       baseImageDataUrl:
         edit.baseImageDataUrl !== null
-          ? encodeWireDataUrl(edit.baseImageDataUrl, transfers)
+          ? encodeWireDataUrl(edit.baseImageDataUrl, transfers, mode)
           : null,
       wandMaskDataUrl:
         edit.wandMaskDataUrl !== null
-          ? encodeWireDataUrl(edit.wandMaskDataUrl, transfers)
+          ? encodeWireDataUrl(edit.wandMaskDataUrl, transfers, mode)
           : null,
       segmentBrushDataUrl:
         edit.segmentBrushDataUrl !== null
-          ? encodeWireDataUrl(edit.segmentBrushDataUrl, transfers)
+          ? encodeWireDataUrl(edit.segmentBrushDataUrl, transfers, mode)
           : null,
     };
   }
@@ -149,8 +179,9 @@ export const toWirePageFile = (file: PageFile): WirePageFile => {
   };
 };
 
-export const toWireCaptureStateWithTransfers = (
+const toWireCaptureStateFor = (
   state: DashboardWorkspaceCaptureState,
+  mode: 'bytes' | 'fingerprint',
 ): { readonly state: WireCaptureState; readonly transfers: Transferable[] } => {
   const transfers: Transferable[] = [];
   const wireState: WireCaptureState = {
@@ -159,15 +190,25 @@ export const toWireCaptureStateWithTransfers = (
       ...image,
       file: toWirePageFile(image.file),
     })),
+    aio: {
+      ...state.aio,
+      manualImageEditsByImage: encodeWireManualEditsMap(
+        state.aio.manualImageEditsByImage,
+        transfers,
+        mode,
+      ),
+    },
     cleaner: {
       ...state.cleaner,
       processedBaseByImage: encodeWireDataUrlMap(
         state.cleaner.processedBaseByImage,
         transfers,
+        mode,
       ),
       manualImageEditsByImage: encodeWireManualEditsMap(
         state.cleaner.manualImageEditsByImage,
         transfers,
+        mode,
       ),
     },
     translator: {
@@ -175,11 +216,17 @@ export const toWireCaptureStateWithTransfers = (
       translatorProcessedBaseByImage: encodeWireDataUrlMap(
         state.translator.translatorProcessedBaseByImage,
         transfers,
+        mode,
       ),
     },
   };
   return { state: wireState, transfers };
 };
+
+export const toWireCaptureStateWithTransfers = (
+  state: DashboardWorkspaceCaptureState,
+): { readonly state: WireCaptureState; readonly transfers: Transferable[] } =>
+  toWireCaptureStateFor(state, 'bytes');
 
 export const toWireCaptureState = (
   state: DashboardWorkspaceCaptureState,
@@ -447,7 +494,10 @@ const postSerializeJob = (transport: WorkerTransport, job: PendingWorkerJob): vo
   clearSerializeTimer(job);
   job.timer = setTimeout(() => handleSerializerTimeout(job), SERIALIZE_TIMEOUT_MS);
   try {
-    const { state: wireState, transfers } = toWireCaptureStateWithTransfers(job.state);
+    const { state: wireState, transfers } = toWireCaptureStateFor(
+      job.state,
+      job.kind === 'signature' ? 'fingerprint' : 'bytes',
+    );
     transport.postMessage(
       {
         kind: job.kind,

@@ -3,6 +3,7 @@ import { zipSync } from 'fflate';
 
 import type { WorkspaceDocumentV1, WorkspacePackagePayload } from "../../../../packages/types/src/workspace";
 import type { ImageFilters, LoadedImage } from '../types/dashboard.types';
+import * as base64Codec from '../utils/base64';
 import { createArchivePageFile, createDirectPageFile } from '../utils/page-source';
 import { openArchiveChapter } from '../utils/archive-chapter-reader';
 import { buildWorkspaceCaptureState } from '../pages/dashboard/hooks/workspace-persistence.registry';
@@ -12,6 +13,7 @@ import { captureWorkspaceDocument } from './dashboardWorkspace.serialization';
 import {
   buildWorkspaceAutosaveSignature,
   buildWorkspaceHistorySignature,
+  fingerprintDataUrl,
 } from './dashboardWorkspace.signature';
 import {
   resetWorkspaceSerializerForTests,
@@ -26,6 +28,13 @@ import {
 import { attachWorkerScopeForTest } from './workspaceSerializerWorker';
 
 const PNG_BYTES = [137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4];
+const SMALL_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+const makeLargeDataUrl = (seed: string): string => {
+  const payload = seed.repeat(700);
+  return `data:image/png;base64,${payload}`;
+};
 
 const makeFilters = (): ImageFilters => ({
   brightness: 0,
@@ -141,11 +150,13 @@ const toComparablePayload = (payload: WorkspacePackagePayload): {
   assetBytes: { path: string; bytes: Uint8Array }[];
 } => ({
   document: { ...payload.manifest.document, savedAt: '' },
-  manifestAssets: payload.manifest.assets,
-  assetBytes: payload.assets.map((asset) => ({
-    path: asset.path,
-    bytes: new Uint8Array(asset.buffer),
-  })),
+  manifestAssets: [...payload.manifest.assets].sort((a, b) => a.path.localeCompare(b.path)),
+  assetBytes: payload.assets
+    .map((asset) => ({
+      path: asset.path,
+      bytes: new Uint8Array(asset.buffer),
+    }))
+    .sort((a, b) => a.path.localeCompare(b.path)),
 });
 
 interface CapturedResponse {
@@ -541,6 +552,102 @@ describe('workspaceSerializerWorker (real module, same-thread driver)', () => {
     errorSpy.mockRestore();
   });
 
+  const seedImageDataUrls = (
+    state: DashboardWorkspaceCaptureState,
+  ): DashboardWorkspaceCaptureState => {
+    const edit = {
+      paintLayerDataUrl: makeLargeDataUrl('A'),
+      baseImageDataUrl: makeLargeDataUrl('B'),
+      wandMaskDataUrl: SMALL_DATA_URL,
+      segmentBrushDataUrl: null,
+    };
+    return {
+      ...state,
+      aio: {
+        ...state.aio,
+        manualImageEditsByImage: { 'serialize-direct-1': edit },
+      },
+      cleaner: {
+        ...state.cleaner,
+        processedBaseByImage: { 'serialize-direct-1': makeLargeDataUrl('C') },
+        manualImageEditsByImage: {
+          'serialize-direct-1': { ...edit, paintLayerDataUrl: makeLargeDataUrl('D') },
+        },
+      },
+      translator: {
+        ...state.translator,
+        translatorProcessedBaseByImage: {
+          'serialize-direct-1': makeLargeDataUrl('E'),
+        },
+      },
+    };
+  };
+
+  it('fingerprints every image map for signatures without decoding or transferring bytes', async () => {
+    const state = seedImageDataUrls(seedStateWithDirectPage());
+    const decodeSpy = vi.spyOn(base64Codec, 'decodeBase64ToBytes');
+    const encodeSpy = vi.spyOn(base64Codec, 'encodeBytesToBase64');
+    const created = trackFakeWorkers();
+
+    const promise = runWorkspaceSignatures(state);
+    await flushMicrotasks();
+
+    const worker = created[0];
+    if (!worker) throw new Error('no fake worker was created');
+    const request = worker.posted[0];
+    if (request?.kind !== 'signature') throw new Error('worker received no signature request');
+    expect(worker.postedTransfers[0]).toEqual([]);
+    expect(request.state.cleaner.processedBaseByImage['serialize-direct-1']?.kind).toBe('fingerprint');
+    expect(request.state.cleaner.manualImageEditsByImage['serialize-direct-1']?.paintLayerDataUrl?.kind).toBe('fingerprint');
+    expect(request.state.translator.translatorProcessedBaseByImage['serialize-direct-1']?.kind).toBe('fingerprint');
+    expect(request.state.aio.manualImageEditsByImage['serialize-direct-1']?.paintLayerDataUrl?.kind).toBe('fingerprint');
+    expect(decodeSpy).not.toHaveBeenCalled();
+    expect(encodeSpy).not.toHaveBeenCalled();
+
+    const captured: CapturedResponse[] = [];
+    const scope = {
+      onmessage: null as ((event: MessageEvent<WorkspaceWorkerRequest>) => void) | null,
+      postMessage: (response: WorkspaceSerializeResponse, transfer?: Transferable[]): void => {
+        captured.push({ response, transfer });
+      },
+    };
+    attachWorkerScopeForTest(scope);
+    scope.onmessage?.(new MessageEvent('message', { data: request }));
+
+    expect(captured).toHaveLength(1);
+    const response = captured[0]?.response;
+    if (response?.kind !== 'signature-success') {
+      throw new Error('worker did not return a signature');
+    }
+    expect(response.autosaveSignature).toBe(buildWorkspaceAutosaveSignature(state));
+    expect(response.historySignature).toBe(buildWorkspaceHistorySignature(state));
+    expect(encodeSpy).not.toHaveBeenCalled();
+
+    worker.respondWith(response);
+    await expect(promise).resolves.toEqual({
+      autosaveSignature: response.autosaveSignature,
+      historySignature: response.historySignature,
+    });
+  });
+
+  it('writes transferred image bytes without re-encoding them and keeps identical signatures', async () => {
+    const state = seedImageDataUrls(seedStateWithDirectPage());
+    vi.spyOn(crypto, 'randomUUID').mockReturnValue('fixture-uuid-0000-0000-0000-000000000000');
+    const encodeSpy = vi.spyOn(base64Codec, 'encodeBytesToBase64');
+    const reference = await captureWorkspaceDocument(state);
+    encodeSpy.mockClear();
+
+    const captured = await driveWorkerEntry(state);
+    const first = captured[0];
+    if (first?.response.kind !== 'serialize-success') {
+      throw new Error('worker did not serialize');
+    }
+    expect(encodeSpy).not.toHaveBeenCalled();
+    expect(first.response.autosaveSignature).toBe(buildWorkspaceAutosaveSignature(state));
+    expect(first.response.historySignature).toBe(buildWorkspaceHistorySignature(state));
+    expect(toComparablePayload(first.response.payload)).toEqual(toComparablePayload(reference));
+  });
+
   it('handles signature requests in the worker and returns byte-identical signatures', async () => {
     const baseState = seedStateWithDirectPage();
     const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
@@ -584,6 +691,225 @@ describe('workspaceSerializerWorker (real module, same-thread driver)', () => {
     if (response?.kind === 'signature-success') {
       expect(response.autosaveSignature).toBe(buildWorkspaceAutosaveSignature(state));
       expect(response.historySignature).toBe(buildWorkspaceHistorySignature(state));
+    }
+  });
+
+  it('allocates fresh transfer buffers on crash retry and recovers via fallback with data URLs', async () => {
+    const state = seedImageDataUrls(seedStateWithDirectPage());
+    const referenceAutosave = buildWorkspaceAutosaveSignature(state);
+    const referenceHistory = buildWorkspaceHistorySignature(state);
+    const created = trackFakeWorkers();
+
+    const promise = runWorkspaceSerialization(state);
+    await flushMicrotasks();
+    const firstTransfers = created[0]?.postedTransfers[0] ?? [];
+    expect(firstTransfers.length).toBeGreaterThan(0);
+
+    created[0]?.crash();
+    await flushMicrotasks();
+    const retryTransfers = created[1]?.postedTransfers[0] ?? [];
+    expect(retryTransfers).toHaveLength(firstTransfers.length);
+    for (let index = 0; index < firstTransfers.length; index += 1) {
+      expect(retryTransfers[index]).not.toBe(firstTransfers[index]);
+    }
+
+    created[1]?.crash();
+    const result = await promise;
+    expect(result.autosaveSignature).toBe(referenceAutosave);
+    expect(result.historySignature).toBe(referenceHistory);
+    expect(result.payload.assets.length).toBeGreaterThan(1);
+  });
+
+  it('preserves byte-identical signatures and assets for non-data, parameterized, non-base64, and malformed data URLs', async () => {
+    const baseState = seedStateWithDirectPage();
+    const parameterizedBase64 =
+      'data:image/png;charset=utf-8;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const nonBase64WithMarkerInPayload = 'data:text/plain,hello;base64,SGVsbG8=';
+    const malformedBase64 = 'data:image/png;base64,!!!not-valid-base64!!!';
+
+    const serializableState: DashboardWorkspaceCaptureState = {
+      ...baseState,
+      cleaner: {
+        ...baseState.cleaner,
+        processedBaseByImage: {
+          'serialize-direct-1': parameterizedBase64,
+          'empty-entry': '',
+        },
+        manualImageEditsByImage: {
+          'serialize-direct-1': {
+            paintLayerDataUrl: nonBase64WithMarkerInPayload,
+            baseImageDataUrl: null,
+            wandMaskDataUrl: null,
+            segmentBrushDataUrl: null,
+          },
+        },
+      },
+      translator: {
+        ...baseState.translator,
+        translatorProcessedBaseByImage: {},
+      },
+    };
+
+    vi.spyOn(crypto, 'randomUUID').mockReturnValue('fixture-uuid-0000-0000-0000-000000000000');
+    const reference = await captureWorkspaceDocument(serializableState);
+    const captured = await driveWorkerEntry(serializableState);
+    const first = captured[0];
+    if (first?.response.kind !== 'serialize-success') {
+      throw new Error('worker did not serialize edge-case data URLs');
+    }
+    expect(first.response.autosaveSignature).toBe(buildWorkspaceAutosaveSignature(serializableState));
+    expect(first.response.historySignature).toBe(buildWorkspaceHistorySignature(serializableState));
+    expect(toComparablePayload(first.response.payload)).toEqual(toComparablePayload(reference));
+
+    const signatureOnlyState: DashboardWorkspaceCaptureState = {
+      ...serializableState,
+      translator: {
+        ...serializableState.translator,
+        translatorProcessedBaseByImage: {
+          'blob-entry': 'blob:http://localhost/preview-1',
+          'malformed-entry': malformedBase64,
+        },
+      },
+    };
+    const wireFromBytesMode = toWireCaptureState(signatureOnlyState);
+    expect(wireFromBytesMode.translator.translatorProcessedBaseByImage['blob-entry']).toEqual({
+      kind: 'raw',
+      value: 'blob:http://localhost/preview-1',
+    });
+    expect(wireFromBytesMode.translator.translatorProcessedBaseByImage['malformed-entry']).toEqual({
+      kind: 'raw',
+      value: malformedBase64,
+    });
+
+    const created = trackFakeWorkers();
+    const sigPromise = runWorkspaceSignatures(signatureOnlyState);
+    await flushMicrotasks();
+    const sigRequest = created[0]?.posted[0];
+    if (sigRequest?.kind !== 'signature') {
+      throw new Error('worker received no signature request');
+    }
+
+    const sigCaptured: CapturedResponse[] = [];
+    const scope = {
+      onmessage: null as ((event: MessageEvent<WorkspaceWorkerRequest>) => void) | null,
+      postMessage: (response: WorkspaceSerializeResponse, transfer?: Transferable[]): void => {
+        sigCaptured.push({ response, transfer });
+      },
+    };
+    attachWorkerScopeForTest(scope);
+    scope.onmessage?.(new MessageEvent('message', { data: sigRequest }));
+    const sigResponse = sigCaptured[0]?.response;
+    if (sigResponse?.kind !== 'signature-success') {
+      throw new Error('worker failed signature request for edge-case strings');
+    }
+    expect(sigResponse.autosaveSignature).toBe(buildWorkspaceAutosaveSignature(signatureOnlyState));
+    expect(sigResponse.historySignature).toBe(buildWorkspaceHistorySignature(signatureOnlyState));
+    created[0]?.respondWith(sigResponse);
+    await expect(sigPromise).resolves.toEqual({
+      autosaveSignature: sigResponse.autosaveSignature,
+      historySignature: sigResponse.historySignature,
+    });
+  });
+
+  it('keeps byte-identical signatures when the same DataUrlFingerprint reference is shared', () => {
+    const baseState = seedStateWithDirectPage();
+    const sharedDataUrl = makeLargeDataUrl('S');
+    const sharedFingerprint = fingerprintDataUrl(sharedDataUrl);
+
+    const stringState: DashboardWorkspaceCaptureState = {
+      ...baseState,
+      cleaner: {
+        ...baseState.cleaner,
+        processedBaseByImage: { a: sharedDataUrl, b: sharedDataUrl },
+      },
+    };
+    const fingerprintedState = {
+      ...baseState,
+      cleaner: {
+        ...baseState.cleaner,
+        processedBaseByImage: { a: sharedFingerprint, b: sharedFingerprint },
+      },
+    };
+
+    expect(buildWorkspaceAutosaveSignature(fingerprintedState)).toBe(
+      buildWorkspaceAutosaveSignature(stringState),
+    );
+    expect(buildWorkspaceHistorySignature(fingerprintedState)).toBe(
+      buildWorkspaceHistorySignature(stringState),
+    );
+  });
+
+  it('produces distinct owned ArrayBuffers for partial views and shared backing buffers', async () => {
+    const baseState = seedStateWithDirectPage();
+    const backing = new Uint8Array([99, 1, 2, 3, 4, 88]).buffer;
+    const sliceView = new Uint8Array(backing, 1, 4);
+    const sharedFull = new Uint8Array([10, 20, 30, 40]);
+
+    const payload = await captureWorkspaceDocument({
+      ...baseState,
+      cleaner: {
+        ...baseState.cleaner,
+        processedBaseByImage: {
+          partial: { kind: 'bytes', mimeType: 'image/png', bytes: sliceView },
+          sharedA: { kind: 'bytes', mimeType: 'image/png', bytes: sharedFull },
+          sharedB: { kind: 'bytes', mimeType: 'image/png', bytes: sharedFull },
+        },
+      },
+    });
+
+    const uniqueBuffers = new Set(payload.assets.map((asset) => asset.buffer));
+    expect(uniqueBuffers.size).toBe(payload.assets.length);
+    const partialAsset = payload.assets.find((asset) => asset.fileName === 'partial-clean.png');
+    expect(partialAsset).toBeDefined();
+    if (partialAsset) {
+      expect(Array.from(new Uint8Array(partialAsset.buffer))).toEqual([1, 2, 3, 4]);
+    }
+  });
+
+  it('fails loudly with serialize-error if a serialize request contains a fingerprint-only data URL', async () => {
+    const state = seedImageDataUrls(seedStateWithDirectPage());
+    const created = trackFakeWorkers();
+    const sigPromise = runWorkspaceSignatures(state);
+    await flushMicrotasks();
+    const sigRequest = created[0]?.posted[0];
+    if (sigRequest?.kind !== 'signature') {
+      throw new Error('worker received no signature request');
+    }
+    created[0]?.respondWith({
+      kind: 'signature-success',
+      id: sigRequest.id,
+      autosaveSignature: 'a',
+      historySignature: 'h',
+    });
+    await sigPromise;
+
+    const captured: CapturedResponse[] = [];
+    const scope = {
+      onmessage: null as ((event: MessageEvent<WorkspaceWorkerRequest>) => void) | null,
+      postMessage: (response: WorkspaceSerializeResponse, transfer?: Transferable[]): void => {
+        captured.push({ response, transfer });
+      },
+    };
+    attachWorkerScopeForTest(scope);
+    scope.onmessage?.(
+      new MessageEvent('message', {
+        data: {
+          kind: 'serialize',
+          id: 'bad-serialize-with-fingerprint',
+          state: sigRequest.state,
+        } satisfies WorkspaceSerializeRequest,
+      }),
+    );
+
+    for (let waited = 0; captured.length === 0 && waited < 5000; waited += 10) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    expect(captured).toHaveLength(1);
+    const response = captured[0]?.response;
+    expect(response?.kind).toBe('serialize-error');
+    if (response?.kind === 'serialize-error') {
+      expect(response.message).toContain('fingerprint-only');
     }
   });
 });

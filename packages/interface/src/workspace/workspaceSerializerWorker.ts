@@ -13,12 +13,13 @@ import type {
   WorkspaceSignatureSuccess,
   WorkspaceWorkerRequest,
 } from './workspaceSerializerJob';
-import type { AioManualImageEditState } from '../types/dashboard.types';
-import { encodeBytesToBase64 } from '../utils/base64';
-import type { DashboardWorkspaceCaptureState } from './dashboardWorkspace';
-import { captureWorkspaceDocument } from './dashboardWorkspace.serialization';
+import {
+  captureWorkspaceDocument,
+  type WorkspaceDataUrlBytes,
+} from './dashboardWorkspace.serialization';
 import {
   buildWorkspaceSignatures,
+  type DataUrlFingerprint,
 } from './dashboardWorkspace.signature';
 import {
   createArchivePageFile,
@@ -56,66 +57,131 @@ const rehydratePageFile = (file: WirePageFile): PageFile => {
   return { ...page, lastModified: file.lastModified };
 };
 
-const decodeWireDataUrl = (wire: WireDataUrl): string =>
-  wire.kind === 'bytes'
-    ? `data:${wire.mimeType};base64,${encodeBytesToBase64(wire.bytes)}`
-    : wire.value;
+const wireDataUrlToAsset = (wire: WireDataUrl): WorkspaceDataUrlBytes | string => {
+  if (wire.kind === 'bytes') {
+    return { kind: 'bytes', mimeType: wire.mimeType, bytes: wire.bytes };
+  }
+  if (wire.kind === 'raw') return wire.value;
+  throw new Error('A fingerprint-only data URL cannot be written as a workspace asset.');
+};
 
-const decodeWireDataUrlMap = (
+const wireDataUrlToSignature = (wire: WireDataUrl): DataUrlFingerprint | string => {
+  if (wire.kind === 'bytes' || wire.kind === 'fingerprint') return wire.fingerprint;
+  return wire.value;
+};
+
+const toAssetDataUrlMap = (
   map: Record<string, WireDataUrl>,
-): Record<string, string> => {
-  const out: Record<string, string> = {};
+): Record<string, WorkspaceDataUrlBytes | string> => {
+  const out: Record<string, WorkspaceDataUrlBytes | string> = {};
   for (const [key, value] of Object.entries(map)) {
-    out[key] = decodeWireDataUrl(value);
+    out[key] = wireDataUrlToAsset(value);
   }
   return out;
 };
 
-const decodeWireManualEditsMap = (
+const toSignatureDataUrlMap = (
+  map: Record<string, WireDataUrl>,
+): Record<string, DataUrlFingerprint | string> => {
+  const out: Record<string, DataUrlFingerprint | string> = {};
+  for (const [key, value] of Object.entries(map)) {
+    out[key] = wireDataUrlToSignature(value);
+  }
+  return out;
+};
+
+interface ResolvedManualImageEdit {
+  readonly paintLayerDataUrl: WorkspaceDataUrlBytes | string | null;
+  readonly baseImageDataUrl: WorkspaceDataUrlBytes | string | null;
+  readonly wandMaskDataUrl: WorkspaceDataUrlBytes | string | null;
+  readonly segmentBrushDataUrl: WorkspaceDataUrlBytes | string | null;
+}
+
+interface SignatureManualImageEdit {
+  readonly paintLayerDataUrl: DataUrlFingerprint | string | null;
+  readonly baseImageDataUrl: DataUrlFingerprint | string | null;
+  readonly wandMaskDataUrl: DataUrlFingerprint | string | null;
+  readonly segmentBrushDataUrl: DataUrlFingerprint | string | null;
+}
+
+const resolveManualEditField = <T>(
+  wire: WireDataUrl | null,
+  resolve: (value: WireDataUrl) => T,
+): T | null => (wire === null ? null : resolve(wire));
+
+const toAssetManualEditsMap = (
   map: Record<string, WireManualImageEditState>,
-): Record<string, AioManualImageEditState> => {
-  const out: Record<string, AioManualImageEditState> = {};
+): Record<string, ResolvedManualImageEdit> => {
+  const out: Record<string, ResolvedManualImageEdit> = {};
   for (const [key, edit] of Object.entries(map)) {
     out[key] = {
-      paintLayerDataUrl:
-        edit.paintLayerDataUrl !== null
-          ? decodeWireDataUrl(edit.paintLayerDataUrl)
-          : null,
-      baseImageDataUrl:
-        edit.baseImageDataUrl !== null
-          ? decodeWireDataUrl(edit.baseImageDataUrl)
-          : null,
-      wandMaskDataUrl:
-        edit.wandMaskDataUrl !== null
-          ? decodeWireDataUrl(edit.wandMaskDataUrl)
-          : null,
-      segmentBrushDataUrl:
-        edit.segmentBrushDataUrl !== null
-          ? decodeWireDataUrl(edit.segmentBrushDataUrl)
-          : null,
+      paintLayerDataUrl: resolveManualEditField(edit.paintLayerDataUrl, wireDataUrlToAsset),
+      baseImageDataUrl: resolveManualEditField(edit.baseImageDataUrl, wireDataUrlToAsset),
+      wandMaskDataUrl: resolveManualEditField(edit.wandMaskDataUrl, wireDataUrlToAsset),
+      segmentBrushDataUrl: resolveManualEditField(edit.segmentBrushDataUrl, wireDataUrlToAsset),
     };
   }
   return out;
 };
 
-const rehydrateCaptureState = (wire: WireCaptureState): DashboardWorkspaceCaptureState => ({
-  ...wire,
-  images: wire.images.map((image) => ({
+const toSignatureManualEditsMap = (
+  map: Record<string, WireManualImageEditState>,
+): Record<string, SignatureManualImageEdit> => {
+  const out: Record<string, SignatureManualImageEdit> = {};
+  for (const [key, edit] of Object.entries(map)) {
+    out[key] = {
+      paintLayerDataUrl: resolveManualEditField(edit.paintLayerDataUrl, wireDataUrlToSignature),
+      baseImageDataUrl: resolveManualEditField(edit.baseImageDataUrl, wireDataUrlToSignature),
+      wandMaskDataUrl: resolveManualEditField(edit.wandMaskDataUrl, wireDataUrlToSignature),
+      segmentBrushDataUrl: resolveManualEditField(edit.segmentBrushDataUrl, wireDataUrlToSignature),
+    };
+  }
+  return out;
+};
+
+const rehydrateImages = (wire: WireCaptureState) =>
+  wire.images.map((image) => ({
     ...image,
     file: rehydratePageFile(image.file),
-  })),
+  }));
+
+const toAssetCaptureState = (wire: WireCaptureState) => ({
+  ...wire,
+  images: rehydrateImages(wire),
+  aio: {
+    ...wire.aio,
+    manualImageEditsByImage: toAssetManualEditsMap(wire.aio.manualImageEditsByImage),
+  },
   cleaner: {
     ...wire.cleaner,
-    processedBaseByImage: decodeWireDataUrlMap(
-      wire.cleaner.processedBaseByImage,
+    processedBaseByImage: toAssetDataUrlMap(wire.cleaner.processedBaseByImage),
+    manualImageEditsByImage: toAssetManualEditsMap(wire.cleaner.manualImageEditsByImage),
+  },
+  translator: {
+    ...wire.translator,
+    translatorProcessedBaseByImage: toAssetDataUrlMap(
+      wire.translator.translatorProcessedBaseByImage,
     ),
-    manualImageEditsByImage: decodeWireManualEditsMap(
+  },
+});
+
+const toSignatureCaptureState = (wire: WireCaptureState) => ({
+  ...wire,
+  images: rehydrateImages(wire),
+  aio: {
+    ...wire.aio,
+    manualImageEditsByImage: toSignatureManualEditsMap(wire.aio.manualImageEditsByImage),
+  },
+  cleaner: {
+    ...wire.cleaner,
+    processedBaseByImage: toSignatureDataUrlMap(wire.cleaner.processedBaseByImage),
+    manualImageEditsByImage: toSignatureManualEditsMap(
       wire.cleaner.manualImageEditsByImage,
     ),
   },
   translator: {
     ...wire.translator,
-    translatorProcessedBaseByImage: decodeWireDataUrlMap(
+    translatorProcessedBaseByImage: toSignatureDataUrlMap(
       wire.translator.translatorProcessedBaseByImage,
     ),
   },
@@ -123,10 +189,9 @@ const rehydrateCaptureState = (wire: WireCaptureState): DashboardWorkspaceCaptur
 
 const handleSerializeRequest = async (request: WorkspaceSerializeRequest): Promise<void> => {
   try {
-    const state = rehydrateCaptureState(request.state);
-    const payload = await captureWorkspaceDocument(state);
+    const payload = await captureWorkspaceDocument(toAssetCaptureState(request.state));
     const { autosaveSignature, historySignature } =
-      buildWorkspaceSignatures(state);
+      buildWorkspaceSignatures(toSignatureCaptureState(request.state));
     const response: WorkspaceSerializeSuccess = {
       kind: 'serialize-success',
       id: request.id,
@@ -152,9 +217,8 @@ const handleSerializeRequest = async (request: WorkspaceSerializeRequest): Promi
 
 const handleSignatureRequest = (request: WorkspaceSignatureRequest): void => {
   try {
-    const state = rehydrateCaptureState(request.state);
     const { autosaveSignature, historySignature } =
-      buildWorkspaceSignatures(state);
+      buildWorkspaceSignatures(toSignatureCaptureState(request.state));
     const response: WorkspaceSignatureSuccess = {
       kind: 'signature-success',
       id: request.id,

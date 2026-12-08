@@ -47,6 +47,19 @@ interface WorkspaceAssetSourceLike {
   toBuffer: () => Promise<ArrayBuffer>;
 }
 
+/** Binary form of a `data:` URL. The worker writes `bytes` without re-encoding. */
+export interface WorkspaceDataUrlBytes {
+  readonly kind: "bytes";
+  readonly mimeType: string;
+  readonly bytes: Uint8Array<ArrayBuffer>;
+}
+
+export type WorkspaceDataUrlInput = string | WorkspaceDataUrlBytes;
+
+const isDataUrlBytes = (
+  value: WorkspaceDataUrlInput,
+): value is WorkspaceDataUrlBytes => typeof value !== "string";
+
 const buildWorkspaceDownloadLookupKey = (
   sourceImageId: string,
   fileName: string,
@@ -141,6 +154,7 @@ const sanitizeAssetFileName = (fileName: string): string =>
 
 class WorkspaceAssetCollector {
   private readonly assets: WorkspaceBinaryAssetPayload[] = [];
+  private readonly ownedBuffers = new Set<ArrayBuffer>();
   private consumed = false;
 
   async add(
@@ -163,6 +177,10 @@ class WorkspaceAssetCollector {
         `The workspace contains an invalid binary that cannot be saved locally (${namespace}/${safeFileName}): ${message}`,
       );
     }
+    if (this.ownedBuffers.has(buffer)) {
+      buffer = buffer.slice(0);
+    }
+    this.ownedBuffers.add(buffer);
     this.assets.push({
       id: assetId,
       path,
@@ -202,9 +220,21 @@ class WorkspaceAssetCollector {
   async addDataUrl(
     namespace: string,
     fileName: string,
-    dataUrl: string | null | undefined,
+    dataUrl: WorkspaceDataUrlInput | null | undefined,
   ): Promise<{ assetId: string } | null> {
     if (!dataUrl) return null;
+    if (isDataUrlBytes(dataUrl)) {
+      const { bytes } = dataUrl;
+      const buffer =
+        bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+          ? bytes.buffer
+          : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+      return this.add(namespace, {
+        fileName,
+        mimeType: dataUrl.mimeType || "application/octet-stream",
+        toBuffer: async () => buffer,
+      });
+    }
     const blob = await dataUrlToBlob(dataUrl);
     return this.addBlob(namespace, fileName, blob);
   }
@@ -312,10 +342,16 @@ const toAioDownloadDocument = async (
   };
 };
 
+interface WorkspaceManualImageEditInput {
+  readonly paintLayerDataUrl: WorkspaceDataUrlInput | null;
+  readonly baseImageDataUrl: WorkspaceDataUrlInput | null;
+  readonly wandMaskDataUrl: WorkspaceDataUrlInput | null;
+}
+
 const toManualImageEditDocument = async (
   collector: WorkspaceAssetCollector,
   imageId: string,
-  state: AioManualImageEditState,
+  state: WorkspaceManualImageEditInput,
 ): Promise<WorkspaceManualImageEditDocument> => {
   const [paintLayer, baseImage, wandMask] = await Promise.all([
     collector.addDataUrl("manual-edits", `${imageId}-paint.png`, state.paintLayerDataUrl),
@@ -349,7 +385,7 @@ const toAioPipelineSnapshotDocument = async (
 
 const toProcessedBaseAssetMap = async (
   collector: WorkspaceAssetCollector,
-  stateByImage: Record<string, string>,
+  stateByImage: Record<string, WorkspaceDataUrlInput>,
 ): Promise<Record<string, { assetId: string }>> => {
   const entries = await Promise.all(
     Object.entries(stateByImage).map(async ([imageId, dataUrl]) => {
@@ -362,7 +398,7 @@ const toProcessedBaseAssetMap = async (
 
 const toManualImageEditsMap = async (
   collector: WorkspaceAssetCollector,
-  value: Record<string, AioManualImageEditState>,
+  value: Record<string, WorkspaceManualImageEditInput>,
 ): Promise<Record<string, WorkspaceManualImageEditDocument>> => {
   const entries = await Promise.all(
     Object.entries(value).map(async ([imageId, state]) => [imageId, await toManualImageEditDocument(collector, imageId, state)] as const),
@@ -400,8 +436,30 @@ export const redactWorkspaceLlmSecrets = (
 ): DashboardWorkspaceCaptureState["llm"] =>
   redactWorkspaceLlmJson(llm) as DashboardWorkspaceCaptureState["llm"];
 
+type WorkspaceCaptureInput = Omit<
+  DashboardWorkspaceCaptureState,
+  "aio" | "cleaner" | "translator"
+> & {
+  readonly aio: Omit<DashboardWorkspaceCaptureState["aio"], "manualImageEditsByImage"> & {
+    readonly manualImageEditsByImage: Record<string, WorkspaceManualImageEditInput>;
+  };
+  readonly cleaner: Omit<
+    DashboardWorkspaceCaptureState["cleaner"],
+    "processedBaseByImage" | "manualImageEditsByImage"
+  > & {
+    readonly processedBaseByImage: Record<string, WorkspaceDataUrlInput>;
+    readonly manualImageEditsByImage: Record<string, WorkspaceManualImageEditInput>;
+  };
+  readonly translator: Omit<
+    DashboardWorkspaceCaptureState["translator"],
+    "translatorProcessedBaseByImage"
+  > & {
+    readonly translatorProcessedBaseByImage: Record<string, WorkspaceDataUrlInput>;
+  };
+};
+
 export const captureWorkspaceDocument = async (
-  state: DashboardWorkspaceCaptureState,
+  state: WorkspaceCaptureInput,
 ): Promise<WorkspacePackagePayload> => {
   const collector = new WorkspaceAssetCollector();
   const aioDownloadPreviewUrlByKey = new Map<string, string>();

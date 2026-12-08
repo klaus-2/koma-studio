@@ -6,9 +6,13 @@ const FULL_HASH_THRESHOLD = 8192;
 const SAMPLE_WINDOW_CHARS = 256;
 const SAMPLE_WINDOW_COUNT = 32;
 
-const fingerprintDataUrl = (
-  value: string,
-): { readonly __type: "DataUrl"; readonly length: number; readonly digest: string } => {
+export interface DataUrlFingerprint {
+  readonly __type: "DataUrl";
+  readonly length: number;
+  readonly digest: string;
+}
+
+export const fingerprintDataUrl = (value: string): DataUrlFingerprint => {
   let h1 = 0x811c9dc5;
   let h2 = 0x9e3779b9;
   const feedSlice = (start: number, end: number): void => {
@@ -45,7 +49,23 @@ const fingerprintDataUrl = (
   };
 };
 
+const readField = (value: object, key: string): unknown =>
+  Object.getOwnPropertyDescriptor(value, key)?.value;
+
+const isDataUrlFingerprint = (value: object): value is DataUrlFingerprint =>
+  Object.keys(value).length === 3
+  && readField(value, "__type") === "DataUrl"
+  && typeof readField(value, "length") === "number"
+  && typeof readField(value, "digest") === "string";
+
 const signatureReplacer = (_key: string, value: unknown): unknown => {
+  if (typeof value === "object" && value !== null && isDataUrlFingerprint(value)) {
+    return {
+      __type: "DataUrl",
+      length: value.length,
+      digest: value.digest,
+    };
+  }
   if (typeof value === "string" && value.startsWith("data:")) {
     return fingerprintDataUrl(value);
   }
@@ -159,6 +179,37 @@ const normalizeSignatureValue = (
 const buildSignatureString = (value: unknown): string =>
   JSON.stringify(normalizeSignatureValue(value, new WeakSet<object>()));
 
+type SignatureImageField = string | DataUrlFingerprint | null;
+
+interface SignatureManualImageEdit {
+  readonly paintLayerDataUrl: SignatureImageField;
+  readonly baseImageDataUrl: SignatureImageField;
+  readonly wandMaskDataUrl: SignatureImageField;
+  readonly segmentBrushDataUrl: SignatureImageField;
+}
+
+type WorkspaceSignatureInput = Omit<
+  DashboardWorkspaceCaptureState,
+  "aio" | "cleaner" | "translator"
+> & {
+  readonly aio: Omit<DashboardWorkspaceCaptureState["aio"], "manualImageEditsByImage"> & {
+    readonly manualImageEditsByImage: Record<string, SignatureManualImageEdit>;
+  };
+  readonly cleaner: Omit<
+    DashboardWorkspaceCaptureState["cleaner"],
+    "processedBaseByImage" | "manualImageEditsByImage"
+  > & {
+    readonly processedBaseByImage: Record<string, SignatureImageField>;
+    readonly manualImageEditsByImage: Record<string, SignatureManualImageEdit>;
+  };
+  readonly translator: Omit<
+    DashboardWorkspaceCaptureState["translator"],
+    "translatorProcessedBaseByImage"
+  > & {
+    readonly translatorProcessedBaseByImage: Record<string, SignatureImageField>;
+  };
+};
+
 const buildTypesetterSignatureSummary = (
   value: DashboardWorkspaceCaptureState["typesetter"],
 ) => ({
@@ -180,9 +231,7 @@ const buildTypesetterSignatureSummary = (
   ),
 });
 
-const buildWorkspaceSignatureBase = (
-  state: DashboardWorkspaceCaptureState,
-) => ({
+const buildWorkspaceSignatureBase = (state: WorkspaceSignatureInput) => ({
   images: state.images.map((item) => ({
     id: item.id,
     file: item.file,
@@ -225,13 +274,11 @@ const buildWorkspaceSignatureBase = (
 });
 
 export const buildWorkspaceHistorySignature = (
-  state: DashboardWorkspaceCaptureState,
+  state: WorkspaceSignatureInput,
 ): string =>
   buildSignatureString(buildWorkspaceSignatureBase(state));
 
-const buildWorkspaceAutosaveHeader = (
-  state: DashboardWorkspaceCaptureState,
-) => ({
+const buildWorkspaceAutosaveHeader = (state: WorkspaceSignatureInput) => ({
   autosaveScope: state.autosaveScope,
   autosaveUserId: state.autosaveUserId,
   mode: state.mode,
@@ -248,7 +295,7 @@ const buildWorkspaceAutosaveHeader = (
 });
 
 export const buildWorkspaceAutosaveSignature = (
-  state: DashboardWorkspaceCaptureState,
+  state: WorkspaceSignatureInput,
 ): string =>
   buildSignatureString({
     ...buildWorkspaceAutosaveHeader(state),
@@ -261,7 +308,7 @@ export const buildWorkspaceAutosaveSignature = (
  * `buildWorkspaceAutosaveSignature` separately.
  */
 export const buildWorkspaceSignatures = (
-  state: DashboardWorkspaceCaptureState,
+  state: WorkspaceSignatureInput,
 ): { readonly historySignature: string; readonly autosaveSignature: string } => {
   const historySignature = buildSignatureString(
     buildWorkspaceSignatureBase(state),
