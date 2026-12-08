@@ -72,6 +72,11 @@ def _decode_rgb_image(payload: bytes) -> Image.Image:
     return Image.open(BytesIO(payload)).convert("RGB")
 
 
+def _image_size(payload: bytes) -> tuple[int, int]:
+    with Image.open(BytesIO(payload)) as image:
+        return image.size
+
+
 @router.post("/segment", response_model=SegmentResponse)
 async def segment_text(
     request: Request,
@@ -89,7 +94,7 @@ async def segment_text(
 
     try:
         payload = await read_upload_bytes(file)
-        image = await asyncio.to_thread(_decode_rgb_image, payload)
+        image_size = await asyncio.to_thread(_image_size, payload)
     except HTTPException:
         raise
     except UnidentifiedImageError as exc:
@@ -187,8 +192,8 @@ async def segment_text(
     return SegmentResponse(
         device=device.name,
         model_used=segmenter.key,
-        image_width=image.width,
-        image_height=image.height,
+        image_width=image_size[0],
+        image_height=image_size[1],
         regions=response_regions,
     )
 

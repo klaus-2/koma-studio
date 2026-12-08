@@ -35,6 +35,60 @@ JUNCTION_MIN_SHRINK: Final[float] = 1.0
 
 
 @dataclass(frozen=True, slots=True)
+class _PreparedBubble:
+    bbox: tuple[int, int, int, int]
+    binary: MaskImage
+    eroded_wall: MaskImage
+    dilated: MaskImage
+    eroded_junction: MaskImage
+
+
+def _mask_bbox(binary: MaskImage) -> tuple[int, int, int, int] | None:
+    _x, _y, width, height = cv2.boundingRect(binary)
+    if width == 0 or height == 0:
+        return None
+    return int(_x), int(_y), int(_x + width), int(_y + height)
+
+
+def _bboxes_overlap(
+    left: tuple[int, int, int, int], right: tuple[int, int, int, int]
+) -> bool:
+    return left[0] < right[2] and right[0] < left[2] and left[1] < right[3] and right[1] < left[3]
+
+
+def _prepare_bubbles(
+    bubble_masks: Sequence[MaskImage], shape: tuple[int, int]
+) -> list[_PreparedBubble]:
+    wall_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    margin = JUNCTION_ADJACENCY_MARGIN
+    margin_kernel = cv2.getStructuringElement(
+        cv2.MORPH_ELLIPSE, (max(3, margin * 2 + 1), max(3, margin * 2 + 1))
+    )
+    shrink = max(1, math.ceil(JUNCTION_MIN_SHRINK))
+    junction_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (shrink * 2 + 1, shrink * 2 + 1))
+    prepared: list[_PreparedBubble] = []
+    for bmask in bubble_masks:
+        if bmask.shape[:2] != shape:
+            continue
+        binary = np.asarray((bmask > 0).astype(np.uint8) * 255, dtype=np.uint8)
+        bbox = _mask_bbox(binary)
+        if bbox is None:
+            continue
+        prepared.append(
+            _PreparedBubble(
+                bbox=bbox,
+                binary=binary,
+                eroded_wall=np.asarray(cv2.erode(binary, wall_kernel, iterations=1), dtype=np.uint8),
+                dilated=np.asarray(cv2.dilate(binary, margin_kernel), dtype=np.uint8),
+                eroded_junction=np.asarray(
+                    cv2.erode(binary, junction_kernel, iterations=1), dtype=np.uint8
+                ),
+            )
+        )
+    return prepared
+
+
+@dataclass(frozen=True, slots=True)
 class MaskRegion:
     bbox: BBox
     segment_boxes: tuple[BBox, ...] = ()
@@ -122,6 +176,7 @@ def _resolve_region_wall_bound(
     region: MaskRegion,
     size: PixelSize,
     bubble_masks: Sequence[MaskImage] | None,
+    prepared: Sequence[_PreparedBubble] | None = None,
 ) -> MaskImage | None:
     """Return an eroded bubble interior bound mask if any bubble strictly encloses this text."""
     raw_bool = raw_region > 0
@@ -131,7 +186,21 @@ def _resolve_region_wall_bound(
     erode_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     combined_bound: MaskImage | None = None
 
-    if bubble_masks:
+    if prepared is not None:
+        region_bbox = _mask_bbox(np.asarray(raw_bool.astype(np.uint8) * 255, dtype=np.uint8))
+        for bubble in prepared:
+            if region_bbox is not None and not _bboxes_overlap(region_bbox, bubble.bbox):
+                continue
+            if not np.any(raw_bool & (bubble.binary > 0)):
+                continue
+            eroded = bubble.eroded_wall
+            if not np.any(eroded):
+                continue
+            if combined_bound is None:
+                combined_bound = eroded.copy()
+            else:
+                np.maximum(combined_bound, eroded, out=combined_bound)
+    elif bubble_masks:
         for bmask in bubble_masks:
             if bmask.shape[:2] != raw_region.shape[:2]:
                 continue
@@ -170,8 +239,12 @@ def apply_anti_mismerge_junction_guard(
     *,
     adjacency_margin: int = JUNCTION_ADJACENCY_MARGIN,
     min_shrink: float = JUNCTION_MIN_SHRINK,
+    prepared: Sequence[_PreparedBubble] | None = None,
 ) -> MaskImage:
-    if not bubble_masks or len(bubble_masks) < 2:
+    if prepared is not None:
+        if len(prepared) < 2:
+            return dilated_region
+    elif not bubble_masks or len(bubble_masks) < 2:
         return dilated_region
     raw_bool = region_raw > 0
     if not np.any(raw_bool):
@@ -180,12 +253,26 @@ def apply_anti_mismerge_junction_guard(
     margin_ksize = max(3, adjacency_margin * 2 + 1)
     margin_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (margin_ksize, margin_ksize))
     adjacent_masks: list[MaskImage] = []
-    for bmask in bubble_masks:
-        if bmask.shape[:2] != region_raw.shape[:2]:
-            continue
-        binary_b = (bmask > 0).astype(np.uint8) * 255
-        if np.any(raw_bool & (cv2.dilate(binary_b, margin_kernel) > 0)):
-            adjacent_masks.append(binary_b)
+    if prepared is not None and adjacency_margin == JUNCTION_ADJACENCY_MARGIN and min_shrink == JUNCTION_MIN_SHRINK:
+        region_bbox = _mask_bbox(np.asarray(raw_bool.astype(np.uint8) * 255, dtype=np.uint8))
+        for bubble in prepared:
+            grown = (
+                bubble.bbox[0] - adjacency_margin,
+                bubble.bbox[1] - adjacency_margin,
+                bubble.bbox[2] + adjacency_margin,
+                bubble.bbox[3] + adjacency_margin,
+            )
+            if region_bbox is not None and not _bboxes_overlap(region_bbox, grown):
+                continue
+            if np.any(raw_bool & (bubble.dilated > 0)):
+                adjacent_masks.append(bubble.binary)
+    else:
+        for bmask in bubble_masks or ():
+            if bmask.shape[:2] != region_raw.shape[:2]:
+                continue
+            binary_b = (bmask > 0).astype(np.uint8) * 255
+            if np.any(raw_bool & (cv2.dilate(binary_b, margin_kernel) > 0)):
+                adjacent_masks.append(binary_b)
 
     if len(adjacent_masks) < 2:
         return dilated_region
@@ -194,9 +281,16 @@ def apply_anti_mismerge_junction_guard(
     erode_ksize = shrink_radius * 2 + 1
     erode_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (erode_ksize, erode_ksize))
     union_eroded = np.zeros_like(dilated_region)
-    for bmask in adjacent_masks:
-        eroded = cv2.erode(bmask, erode_kernel, iterations=1)
-        np.maximum(union_eroded, eroded, out=union_eroded)
+    if prepared is not None and adjacency_margin == JUNCTION_ADJACENCY_MARGIN and min_shrink == JUNCTION_MIN_SHRINK:
+        by_id = {id(bubble.binary): bubble for bubble in prepared}
+        for bmask in adjacent_masks:
+            bubble = by_id.get(id(bmask))
+            eroded = bubble.eroded_junction if bubble is not None else cv2.erode(bmask, erode_kernel, iterations=1)
+            np.maximum(union_eroded, eroded, out=union_eroded)
+    else:
+        for bmask in adjacent_masks:
+            eroded = cv2.erode(bmask, erode_kernel, iterations=1)
+            np.maximum(union_eroded, eroded, out=union_eroded)
 
     if not np.any(union_eroded):
         return dilated_region
@@ -236,6 +330,7 @@ def generate_baka_style_mask(
         return dilate_mask(mask, radius=radius)
 
     mask = np.zeros(shape, dtype=np.uint8)
+    prepared = _prepare_bubbles(bubble_masks, shape) if bubble_masks else None
     for region in regions:
         region_raw: MaskImage | None = None
         if region.mask_base64:
@@ -245,13 +340,15 @@ def generate_baka_style_mask(
             _rasterize_boxes(region_raw, _region_boxes(region, size))
 
         dilated_region = dilate_mask(region_raw, radius=radius)
-        bound = _resolve_region_wall_bound(region_raw, region, size, bubble_masks)
+        bound = _resolve_region_wall_bound(
+            region_raw, region, size, bubble_masks, prepared=prepared
+        )
         if bound is not None:
             bounded = cv2.bitwise_and(dilated_region, bound)
             np.maximum(bounded, region_raw, out=bounded)
             dilated_region = bounded
         dilated_region = apply_anti_mismerge_junction_guard(
-            dilated_region, region_raw, bubble_masks
+            dilated_region, region_raw, bubble_masks, prepared=prepared
         )
         np.maximum(mask, dilated_region, out=mask)
 

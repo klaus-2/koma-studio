@@ -199,7 +199,7 @@ async def run_detect_stage(
     bypass_cache: bool = False,
 ) -> StageOutput[DetectionRecord]:
     resolved_model = model_key or default_detection_model
-    resolved_store = store if store is not None else get_stage_store()
+    resolved_store = store if store is not None else await asyncio.to_thread(get_stage_store)
     cfg = get_config()
     cache_key = build_detect_cache_key(
         image_hash=await asyncio.to_thread(_detect_image_hash, image),
@@ -394,7 +394,7 @@ async def run_segment_stage(
 ) -> StageOutput[SegmentRecord]:
     if not seeds:
         return StageOutput(model_used=model_key or "", regions=[])
-    resolved_store = store if store is not None else get_stage_store()
+    resolved_store = store if store is not None else await asyncio.to_thread(get_stage_store)
     cache_key = build_segment_cache_key(
         image_hash=await asyncio.to_thread(hash_image_bytes, image_bytes),
         model_key=f"{model_key or ''}|gpu={int(bool(has_gpu))}",
@@ -578,9 +578,9 @@ async def run_clean_stage(
     allow_fallback_detect: bool = True,
 ) -> CleanStageResult:
     if has_gpu and should_evict_gpu_caches(get_device_info()):
-        release_gpu_caches_for_clean()
+        await asyncio.to_thread(release_gpu_caches_for_clean)
 
-    rgb = cast(RGBArray, np.asarray(image, dtype=np.uint8))
+    rgb = cast(RGBArray, await asyncio.to_thread(np.asarray, image, dtype=np.uint8))
     if rgb.ndim != 3 or rgb.shape[2] != 3:
         raise InvalidImageError("The uploaded image is not valid RGB")
 
@@ -594,10 +594,11 @@ async def run_clean_stage(
         png = await asyncio.to_thread(_encode_png, rgb)
         return CleanStageResult("no-op", png, settings.hd_strategy or "resize")
 
-    resolved_store = store if store is not None else get_stage_store()
+    resolved_store = store if store is not None else await asyncio.to_thread(get_stage_store)
     cfg = get_config()
+    image_hash = await asyncio.to_thread(hash_image_array, rgb)
     cache_key = build_clean_cache_key(
-        image_hash=hash_image_array(rgb),
+        image_hash=image_hash,
         mask_fingerprint=fingerprint_mask_regions(mask_regions),
         settings_fingerprint=fingerprint_clean_settings(
             {

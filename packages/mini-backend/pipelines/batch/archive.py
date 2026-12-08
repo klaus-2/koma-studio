@@ -37,11 +37,19 @@ def build_batch_archive(
     try:
         with zipfile.ZipFile(spool, mode="w") as archive:
             for item in cleaned:
-                archive.writestr(
-                    item.output_file,
-                    item.png,
-                    compress_type=_entry_compress_type(item.output_file),
-                )
+                compress_type = _entry_compress_type(item.output_file)
+                if item.path is not None:
+                    archive.write(
+                        item.path,
+                        arcname=item.output_file,
+                        compress_type=compress_type,
+                    )
+                else:
+                    archive.writestr(
+                        item.output_file,
+                        item.read_bytes(),
+                        compress_type=compress_type,
+                    )
             archive.writestr(
                 REPORT_FILENAME,
                 json.dumps(report_payload, ensure_ascii=False, indent=2),

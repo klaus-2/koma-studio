@@ -385,8 +385,9 @@ async def _run_export(
     temp_dir = Path(tempfile.mkdtemp(prefix="koma_export_"))
     try:
         try:
+            pipeline = await asyncio.to_thread(_get_export_pipeline)
             psd_path, json_path, response = await asyncio.wait_for(
-                _get_export_pipeline().run(
+                pipeline.run(
                     image=image,
                     options=request,
                     output_dir=temp_dir,

@@ -11,13 +11,19 @@ longer exists reads as ``None`` (HTTP 404).
 from __future__ import annotations
 
 import asyncio
+import atexit
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+import os
+from pathlib import Path
+import shutil
+import tempfile
 import threading
 import time
 from typing import Protocol
+from uuid import uuid4
 
 PROGRESS_TTL_SECONDS = 90.0
 PROGRESS_MAX_ENTRIES = 64
@@ -63,7 +69,7 @@ class BatchProgressSink(Protocol):
         has_cleaned: bool = False,
     ) -> None: ...
 
-    def store_cleaned_page(self, index: int, png: bytes) -> None: ...
+    def store_cleaned_page(self, index: int, png: bytes) -> Path | None: ...
 
     def finish(self) -> None: ...
 
@@ -101,8 +107,9 @@ class _NullProgressSink:
     ) -> None:
         _ = index, item_result, has_cleaned
 
-    def store_cleaned_page(self, index: int, png: bytes) -> None:
+    def store_cleaned_page(self, index: int, png: bytes) -> Path | None:
         _ = index, png
+        return None
 
     def finish(self) -> None:
         return
@@ -174,8 +181,9 @@ class _ProgressEntry:
     subscribers: set[SseSubscriber] = field(default_factory=set)
     page_results: dict[int, dict[str, object]] = field(default_factory=dict)
     latest_stage_results: dict[int, dict[str, object]] = field(default_factory=dict)
-    cleaned_pages: dict[int, bytes] = field(default_factory=dict)
+    cleaned_pages: dict[int, Path] = field(default_factory=dict)
     cleaned_bytes_total: int = 0
+    spool_dir: Path | None = None
 
     @property
     def completed(self) -> int:
@@ -201,11 +209,15 @@ class _ProgressEntry:
         self.open_stage_started_at = now
 
     def release_resources(self) -> None:
+        spool = self.spool_dir
+        self.spool_dir = None
         self.cleaned_pages.clear()
         self.page_results.clear()
         self.latest_stage_results.clear()
         self.cleaned_bytes_total = 0
         self.subscribers.clear()
+        if spool is not None:
+            shutil.rmtree(spool, ignore_errors=True)
 
     def snapshot(self) -> dict[str, object]:
         return {
@@ -406,26 +418,57 @@ class BatchProgressRegistry:
 
     def store_cleaned_page(
         self, index: int, png: bytes, batch_id: str | None = None
-    ) -> None:
+    ) -> Path | None:
         target = batch_id if batch_id is not None else self._active_batch.get()
         if target is None or len(png) > _CLEANED_PAGES_MAX_BYTES:
-            return
+            return None
         with self._lock:
             entry = self._entries.get(target)
             if entry is None or entry.cancelled:
-                return
+                return None
+            if entry.spool_dir is None:
+                entry.spool_dir = Path(tempfile.mkdtemp(prefix="koma_cleaned_"))
+            path = entry.spool_dir / f"{index:04d}.png"
             previous = entry.cleaned_pages.pop(index, None)
+            previous_size = 0
             if previous is not None:
-                entry.cleaned_bytes_total -= len(previous)
+                try:
+                    previous_size = previous.stat().st_size
+                except OSError:
+                    previous_size = 0
+            tmp_path = entry.spool_dir / f".{index:04d}.{uuid4().hex[:8]}.tmp"
+            try:
+                tmp_path.write_bytes(png)
+                os.replace(tmp_path, path)
+            except BaseException:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
+            if previous is not None and previous != path:
+                previous.unlink(missing_ok=True)
+            entry.cleaned_bytes_total = max(0, entry.cleaned_bytes_total - previous_size)
             while (
                 entry.cleaned_bytes_total + len(png) > _CLEANED_PAGES_MAX_BYTES
                 and entry.cleaned_pages
             ):
                 oldest_index = next(iter(entry.cleaned_pages))
                 dropped = entry.cleaned_pages.pop(oldest_index)
-                entry.cleaned_bytes_total -= len(dropped)
-            entry.cleaned_pages[index] = png
+                try:
+                    entry.cleaned_bytes_total = max(
+                        0, entry.cleaned_bytes_total - dropped.stat().st_size
+                    )
+                except OSError:
+                    pass
+                # Keep spooled files on disk while the batch is still running so
+                # build_batch_archive never hits FileNotFoundError; release_resources()
+                # removes the entire spool_dir on expiry, eviction, or shutdown.
+                if entry.finished:
+                    dropped.unlink(missing_ok=True)
+            entry.cleaned_pages[index] = path
             entry.cleaned_bytes_total += len(png)
+            return path
 
     def get_cleaned_page(self, batch_id: str, index: int) -> bytes | None:
         now = self._clock()
@@ -433,10 +476,15 @@ class BatchProgressRegistry:
         with self._lock:
             evictions.extend(self._sweep_locked(now))
             entry = self._entries.get(batch_id)
-            result = None if entry is None else entry.cleaned_pages.get(index)
+            path = None if entry is None else entry.cleaned_pages.get(index)
         for subscribers, snap in evictions:
             _notify_subscribers(subscribers, "done", snap)
-        return result
+        if path is None:
+            return None
+        try:
+            return path.read_bytes()
+        except OSError:
+            return None
 
     def subscribe(
         self, batch_id: str
@@ -560,6 +608,13 @@ class BatchProgressRegistry:
         with self._lock:
             return any(not entry.finished for entry in self._entries.values())
 
+    def release_all(self) -> None:
+        with self._lock:
+            entries = list(self._entries.values())
+            self._entries.clear()
+        for entry in entries:
+            entry.release_resources()
+
     # ------------------------------------------------------------------ internals
 
     def _sweep_locked(
@@ -606,6 +661,7 @@ class BatchProgressRegistry:
 
 
 _REGISTRY = BatchProgressRegistry()
+atexit.register(_REGISTRY.release_all)
 
 
 def get_batch_progress_registry() -> BatchProgressRegistry:

@@ -614,7 +614,7 @@ async def run_cached_translation(
     # context-free per D1; local-engine hits obey the never-translate parity
     # guard, cloud-engine hits pass through unchecked.
     translation_store: TranslationStore | None = (
-        store if store is not None else _resolve_store_safely()
+        store if store is not None else await asyncio.to_thread(_resolve_store_safely)
     )
     persistent_by_id: dict[str, TranslationRecord] = {}
     persistent_keys_by_id: dict[str, str] = {}

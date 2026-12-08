@@ -144,7 +144,9 @@ async def _auto_detect_regions(
 ) -> list[InpaintRegionRequest]:
     default_detector_key = get_config().default_detection_model
     try:
-        detector = get_detector(task="text", has_gpu=has_gpu, model_key=default_detector_key)
+        detector = await asyncio.to_thread(
+            get_detector, task="text", has_gpu=has_gpu, model_key=default_detector_key
+        )
     except UnimplementedModelSelectionError as exc:
         raise unimplemented_selection_to_http(exc) from exc
     detections = await detector.detect(Image.fromarray(rgb_image))
@@ -173,7 +175,9 @@ async def _auto_detect_regions(
         for item in base_regions
     ]
     try:
-        segmenter = get_segmenter(has_gpu=has_gpu, model_key=AUTO_SEGMENTER_KEY)
+        segmenter = await asyncio.to_thread(
+            get_segmenter, has_gpu=has_gpu, model_key=AUTO_SEGMENTER_KEY
+        )
         segmented = await segmenter.segment(image_bytes=image_bytes, regions=segment_inputs)
     except ExecutionCancelledError:
         raise

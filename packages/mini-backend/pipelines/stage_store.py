@@ -40,7 +40,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
-from functools import cache
 import hashlib
 import json
 import logging
@@ -49,6 +48,7 @@ from pathlib import Path
 import sqlite3
 import threading
 import time
+from types import SimpleNamespace
 
 import numpy as np
 from numpy.typing import NDArray
@@ -98,6 +98,10 @@ CREATE TABLE IF NOT EXISTS ocr_cache (
     payload TEXT NOT NULL,
     created_at REAL
 );
+CREATE INDEX IF NOT EXISTS idx_segment_cache_created_at ON segment_cache(created_at);
+CREATE INDEX IF NOT EXISTS idx_clean_cache_created_at ON clean_cache(created_at);
+CREATE INDEX IF NOT EXISTS idx_detect_cache_created_at ON detect_cache(created_at);
+CREATE INDEX IF NOT EXISTS idx_ocr_cache_created_at ON ocr_cache(created_at);
 """
 
 
@@ -135,18 +139,19 @@ def _sha256(canonical: str) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def hash_image_bytes(image_bytes: bytes) -> str:
+def hash_image_bytes(image_bytes: bytes | memoryview) -> str:
     # Identical doctrine to cache_manager._hash_image_bytes.
     return hashlib.blake2b(image_bytes, digest_size=32).hexdigest()
 
 
 def hash_image_array(rgb: NDArray[np.uint8]) -> str:
     """blake2b(32) over the decoded array's bytes; shape+dtype in the payload."""
+    contiguous = np.ascontiguousarray(rgb)
     payload: dict[str, object] = {
         "version": 1,
         "shape": list(rgb.shape),
         "dtype": str(rgb.dtype),
-        "bytes_hash": hash_image_bytes(rgb.tobytes()),
+        "bytes_hash": hash_image_bytes(memoryview(contiguous).cast("B")),
     }
     return _sha256(_canonical_json(payload))
 
@@ -625,21 +630,50 @@ class StageStore:
                 logger.warning("stage_store.close_failed", exc_info=True)
 
 
-@cache
-def get_stage_store() -> StageStore:
-    """Lazy process-wide store under KOMA_APP_DATA_DIR (dev: ~/.koma-studio)."""
-    data_dir = os.getenv("KOMA_APP_DATA_DIR") or os.path.join(
-        os.path.expanduser("~"), ".koma-studio"
-    )
-    store = StageStore(Path(data_dir) / "stage-store.sqlite3")
-    pruned = store.prune()
-    logger.info("stage_store.ready", extra={"pruned": pruned})
-    return store
+class _StageStoreAccessor:
+    """Thread-safe lazy singleton preserving ``functools.cache`` test hooks."""
+
+    __slots__ = ("_lock", "_instance")
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._instance: StageStore | None = None
+
+    def __call__(self) -> StageStore:
+        """Lazy process-wide store under KOMA_APP_DATA_DIR (dev: ~/.koma-studio)."""
+        instance = self._instance
+        if instance is not None:
+            return instance
+        with self._lock:
+            if self._instance is None:
+                data_dir = os.getenv("KOMA_APP_DATA_DIR") or os.path.join(
+                    os.path.expanduser("~"), ".koma-studio"
+                )
+                store = StageStore(Path(data_dir) / "stage-store.sqlite3")
+                pruned = store.prune()
+                logger.info("stage_store.ready", extra={"pruned": pruned})
+                self._instance = store
+            return self._instance
+
+    def close(self) -> None:
+        with self._lock:
+            instance = self._instance
+            self._instance = None
+        if instance is not None:
+            instance.close()
+
+    def cache_clear(self) -> None:
+        with self._lock:
+            self._instance = None
+
+    def cache_info(self) -> SimpleNamespace:
+        with self._lock:
+            return SimpleNamespace(currsize=1 if self._instance is not None else 0)
+
+
+get_stage_store = _StageStoreAccessor()
 
 
 def close_stage_store() -> None:
     """Close the process-wide store (lifespan shutdown); no-op when unopened."""
-    if get_stage_store.cache_info().currsize == 0:
-        return
-    get_stage_store().close()
-    get_stage_store.cache_clear()
+    get_stage_store.close()

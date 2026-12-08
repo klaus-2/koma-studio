@@ -348,7 +348,7 @@ async def _read_upload_items(
                 "source_file": source_file,
                 "original_name": source_file,
                 "mime_type": "image/png",
-                "payload": _to_png_bytes(payload),
+                "payload": await asyncio.to_thread(_to_png_bytes, payload),
             }
         ], []
     if file_ext in ZIP_ARCHIVE_EXTENSIONS:
@@ -520,7 +520,7 @@ async def ingest_textless_override(files: list[UploadFile] = File(...)) -> dict[
         payload = await read_upload_bytes(upload, limit_bytes=_MAX_UPLOAD_BYTES, label=source_file)
         if not payload:
             continue
-        png_bytes = _to_png_bytes(payload)
+        png_bytes = await asyncio.to_thread(_to_png_bytes, payload)
         paired.append(
             {
                 "index": index,

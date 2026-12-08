@@ -273,7 +273,9 @@ async def get_batch_cleaned_page(batch_id: str, index: int) -> Response:
     resolved = _resolve_batch_id(batch_id)
     if index < 0:
         raise HTTPException(status_code=400, detail="index must be non-negative.")
-    png = get_batch_progress_registry().get_cleaned_page(resolved, index)
+    png = await asyncio.to_thread(
+        get_batch_progress_registry().get_cleaned_page, resolved, index
+    )
     if png is None:
         raise HTTPException(status_code=404, detail="Cleaned page not found or expired.")
     return Response(

@@ -223,7 +223,7 @@ async def run_cached_ocr(
     # Resolved at call time so tests can inject fake engines.
     resolve = resolve_engine if resolve_engine is not None else get_ocr_engine
     pipeline_cache = cache if cache is not None else get_pipeline_cache()
-    store = get_stage_store()
+    store = await asyncio.to_thread(get_stage_store)
     engine = await asyncio.to_thread(
         lambda: resolve(
             language=request.language,

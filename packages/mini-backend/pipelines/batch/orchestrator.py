@@ -109,11 +109,17 @@ class BatchRunConfig:
         return self.stages.translation and self.llm_settings.neighbor_image_context_enabled
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class CleanedImage:
     index: int
     output_file: str
-    png: bytes
+    png: bytes | None = None
+    path: Path | None = None
+
+    def read_bytes(self) -> bytes:
+        if self.path is not None:
+            return self.path.read_bytes()
+        return self.png if self.png is not None else b""
 
 
 @dataclass(frozen=True, slots=True)
@@ -412,9 +418,9 @@ class BatchOrchestrator:
                 )
                 if emit_page_ready:
                     has_cleaned = state.cleaned is not None
-                    if state.cleaned is not None:
+                    if state.cleaned is not None and state.cleaned.path is None:
                         self._progress.store_cleaned_page(
-                            state.task.index, state.cleaned.png
+                            state.task.index, state.cleaned.read_bytes()
                         )
                     item_result = self._to_item_result(state)
                     state.final_item_result = item_result
@@ -504,8 +510,10 @@ class BatchOrchestrator:
         *,
         has_cleaned: bool = False,
     ) -> None:
-        if has_cleaned and state.cleaned is not None:
-            self._progress.store_cleaned_page(state.task.index, state.cleaned.png)
+        if has_cleaned and state.cleaned is not None and state.cleaned.path is None:
+            self._progress.store_cleaned_page(
+                state.task.index, state.cleaned.read_bytes()
+            )
         item_result = self._to_item_result(state)
         self._progress.item_stage_ready(
             state.task.index,
@@ -522,18 +530,32 @@ class BatchOrchestrator:
         )
 
     async def _single_pass(self, state: _ImageState) -> None:
-        await self._phase_one(state)
-        await self._phase_two(state)
-
-    async def _phase_one(self, state: _ImageState) -> None:
-        """Decode + detect + OCR. The decoded image is released at the end so a
-        two-phase batch never holds every page in memory at once."""
-        cfg = self._config
         try:
-            image = await stages.open_rgb_image(await asyncio.to_thread(state.read_bytes_once))
+            image = await stages.open_rgb_image(
+                await asyncio.to_thread(state.read_bytes_once)
+            )
         except InvalidImageError as exc:
             state.fail("input", str(exc))
             return
+        try:
+            await self._phase_one(state, image)
+            await self._phase_two(state, image)
+        finally:
+            image.close()
+
+    async def _phase_one(self, state: _ImageState, image: object | None = None) -> None:
+        """Decode + detect + OCR. The decoded image is released at the end so a
+        two-phase batch never holds every page in memory at once."""
+        cfg = self._config
+        owns_image = image is None
+        if image is None:
+            try:
+                image = await stages.open_rgb_image(
+                    await asyncio.to_thread(state.read_bytes_once)
+                )
+            except InvalidImageError as exc:
+                state.fail("input", str(exc))
+                return
         try:
             state.image_size = image.size
             if cfg.stages.detect:
@@ -604,14 +626,15 @@ class BatchOrchestrator:
                     except Exception as exc:  # noqa: BLE001 — per-stage fault isolation
                         state.fail_from("ocr", exc)
         finally:
-            image.close()
+            if owns_image and image is not None:
+                image.close()
 
     def _uses_local_gpu_translation(self) -> bool:
         return is_low_vram_gpu(self._device) and is_local_translation_engine_key(
             self._config.translation_model_key or DEFAULT_TRANSLATION_MODEL
         )
 
-    async def _phase_two(self, state: _ImageState) -> None:
+    async def _phase_two(self, state: _ImageState, image: object | None = None) -> None:
         cfg = self._config
         if self._cancellation.is_set():
             return
@@ -636,7 +659,7 @@ class BatchOrchestrator:
         if self._cancellation.is_set():
             return
         if cfg.stages.clean:
-            await self._clean(state)
+            await self._clean(state, image)
 
     async def _translate(self, state: _ImageState) -> None:
         cfg = self._config
@@ -743,16 +766,20 @@ class BatchOrchestrator:
         state.successful_stages += 1
         self._emit_stage_ready(state, "segment")
 
-    async def _clean(self, state: _ImageState) -> None:
+    async def _clean(self, state: _ImageState, image: object | None = None) -> None:
         cfg = self._config
         if cfg.stages.detect and state.stage_failed("detect"):
             state.fail("clean", "Skipped clean because detection failed for this image.")
             return
-        try:
-            image = await stages.open_rgb_image(await asyncio.to_thread(state.read_bytes_once))
-        except InvalidImageError as exc:
-            state.fail("clean", f"Invalid image for the clean stage: {exc}")
-            return
+        owns_image = image is None
+        if image is None:
+            try:
+                image = await stages.open_rgb_image(
+                    await asyncio.to_thread(state.read_bytes_once)
+                )
+            except InvalidImageError as exc:
+                state.fail("clean", f"Invalid image for the clean stage: {exc}")
+                return
         upstream_ran = (
             state.detect_payload is not None
             or state.ocr_payload is not None
@@ -783,12 +810,21 @@ class BatchOrchestrator:
             state.fail_from("clean", exc)
             return
         finally:
-            image.close()
+            if owns_image and image is not None:
+                image.close()
         output_file = (
             f"cleaned/{state.task.index:03d}-"
             f"{safe_output_filename(state.task.filename, state.task.index)}"
         )
-        state.cleaned = CleanedImage(state.task.index, output_file, result.png)
+        stored = await asyncio.to_thread(
+            self._progress.store_cleaned_page, state.task.index, result.png
+        )
+        state.cleaned = CleanedImage(
+            state.task.index,
+            output_file,
+            None if stored is not None else result.png,
+            stored,
+        )
         state.clean_payload = {
             "output_file": output_file,
             "model_used": result.model_used,

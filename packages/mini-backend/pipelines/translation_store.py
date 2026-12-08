@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from functools import cache
 import hashlib
 import json
 import logging
@@ -21,6 +20,7 @@ import re
 import sqlite3
 import threading
 import time
+from types import SimpleNamespace
 import unicodedata
 
 from pipelines.cache_usage import CacheStoreUsage, CacheTableUsage
@@ -62,6 +62,9 @@ CREATE TABLE IF NOT EXISTS compact_memory (
     updated_at REAL NOT NULL,
     PRIMARY KEY (work_id, chapter_id)
 );
+CREATE INDEX IF NOT EXISTS idx_translation_cache_created_at ON translation_cache(created_at);
+CREATE INDEX IF NOT EXISTS idx_tm_updated_at ON tm(updated_at);
+CREATE INDEX IF NOT EXISTS idx_compact_memory_updated_at ON compact_memory(updated_at);
 """
 
 
@@ -437,21 +440,50 @@ class TranslationStore:
                 logger.warning("translation_store.close_failed", exc_info=True)
 
 
-@cache
-def get_translation_store() -> TranslationStore:
-    """Lazy process-wide store under KOMA_APP_DATA_DIR (dev: ~/.koma-studio)."""
-    data_dir = os.getenv("KOMA_APP_DATA_DIR") or os.path.join(
-        os.path.expanduser("~"), ".koma-studio"
-    )
-    store = TranslationStore(Path(data_dir) / "translation-store.sqlite3")
-    pruned = store.prune()
-    logger.info("translation_store.ready", extra={"pruned": pruned})
-    return store
+class _TranslationStoreAccessor:
+    """Thread-safe lazy singleton preserving ``functools.cache`` test hooks."""
+
+    __slots__ = ("_lock", "_instance")
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._instance: TranslationStore | None = None
+
+    def __call__(self) -> TranslationStore:
+        """Lazy process-wide store under KOMA_APP_DATA_DIR (dev: ~/.koma-studio)."""
+        instance = self._instance
+        if instance is not None:
+            return instance
+        with self._lock:
+            if self._instance is None:
+                data_dir = os.getenv("KOMA_APP_DATA_DIR") or os.path.join(
+                    os.path.expanduser("~"), ".koma-studio"
+                )
+                store = TranslationStore(Path(data_dir) / "translation-store.sqlite3")
+                pruned = store.prune()
+                logger.info("translation_store.ready", extra={"pruned": pruned})
+                self._instance = store
+            return self._instance
+
+    def close(self) -> None:
+        with self._lock:
+            instance = self._instance
+            self._instance = None
+        if instance is not None:
+            instance.close()
+
+    def cache_clear(self) -> None:
+        with self._lock:
+            self._instance = None
+
+    def cache_info(self) -> SimpleNamespace:
+        with self._lock:
+            return SimpleNamespace(currsize=1 if self._instance is not None else 0)
+
+
+get_translation_store = _TranslationStoreAccessor()
 
 
 def close_translation_store() -> None:
     """Close the process-wide store (lifespan shutdown); no-op when unopened."""
-    if get_translation_store.cache_info().currsize == 0:
-        return
-    get_translation_store().close()
-    get_translation_store.cache_clear()
+    get_translation_store.close()
