@@ -24,6 +24,7 @@ import { useAioPipelineStore } from '@/pages/dashboard/stores/aio-pipeline-store
 import { useLlmProvidersStore } from '@/pages/dashboard/stores/llm-providers-store';
 import { useUiShellStore } from '@/pages/dashboard/stores/ui-shell-store';
 import { isCustomModelSelectionKey } from '@/utils/customLlm';
+import { isMiniBackendRuntimeServing } from '@/utils/miniBackendRuntime';
 
 interface UseAioStageCatalogBuildArgs {
   readonly customOcrStageOptions: readonly AioStageOption[];
@@ -65,7 +66,10 @@ function appendPendingOption(
 // re-applies it. The static `available: false` stays the pre-fetch default.
 let translationServiceAvailabilityHydrated = false;
 
-function useAioTranslationServiceAvailabilitySync(mode: string): void {
+function useAioTranslationServiceAvailabilitySync(
+  mode: string,
+  runtimeServing: boolean,
+): void {
   useEffect(() => {
     if (mode !== 'aio' || translationServiceAvailabilityHydrated) {
       return;
@@ -73,29 +77,29 @@ function useAioTranslationServiceAvailabilitySync(mode: string): void {
 
     let cancelled = false;
     void (async () => {
+      let availability: ReturnType<typeof parseTranslationServiceAvailability>;
       try {
         const response = await fetch(buildUrl('localUrl', '/translate/models'));
         if (!response.ok) {
           throw new Error(`translate models HTTP ${response.status}`);
         }
         const payload: unknown = await response.json();
-        const availability = parseTranslationServiceAvailability(payload);
-        if (!cancelled && availability !== null) {
-          useAioPipelineStore
-            .getState()
-            .setAioTranslationServiceAvailability(availability);
-        }
+        availability = parseTranslationServiceAvailability(payload);
       } catch {
         // Fetch failure keeps the static defaults (engines stay unselectable).
-      } finally {
-        translationServiceAvailabilityHydrated = true;
+        availability = null;
       }
+      if (cancelled || availability === null) return;
+      useAioPipelineStore
+        .getState()
+        .setAioTranslationServiceAvailability(availability);
+      translationServiceAvailabilityHydrated = true;
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [mode]);
+  }, [mode, runtimeServing]);
 }
 
 export function useAioStageCatalogBuild({
@@ -119,8 +123,13 @@ export function useAioStageCatalogBuild({
   const translationServiceAvailability = useAioPipelineStore(
     (state) => state.aioTranslationServiceAvailability,
   );
+  const runtimeServing = useAioPipelineStore(
+    (state) =>
+      state.aioMiniBackendRuntimeState !== null &&
+      isMiniBackendRuntimeServing(state.aioMiniBackendRuntimeState.status),
+  );
 
-  useAioTranslationServiceAvailabilitySync(mode);
+  useAioTranslationServiceAvailabilitySync(mode, runtimeServing);
 
   useEffect(() => {
     if (mode !== 'aio') return;

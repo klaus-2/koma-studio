@@ -276,6 +276,154 @@ describe("ModelDownloadManager desktop bridge", () => {
     await runBridgeSubscriptionRetryTests();
   });
 
+  it("stops retrying a cancelled download during backoff", async () => {
+    const harness = createManagerHarness();
+    let attempts = 0;
+    harness.setDownload(async () => {
+      attempts += 1;
+      throw new Error("network error");
+    });
+    const failed: ModelManagerEvent[] = [];
+    const manager = new ModelDownloadManager();
+    const unsubscribe = manager.subscribe((event) => {
+      if (event.type === "failed") failed.push(event);
+    });
+    try {
+      void manager.enqueue(createMockModel("cancel-backoff"));
+      for (let waited = 0; attempts < 1 && waited < 50; waited += 1) {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 10);
+        });
+      }
+      await manager.cancel("cancel-backoff");
+      await new Promise((resolve) => {
+        setTimeout(resolve, 900);
+      });
+      if (attempts !== 1) {
+        throw new Error(`Expected cancel to stop retries, got ${attempts} attempts`);
+      }
+      if (failed.length !== 1) {
+        throw new Error(`Expected only the pre-cancel failure, got ${failed.length}`);
+      }
+    } finally {
+      unsubscribe();
+      setDesktopBridgeProvider(null);
+    }
+  });
+
+  it("stops every retry when cancelAll runs during backoff", async () => {
+    const harness = createManagerHarness();
+    let attempts = 0;
+    harness.setDownload(async () => {
+      attempts += 1;
+      throw new Error("network error");
+    });
+    const failed: ModelManagerEvent[] = [];
+    const manager = new ModelDownloadManager();
+    const unsubscribe = manager.subscribe((event) => {
+      if (event.type === "failed") failed.push(event);
+    });
+    try {
+      void manager.enqueue(createMockModel("cancel-all-backoff"));
+      for (let waited = 0; attempts < 1 && waited < 50; waited += 1) {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 10);
+        });
+      }
+      await manager.cancelAll();
+      await new Promise((resolve) => {
+        setTimeout(resolve, 900);
+      });
+      if (attempts !== 1) {
+        throw new Error(`Expected cancelAll to stop retries, got ${attempts} attempts`);
+      }
+      if (failed.length !== 1) {
+        throw new Error(`Expected only the pre-cancel failure, got ${failed.length}`);
+      }
+    } finally {
+      unsubscribe();
+      setDesktopBridgeProvider(null);
+    }
+  });
+
+  it("lets a re-enqueued download replace a cancelled retry", async () => {
+    const harness = createManagerHarness();
+    let attempts = 0;
+    let allowSuccess = false;
+    harness.setDownload(async () => {
+      attempts += 1;
+      if (!allowSuccess) {
+        throw new Error("network error");
+      }
+      return { queued: true, queueLength: 1 };
+    });
+    const manager = new ModelDownloadManager();
+    try {
+      const model = createMockModel("reenqueue-backoff");
+      void manager.enqueue(model);
+      for (let waited = 0; attempts < 1 && waited < 50; waited += 1) {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 10);
+        });
+      }
+      await manager.cancel(model.id);
+      if (manager.queuedModelIds().has(model.id)) {
+        throw new Error("Expected cancel to release the queued id");
+      }
+      allowSuccess = true;
+      await manager.enqueue(model);
+      await new Promise((resolve) => {
+        setTimeout(resolve, 900);
+      });
+      if (attempts !== 2) {
+        throw new Error(`Expected the new enqueue to download once, got ${attempts} attempts`);
+      }
+    } finally {
+      setDesktopBridgeProvider(null);
+    }
+  });
+
+  it("suppresses failure events and leaves queuedIds clean when cancel fires mid-download", async () => {
+    const harness = createManagerHarness();
+    let rejectDownload: (error: Error) => void = () => undefined;
+    let started = false;
+    harness.setDownload(
+      () =>
+        new Promise((_resolve, reject) => {
+          started = true;
+          rejectDownload = reject;
+        }),
+    );
+    const failed: ModelManagerEvent[] = [];
+    const manager = new ModelDownloadManager();
+    const unsubscribe = manager.subscribe((event) => {
+      if (event.type === "failed") failed.push(event);
+    });
+    try {
+      const model = createMockModel("cancel-mid-download");
+      void manager.enqueue(model);
+      for (let waited = 0; !started && waited < 50; waited += 1) {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 10);
+        });
+      }
+      await manager.cancel(model.id);
+      rejectDownload(new Error("aborted by cancel"));
+      await new Promise((resolve) => {
+        setTimeout(resolve, 50);
+      });
+      if (failed.length !== 0) {
+        throw new Error(`Expected no failed event after cancel, got ${failed.length}`);
+      }
+      if (manager.queuedModelIds().has(model.id)) {
+        throw new Error("Expected queuedIds to stay clean after cancelled download rejects");
+      }
+    } finally {
+      unsubscribe();
+      setDesktopBridgeProvider(null);
+    }
+  });
+
   it("awaits bridge subscription and does not emit premature started events when queuing a batch", async () => {
     const events: string[] = [];
     const callOrder: string[] = [];

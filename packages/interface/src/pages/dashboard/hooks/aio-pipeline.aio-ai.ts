@@ -98,6 +98,7 @@ export function useAioAiPipelineExecution(
   const { t } = useI18n();
   const images = useImageCollectionStore((state) => state.images);
   const activeRef = useRef<ActiveAioAiExecution | null>(null);
+  const startingRef = useRef(false);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -143,6 +144,7 @@ export function useAioAiPipelineExecution(
 
     if (
       activeRef.current ||
+      startingRef.current ||
       pipeline.aioAbortController ||
       pipeline.aioBackendRestarting ||
       useUiShellStore.getState().processing ||
@@ -151,6 +153,8 @@ export function useAioAiPipelineExecution(
       return;
     }
 
+    startingRef.current = true;
+    try {
     if (!args.ensureVerifiedEmailOrNotify()) {
       return;
     }
@@ -286,6 +290,9 @@ export function useAioAiPipelineExecution(
 
       if (useCloudOcr || useCloudTranslation) {
         const token = (await args.refreshSession()) ?? args.getAuthToken();
+        if (!mountedRef.current) {
+          return;
+        }
         if (!token) {
           useStatusStore
             .getState()
@@ -660,7 +667,9 @@ export function useAioAiPipelineExecution(
         useStatusStore.getState().setRuntimeExecutionNotice(null);
       }
 
-      activeRef.current = null;
+      if (controller !== null && activeRef.current?.controller === controller) {
+        activeRef.current = null;
+      }
 
       if (controller && mountedRef.current) {
         void runAioNotification(args.syncDiscordForTab);
@@ -675,6 +684,9 @@ export function useAioAiPipelineExecution(
             .setTonedStatus(t('dashboard.status.backendRestartedGpuReleased'), 'warning');
         },
       });
+    }
+    } finally {
+      startingRef.current = false;
     }
   });
 

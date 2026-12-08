@@ -153,7 +153,8 @@ export const createExportWorkerPool = (
   let lastSpawnError: Error | null = null;
 
   const releaseWorker = (worker: Worker): void => {
-    if (!idle.includes(worker)) idle.push(worker);
+    if (disposed || !workers.includes(worker) || idle.includes(worker)) return;
+    idle.push(worker);
     pump();
   };
 
@@ -232,14 +233,19 @@ export const createExportWorkerPool = (
     worker: Worker,
     response: ExportPoolResponse,
   ): void => {
+    if (disposed || !workers.includes(worker)) return;
     const job = pending.get(response.jobId);
-    releaseWorker(worker);
-    if (!job) return;
+    if (!job || ownerByJob.get(response.jobId) !== worker) return;
     if (response.kind === 'package-success' || response.kind === 'encode-success') {
-      settleJob(job, { ok: true, blobBytes: response.blobBytes, mimeType: response.mimeType });
+      settleJob(job, {
+        ok: true,
+        blobBytes: response.blobBytes,
+        mimeType: response.mimeType,
+      });
     } else {
       settleJob(job, { ok: false, message: response.message });
     }
+    releaseWorker(worker);
   };
 
   const terminate = (worker: Worker): void => {
@@ -251,6 +257,7 @@ export const createExportWorkerPool = (
   };
 
   const handleWorkerError = (worker: Worker, message: string): void => {
+    if (disposed || !workers.includes(worker)) return;
     const owned = [...pending.values()].find(
       (job) => ownerByJob.get(job.jobId) === worker,
     );

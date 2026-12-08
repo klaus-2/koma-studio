@@ -346,6 +346,82 @@ describe('startBatchProgressStream', () => {
     expect(stages[0]?.item.detect?.detections).toHaveLength(1);
     stop();
   });
+
+  it('keeps an SSE frame intact when a chunk boundary splits CRLF', async () => {
+    const progress = `event: progress\r\ndata: ${JSON.stringify(makeProgress({ currentStage: 'clean' }))}\r\n\r\n`;
+    const done = `event: done\r\ndata: ${JSON.stringify(
+      makeProgress({ completed: 2, finished: true, currentStage: '' }),
+    )}\r\n\r\n`;
+    const raw = progress + done;
+    const chunks: string[] = [];
+    let cursor = 0;
+    while (cursor < raw.length) {
+      const split = raw.indexOf('\r\n', cursor);
+      if (split === -1) {
+        chunks.push(raw.slice(cursor));
+        break;
+      }
+      chunks.push(raw.slice(cursor, split + 1));
+      cursor = split + 1;
+    }
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(makeSseStream(chunks), {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      }),
+    );
+
+    const updates: BatchProgress[] = [];
+    const controller = new AbortController();
+    const stop = startBatchProgressStream({
+      localApiUrl: 'http://127.0.0.1:4123',
+      batchId: 'sse-batch-1',
+      signal: controller.signal,
+      onUpdate: (progressUpdate) => updates.push(progressUpdate),
+    });
+
+    await vi.waitFor(() => {
+      expect(updates.map((item) => item.finished)).toEqual([false, true]);
+    });
+    expect(updates[0]?.currentStage).toBe('clean');
+    stop();
+  });
+
+  it('handles empty chunks between CR and LF, CR-CRLF, CR+non-LF, and trailing CR at EOF', async () => {
+    const progress = makeProgress({ currentStage: 'detect' });
+    const done = makeProgress({ completed: 2, finished: true, currentStage: '' });
+    const chunks = [
+      'event: progress\r',
+      '',
+      `\ndata: ${JSON.stringify(progress)}\r`,
+      '\r\n',
+      'event: done\r',
+      `data: ${JSON.stringify(done)}\r`,
+    ];
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(makeSseStream(chunks), {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      }),
+    );
+
+    const updates: BatchProgress[] = [];
+    const controller = new AbortController();
+    const stop = startBatchProgressStream({
+      localApiUrl: 'http://127.0.0.1:4123',
+      batchId: 'sse-batch-edge',
+      signal: controller.signal,
+      onUpdate: (progressUpdate) => updates.push(progressUpdate),
+    });
+
+    await vi.waitFor(() => {
+      expect(updates.map((item) => item.finished)).toEqual([false, true]);
+    });
+    expect(updates[0]?.currentStage).toBe('detect');
+    stop();
+  });
 });
 
 describe('runLocalAioBatch priorityIndex', () => {

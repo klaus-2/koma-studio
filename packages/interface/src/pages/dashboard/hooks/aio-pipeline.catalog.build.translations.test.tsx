@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
 import type { ModelInstallState } from '@/models/types';
+import type { DesktopMiniBackendRuntimeState } from '@/types';
 
 // jsdom has no storage backend (same as aio-pipeline-store.test.ts) —
 // Map-backed stub keeps the store's rehydration paths honest.
@@ -247,5 +248,170 @@ describe('useAioStageCatalogBuild translation service hydration', () => {
     expect(
       useAioPipelineStore.getState().aioTranslationServiceAvailability,
     ).toEqual({});
+  });
+
+  it('retries hydration on a later mount when the first fetch fails', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('backend offline'))
+      .mockResolvedValueOnce(
+        fetchResponse({
+          models: [{ key: 'deepl', implemented: true, available: true }],
+        }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { I18nProvider, useAioStageCatalogBuild, useAioPipelineStore } =
+      await importCatalogBuildModules();
+    const wrapper = ({ children }: { children: ReactNode }): ReactNode => (
+      <I18nProvider>{children}</I18nProvider>
+    );
+    const args: Parameters<typeof useAioStageCatalogBuild>[0] = {
+      customOcrStageOptions: [],
+      customTranslationStageOptions: [],
+      modelEntries: {},
+    };
+    const first = renderHook(() => useAioStageCatalogBuild(args), { wrapper });
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+    first.unmount();
+
+    renderHook(() => useAioStageCatalogBuild(args), { wrapper });
+    await waitFor(() => {
+      expect(
+        useAioPipelineStore.getState().aioTranslationServiceAvailability.deepl_translate,
+      ).toBe(true);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not latch hydration when the fetch is cancelled before it resolves', async () => {
+    let resolveFetch: (response: Response) => void = () => undefined;
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { I18nProvider, useAioStageCatalogBuild, useAioPipelineStore } =
+      await importCatalogBuildModules();
+    const wrapper = ({ children }: { children: ReactNode }): ReactNode => (
+      <I18nProvider>{children}</I18nProvider>
+    );
+    const args: Parameters<typeof useAioStageCatalogBuild>[0] = {
+      customOcrStageOptions: [],
+      customTranslationStageOptions: [],
+      modelEntries: {},
+    };
+    const first = renderHook(() => useAioStageCatalogBuild(args), { wrapper });
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+    first.unmount();
+    resolveFetch(
+      fetchResponse({
+        models: [{ key: 'deepl', implemented: true, available: true }],
+      }),
+    );
+    await Promise.resolve();
+
+    renderHook(() => useAioStageCatalogBuild(args), { wrapper });
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+    expect(
+      useAioPipelineStore.getState().aioTranslationServiceAvailability,
+    ).toEqual({});
+  });
+
+  it('re-fetches on the same mount once the mini-backend runtime becomes ready', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('sidecar still booting'))
+      .mockResolvedValueOnce(
+        fetchResponse({
+          models: [{ key: 'deepl', implemented: true, available: true }],
+        }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const makeRuntime = (
+      status: DesktopMiniBackendRuntimeState['status'],
+    ): DesktopMiniBackendRuntimeState => ({
+      status,
+      statusMessage: null,
+      requestedProfile: 'cpu',
+      activeProfile: 'cpu',
+      source: 'downloaded-runtime',
+      runtimeArtifactsUrl: null,
+      runtimeManifestUrl: null,
+      runtimeArchiveUrl: null,
+      installDir: null,
+      downloadCacheDir: null,
+      version: '1.0.0',
+      lastError: null,
+      attempt: 1,
+      maxAttempts: 3,
+      exitCode: null,
+      lastStderr: null,
+      crashLogPath: null,
+      progress: null,
+      updatedAt: null,
+      gpuName: null,
+      vramGb: null,
+    });
+
+    const { I18nProvider, useAioStageCatalogBuild, useAioPipelineStore } =
+      await importCatalogBuildModules();
+    useAioPipelineStore.setState({
+      aioMiniBackendRuntimeState: makeRuntime('starting'),
+    });
+
+    const wrapper = ({ children }: { children: ReactNode }): ReactNode => (
+      <I18nProvider>{children}</I18nProvider>
+    );
+    const args: Parameters<typeof useAioStageCatalogBuild>[0] = {
+      customOcrStageOptions: [],
+      customTranslationStageOptions: [],
+      modelEntries: {},
+    };
+    renderHook(() => useAioStageCatalogBuild(args), { wrapper });
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+    expect(
+      useAioPipelineStore.getState().aioTranslationServiceAvailability,
+    ).toEqual({});
+
+    act(() => {
+      useAioPipelineStore.setState({
+        aioMiniBackendRuntimeState: makeRuntime('ready'),
+      });
+    });
+
+    await waitFor(() => {
+      expect(
+        useAioPipelineStore.getState().aioTranslationServiceAvailability.deepl_translate,
+      ).toBe(true);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // Once hydrated, subsequent runtime state churn must not re-fetch.
+    act(() => {
+      useAioPipelineStore.setState({
+        aioMiniBackendRuntimeState: makeRuntime('starting'),
+      });
+    });
+    act(() => {
+      useAioPipelineStore.setState({
+        aioMiniBackendRuntimeState: makeRuntime('ready'),
+      });
+    });
+    await Promise.resolve();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

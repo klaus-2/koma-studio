@@ -3,6 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { I18nProvider } from '@/i18n';
 import { setDesktopBridgeProvider } from '@/lib/desktop-bridge';
+import { ensureStageModelReadiness } from '@/aio-stages';
 import { useAioAiPipelineExecution } from '@/pages/dashboard/hooks/aio-pipeline.aio-ai';
 import type { UseAioPipelineExecutionArgs } from '@/pages/dashboard/hooks/aio-pipeline.execution.types';
 import { useAioPipelineStore } from '@/pages/dashboard/stores/aio-pipeline-store';
@@ -196,5 +197,127 @@ describe('useAioAiPipelineExecution', () => {
     expect(mockPublishBatchIdle).toHaveBeenCalledWith(2, 2);
     expect(mockPublishBatchError).not.toHaveBeenCalled();
     expect(useAioPipelineStore.getState().aioAutoHistoryAvailable).toBe(true);
+  });
+
+  it('ignores a second processAioAi while refreshSession is still pending', async () => {
+    useAioPipelineStore.setState({
+      aioAiOptions: { ...DEFAULT_AIO_AI_OPTIONS, executionMode: 'script_guided' },
+    });
+    vi.mocked(ensureStageModelReadiness).mockReturnValue({
+      ok: true,
+      modelKey: 'cloud-ocr',
+      useCloud: true,
+      useLlmSettings: false,
+      customProfile: null,
+    });
+    let releaseSession: (token: string) => void = () => undefined;
+    const refreshSession = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          releaseSession = resolve;
+        }),
+    );
+    const beginAioExecution = vi.fn(() => {
+      const controller = new AbortController();
+      useAioPipelineStore.setState({ aioAbortController: controller });
+      return controller;
+    });
+    const args = {
+      ...createArgs(),
+      refreshSession,
+      beginAioExecution,
+      getAuthToken: vi.fn(() => 'token'),
+    };
+    mockProcessSingleAioAiImage.mockImplementation(
+      () => new Promise<never>(() => undefined),
+    );
+
+    const { result } = renderHook(() => useAioAiPipelineExecution(args), {
+      wrapper: I18nProvider,
+    });
+
+    let second: Promise<void> = Promise.resolve();
+    act(() => {
+      void result.current.processAioAi();
+      second = result.current.processAioAi();
+    });
+    await act(async () => {
+      await second;
+    });
+
+    expect(refreshSession).toHaveBeenCalledTimes(1);
+    expect(beginAioExecution).not.toHaveBeenCalled();
+
+    await act(async () => {
+      releaseSession('token');
+      await Promise.resolve();
+    });
+
+    expect(beginAioExecution).toHaveBeenCalledTimes(1);
+    expect(useAioPipelineStore.getState().aioAbortController).not.toBeNull();
+    expect(useUiShellStore.getState().processing).toBe(true);
+    vi.mocked(ensureStageModelReadiness).mockReturnValue({
+      ok: true,
+      modelKey: 'local_image_edit:flux2_klein_4b_gguf_q2',
+      useCloud: false,
+      useLlmSettings: false,
+      customProfile: null,
+    });
+  });
+
+  it('resets startingRef when refreshSession returns null so a later run can start', async () => {
+    useAioPipelineStore.setState({
+      aioAiOptions: { ...DEFAULT_AIO_AI_OPTIONS, executionMode: 'script_guided' },
+    });
+    vi.mocked(ensureStageModelReadiness).mockReturnValue({
+      ok: true,
+      modelKey: 'cloud-ocr',
+      useCloud: true,
+      useLlmSettings: false,
+      customProfile: null,
+    });
+    const refreshSession = vi
+      .fn<() => Promise<string | null>>()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce('recovered-token');
+    const beginAioExecution = vi.fn(() => {
+      const controller = new AbortController();
+      useAioPipelineStore.setState({ aioAbortController: controller });
+      return controller;
+    });
+    const args = {
+      ...createArgs(),
+      refreshSession,
+      beginAioExecution,
+      getAuthToken: vi.fn(() => null),
+    };
+    mockProcessSingleAioAiImage.mockImplementation(
+      () => new Promise<never>(() => undefined),
+    );
+
+    const { result } = renderHook(() => useAioAiPipelineExecution(args), {
+      wrapper: I18nProvider,
+    });
+
+    await act(async () => {
+      await result.current.processAioAi();
+    });
+    expect(beginAioExecution).not.toHaveBeenCalled();
+
+    act(() => {
+      void result.current.processAioAi();
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(beginAioExecution).toHaveBeenCalledTimes(1);
+    vi.mocked(ensureStageModelReadiness).mockReturnValue({
+      ok: true,
+      modelKey: 'local_image_edit:flux2_klein_4b_gguf_q2',
+      useCloud: false,
+      useLlmSettings: false,
+      customProfile: null,
+    });
   });
 });

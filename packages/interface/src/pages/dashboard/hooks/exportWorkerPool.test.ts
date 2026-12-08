@@ -513,3 +513,126 @@ describe('exportWorkerPool transferBytes (GATE-1 — transfer + fail-fast-after-
     pool.dispose();
   });
 });
+
+describe('exportWorkerPool terminated workers and hook order', () => {
+  it('reports the finished job before starting the next queued job', async () => {
+    const order: string[] = [];
+    const factory = makeWorkerFactory();
+    const pool = createExportWorkerPool(
+      {
+        onWorkerStart: (jobId) => order.push(`start:${jobId}`),
+        onWorkerDone: (jobId) => order.push(`done:${jobId}`),
+      },
+      factory,
+    );
+    const first = pool.package(zipJob());
+    const second = pool.package(zipJob());
+    await flushMicrotasks();
+    FakeWorker.instances[0]?.succeedWithZip();
+    await first;
+    await flushMicrotasks();
+    expect(order).toEqual(['start:1', 'done:1', 'start:2']);
+    FakeWorker.instances[0]?.succeedWithZip();
+    await second;
+    pool.dispose();
+  });
+
+  it('does not reuse a worker after its job times out', async () => {
+    vi.useFakeTimers();
+    try {
+      const factory = makeWorkerFactory();
+      const pool = createExportWorkerPool({}, factory);
+      const first = pool
+        .package({ ...zipJob(), transferBytes: true })
+        .catch((error: Error) => error);
+      await flushMicrotasks();
+      vi.advanceTimersByTime(100_000);
+      const second = pool.package({ ...zipJob(), transferBytes: true });
+      await flushMicrotasks();
+
+      vi.advanceTimersByTime(500_000);
+      await flushMicrotasks();
+
+      const dead = FakeWorker.instances[0];
+      expect(dead?.terminated).toBe(true);
+      const postsBeforeLateMessage = dead?.posted.length ?? 0;
+      dead?.succeedWithZip();
+      await flushMicrotasks();
+      expect(dead?.posted.length).toBe(postsBeforeLateMessage);
+
+      const third = pool.package({ ...zipJob(), transferBytes: true });
+      await flushMicrotasks();
+      expect(dead?.posted.length).toBe(postsBeforeLateMessage);
+      expect(
+        FakeWorker.instances[1]?.posted.some((entry) => entry.request.jobId === 3),
+      ).toBe(false);
+
+      FakeWorker.instances[1]?.succeedWithZip();
+      await second;
+      await flushMicrotasks();
+      expect(
+        FakeWorker.instances[1]?.posted.some((entry) => entry.request.jobId === 3),
+      ).toBe(true);
+      FakeWorker.instances[1]?.succeedWithZip();
+      await third;
+      await first;
+      pool.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores duplicate or spurious worker messages without double-releasing the worker', async () => {
+    const factory = makeWorkerFactory();
+    const pool = createExportWorkerPool({}, factory);
+    const first = pool.package(zipJob());
+    await flushMicrotasks();
+    const worker = FakeWorker.instances[0];
+    expect(worker).toBeDefined();
+
+    // Spurious message for an unknown jobId while job 1 is in flight must be ignored.
+    worker?.onmessage?.(
+      new MessageEvent<ExportWorkerResponse>('message', {
+        data: {
+          kind: 'package-success',
+          jobId: 999,
+          blobBytes: new ArrayBuffer(4),
+          mimeType: 'application/zip',
+        },
+      }),
+    );
+
+    // Enqueue job 2 & 3; job 2 must stay queued until job 1 finishes.
+    const second = pool.package(zipJob());
+    const third = pool.package(zipJob());
+    await flushMicrotasks();
+    expect(worker?.posted).toHaveLength(1);
+
+    // Finish job 1, then send a duplicate completion for job 1 while job 2 runs.
+    worker?.succeedWithZip();
+    await first;
+    await flushMicrotasks();
+    expect(worker?.posted).toHaveLength(2);
+    worker?.onmessage?.(
+      new MessageEvent<ExportWorkerResponse>('message', {
+        data: {
+          kind: 'package-success',
+          jobId: 1,
+          blobBytes: new ArrayBuffer(4),
+          mimeType: 'application/zip',
+        },
+      }),
+    );
+    await flushMicrotasks();
+    expect(worker?.posted).toHaveLength(2);
+
+    worker?.succeedWithZip();
+    await second;
+    await flushMicrotasks();
+    expect(worker?.posted).toHaveLength(3);
+
+    worker?.succeedWithZip();
+    await third;
+    pool.dispose();
+  });
+});

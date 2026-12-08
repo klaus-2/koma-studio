@@ -153,6 +153,25 @@ const parseSseBlock = (
   };
 };
 
+const normalizeSseChunk = (
+  chunk: string,
+  heldCarriageReturn: boolean,
+): { text: string; heldCarriageReturn: boolean } => {
+  if (chunk.length === 0) {
+    return { text: '', heldCarriageReturn };
+  }
+  let source = chunk;
+  let text = '';
+  if (heldCarriageReturn) {
+    text = '\n';
+    if (source.startsWith('\n')) source = source.slice(1);
+  }
+  const hold = source.endsWith('\r');
+  if (hold) source = source.slice(0, -1);
+  text += source.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+  return { text, heldCarriageReturn: hold };
+};
+
 export function startBatchProgressStream({
   localApiUrl,
   batchId,
@@ -359,6 +378,23 @@ export function startBatchProgressStream({
       reader = response.body.getReader();
       const decoder = new TextDecoder('utf-8');
       let buffer = '';
+      let heldCarriageReturn = false;
+
+      const flushCompleteBlocks = (status: number): void => {
+        let boundaryIndex = buffer.indexOf('\n\n');
+        while (boundaryIndex !== -1) {
+          const rawBlock = buffer.slice(0, boundaryIndex);
+          buffer = buffer.slice(boundaryIndex + 2);
+          const event = parseSseBlock(rawBlock);
+          if (event !== null) {
+            handleParsedEvent(event.eventName, event.data, status);
+          }
+          if (stopped || completedDone) {
+            return;
+          }
+          boundaryIndex = buffer.indexOf('\n\n');
+        }
+      };
 
       while (!signal.aborted) {
         if (stopped || completedDone) {
@@ -368,32 +404,29 @@ export function startBatchProgressStream({
         if (chunk.done) {
           break;
         }
-        buffer += decoder
-          .decode(chunk.value, { stream: true })
-          .replaceAll('\r\n', '\n')
-          .replaceAll('\r', '\n');
+        const normalized = normalizeSseChunk(
+          decoder.decode(chunk.value, { stream: true }),
+          heldCarriageReturn,
+        );
+        heldCarriageReturn = normalized.heldCarriageReturn;
+        buffer += normalized.text;
 
-        let boundaryIndex = buffer.indexOf('\n\n');
-        while (boundaryIndex !== -1) {
-          const rawBlock = buffer.slice(0, boundaryIndex);
-          buffer = buffer.slice(boundaryIndex + 2);
-          const event = parseSseBlock(rawBlock);
-          if (event !== null) {
-            handleParsedEvent(event.eventName, event.data, response.status);
-          }
-          if (stopped || completedDone) {
-            return;
-          }
-          boundaryIndex = buffer.indexOf('\n\n');
+        flushCompleteBlocks(response.status);
+        if (stopped || completedDone) {
+          return;
         }
       }
 
-      const trailing = decoder
-        .decode()
-        .replaceAll('\r\n', '\n')
-        .replaceAll('\r', '\n');
-      if (trailing.length > 0) {
-        buffer += trailing;
+      const trailing = normalizeSseChunk(decoder.decode(), heldCarriageReturn);
+      heldCarriageReturn = trailing.heldCarriageReturn;
+      if (trailing.text.length > 0) {
+        buffer += trailing.text;
+      }
+      if (heldCarriageReturn) {
+        buffer += '\n';
+      }
+      if (!stopped && !completedDone) {
+        flushCompleteBlocks(response.status);
       }
       if (!stopped && !completedDone && buffer.trim().length > 0) {
         const event = parseSseBlock(buffer);
