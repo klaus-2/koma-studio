@@ -66,8 +66,9 @@ pub fn sweep_layered_runtimes(
                 }
             }
         }
-        // Keep the newest previous engine version (N-1) for rollback; sweep older ones.
-        other_versions.sort_by(|a, b| a.0.cmp(&b.0));
+        // Keep the newest previous engine (N-1) for rollback. Order is numeric
+        // abi + semver; lexicographic names put 1.10.0 before 1.9.0 and v10 before v2.
+        other_versions.sort_by_cached_key(|(name, _)| engine_version_rank(name));
         if other_versions.len() > 1 {
             for (_, stale_path) in other_versions.into_iter().rev().skip(1) {
                 if fs::remove_dir_all(&stale_path).is_ok() {
@@ -103,24 +104,52 @@ pub fn sweep_layered_runtimes(
         .map(String::as_str)
         .filter(|value| !value.trim().is_empty())
         .collect();
-    if !keep_set.is_empty() {
-        if let Ok(overlay_entries) = fs::read_dir(&overlays_root) {
-            for entry in overlay_entries.flatten() {
-                let path = entry.path();
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if path.is_dir()
-                    && !keep_set.contains(name.as_str())
-                    && fs::remove_dir_all(&path).is_ok()
-                {
-                    report
-                        .removed_dirs
-                        .push(path.to_string_lossy().into_owned());
-                }
+    if !keep_set.is_empty()
+        && let Ok(overlay_entries) = fs::read_dir(&overlays_root)
+    {
+        for entry in overlay_entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir()
+                && !keep_set.contains(name.as_str())
+                && fs::remove_dir_all(&path).is_ok()
+            {
+                report
+                    .removed_dirs
+                    .push(path.to_string_lossy().into_owned());
             }
         }
     }
 
     Ok(report)
+}
+
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
+enum EngineVersionRank {
+    Unparseable(String),
+    Parsed(u64, semver::Version, String),
+}
+
+fn engine_version_rank(name: &str) -> EngineVersionRank {
+    match parse_engine_dir(name) {
+        Some((abi, version)) => EngineVersionRank::Parsed(abi, version, name.to_owned()),
+        None => EngineVersionRank::Unparseable(name.to_owned()),
+    }
+}
+
+fn parse_engine_dir(name: &str) -> Option<(u64, semver::Version)> {
+    let (abi, version) = name.split_once('-')?;
+    let abi_num = parse_engine_abi(abi)?;
+    let version = semver::Version::parse(version).ok()?;
+    Some((abi_num, version))
+}
+
+fn parse_engine_abi(abi: &str) -> Option<u64> {
+    let digits = abi.strip_prefix('v').or_else(|| abi.strip_prefix('V'))?;
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 #[cfg(test)]
@@ -170,5 +199,95 @@ mod tests {
         assert!(!old_overlay.exists());
         assert!(!root.join("1.3.1").exists());
         assert!(!report.removed_dirs.is_empty());
+    }
+
+    #[test]
+    fn engine_gc_keeps_numeric_n_minus_one_not_lexicographic_names() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let current = root.join("engines/v1-1.11.0/cpu");
+        let patch_ten = root.join("engines/v1-1.10.0/cpu");
+        let patch_nine = root.join("engines/v1-1.9.0/cpu");
+        let patch_two = root.join("engines/v1-1.2.0/cpu");
+        let abi_two = root.join("engines/v2-1.0.0/cpu");
+        let abi_ten = root.join("engines/v10-1.0.0/cpu");
+        let garbage = root.join("engines/not-an-engine/cpu");
+        for dir in [
+            &current,
+            &patch_ten,
+            &patch_nine,
+            &patch_two,
+            &abi_two,
+            &abi_ten,
+            &garbage,
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+
+        sweep_layered_runtimes(root, Some(("v1", "1.11.0", "cpu")), &[]).unwrap();
+
+        assert!(current.exists(), "the active engine stays");
+        assert!(
+            abi_ten.exists(),
+            "v10-1.0.0 is the numeric N-1, not v1-1.10.0"
+        );
+        assert!(!patch_ten.exists());
+        assert!(!patch_nine.exists());
+        assert!(!patch_two.exists());
+        assert!(!abi_two.exists());
+        assert!(!garbage.exists(), "an unparseable dir must not displace N-1");
+    }
+
+    #[test]
+    fn engine_gc_ranks_semver_minor_and_prerelease_tags_within_same_abi() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let current = root.join("engines/v1-1.11.0/cpu");
+        let release_ten = root.join("engines/v1-1.10.0/cpu");
+        let beta_ten = root.join("engines/v1-1.10.0-beta.10/cpu");
+        let beta_two = root.join("engines/v1-1.10.0-beta.2/cpu");
+        let release_nine = root.join("engines/v1-1.9.0/cpu");
+        let release_two = root.join("engines/v1-1.2.0/cpu");
+        for dir in [
+            &current,
+            &release_ten,
+            &beta_ten,
+            &beta_two,
+            &release_nine,
+            &release_two,
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+
+        sweep_layered_runtimes(root, Some(("v1", "1.11.0", "cpu")), &[]).unwrap();
+
+        assert!(current.exists());
+        assert!(
+            release_ten.exists(),
+            "1.10.0 must outrank 1.10.0-beta.10, 1.9.0, and 1.2.0"
+        );
+        assert!(!beta_ten.exists());
+        assert!(!beta_two.exists());
+        assert!(!release_nine.exists());
+        assert!(!release_two.exists());
+
+        // When only prereleases remain alongside an older release, numeric prerelease wins.
+        let temp_pre = tempfile::tempdir().unwrap();
+        let pre_root = temp_pre.path();
+        let pre_current = pre_root.join("engines/v1-1.11.0/cpu");
+        let pre_beta_10 = pre_root.join("engines/v1-1.10.0-beta.10/cpu");
+        let pre_beta_2 = pre_root.join("engines/v1-1.10.0-beta.2/cpu");
+        let pre_nine = pre_root.join("engines/v1-1.9.0/cpu");
+        for dir in [&pre_current, &pre_beta_10, &pre_beta_2, &pre_nine] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        sweep_layered_runtimes(pre_root, Some(("v1", "1.11.0", "cpu")), &[]).unwrap();
+        assert!(pre_current.exists());
+        assert!(
+            pre_beta_10.exists(),
+            "1.10.0-beta.10 must outrank 1.10.0-beta.2 and 1.9.0"
+        );
+        assert!(!pre_beta_2.exists());
+        assert!(!pre_nine.exists());
     }
 }

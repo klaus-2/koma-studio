@@ -44,10 +44,27 @@ fn lock_store<'a, T>(mutex: &'a Mutex<T>) -> Result<MutexGuard<'a, T>, String> {
 }
 
 #[derive(Debug, Default)]
+pub(crate) struct SidecarProcessState {
+    pub(crate) child: Option<CommandChild>,
+    pub(crate) pid: Option<u32>,
+    pub(crate) job: Option<SidecarJobObject>,
+}
+
+fn take_matching_process(
+    process: &mut SidecarProcessState,
+    pid: u32,
+) -> Option<(Option<CommandChild>, Option<SidecarJobObject>)> {
+    if process.pid == Some(pid) {
+        process.pid = None;
+        Some((process.child.take(), process.job.take()))
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Default)]
 pub struct MiniBackendSidecarStore {
-    child: Mutex<Option<CommandChild>>,
-    pid: Mutex<Option<u32>>,
-    job: Mutex<Option<SidecarJobObject>>,
+    process: Mutex<SidecarProcessState>,
     starting: AtomicBool,
     generation: Mutex<u64>,
     expected_stop: AtomicBool,
@@ -74,49 +91,64 @@ impl MiniBackendSidecarStore {
 
     pub(crate) fn register_child(&self, child: CommandChild) -> Result<(u64, u32), String> {
         let pid = child.pid();
-        *lock_store(&self.pid)? = Some(pid);
-        *lock_store(&self.child)? = Some(child);
+        let stale = {
+            let mut process = lock_store(&self.process)?;
+            let stale_child = process.child.replace(child);
+            let stale_job = process.job.take();
+            process.pid = Some(pid);
+            (stale_child, stale_job)
+        };
+        drop(stale);
         Ok((self.record_spawn()?, pid))
     }
 
-    pub(crate) fn set_job(&self, job: Option<SidecarJobObject>) -> Result<(), String> {
-        *lock_store(&self.job)? = job;
-        Ok(())
-    }
-
-    pub(crate) fn take_job(&self) -> Result<Option<SidecarJobObject>, String> {
-        Ok(lock_store(&self.job)?.take())
-    }
-
-    pub(crate) fn take_child(&self) -> Result<(Option<CommandChild>, Option<u32>), String> {
-        let pid = lock_store(&self.pid)?.take();
-        let child = lock_store(&self.child)?.take();
-        Ok((child, pid))
-    }
-
-    pub(crate) fn clear_child_for_pid(&self, pid: u32) {
-        let matched = self
-            .pid
-            .lock()
-            .ok()
-            .map(|mut stored| {
-                if stored.as_ref() == Some(&pid) {
-                    *stored = None;
-                    true
-                } else {
-                    false
-                }
-            })
-            .unwrap_or(false);
-        if matched {
-            if let Ok(mut child) = self.child.lock() {
-                *child = None;
+    pub(crate) fn set_job_for_pid(&self, pid: u32, job: SidecarJobObject) -> Result<bool, String> {
+        let (attached, dropped_job) = {
+            let mut process = lock_store(&self.process)?;
+            if process.pid == Some(pid) {
+                (true, process.job.replace(job))
+            } else {
+                (false, Some(job))
             }
-        }
+        };
+        drop(dropped_job);
+        Ok(attached)
+    }
+
+    pub(crate) fn take_process(&self) -> Result<SidecarProcessState, String> {
+        let mut process = lock_store(&self.process)?;
+        Ok(std::mem::take(&mut *process))
+    }
+
+    /// Drops the child and job only when `pid` is still the live process.
+    /// A restart that registered a new child between the exit event and this
+    /// call keeps that child.
+    pub(crate) fn clear_child_for_pid(&self, pid: u32) {
+        let cleared = {
+            let Ok(mut process) = self.process.lock() else {
+                log::warn!("mini-backend: process lock poisoned; leaving child in place");
+                return;
+            };
+            take_matching_process(&mut process, pid)
+        };
+        drop(cleared);
     }
 
     pub(crate) fn has_child(&self) -> Result<bool, String> {
-        Ok(lock_store(&self.child)?.is_some())
+        Ok(lock_store(&self.process)?.child.is_some())
+    }
+
+    #[cfg(test)]
+    fn seed_process_pid(&self, pid: u32) -> Result<(), String> {
+        let mut process = lock_store(&self.process)?;
+        process.pid = Some(pid);
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn process_ids(&self) -> Result<(Option<u32>, bool), String> {
+        let process = lock_store(&self.process)?;
+        Ok((process.pid, process.job.is_some()))
     }
 
     pub(crate) fn set_session_secret(&self, secret: Option<String>) -> Result<(), String> {

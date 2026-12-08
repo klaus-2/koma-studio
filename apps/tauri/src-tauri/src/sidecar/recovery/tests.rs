@@ -314,6 +314,58 @@ fn redacts_credentials_from_a_crash_tail() {
 }
 
 #[test]
+fn clear_child_for_pid_ignores_a_stale_pid_and_clears_a_match() {
+    let store = MiniBackendSidecarStore::default();
+    store.seed_process_pid(11).expect("seed stale pid");
+    assert!(
+        store
+            .set_job_for_pid(11, SidecarJobObject::create().expect("stale job"))
+            .expect("set stale job")
+    );
+    store.seed_process_pid(22).expect("replace with live pid");
+    assert!(
+        !store
+            .set_job_for_pid(11, SidecarJobObject::create().expect("mismatched job"))
+            .expect("reject stale pid job"),
+        "attaching a job for a superseded pid must be rejected"
+    );
+    assert!(
+        store
+            .set_job_for_pid(22, SidecarJobObject::create().expect("live job"))
+            .expect("set live job")
+    );
+
+    store.clear_child_for_pid(11);
+    assert_eq!(
+        store.process_ids().expect("snapshot after stale clear"),
+        (Some(22), true),
+        "a superseded pid must not wipe the live pid or job"
+    );
+
+    store.clear_child_for_pid(22);
+    assert_eq!(
+        store.process_ids().expect("snapshot after match"),
+        (None, false)
+    );
+    assert!(!store.has_child().expect("child query"));
+
+    store.seed_process_pid(33).expect("seed third pid");
+    assert!(
+        store
+            .set_job_for_pid(33, SidecarJobObject::create().expect("third job"))
+            .expect("set third job")
+    );
+    let taken = store.take_process().expect("take process");
+    assert!(taken.child.is_none());
+    assert_eq!(taken.pid, Some(33));
+    assert!(taken.job.is_some());
+    assert_eq!(
+        store.process_ids().expect("snapshot after take_process"),
+        (None, false)
+    );
+}
+
+#[test]
 fn startup_guard_releases_the_latch_on_drop() {
     let flag = AtomicBool::new(false);
     assert!(

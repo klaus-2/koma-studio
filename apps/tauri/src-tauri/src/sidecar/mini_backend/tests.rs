@@ -30,6 +30,73 @@ fn detects_an_in_flight_dependency_install() {
 }
 
 #[test]
+fn a_folded_start_failure_keeps_the_structured_runtime_state() {
+    use crate::runtime::profiles::{MiniBackendRuntimeState, apply_patch};
+
+    let mut state = MiniBackendRuntimeState {
+        status: "idle".to_string(),
+        status_message: None,
+        requested_profile: "cpu".to_string(),
+        active_profile: "cpu".to_string(),
+        source: "bundled-core".to_string(),
+        runtime_artifacts_url: None,
+        runtime_manifest_url: None,
+        runtime_archive_url: None,
+        install_dir: None,
+        download_cache_dir: None,
+        version: None,
+        last_error: None,
+        exit_code: None,
+        last_stderr: None,
+        crash_log_path: None,
+        attempt: 0,
+        max_attempts: 0,
+        progress: None,
+        updated_at: None,
+        gpu_name: None,
+        vram_gb: None,
+        engine_update: None,
+    };
+    apply_patch(
+        &mut state,
+        MiniBackendRuntimePatch {
+            status: Some("error".to_string()),
+            status_message: Some(Some(
+                "Local backend could not be started; automatic recovery stopped (spawn error)."
+                    .to_string(),
+            )),
+            last_error: Some(Some("mini_backend_spawn_error".to_string())),
+            attempt: Some(1),
+            max_attempts: Some(5),
+            progress: Some(None),
+            ..Default::default()
+        },
+    );
+
+    let folded = StartFailure::folded("os error 2");
+    assert!(
+        start_failure_patch(&folded).is_none(),
+        "folded spawn/health/exit failures must not emit a raw crashed overwrite"
+    );
+    assert_eq!(folded.message, "os error 2");
+    assert_eq!(state.status, "error");
+    assert_eq!(state.last_error.as_deref(), Some("mini_backend_spawn_error"));
+
+    let raw = StartFailure::raw("failed to resolve python runtime");
+    let patch = start_failure_patch(&raw).expect("raw start failure builds crashed patch");
+    apply_patch(&mut state, patch);
+    assert_eq!(state.status, "crashed");
+    assert_eq!(
+        state.last_error.as_deref(),
+        Some("failed to resolve python runtime")
+    );
+    assert_eq!(
+        state.status_message.as_deref(),
+        Some("failed to resolve python runtime")
+    );
+}
+
+#[test]
 fn provisioning_probe_tolerates_short_paths() {
     // A bare program name (system-Python fallback) has no venv ancestors;
     // the probe must report "not provisioning" instead of panicking.

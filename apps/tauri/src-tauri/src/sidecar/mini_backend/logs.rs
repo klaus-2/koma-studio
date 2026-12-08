@@ -36,23 +36,22 @@ fn parse_uvicorn_running_port(text: &str) -> Option<u16> {
 
 pub(crate) fn parse_listening_port(raw_text: &str) -> Option<u16> {
     let trimmed = raw_text.trim();
-    if trimmed.starts_with('{') {
-        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed) {
-            if parsed.get("event").and_then(serde_json::Value::as_str) == Some("listening") {
-                if let Some(port) = parsed
-                    .get("port")
-                    .and_then(serde_json::Value::as_u64)
-                    .and_then(|value| u16::try_from(value).ok())
-                    .filter(|value| *value > 0)
-                {
-                    return Some(port);
-                }
-            }
-            if let Some(msg) = parsed.get("msg").and_then(serde_json::Value::as_str) {
-                if let Some(port) = parse_uvicorn_running_port(msg) {
-                    return Some(port);
-                }
-            }
+    if trimmed.starts_with('{')
+        && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed)
+    {
+        if parsed.get("event").and_then(serde_json::Value::as_str) == Some("listening")
+            && let Some(port) = parsed
+                .get("port")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u16::try_from(value).ok())
+                .filter(|value| *value > 0)
+        {
+            return Some(port);
+        }
+        if let Some(msg) = parsed.get("msg").and_then(serde_json::Value::as_str)
+            && let Some(port) = parse_uvicorn_running_port(msg)
+        {
+            return Some(port);
         }
     }
     parse_uvicorn_running_port(trimmed)
@@ -64,14 +63,14 @@ pub(crate) fn decode_output(bytes: &[u8]) -> String {
 
 pub(crate) fn classify_backend_log(raw_text: &str) -> BackendLogLevel {
     let text = raw_text.trim();
-    if let Ok(serde_json::Value::Object(record)) = serde_json::from_str::<serde_json::Value>(text) {
-        if let Some(level) = record.get("level").and_then(serde_json::Value::as_str) {
-            return match level.trim().to_ascii_uppercase().as_str() {
-                "DEBUG" | "INFO" => BackendLogLevel::Info,
-                "WARNING" | "WARN" => BackendLogLevel::Warn,
-                _ => BackendLogLevel::Error,
-            };
-        }
+    if let Ok(serde_json::Value::Object(record)) = serde_json::from_str::<serde_json::Value>(text)
+        && let Some(level) = record.get("level").and_then(serde_json::Value::as_str)
+    {
+        return match level.trim().to_ascii_uppercase().as_str() {
+            "DEBUG" | "INFO" => BackendLogLevel::Info,
+            "WARNING" | "WARN" => BackendLogLevel::Warn,
+            _ => BackendLogLevel::Error,
+        };
     }
     let starts_with_level = |level: &str| {
         text.strip_prefix(level)
@@ -130,10 +129,10 @@ pub(crate) async fn handle_command_event<R: Runtime + 'static>(
     match event {
         CommandEvent::Stdout(line) => {
             let text = decode_output(&line);
-            if let Some(port) = parse_listening_port(&text) {
-                if let Some(sender) = port_tx.take() {
-                    let _ = sender.send(port);
-                }
+            if let Some(port) = parse_listening_port(&text)
+                && let Some(sender) = port_tx.take()
+            {
+                let _ = sender.send(port);
             }
             if !should_ignore_progress_noise(&text) {
                 sync_runtime_state_from_log(app, &text);
@@ -142,10 +141,10 @@ pub(crate) async fn handle_command_event<R: Runtime + 'static>(
         }
         CommandEvent::Stderr(line) => {
             let text = decode_output(&line);
-            if let Some(port) = parse_listening_port(&text) {
-                if let Some(sender) = port_tx.take() {
-                    let _ = sender.send(port);
-                }
+            if let Some(port) = parse_listening_port(&text)
+                && let Some(sender) = port_tx.take()
+            {
+                let _ = sender.send(port);
             }
             if !should_ignore_progress_noise(&text) {
                 sync_runtime_state_from_log(app, &text);
@@ -167,7 +166,6 @@ pub(crate) async fn handle_command_event<R: Runtime + 'static>(
                 let is_current = store.is_current_generation(generation);
                 if is_current {
                     store.clear_child_for_pid(pid);
-                    let _ = store.set_job(None);
                     let _ = store.set_active_local_api_url(None);
                 }
                 (is_current, store.health_confirmed())

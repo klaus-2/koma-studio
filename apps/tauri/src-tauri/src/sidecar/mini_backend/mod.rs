@@ -99,32 +99,58 @@ pub async fn start_mini_backend<R: Runtime + 'static>(
             if let Some(ref summary) = panic_summary {
                 log::warn!("mini-backend: {summary}");
             }
-            let _ = patch_runtime_state(
-                &app,
-                &runtime_store,
-                MiniBackendRuntimePatch {
-                    status: Some("crashed".to_string()),
-                    last_error: Some(Some(error.clone())),
-                    status_message: Some(Some(error.clone())),
-                    progress: Some(None),
-                    ..Default::default()
-                },
-            );
-            Err(error)
+            if let Some(patch) = start_failure_patch(&error) {
+                let _ = patch_runtime_state(&app, &runtime_store, patch);
+            }
+            Err(error.message)
+        }
+    }
+}
+
+struct StartFailure {
+    message: String,
+    already_folded: bool,
+}
+
+fn start_failure_patch(error: &StartFailure) -> Option<MiniBackendRuntimePatch> {
+    if error.already_folded {
+        return None;
+    }
+    Some(MiniBackendRuntimePatch {
+        status: Some("crashed".to_string()),
+        last_error: Some(Some(error.message.clone())),
+        status_message: Some(Some(error.message.clone())),
+        progress: Some(None),
+        ..Default::default()
+    })
+}
+
+impl StartFailure {
+    fn raw(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            already_folded: false,
+        }
+    }
+
+    fn folded(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            already_folded: true,
         }
     }
 }
 
 async fn start_mini_backend_inner<R: Runtime + 'static>(
     app: AppHandle<R>,
-) -> Result<StartOutcome, String> {
+) -> Result<StartOutcome, StartFailure> {
     let sidecar_store = app.state::<MiniBackendSidecarStore>();
 
     let Some(_start_guard) = sidecar_store.lock_start() else {
         return Ok(StartOutcome::AlreadyStarting);
     };
 
-    if sidecar_store.has_child()? {
+    if sidecar_store.has_child().map_err(StartFailure::raw)? {
         return Ok(StartOutcome::AlreadyRunning);
     }
     sidecar_store.mark_restart_intent();
@@ -142,7 +168,9 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
     let reuse_config = build_runtime_config(&app);
     let runtime_store = app.state::<MiniBackendRuntimeStore>();
     if cfg!(debug_assertions) && check_local_backend_health(&reuse_config.local_api_url).await {
-        sidecar_store.set_active_local_api_url(Some(reuse_config.local_api_url.clone()))?;
+        sidecar_store
+            .set_active_local_api_url(Some(reuse_config.local_api_url.clone()))
+            .map_err(StartFailure::raw)?;
         log::info!(
             "mini-backend: healthy instance already on {} — reusing it",
             reuse_config.local_api_url
@@ -154,7 +182,8 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
                 status: Some("ready".to_string()),
                 ..Default::default()
             },
-        )?;
+        )
+        .map_err(StartFailure::raw)?;
         return Ok(StartOutcome::AlreadyRunning);
     }
 
@@ -175,7 +204,8 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
         resolve_mini_backend_command(&resolve_app, &runtime_store)
     })
     .await
-    .map_err(|error| error.to_string())??;
+    .map_err(|error| StartFailure::raw(error.to_string()))?
+    .map_err(StartFailure::raw)?;
 
     if command_spec.source == NO_RUNTIME_INSTALLED_SOURCE {
         patch_runtime_state(
@@ -194,7 +224,8 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
                 progress: Some(None),
                 ..Default::default()
             },
-        )?;
+        )
+        .map_err(StartFailure::raw)?;
         return Ok(StartOutcome::NoRuntime);
     }
 
@@ -220,7 +251,8 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
                 progress: Some(None),
                 ..Default::default()
             },
-        )?;
+        )
+        .map_err(StartFailure::raw)?;
 
         let deadline = std::time::Instant::now() + PROVISIONING_WAIT;
         while mini_venv_provisioning(&command_spec.program) {
@@ -243,7 +275,7 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
     let app_data_dir = app
         .path()
         .app_data_dir()
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| StartFailure::raw(error.to_string()))?;
     let prep_data_dir = app_data_dir.clone();
     let (models_root, thread_override) = tauri::async_runtime::spawn_blocking(move || {
         let configured_models_root =
@@ -268,7 +300,8 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
         Ok::<_, String>((models_root, thread_override))
     })
     .await
-    .map_err(|error| error.to_string())??;
+    .map_err(|error| StartFailure::raw(error.to_string()))?
+    .map_err(StartFailure::raw)?;
     let resources_dir = resolve_resources_dir(&app);
     let reference_images_dir = resources_dir.join("reference_images");
 
@@ -282,7 +315,9 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
             uuid::Uuid::new_v4().simple()
         ))
     };
-    sidecar_store.set_session_secret(session_secret.clone())?;
+    sidecar_store
+        .set_session_secret(session_secret.clone())
+        .map_err(StartFailure::raw)?;
 
     patch_runtime_state(
         &app,
@@ -314,12 +349,13 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
             progress: Some(None),
             ..Default::default()
         },
-    )?;
+    )
+    .map_err(StartFailure::raw)?;
 
     let mut command = if command_spec.use_sidecar {
         app.shell()
             .sidecar(&command_spec.program)
-            .map_err(|error| error.to_string())?
+            .map_err(|error| StartFailure::raw(error.to_string()))?
     } else {
         app.shell().command(&command_spec.program)
     }
@@ -366,17 +402,25 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
         Ok(spawned) => spawned,
         Err(error) => {
             let message = error.to_string();
-            let _ = fold_sidecar_failure(&app, RestartTrigger::SpawnError);
-            return Err(message);
+            let folded = fold_sidecar_failure(&app, RestartTrigger::SpawnError).is_ok();
+            return Err(if folded {
+                StartFailure::folded(message)
+            } else {
+                StartFailure::raw(message)
+            });
         }
     };
-    let (generation, pid) = sidecar_store.register_child(child)?;
+    let (generation, pid) = sidecar_store
+        .register_child(child)
+        .map_err(StartFailure::raw)?;
     match process_group::SidecarJobObject::create().and_then(|job| {
         job.assign_pid(pid)?;
         Ok(job)
     }) {
         Ok(job) => {
-            sidecar_store.set_job(Some(job))?;
+            sidecar_store
+                .set_job_for_pid(pid, job)
+                .map_err(StartFailure::raw)?;
         }
         Err(error) => {
             log::warn!("mini-backend: failed to attach process job object: {error}");
@@ -411,12 +455,17 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
                              `.venv-mini` and install dependencies."
                         );
                     }
-                    return Err("Mini backend process exited during startup.".to_string());
+                    // `CommandEvent::Terminated` owns folding unexpected exits (and ignores
+                    // superseded stops), so avoid clobbering that structured state with raw "crashed".
+                    return Err(StartFailure::folded(
+                        "Mini backend process exited during startup.",
+                    ));
                 }
                 terminate_unhealthy_child(&sidecar_store);
-                let message = "Mini backend did not become healthy in time.".to_string();
-                fold_sidecar_failure(&app, RestartTrigger::HealthTimeout)?;
-                return Err(message);
+                let message = "Mini backend did not become healthy in time.";
+                fold_sidecar_failure(&app, RestartTrigger::HealthTimeout)
+                    .map_err(StartFailure::raw)?;
+                return Err(StartFailure::folded(message));
             }
         }
     };
@@ -434,20 +483,28 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
                      `bun run mini:install-deps` to create `.venv-mini` and install them."
                 );
             }
-            return Err("Mini backend process exited during startup.".to_string());
+            // `CommandEvent::Terminated` owns folding unexpected exits (and ignores
+            // superseded stops), so avoid clobbering that structured state with raw "crashed".
+            return Err(StartFailure::folded(
+                "Mini backend process exited during startup.",
+            ));
         }
         terminate_unhealthy_child(&sidecar_store);
-        let message = "Mini backend did not become healthy in time.".to_string();
-        fold_sidecar_failure(&app, RestartTrigger::HealthTimeout)?;
-        return Err(message);
+        let message = "Mini backend did not become healthy in time.";
+        fold_sidecar_failure(&app, RestartTrigger::HealthTimeout).map_err(StartFailure::raw)?;
+        return Err(StartFailure::folded(message));
     }
-    sidecar_store.set_active_local_api_url(Some(active_url.clone()))?;
+    sidecar_store
+        .set_active_local_api_url(Some(active_url.clone()))
+        .map_err(StartFailure::raw)?;
     let _ = app.emit_to(
         "main",
         RUNTIME_CONFIG_UPDATED_EVENT,
         build_runtime_config(&app),
     );
-    sidecar_store.mark_healthy(now_millis())?;
+    sidecar_store
+        .mark_healthy(now_millis())
+        .map_err(StartFailure::raw)?;
     patch_runtime_state(
         &app,
         &runtime_store,
@@ -455,7 +512,8 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
             status: Some("ready".to_string()),
             ..Default::default()
         },
-    )?;
+    )
+    .map_err(StartFailure::raw)?;
 
     // Sweep stale layered runtimes (retaining active + N-1 rollback) only after /health succeeds.
     let gc_app = app.clone();
@@ -526,12 +584,14 @@ fn terminate_unhealthy_child(store: &MiniBackendSidecarStore) {
     let _ = store.invalidate_generation();
     let _ = store.set_active_local_api_url(None);
     let _ = store.set_session_secret(None);
-    if let Ok(Some(job)) = store.take_job() {
-        job.terminate();
-        drop(job);
-    }
-    if let Ok((Some(child), _)) = store.take_child() {
-        if let Err(error) = child.kill() {
+    if let Ok(taken) = store.take_process() {
+        if let Some(job) = taken.job {
+            job.terminate();
+            drop(job);
+        }
+        if let Some(child) = taken.child
+            && let Err(error) = child.kill()
+        {
             log::warn!("mini-backend: failed to kill unhealthy child: {error}");
         }
     }
@@ -543,16 +603,15 @@ pub fn stop_mini_backend<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     store.set_session_secret(None)?;
     store.set_active_local_api_url(None)?;
 
-    let job = store.take_job()?;
-    let (child, _pid) = store.take_child()?;
-    if let Some(job_handle) = job {
+    let taken = store.take_process()?;
+    if let Some(job_handle) = taken.job {
         job_handle.terminate();
         drop(job_handle);
     }
-    if let Some(child) = child {
-        if let Err(error) = child.kill() {
-            log::warn!("mini-backend: CommandChild::kill failed: {error}");
-        }
+    if let Some(child) = taken.child
+        && let Err(error) = child.kill()
+    {
+        log::warn!("mini-backend: CommandChild::kill failed: {error}");
     }
     Ok(())
 }

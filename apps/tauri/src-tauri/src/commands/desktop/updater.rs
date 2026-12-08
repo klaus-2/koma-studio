@@ -20,6 +20,9 @@ use crate::updater::{
 pub const UPDATER_EVENT_CHANNEL: &str = "updater:event";
 const PROGRESS_EVENT_MIN_INTERVAL_MS: u128 = 100;
 
+#[path = "updater_latch.rs"]
+mod latch;
+
 const BETA_UPDATER_FEED_URL: &str =
     "https://github.com/klaus-2/koma-studio/releases/download/beta/latest.json";
 
@@ -220,7 +223,8 @@ pub struct UpdaterSession {
     pub update: Option<tauri_plugin_updater::Update>,
     pub downloaded_bytes: Option<Vec<u8>>,
     pub install_scheduled: bool,
-    pub etag_by_channel: HashMap<&'static str, String>,
+    download_in_progress: bool,
+    manifest_by_channel: HashMap<&'static str, latch::CachedChannelManifest>,
     pub pending_manifest_url: Option<String>,
     pub pending_manifest: Option<KomaReleaseManifest>,
     pub pending_ui_bundle: Option<UiBundleDescriptor>,
@@ -236,17 +240,14 @@ impl UpdaterSession {
             update: None,
             downloaded_bytes: None,
             install_scheduled: false,
-            etag_by_channel: HashMap::new(),
+            download_in_progress: false,
+            manifest_by_channel: HashMap::new(),
             pending_manifest_url: None,
             pending_manifest: None,
             pending_ui_bundle: None,
             staged_ui_version: None,
             progress_emitted_at: None,
         }
-    }
-
-    pub fn clear_install_latch(&mut self) {
-        self.install_scheduled = false;
     }
 
     pub fn commit<R: tauri::Runtime>(
@@ -291,6 +292,12 @@ pub struct InstallerUpdaterStore {
 impl InstallerUpdaterStore {
     pub fn lock(&self) -> std::sync::MutexGuard<'_, Option<UpdaterSession>> {
         self.inner.lock().expect("updater store mutex poisoned")
+    }
+
+    pub(super) fn lock_unpoisoned(&self) -> std::sync::MutexGuard<'_, Option<UpdaterSession>> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -369,13 +376,13 @@ pub fn install_on_quit_if_staged<R: tauri::Runtime>(
         }
     };
 
-    if let Some((update, bytes)) = staged {
-        if let Err(error) = update.install(bytes) {
-            tracing::error!(
-                operation = "updater_install_on_quit",
-                "failed to launch staged installer on exit: {error}"
-            );
-        }
+    if let Some((update, bytes)) = staged
+        && let Err(error) = update.install(bytes)
+    {
+        tracing::error!(
+            operation = "updater_install_on_quit",
+            "failed to launch staged installer on exit: {error}"
+        );
     }
 }
 
@@ -387,13 +394,15 @@ pub async fn run_check<R: tauri::Runtime>(
     let (cached_etag, current_effective, native_version) = {
         let mut guard = store.lock();
         let session = ensure_session(app, &mut guard)?;
+        if session.install_scheduled {
+            return Ok(session.state.clone());
+        }
         session.last_channel = channel;
-        session.clear_install_latch();
-        let etag = session.etag_by_channel.get(channel).cloned();
+        let etag = session.cached_etag(channel);
         let current_eff = session.state.current_version.clone();
-        if session.state.status != UpdaterStatusValue::Downloaded
-            && session.state.status != UpdaterStatusValue::Downloading
-        {
+        let same_channel_downloaded = session.state.status == UpdaterStatusValue::Downloaded
+            && session.state.channel == channel;
+        if !same_channel_downloaded && session.state.status != UpdaterStatusValue::Downloading {
             session.commit(app, UpdaterTransition::Checking);
         }
         (etag, current_eff, app.package_info().version.to_string())
@@ -404,9 +413,12 @@ pub async fn run_check<R: tauri::Runtime>(
         Ok(ReleaseManifestFetch::NotModified) => {
             let mut guard = store.lock();
             let session = ensure_session(app, &mut guard)?;
-            if session.state.status == UpdaterStatusValue::Downloaded {
+            if session.state.status == UpdaterStatusValue::Downloaded
+                && session.state.channel == channel
+            {
                 return Ok(session.state.clone());
             }
+            session.restore_cached_manifest(channel);
             if let Some(manifest) = session.pending_manifest.clone() {
                 match decide_update_strategy(
                     &manifest,
@@ -417,8 +429,11 @@ pub async fn run_check<R: tauri::Runtime>(
                 ) {
                     UpdateStrategy::UpToDate => {
                         session.update = None;
+                        session.downloaded_bytes = None;
                         session.pending_ui_bundle = None;
                         session.staged_ui_version = None;
+                        session.state.mandatory = false;
+                        session.state.blocking = false;
                         session.commit(
                             app,
                             UpdaterTransition::NotAvailable {
@@ -428,8 +443,12 @@ pub async fn run_check<R: tauri::Runtime>(
                         return Ok(session.state.clone());
                     }
                     UpdateStrategy::UiHotswap(ui_bundle) => {
+                        session.update = None;
+                        session.downloaded_bytes = None;
+                        session.staged_ui_version = None;
                         session.pending_ui_bundle = Some(ui_bundle);
                         session.state.mandatory = manifest.mandatory;
+                        session.state.blocking = manifest.mandatory;
                         session.commit(
                             app,
                             UpdaterTransition::Available {
@@ -440,7 +459,12 @@ pub async fn run_check<R: tauri::Runtime>(
                         );
                         return Ok(session.state.clone());
                     }
-                    UpdateStrategy::NativeInstaller => {}
+                    UpdateStrategy::NativeInstaller => {
+                        session.pending_ui_bundle = None;
+                        session.staged_ui_version = None;
+                        session.state.mandatory = manifest.mandatory;
+                        session.state.blocking = manifest.mandatory;
+                    }
                 }
             }
         }
@@ -458,11 +482,7 @@ pub async fn run_check<R: tauri::Runtime>(
             );
             let mut guard = store.lock();
             let session = ensure_session(app, &mut guard)?;
-            if let Some(etag) = etag {
-                session.etag_by_channel.insert(channel, etag);
-            }
-            session.pending_manifest_url = Some(url);
-            session.pending_manifest = Some(manifest.as_ref().clone());
+            session.store_channel_manifest(channel, etag, url, manifest.as_ref().clone());
 
             match strategy {
                 UpdateStrategy::UpToDate => {
@@ -471,6 +491,7 @@ pub async fn run_check<R: tauri::Runtime>(
                     session.pending_ui_bundle = None;
                     session.staged_ui_version = None;
                     session.state.mandatory = false;
+                    session.state.blocking = false;
                     session.commit(
                         app,
                         UpdaterTransition::NotAvailable {
@@ -507,9 +528,7 @@ pub async fn run_check<R: tauri::Runtime>(
         Ok(ReleaseManifestFetch::NotFound) => {
             let mut guard = store.lock();
             let session = ensure_session(app, &mut guard)?;
-            session.pending_manifest = None;
-            session.pending_manifest_url = None;
-            session.pending_ui_bundle = None;
+            session.forget_channel_manifest(channel);
         }
         Err(error) => {
             let mut guard = store.lock();
@@ -586,14 +605,9 @@ pub async fn run_download<R: tauri::Runtime>(
     store: &InstallerUpdaterStore,
     channel: &'static str,
 ) -> UpdaterFlowResult<()> {
-    {
-        let mut guard = store.lock();
-        let session = ensure_session(app, &mut guard)?;
-        if session.state.status == UpdaterStatusValue::Downloading {
-            return Ok(());
-        }
-        session.last_channel = channel;
-    }
+    let Some(_download_guard) = latch::try_arm_download_for_channel(app, store, channel)? else {
+        return Ok(());
+    };
 
     run_check(app, store, channel).await?;
 
@@ -818,20 +832,20 @@ pub async fn run_download<R: tauri::Runtime>(
     let session = ensure_session(app, &mut guard)?;
     match download_result {
         Ok(bytes) => {
-            if let Some(progress) = session.state.progress {
-                if progress.total > 0 {
-                    session.commit(
-                        app,
-                        UpdaterTransition::Progress {
-                            progress: UpdaterProgressPayload {
-                                percent: 100.0,
-                                transferred: progress.total,
-                                total: progress.total,
-                                speed: 0.0,
-                            },
+            if let Some(progress) = session.state.progress
+                && progress.total > 0
+            {
+                session.commit(
+                    app,
+                    UpdaterTransition::Progress {
+                        progress: UpdaterProgressPayload {
+                            percent: 100.0,
+                            transferred: progress.total,
+                            total: progress.total,
+                            speed: 0.0,
                         },
-                    );
-                }
+                    },
+                );
             }
             session.downloaded_bytes = Some(bytes);
             session.commit(
@@ -861,7 +875,13 @@ pub fn run_install<R: tauri::Runtime>(
     let (staged_ui, native) = {
         let mut guard = store.lock();
         let session = ensure_session(app, &mut guard)?;
-        if session.state.status != UpdaterStatusValue::Downloaded {
+        let has_ui = session.staged_ui_version.is_some();
+        let has_native = session.update.is_some() && session.downloaded_bytes.is_some();
+        let status_ready = matches!(
+            session.state.status,
+            UpdaterStatusValue::Downloaded | UpdaterStatusValue::Error
+        );
+        if !status_ready || (!has_ui && !has_native) {
             return Err("No downloaded update is ready to install.".to_owned());
         }
         if session.install_scheduled {
@@ -883,8 +903,10 @@ pub fn run_install<R: tauri::Runtime>(
     };
 
     if let Some(staged_version) = staged_ui {
-        let handle = app.state::<HotswapHandle>();
-        let apply_res = apply_staged_ui_hotswap(app, &handle, &staged_version);
+        let apply_res = match app.try_state::<HotswapHandle>() {
+            Some(handle) => apply_staged_ui_hotswap(app, &handle, &staged_version),
+            None => Err("UI hot-swap manager is unavailable.".to_owned()),
+        };
         let mut guard = store.lock();
         if let Some(session) = guard.as_mut() {
             session.install_scheduled = false;
@@ -912,22 +934,40 @@ pub fn run_install<R: tauri::Runtime>(
         return apply_res;
     }
 
-    let (update, bytes) = native.ok_or_else(|| "No downloaded update is ready to install.".to_owned())?;
+    let (update, bytes) =
+        native.ok_or_else(|| "No downloaded update is ready to install.".to_owned())?;
     let spawn_app = app.clone();
     let spawn_store = store.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = update.install(bytes) {
-            tracing::error!(
-                operation = "updater_install",
-                "failed to launch installer: {error}"
-            );
-            if let Some(session) = spawn_store.lock().as_mut() {
-                session.commit(
-                    &spawn_app,
-                    UpdaterTransition::Failed {
-                        message: error.to_string(),
-                    },
+        let install_task = tauri::async_runtime::spawn_blocking(move || {
+            let result = update.install(&bytes).map_err(|error| error.to_string());
+            (result, bytes)
+        });
+        match install_task.await {
+            Ok((Ok(()), _bytes)) => {
+                if let Some(session) = spawn_store.lock().as_mut() {
+                    session.record_install_launch_success();
+                }
+            }
+            Ok((Err(error), bytes)) => {
+                tracing::error!(
+                    operation = "updater_install",
+                    "failed to launch installer: {error}"
                 );
+                if let Some(session) = spawn_store.lock().as_mut() {
+                    session.record_install_launch_failure(Some(bytes), error);
+                    session.broadcast(&spawn_app, "error");
+                }
+            }
+            Err(error) => {
+                tracing::error!(
+                    operation = "updater_install",
+                    "installer task failed: {error}"
+                );
+                if let Some(session) = spawn_store.lock().as_mut() {
+                    session.record_install_launch_failure(None, error.to_string());
+                    session.broadcast(&spawn_app, "error");
+                }
             }
         }
     });

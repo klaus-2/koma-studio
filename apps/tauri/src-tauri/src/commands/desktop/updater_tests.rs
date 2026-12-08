@@ -158,3 +158,177 @@ fn progress_throttle_requires_an_interval() {
         "immediate second chunk is throttled"
     );
 }
+
+fn sample_manifest(version: &str, channel: &str) -> KomaReleaseManifest {
+    KomaReleaseManifest {
+        schema_version: 1,
+        version: version.to_owned(),
+        channel: channel.to_owned(),
+        pub_date: "2026-01-01T00:00:00Z".to_owned(),
+        release_notes: None,
+        mandatory: false,
+        native_abi_version: 1,
+        min_native_version: "1.0.0".to_owned(),
+        ui_bundle: None,
+        backend_overlay: None,
+        native_deltas: HashMap::new(),
+    }
+}
+
+#[test]
+fn not_modified_restores_only_the_requested_channel_manifest() {
+    let mut session = UpdaterSession::new("1.0.0".to_owned());
+    let stable = sample_manifest("1.4.0", "stable");
+    let beta = sample_manifest("1.5.0-beta.1", "beta");
+
+    session.store_channel_manifest(
+        "stable",
+        Some("etag-stable".to_owned()),
+        "https://example.com/stable.json".to_owned(),
+        stable,
+    );
+    session.store_channel_manifest(
+        "beta",
+        Some("etag-beta".to_owned()),
+        "https://example.com/beta.json".to_owned(),
+        beta,
+    );
+    assert_eq!(
+        session.pending_manifest.as_ref().map(|manifest| manifest.version.as_str()),
+        Some("1.5.0-beta.1"),
+        "the latest found channel becomes pending"
+    );
+
+    assert!(session.restore_cached_manifest("stable"));
+    assert_eq!(
+        session.pending_manifest.as_ref().map(|manifest| manifest.channel.as_str()),
+        Some("stable")
+    );
+    assert_eq!(
+        session.pending_manifest.as_ref().map(|manifest| manifest.version.as_str()),
+        Some("1.4.0")
+    );
+    assert_eq!(
+        session.pending_manifest_url.as_deref(),
+        Some("https://example.com/stable.json")
+    );
+
+    session.forget_channel_manifest("beta");
+    assert!(session.cached_etag("beta").is_none());
+    assert_eq!(session.cached_etag("stable").as_deref(), Some("etag-stable"));
+    assert!(session.pending_manifest.is_none());
+
+    assert!(session.restore_cached_manifest("stable"));
+    assert_eq!(
+        session.pending_manifest.as_ref().map(|manifest| manifest.version.as_str()),
+        Some("1.4.0"),
+        "stable 304 must not revive the beta manifest"
+    );
+    assert!(!session.restore_cached_manifest("beta"));
+    assert!(session.pending_manifest.is_none());
+    assert!(session.cached_etag("beta").is_none());
+    assert_eq!(session.cached_etag("stable").as_deref(), Some("etag-stable"));
+}
+
+#[test]
+fn download_latch_rejects_a_second_start_and_resets_on_drop() {
+    let store = InstallerUpdaterStore::default();
+    {
+        let mut guard = store.lock();
+        *guard = Some(UpdaterSession::new("1.3.1".to_owned()));
+    }
+
+    let first =
+        super::latch::try_arm_download(&store, Some("stable")).expect("first download arms");
+    assert!(store.lock().as_ref().expect("session").download_in_progress);
+    assert_eq!(store.lock().as_ref().expect("session").last_channel, "stable");
+    assert!(
+        super::latch::try_arm_download(&store, Some("beta")).is_none(),
+        "a concurrent download must leave the latch held"
+    );
+    assert_eq!(
+        store.lock().as_ref().expect("session").last_channel,
+        "stable",
+        "a rejected concurrent download must not clobber the active channel"
+    );
+    // Simulate a panic/cancellation while status is still Downloading.
+    {
+        let mut guard = store.lock();
+        guard.as_mut().expect("session").state.status = UpdaterStatusValue::Downloading;
+    }
+    drop(first);
+    {
+        let guard = store.lock();
+        let session = guard.as_ref().expect("session");
+        assert!(!session.download_in_progress);
+        assert_eq!(
+            session.state.status,
+            UpdaterStatusValue::Idle,
+            "dropping the guard while Downloading must unwedge the status"
+        );
+    }
+
+    {
+        let mut guard = store.lock();
+        guard.as_mut().expect("session").install_scheduled = true;
+    }
+    assert!(
+        super::latch::try_arm_download(&store, Some("beta")).is_none(),
+        "an in-flight install must block starting a download"
+    );
+    {
+        let mut guard = store.lock();
+        let session = guard.as_mut().expect("session");
+        session.install_scheduled = false;
+        session.state.status = UpdaterStatusValue::Downloading;
+    }
+    assert!(
+        super::latch::try_arm_download(&store, Some("beta")).is_none(),
+        "downloading status is also a latch"
+    );
+    {
+        let mut guard = store.lock();
+        guard.as_mut().expect("session").state.status = UpdaterStatusValue::Idle;
+    }
+    let second =
+        super::latch::try_arm_download(&store, Some("beta")).expect("latch reopens after drop");
+    assert_eq!(store.lock().as_ref().expect("session").last_channel, "beta");
+    drop(second);
+    assert!(!store.lock().as_ref().expect("session").download_in_progress);
+}
+
+#[test]
+fn install_failure_clears_the_scheduled_latch_and_keeps_bytes() {
+    let mut session = UpdaterSession::new("1.3.1".to_owned());
+    session.install_scheduled = true;
+    session.state.status = UpdaterStatusValue::Downloaded;
+    session.record_install_launch_failure(Some(b"installer".to_vec()), "launch failed".to_owned());
+    assert!(!session.install_scheduled);
+    assert_eq!(session.state.status, UpdaterStatusValue::Error);
+    assert_eq!(session.state.error.as_deref(), Some("launch failed"));
+    assert_eq!(
+        session.downloaded_bytes.as_deref(),
+        Some(b"installer".as_slice())
+    );
+
+    session.install_scheduled = true;
+    session.record_install_launch_failure(None, "installer task failed".to_owned());
+    assert!(!session.install_scheduled);
+    assert_eq!(session.state.status, UpdaterStatusValue::Error);
+    assert_eq!(
+        session.state.error.as_deref(),
+        Some("installer task failed")
+    );
+    assert_eq!(
+        session.downloaded_bytes.as_deref(),
+        Some(b"installer".as_slice()),
+        "a join error must not discard bytes already restored"
+    );
+
+    session.install_scheduled = true;
+    session.downloaded_bytes = None;
+    session.record_install_launch_success();
+    assert!(!session.install_scheduled);
+    assert!(session.update.is_none());
+    assert!(session.downloaded_bytes.is_none());
+}
