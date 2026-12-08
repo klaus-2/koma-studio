@@ -2,11 +2,9 @@ use std::{
     borrow::Cow,
     collections::{BTreeSet, HashMap},
     fs::{self, File, Metadata},
-    io,
-    io::{Read, Seek, SeekFrom},
+    io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::RwLock,
-    time::UNIX_EPOCH,
 };
 
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
@@ -216,7 +214,7 @@ fn handle<R: Runtime>(
     let app = ctx.app_handle().clone();
     let label = ctx.webview_label().to_string();
 
-    let _join = tauri::async_runtime::spawn_blocking(move || {
+    let _join = tauri::async_runtime::spawn(async move {
         let Some(scopes) = app.try_state::<MediaScopes>() else {
             respond_safely(
                 &app,
@@ -227,11 +225,20 @@ fn handle<R: Runtime>(
         };
         let origin = pinned_origin(&app, &scopes, &label);
         let cache_dir = app.path().app_cache_dir().ok();
-        let response = check_origin(&request, origin.as_deref())
-            .and_then(|()| {
-                serve_with_cache(scopes.for_kind(kind), kind, &request, cache_dir.as_deref())
-            })
-            .unwrap_or_else(|error| error_response(&error));
+        let response = match check_origin(&request, origin.as_deref()) {
+            Ok(()) => {
+                serve_with_cache_async(
+                    scopes.for_kind(kind),
+                    kind,
+                    &request,
+                    cache_dir.as_deref(),
+                    &super::thumbnail_cache::THUMBNAIL_DECODE_SEMAPHORE,
+                )
+                .await
+            }
+            Err(error) => Err(error),
+        }
+        .unwrap_or_else(|error| error_response(&error));
         respond_safely(&app, responder, with_cors(response, origin.as_deref()));
     });
 }
@@ -265,59 +272,107 @@ pub(crate) fn serve(
     serve_with_cache(scope, kind, request, None)
 }
 
+#[cfg(test)]
 pub(crate) fn serve_with_cache(
     scope: &MediaScope,
     kind: MediaKind,
     request: &Request<Vec<u8>>,
     cache_dir: Option<&Path>,
 ) -> Result<Response<Body>, AppError> {
+    tauri::async_runtime::block_on(serve_with_cache_async(
+        scope,
+        kind,
+        request,
+        cache_dir,
+        &super::thumbnail_cache::THUMBNAIL_DECODE_SEMAPHORE,
+    ))
+}
+
+pub(crate) async fn serve_with_cache_async(
+    scope: &MediaScope,
+    kind: MediaKind,
+    request: &Request<Vec<u8>>,
+    cache_dir: Option<&Path>,
+    thumbnail_semaphore: &std::sync::Arc<tokio::sync::Semaphore>,
+) -> Result<Response<Body>, AppError> {
+    match prepare_media(scope, kind, request).await? {
+        PreparedMedia::Ready(response) => Ok(response),
+        PreparedMedia::File(prepared) => serve_file(prepared).await,
+        PreparedMedia::Thumbnail(pending) => {
+            serve_thumbnail(pending, cache_dir, thumbnail_semaphore).await
+        }
+    }
+}
+
+enum PreparedMedia {
+    Ready(Response<Body>),
+    File(PreparedFile),
+    Thumbnail(PendingThumbnail),
+}
+
+struct PreparedFile {
+    file: tokio::fs::File,
+    path: PathBuf,
+    kind: MediaKind,
+    request_method_is_head: bool,
+    range: Option<(u64, u64)>,
+    total: u64,
+    etag: String,
+}
+
+struct PendingThumbnail {
+    path: PathBuf,
+    len: u64,
+    modified_nanos: u128,
+    max_dim: u32,
+    etag: String,
+    head: bool,
+}
+
+async fn prepare_media(
+    scope: &MediaScope,
+    kind: MediaKind,
+    request: &Request<Vec<u8>>,
+) -> Result<PreparedMedia, AppError> {
     match request.method() {
-        &Method::OPTIONS => return preflight(),
+        &Method::OPTIONS => return preflight().map(PreparedMedia::Ready),
         &Method::GET | &Method::HEAD => {}
         other => return Err(AppError::MethodNotAllowed(other.to_string())),
     }
 
-    let path = resolve_request_path(scope, kind, request.uri().path())?;
-    let mut file = File::open(&path)?;
-    let metadata = file.metadata()?;
+    let path = resolve_request_path(scope, kind, request.uri().path()).await?;
+    let file = tokio::fs::File::open(&path).await?;
+    let metadata = file.metadata().await?;
     if !metadata.is_file() {
         return Err(AppError::NotAFile(path));
     }
 
-    if kind == MediaKind::Image {
-        if let Some(max_dim) = super::thumbnail_cache::parse_thumb_query(request.uri().query())? {
-            let etag = super::thumbnail_cache::thumbnail_weak_etag(&metadata, max_dim);
-            if etag_matches(request, &etag) {
-                return finish(
-                    Response::builder()
-                        .status(StatusCode::NOT_MODIFIED)
-                        .header(header::ETAG, &etag)
-                        .header(header::CACHE_CONTROL, CACHE_CONTROL_VALUE),
-                    Vec::new(),
-                );
-            }
-            let png = super::thumbnail_cache::load_or_generate_thumbnail(
-                &path, &metadata, max_dim, cache_dir,
-            )?;
-            let builder = Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, "image/png")
-                .header(header::CONTENT_LENGTH, png.len())
-                .header(header::ETAG, &etag)
-                .header(header::CACHE_CONTROL, CACHE_CONTROL_VALUE)
-                .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
-            let body = if request.method() == Method::HEAD {
-                Vec::new()
-            } else {
-                png
-            };
-            return finish(builder, body);
+    if kind == MediaKind::Image
+        && let Some(max_dim) = super::thumbnail_cache::parse_thumb_query(request.uri().query())?
+    {
+        let etag = super::thumbnail_cache::thumbnail_weak_etag(&metadata, max_dim);
+        if etag_matches(request, &etag) {
+            return finish(
+                Response::builder()
+                    .status(StatusCode::NOT_MODIFIED)
+                    .header(header::ETAG, &etag)
+                    .header(header::CACHE_CONTROL, CACHE_CONTROL_VALUE),
+                Vec::new(),
+            )
+            .map(PreparedMedia::Ready);
         }
+        return Ok(PreparedMedia::Thumbnail(PendingThumbnail {
+            path,
+            len: metadata.len(),
+            modified_nanos: super::thumbnail_cache::modified_nanos(&metadata),
+            max_dim,
+            etag,
+            head: request.method() == Method::HEAD,
+        }));
     }
 
     let total = metadata.len();
     let etag = weak_etag(&metadata);
-
     if etag_matches(request, &etag) {
         return finish(
             Response::builder()
@@ -325,10 +380,32 @@ pub(crate) fn serve_with_cache(
                 .header(header::ETAG, &etag)
                 .header(header::CACHE_CONTROL, CACHE_CONTROL_VALUE),
             Vec::new(),
-        );
+        )
+        .map(PreparedMedia::Ready);
     }
 
     let range = parse_range(request.headers().get(header::RANGE), total)?;
+    Ok(PreparedMedia::File(PreparedFile {
+        file,
+        path,
+        kind,
+        request_method_is_head: request.method() == Method::HEAD,
+        range,
+        total,
+        etag,
+    }))
+}
+
+async fn serve_file(prepared: PreparedFile) -> Result<Response<Body>, AppError> {
+    let PreparedFile {
+        file,
+        path,
+        kind,
+        request_method_is_head,
+        range,
+        total,
+        etag,
+    } = prepared;
     let mut builder = Response::builder()
         .header(header::CONTENT_TYPE, kind.mime_for(&path))
         .header(header::ACCEPT_RANGES, "bytes")
@@ -348,15 +425,43 @@ pub(crate) fn serve_with_cache(
     };
     builder = builder.header(header::CONTENT_LENGTH, len);
 
-    let body = if request.method() == Method::HEAD {
+    let body = if request_method_is_head {
         Vec::new()
     } else {
-        read_span(&mut file, start, len)?
+        let mut std_file = file.into_std().await;
+        tokio::task::spawn_blocking(move || read_span(&mut std_file, start, len))
+            .await
+            .map_err(|error| AppError::internal("media", error))??
     };
     finish(builder.status(status), body)
 }
 
-fn resolve_request_path(
+async fn serve_thumbnail(
+    pending: PendingThumbnail,
+    cache_dir: Option<&Path>,
+    thumbnail_semaphore: &std::sync::Arc<tokio::sync::Semaphore>,
+) -> Result<Response<Body>, AppError> {
+    let png = super::thumbnail_cache::load_or_generate_thumbnail_with_semaphore(
+        thumbnail_semaphore,
+        &pending.path,
+        pending.len,
+        pending.modified_nanos,
+        pending.max_dim,
+        cache_dir,
+    )
+    .await?;
+    let builder = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "image/png")
+        .header(header::CONTENT_LENGTH, png.len())
+        .header(header::ETAG, &pending.etag)
+        .header(header::CACHE_CONTROL, CACHE_CONTROL_VALUE)
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    let body = if pending.head { Vec::new() } else { png };
+    finish(builder, body)
+}
+
+async fn resolve_request_path(
     scope: &MediaScope,
     kind: MediaKind,
     uri_path: &str,
@@ -377,13 +482,16 @@ fn resolve_request_path(
         ));
     }
 
-    let canonical = match fs::canonicalize(&requested) {
+    let canonical = match tokio::fs::canonicalize(&requested).await {
         Ok(canonical) => canonical,
         Err(error) => {
-            let parent_allowed = requested
-                .parent()
-                .and_then(|parent| fs::canonicalize(parent).ok())
-                .is_some_and(|parent| scope.contains_dir(&parent));
+            let parent_allowed = match requested.parent() {
+                Some(parent) => tokio::fs::canonicalize(parent)
+                    .await
+                    .ok()
+                    .is_some_and(|parent| scope.contains_dir(&parent)),
+                None => false,
+            };
             return Err(
                 if parent_allowed && error.kind() == io::ErrorKind::NotFound {
                     AppError::NotFound(requested)
@@ -459,13 +567,11 @@ fn read_span(file: &mut File, start: u64, len: u64) -> Result<Vec<u8>, AppError>
 }
 
 fn weak_etag(metadata: &Metadata) -> String {
-    let modified = metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map(|duration| duration.as_nanos())
-        .unwrap_or(0);
-    format!("W/\"{:x}-{:x}\"", metadata.len(), modified)
+    format!(
+        "W/\"{:x}-{:x}\"",
+        metadata.len(),
+        super::thumbnail_cache::modified_nanos(metadata)
+    )
 }
 
 fn etag_matches(request: &Request<Vec<u8>>, etag: &str) -> bool {
@@ -837,7 +943,8 @@ mod tests {
 
         let scope = MediaScope::default();
         scope.allow_dir(dir.path()).unwrap();
-        let encoded = utf8_percent_encode(&file_path.to_string_lossy(), NON_ALPHANUMERIC).to_string();
+        let encoded =
+            utf8_percent_encode(&file_path.to_string_lossy(), NON_ALPHANUMERIC).to_string();
         let request = Request::builder()
             .method(Method::GET)
             .uri(format!("http://koma-image.localhost/{encoded}"))

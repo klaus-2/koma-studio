@@ -241,9 +241,6 @@ pub async fn desktop_api_allow_paths(
     Ok(outcomes)
 }
 
-static THUMBNAIL_DECODE_SEMAPHORE: std::sync::LazyLock<tokio::sync::Semaphore> =
-    std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(4));
-
 #[tauri::command(rename = "desktop-api:images:thumbnail")]
 pub async fn desktop_api_thumbnail(
     app: tauri::AppHandle,
@@ -251,28 +248,24 @@ pub async fn desktop_api_thumbnail(
     payload: DesktopImageThumbnailPayload,
 ) -> Result<Response, AppError> {
     let max_dim = validate_thumbnail_max_dim(payload.max_dim.unwrap_or(DEFAULT_THUMBNAIL_MAX_DIM))?;
-
-    let canonical = resolve_scoped_image_path(&scopes.images, Path::new(&payload.file_path))?;
-    let _permit = THUMBNAIL_DECODE_SEMAPHORE
-        .acquire()
-        .await
-        .map_err(|_| AppError::internal("thumbnail", "semaphore closed"))?;
+    let canonical =
+        resolve_scoped_image_path_async(&scopes.images, Path::new(&payload.file_path)).await?;
     let cache_dir = app.path().app_cache_dir().ok();
-    let bytes = tauri::async_runtime::spawn_blocking(move || {
-        let metadata = fs::metadata(&canonical)?;
-        crate::protocol::thumbnail_cache::load_or_generate_thumbnail(
-            &canonical,
-            &metadata,
-            max_dim,
-            cache_dir.as_deref(),
-        )
-    })
-    .await
-    .map_err(blocking_task_error)??;
+    let metadata = tokio::fs::metadata(&canonical).await?;
+    let bytes = crate::protocol::thumbnail_cache::load_or_generate_thumbnail_bounded(
+        &canonical,
+        &metadata,
+        max_dim,
+        cache_dir.as_deref(),
+    )
+    .await?;
     Ok(Response::new(bytes))
 }
 
-fn resolve_scoped_image_path(scope: &MediaScope, path: &Path) -> Result<PathBuf, AppError> {
+async fn resolve_scoped_image_path_async(
+    scope: &MediaScope,
+    path: &Path,
+) -> Result<PathBuf, AppError> {
     let raw = path
         .to_str()
         .ok_or_else(|| AppError::InvalidPath("Image path is not valid UTF-8.".to_owned()))?;
@@ -283,14 +276,17 @@ fn resolve_scoped_image_path(scope: &MediaScope, path: &Path) -> Result<PathBuf,
         ));
     }
 
-    match fs::canonicalize(&requested) {
+    match tokio::fs::canonicalize(&requested).await {
         Ok(canonical) if scope.is_allowed(&canonical) => Ok(canonical),
         Ok(_) => Err(AppError::PathNotAllowed(requested)),
         Err(error) => {
-            let parent_allowed = requested
-                .parent()
-                .and_then(|parent| fs::canonicalize(parent).ok())
-                .is_some_and(|parent| scope.contains_dir(&parent));
+            let parent_allowed = match requested.parent() {
+                Some(parent) => tokio::fs::canonicalize(parent)
+                    .await
+                    .ok()
+                    .is_some_and(|parent| scope.contains_dir(&parent)),
+                None => false,
+            };
             Err(
                 if parent_allowed && error.kind() == io::ErrorKind::NotFound {
                     AppError::NotFound(requested)
@@ -308,7 +304,7 @@ fn thumbnail_png_bytes_in_scope(
     path: &Path,
     max_dim: u32,
 ) -> Result<Vec<u8>, AppError> {
-    let canonical = resolve_scoped_image_path(scope, path)?;
+    let canonical = tauri::async_runtime::block_on(resolve_scoped_image_path_async(scope, path))?;
     encode_thumbnail_png(&canonical, max_dim)
 }
 
