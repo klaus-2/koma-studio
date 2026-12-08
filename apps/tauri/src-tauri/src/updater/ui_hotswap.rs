@@ -1,6 +1,6 @@
 use std::{
     borrow::Cow,
-    env, fs,
+    fs,
     path::{Component, Path, PathBuf},
     sync::{
         Arc, RwLock,
@@ -22,7 +22,9 @@ use crate::runtime::{
         manifest::{atomic_write_file_preserve, swap_dir_two_phase, validate_safe_subpath},
         tar_zst::{extract_tar_zst_file, sha256_hex_file},
     },
-    manifest_trust::{ensure_runtime_archive_url, validate_manifest_relative_path},
+    manifest_trust::{
+        ensure_runtime_archive_url, validate_manifest_relative_path, validate_sha256_hex,
+    },
 };
 
 use super::release_manifest::{
@@ -385,6 +387,30 @@ pub fn write_ui_state(root: &Path, state: &UiHotswapStateFile) -> Result<(), Str
     Ok(())
 }
 
+/// User-private UI OTA scratch dir. Lives under the app data bundles root,
+/// never the shared system temp directory.
+pub(crate) fn ui_downloads_dir(bundles_root: &Path) -> PathBuf {
+    bundles_root.join("downloads")
+}
+
+/// Rejects a path that exists and is a symlink before we create or resume
+/// a download into it. A dangling or swapped link is a TOCTOU window.
+fn reject_symlink(path: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(format!(
+            "refusing symlink in UI download path: {}",
+            path.display()
+        )),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn discard_download(path: &Path) {
+    let _ = fs::remove_file(path);
+}
+
 pub fn stage_ui_bundle_in_dir(
     root: &Path,
     archive_path: &Path,
@@ -393,13 +419,12 @@ pub fn stage_ui_bundle_in_dir(
     native_abi_version: u32,
 ) -> Result<PathBuf, String> {
     validate_manifest_relative_path(version).map_err(|error| error.to_string())?;
-    if !expected_sha256.trim().is_empty() {
-        let actual = sha256_hex_file(archive_path).map_err(|error| error.to_string())?;
-        if !actual.eq_ignore_ascii_case(expected_sha256.trim()) {
-            return Err(format!(
-                "UI bundle sha256 mismatch: expected {expected_sha256}, got {actual}"
-            ));
-        }
+    validate_sha256_hex(expected_sha256, "UI bundle").map_err(|error| error.to_string())?;
+    let actual = sha256_hex_file(archive_path).map_err(|error| error.to_string())?;
+    if !actual.eq_ignore_ascii_case(expected_sha256.trim()) {
+        return Err(format!(
+            "UI bundle sha256 mismatch: expected {expected_sha256}, got {actual}"
+        ));
     }
 
     let bundles_root = root.join("bundles");
@@ -518,8 +543,8 @@ pub async fn download_and_stage_ui_bundle_with_cancel<R: Runtime, F>(
 where
     F: FnMut(u64, u64, f64),
 {
-    let downloads_dir = env::temp_dir().join("koma-ui-downloads");
     let root = ui_bundles_root(app)?;
+    let downloads_dir = ui_downloads_dir(&root);
     let client = crate::security::cert_pinning::pinned_http_client(app, Duration::from_secs(60))
         .map_err(|error| error.to_string())?;
     download_and_stage_ui_bundle_with_client(
@@ -555,11 +580,30 @@ where
     validate_manifest_relative_path(version).map_err(|error| error.to_string())?;
     ensure_runtime_archive_url(manifest_url, &descriptor.url).map_err(|error| error.to_string())?;
 
+    reject_symlink(downloads_dir)?;
     tokio::fs::create_dir_all(downloads_dir)
         .await
         .map_err(|error| error.to_string())?;
+    reject_symlink(downloads_dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tokio::fs::set_permissions(downloads_dir, fs::Permissions::from_mode(0o700))
+            .await
+            .map_err(|error| error.to_string())?;
+    }
     let temp_archive = downloads_dir.join(&descriptor.file);
+    reject_symlink(&temp_archive)?;
 
+    let existing_len = tokio::fs::metadata(&temp_archive)
+        .await
+        .map(|meta| meta.len())
+        .unwrap_or(0);
+    // A partial larger than the signed size cannot be a prefix of this
+    // archive. Drop it so the next request starts clean instead of appending.
+    if descriptor.size > 0 && existing_len > descriptor.size {
+        discard_download(&temp_archive);
+    }
     let existing_len = tokio::fs::metadata(&temp_archive)
         .await
         .map(|meta| meta.len())
@@ -670,15 +714,21 @@ where
             .timeout(Duration::from_secs(15))
             .send()
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| {
+                discard_download(&temp_archive);
+                error.to_string()
+            })?;
         if !sig_res.status().is_success() {
-            let _ = fs::remove_file(&temp_archive);
+            discard_download(&temp_archive);
             return Err(format!(
                 "UI bundle signature unavailable (HTTP {})",
                 sig_res.status()
             ));
         }
-        sig_res.text().await.map_err(|error| error.to_string())?
+        sig_res.text().await.map_err(|error| {
+            discard_download(&temp_archive);
+            error.to_string()
+        })?
     };
 
     accept_downloaded_ui_bundle(
@@ -705,34 +755,49 @@ pub(crate) async fn accept_downloaded_ui_bundle(
     let verify_path = temp_archive.to_path_buf();
     let signature_owned = signature_text.to_string();
     let pubkey_owned = pubkey.to_string();
-    let (trusted_comment, actual_sha) = tokio::task::spawn_blocking(move || {
+    let verified = tokio::task::spawn_blocking(move || {
         verify_minisign_file_and_sha256(&pubkey_owned, &verify_path, &signature_owned)
     })
     .await
-    .map_err(|error| error.to_string())??;
+    .map_err(|error| error.to_string());
+    let (trusted_comment, actual_sha) = match verified {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(error)) => {
+            discard_download(temp_archive);
+            return Err(error);
+        }
+        Err(error) => {
+            discard_download(temp_archive);
+            return Err(error);
+        }
+    };
 
+    let expected_sha = expected_sha.trim();
     if !expected_sha.is_empty() && !actual_sha.eq_ignore_ascii_case(expected_sha) {
-        let _ = fs::remove_file(temp_archive);
+        discard_download(temp_archive);
         return Err(format!(
             "UI bundle sha256 mismatch: expected {expected_sha}, got {actual_sha}"
         ));
     }
     if let Err(error) = verify_minisign_trusted_version(&trusted_comment, version, false) {
-        let _ = fs::remove_file(temp_archive);
+        discard_download(temp_archive);
         return Err(error);
     }
 
     let root = bundles_root.to_path_buf();
     let archive = temp_archive.to_path_buf();
     let version_owned = version.to_string();
+    let digest = actual_sha.clone();
     let stage_res = tokio::task::spawn_blocking(move || {
-        // SHA-256 was already verified in the single streaming pass above.
-        stage_ui_bundle_in_dir(&root, &archive, "", &version_owned, native_abi_version)
+        stage_ui_bundle_in_dir(&root, &archive, &digest, &version_owned, native_abi_version)
     })
     .await
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| {
+        discard_download(temp_archive);
+        error.to_string()
+    })?;
 
-    let _ = fs::remove_file(temp_archive);
+    discard_download(temp_archive);
     stage_res.map(|_| ())
 }
 

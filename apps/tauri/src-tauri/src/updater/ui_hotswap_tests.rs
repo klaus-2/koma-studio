@@ -10,7 +10,7 @@ use super::super::release_manifest::UiBundleDescriptor;
 use super::{
     HotswapHandle, StartupDecision, UiHotswapStateFile, accept_downloaded_ui_bundle,
     ack_ui_ready_in_dir, download_and_stage_ui_bundle_with_client, read_ui_state,
-    resolve_startup_decision, stage_ui_bundle_in_dir, write_ui_state,
+    resolve_startup_decision, stage_ui_bundle_in_dir, ui_downloads_dir, write_ui_state,
 };
 use super::super::release_manifest::crypto_tests::sign_bytes_for_test;
 
@@ -112,7 +112,10 @@ fn stages_a_valid_bundle_and_rejects_bad_digest_traversal_and_missing_index() {
     assert_eq!(state.boot_failures, 0);
     assert_eq!(state.native_abi_version, 1);
 
+    assert!(stage_ui_bundle_in_dir(&root, &archive, "", "1.4.1", 1).is_err());
     assert!(stage_ui_bundle_in_dir(&root, &archive, "00", "1.4.1", 1).is_err());
+    assert!(stage_ui_bundle_in_dir(&root, &archive, "zz", "1.4.1", 1).is_err());
+    assert!(stage_ui_bundle_in_dir(&root, &archive, &"0".repeat(64), "1.4.1", 1).is_err());
     let evil = temp.path().join("evil.tar.zst");
     write_tar_zst(&evil, &[("index.html", b"ok")]);
     append_raw_ustar(&evil, "../evil.txt", b"escaped");
@@ -400,6 +403,10 @@ async fn download_cancel_http_error_and_bad_signature_fail_closed() {
     )
     .await;
     assert!(cancelled.unwrap_err().contains("cancelled"));
+    assert!(
+        downloads.join(&descriptor.file).exists(),
+        "cancelled download must be preserved for range resume"
+    );
     assert!(!root.join("bundles/1.4.4").exists());
 
     let missing = download_and_stage_ui_bundle_with_client(
@@ -420,9 +427,13 @@ async fn download_cancel_http_error_and_bad_signature_fail_closed() {
     .await;
     assert!(missing.unwrap_err().contains("HTTP"));
 
+    let downloads = ui_downloads_dir(&root);
+    std::fs::create_dir_all(&downloads).unwrap();
+    let staged_copy = downloads.join(&descriptor.file);
+    std::fs::copy(&archive, &staged_copy).unwrap();
     let bad = accept_downloaded_ui_bundle(
         &root,
-        &archive,
+        &staged_copy,
         "not-a-signature",
         &digest,
         "1.4.4",
@@ -431,5 +442,281 @@ async fn download_cancel_http_error_and_bad_signature_fail_closed() {
     )
     .await;
     assert!(bad.is_err());
+    assert!(!staged_copy.exists(), "bad signature must delete the download");
     assert!(!root.join("bundles/1.4.4").exists());
+}
+
+#[test]
+fn ui_downloads_dir_stays_inside_the_bundles_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("ui-bundles");
+    let downloads = ui_downloads_dir(&root);
+    assert_eq!(downloads, root.join("downloads"));
+    assert!(downloads.starts_with(&root));
+    assert_ne!(
+        downloads,
+        std::env::temp_dir().join("koma-ui-downloads"),
+        "UI downloads must not use the shared temp directory"
+    );
+}
+
+#[tokio::test]
+async fn bad_minisign_deletes_the_download_and_a_retry_stages() {
+    let temp = tempfile::tempdir().unwrap();
+    let (archive, digest) = ui_archive(temp.path(), "koma-ui-1.4.5.tar.zst", "<html>1.4.5</html>");
+    let payload = std::fs::read(&archive).unwrap();
+    let base = serve_resume(payload.clone(), None);
+    let (descriptor, pubkey, _) = signed_descriptor(
+        "koma-ui-1.4.5.tar.zst",
+        &format!("{base}/koma-ui-1.4.5.tar.zst"),
+        &payload,
+        &digest,
+        "1.4.5",
+    );
+    let root = temp.path().join("ui-bundles");
+    let downloads = ui_downloads_dir(&root);
+    std::fs::create_dir_all(&downloads).unwrap();
+    let staged_copy = downloads.join(&descriptor.file);
+    std::fs::copy(&archive, &staged_copy).unwrap();
+
+    let bad = accept_downloaded_ui_bundle(
+        &root,
+        &staged_copy,
+        "not-a-signature",
+        &digest,
+        "1.4.5",
+        1,
+        &pubkey,
+    )
+    .await;
+    assert!(bad.is_err());
+    assert!(!staged_copy.exists(), "corrupt archive must be deleted");
+    assert!(!root.join("bundles/1.4.5").exists());
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    download_and_stage_ui_bundle_with_client(
+        &client,
+        &downloads,
+        &root,
+        &format!("{base}/koma-release-manifest.json"),
+        &descriptor,
+        "1.4.5",
+        &pubkey,
+        None,
+        |_, _, _| {},
+    )
+    .await
+    .unwrap();
+    assert!(!staged_copy.exists());
+    assert!(root.join("bundles/1.4.5/index.html").is_file());
+}
+
+#[tokio::test]
+async fn accept_passes_the_verified_digest_and_rejects_a_swapped_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let (archive, digest) = ui_archive(temp.path(), "koma-ui-1.4.6.tar.zst", "<html>1.4.6</html>");
+    let payload = std::fs::read(&archive).unwrap();
+    let (descriptor, pubkey, _) = signed_descriptor(
+        "koma-ui-1.4.6.tar.zst",
+        "http://127.0.0.1/koma-ui-1.4.6.tar.zst",
+        &payload,
+        &digest,
+        "1.4.6",
+    );
+    let root = temp.path().join("ui-bundles");
+    let downloads = ui_downloads_dir(&root);
+    std::fs::create_dir_all(&downloads).unwrap();
+    let staged_copy = downloads.join(&descriptor.file);
+    std::fs::copy(&archive, &staged_copy).unwrap();
+
+    accept_downloaded_ui_bundle(
+        &root,
+        &staged_copy,
+        &descriptor.signature,
+        &digest,
+        "1.4.6",
+        1,
+        &pubkey,
+    )
+    .await
+    .unwrap();
+    assert!(root.join("bundles/1.4.6/index.html").is_file());
+    assert!(!staged_copy.exists());
+
+    let (other, _) = ui_archive(temp.path(), "koma-ui-other.tar.zst", "<html>other</html>");
+    let swapped = downloads.join("swapped.tar.zst");
+    std::fs::copy(&other, &swapped).unwrap();
+    let rejected = accept_downloaded_ui_bundle(
+        &root,
+        &swapped,
+        &descriptor.signature,
+        "",
+        "1.4.6",
+        1,
+        &pubkey,
+    )
+    .await;
+    assert!(rejected.is_err());
+    assert!(!swapped.exists(), "unverified archive must be deleted");
+    assert_eq!(
+        std::fs::read_to_string(root.join("bundles/1.4.6/index.html")).unwrap(),
+        "<html>1.4.6</html>"
+    );
+}
+
+#[tokio::test]
+async fn oversized_partial_is_discarded_and_redownloaded() {
+    let temp = tempfile::tempdir().unwrap();
+    let (archive, digest) = ui_archive(temp.path(), "koma-ui-1.4.7.tar.zst", "<html>1.4.7</html>");
+    let payload = std::fs::read(&archive).unwrap();
+    let (descriptor, pubkey, _) = signed_descriptor(
+        "koma-ui-1.4.7.tar.zst",
+        "http://127.0.0.1/placeholder",
+        &payload,
+        &digest,
+        "1.4.7",
+    );
+    let base = serve_resume(payload.clone(), None);
+    let descriptor = UiBundleDescriptor {
+        url: format!("{base}/koma-ui-1.4.7.tar.zst"),
+        ..descriptor
+    };
+    let root = temp.path().join("ui-bundles");
+    let downloads = ui_downloads_dir(&root);
+    std::fs::create_dir_all(&downloads).unwrap();
+    let partial = downloads.join(&descriptor.file);
+    let mut oversized = payload.clone();
+    oversized.extend_from_slice(b"corrupt-tail");
+    std::fs::write(&partial, &oversized).unwrap();
+    assert!(oversized.len() as u64 > descriptor.size);
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    download_and_stage_ui_bundle_with_client(
+        &client,
+        &downloads,
+        &root,
+        &format!("{base}/koma-release-manifest.json"),
+        &descriptor,
+        "1.4.7",
+        &pubkey,
+        None,
+        |_, _, _| {},
+    )
+    .await
+    .unwrap();
+    assert!(!partial.exists());
+    assert_eq!(
+        std::fs::read_to_string(root.join("bundles/1.4.7/index.html")).unwrap(),
+        "<html>1.4.7</html>"
+    );
+}
+
+#[tokio::test]
+async fn cleanup_deletes_archive_on_sha_version_staging_and_sig_fetch_failures() {
+    let temp = tempfile::tempdir().unwrap();
+    let (archive, digest) = ui_archive(temp.path(), "koma-ui-1.4.8.tar.zst", "<html>1.4.8</html>");
+    let payload = std::fs::read(&archive).unwrap();
+    let base = serve_resume(payload.clone(), None);
+    let (descriptor, pubkey, _) = signed_descriptor(
+        "koma-ui-1.4.8.tar.zst",
+        &format!("{base}/koma-ui-1.4.8.tar.zst"),
+        &payload,
+        &digest,
+        "1.4.8",
+    );
+    let root = temp.path().join("ui-bundles");
+    let downloads = ui_downloads_dir(&root);
+    std::fs::create_dir_all(&downloads).unwrap();
+
+    // SHA-256 mismatch after valid minisign verification deletes archive.
+    let sha_copy = downloads.join("sha-mismatch.tar.zst");
+    std::fs::copy(&archive, &sha_copy).unwrap();
+    let sha_err = accept_downloaded_ui_bundle(
+        &root,
+        &sha_copy,
+        &descriptor.signature,
+        &"0".repeat(64),
+        "1.4.8",
+        1,
+        &pubkey,
+    )
+    .await;
+    assert!(sha_err.unwrap_err().contains("sha256 mismatch"));
+    assert!(!sha_copy.exists(), "sha mismatch must delete archive");
+
+    // Trusted-version mismatch deletes archive.
+    let ver_copy = downloads.join("ver-mismatch.tar.zst");
+    std::fs::copy(&archive, &ver_copy).unwrap();
+    let ver_err = accept_downloaded_ui_bundle(
+        &root,
+        &ver_copy,
+        &descriptor.signature,
+        &digest,
+        "1.4.9",
+        1,
+        &pubkey,
+    )
+    .await;
+    assert!(ver_err.is_err());
+    assert!(!ver_copy.exists(), "version mismatch must delete archive");
+
+    // Staging failure (valid signature + digest, missing index.html) deletes archive.
+    let bare = temp.path().join("bare-1.4.8.tar.zst");
+    write_tar_zst(&bare, &[("assets/app.js", b"only")]);
+    let bare_bytes = std::fs::read(&bare).unwrap();
+    let bare_sha = hex::encode(Sha256::digest(&bare_bytes));
+    let (bare_desc, bare_pubkey, _) = signed_descriptor(
+        "bare-1.4.8.tar.zst",
+        &format!("{base}/bare-1.4.8.tar.zst"),
+        &bare_bytes,
+        &bare_sha,
+        "1.4.8",
+    );
+    let bare_copy = downloads.join(&bare_desc.file);
+    std::fs::copy(&bare, &bare_copy).unwrap();
+    let stage_err = accept_downloaded_ui_bundle(
+        &root,
+        &bare_copy,
+        &bare_desc.signature,
+        &bare_sha,
+        "1.4.8",
+        1,
+        &bare_pubkey,
+    )
+    .await;
+    assert!(stage_err.unwrap_err().contains("index.html"));
+    assert!(!bare_copy.exists(), "staging failure must delete archive");
+
+    // Sidecar .sig unavailable (HTTP 404) deletes archive.
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let no_sig_desc = UiBundleDescriptor {
+        signature: String::new(),
+        ..descriptor
+    };
+    let sig_err = download_and_stage_ui_bundle_with_client(
+        &client,
+        &downloads,
+        &root,
+        &format!("{base}/koma-release-manifest.json"),
+        &no_sig_desc,
+        "1.4.8",
+        &pubkey,
+        None,
+        |_, _, _| {},
+    )
+    .await;
+    assert!(sig_err.unwrap_err().contains("signature unavailable"));
+    assert!(
+        !downloads.join(&no_sig_desc.file).exists(),
+        "missing sidecar .sig must delete downloaded archive"
+    );
 }
