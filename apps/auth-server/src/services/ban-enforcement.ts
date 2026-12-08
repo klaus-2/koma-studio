@@ -18,6 +18,7 @@ import {
   computeRegistrationIdentityHmac,
   normalizeIpSubnet,
 } from "../security/registration-guard.js";
+import { revokeUserAfterBan } from "../auth/session-binding.js";
 import { computeDesktopHwidHmac, isSafeDesktopIdentifier } from "./desktop-session.js";
 import {
   collectBanTargetHashes,
@@ -303,6 +304,8 @@ export const createBanForUser = async (params: {
       })),
     );
   });
+
+  await revokeUserAfterBan(params.targetUserId);
 
   return {
     banId,

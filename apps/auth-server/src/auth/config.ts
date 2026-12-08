@@ -9,9 +9,15 @@ import { oneTimeToken } from "better-auth/plugins/one-time-token";
 import { env } from "../config/env.js";
 import { db } from "../db/client.js";
 import * as schema from "../db/schema.js";
+import {
+  revokeDeletedAuthSession,
+  revokeUserAfterCredentialChange,
+  revokeUserForUpdatedCredentialAccount,
+} from "./session-binding.js";
 import { sendPasswordResetEmail, sendVerificationEmail } from "../services/email.js";
 import { normalizeEmailLocale } from "../services/locale.js";
 import { tServer } from "../services/server-i18n.js";
+import { logger } from "../utils/logger.js";
 
 const plugins: any[] = [
   haveIBeenPwned({
@@ -80,6 +86,16 @@ export const auth = betterAuth({
         }),
       verify: async ({ hash: encodedHash, password }: { hash: string; password: string }) =>
         verify(encodedHash, password),
+    },
+    revokeSessionsOnPasswordReset: true,
+    onPasswordReset: async ({ user }) => {
+      try {
+        await revokeUserAfterCredentialChange(user.id);
+      } catch (error) {
+        logger.warn("failed_to_revoke_sessions_after_password_reset", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     },
     sendResetPassword: async ({ user, url }: any) => {
       const sent = await sendPasswordResetEmail({
@@ -165,6 +181,22 @@ export const auth = betterAuth({
     expiresIn: 60 * 30,
     updateAge: 60 * 2,
     freshAge: 60,
+  },
+  databaseHooks: {
+    session: {
+      delete: {
+        after: async (deletedSession) => {
+          await revokeDeletedAuthSession(deletedSession);
+        },
+      },
+    },
+    account: {
+      update: {
+        after: async (updatedAccount) => {
+          await revokeUserForUpdatedCredentialAccount(updatedAccount);
+        },
+      },
+    },
   },
   advanced: {
     useSecureCookies: env.nodeEnv === "production",

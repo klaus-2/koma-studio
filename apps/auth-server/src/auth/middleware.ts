@@ -8,6 +8,11 @@ import { user } from "../db/schema.js";
 import { eq } from "drizzle-orm";
 import { resolveLocaleFromHeaders, tServer } from "../services/server-i18n.js";
 import { isTokenRevoked, isUserTokenRevoked } from "../services/token-blocklist.js";
+import {
+  isAccessTokenIssuedBeforePasswordChange,
+  isBindableSessionId,
+  resolveAccessTokenIssuedAtMs,
+} from "./session-binding.js";
 import type {
   AuthServerErrorCode,
   AuthServerErrorPayload,
@@ -23,6 +28,35 @@ export interface AuthTokenPayload {
 const TOKEN_TTL_SECONDS = 60 * 10;
 const TOKEN_ISSUER = "koma-studio-auth-server";
 const TOKEN_AUDIENCE = "koma-studio-backend";
+
+export interface VerifiedAccessToken extends AuthTokenPayload {
+  iat: number;
+  iatMs?: number;
+}
+
+const isVerifiedAccessToken = (value: unknown): value is VerifiedAccessToken => {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+
+  const sub: unknown = Reflect.get(value, "sub");
+  const email: unknown = Reflect.get(value, "email");
+  const emailVerified: unknown = Reflect.get(value, "emailVerified");
+  const sessionId: unknown = Reflect.get(value, "sessionId");
+  const iat: unknown = Reflect.get(value, "iat");
+  const iatMs: unknown = Reflect.get(value, "iatMs");
+
+  return (
+    typeof sub === "string" &&
+    sub.length > 0 &&
+    typeof email === "string" &&
+    typeof emailVerified === "boolean" &&
+    typeof sessionId === "string" &&
+    typeof iat === "number" &&
+    Number.isFinite(iat) &&
+    (iatMs === undefined || (typeof iatMs === "number" && Number.isFinite(iatMs)))
+  );
+};
 
 const resolveJwtSigningKey = (): Secret => {
   if (env.jwtAlgorithm === "RS256") {
@@ -55,26 +89,47 @@ const sendAuthError = (
 ): Response =>
   res.status(status).json({ error, code } satisfies AuthServerErrorPayload);
 
-export const issueAccessToken = (payload: AuthTokenPayload): string =>
-  jwt.sign(payload, resolveJwtSigningKey(), {
-    algorithm: env.jwtAlgorithm as Algorithm,
-    expiresIn: TOKEN_TTL_SECONDS,
-    issuer: TOKEN_ISSUER,
-    audience: TOKEN_AUDIENCE,
-    keyid: env.jwtKeyId,
-  });
+export const issueAccessToken = (
+  payload: AuthTokenPayload,
+  issuedAtMs: number = Date.now(),
+): string => {
+  if (!isBindableSessionId(payload.sessionId)) {
+    throw new Error(tServer("en", "auth.error.sessionRequired"));
+  }
 
-export const verifyAccessToken = (token: string): AuthTokenPayload => {
+  const normalizedIssuedAtMs = Number.isFinite(issuedAtMs) ? Math.trunc(issuedAtMs) : Date.now();
+  return jwt.sign(
+    {
+      ...payload,
+      iat: Math.floor(normalizedIssuedAtMs / 1000),
+      iatMs: normalizedIssuedAtMs,
+    },
+    resolveJwtSigningKey(),
+    {
+      algorithm: env.jwtAlgorithm as Algorithm,
+      expiresIn: TOKEN_TTL_SECONDS,
+      issuer: TOKEN_ISSUER,
+      audience: TOKEN_AUDIENCE,
+      keyid: env.jwtKeyId,
+    },
+  );
+};
+
+export const verifyAccessToken = (token: string): VerifiedAccessToken => {
   const verificationKeys = resolveJwtVerificationKeys();
   let lastError: unknown = null;
 
   for (const key of verificationKeys) {
     try {
-      return jwt.verify(token, key, {
+      const verified: unknown = jwt.verify(token, key, {
         algorithms: [env.jwtAlgorithm as Algorithm],
         issuer: TOKEN_ISSUER,
         audience: TOKEN_AUDIENCE,
-      }) as AuthTokenPayload;
+      });
+      if (!isVerifiedAccessToken(verified)) {
+        throw new Error(tServer("en", "auth.error.invalidToken"));
+      }
+      return verified;
     } catch (error) {
       lastError = error;
     }
@@ -87,66 +142,84 @@ export const verifyAccessToken = (token: string): AuthTokenPayload => {
   throw new Error(tServer("en", "auth.error.invalidToken"));
 };
 
-export const authenticateBearerToken = async (
-  req: Request,
-  res: Response,
-  next: NextFunction,
-): Promise<void | Response> => {
-  const locale = resolveLocaleFromHeaders(req.headers);
-  const raw = req.headers.authorization;
-  if (!raw?.startsWith("Bearer ")) {
-    return sendAuthError(res, 401, tServer(locale, "auth.error.tokenMissing"), "AUTH_SESSION_REQUIRED");
-  }
+export interface BearerAuthMiddlewareDeps {
+  isSessionRevoked: (sessionId: string) => Promise<boolean>;
+  isUserRevoked: (userId: string, tokenIssuedAtMs: number) => Promise<boolean>;
+  findPasswordChangedAt: (userId: string) => Promise<Date | null>;
+}
 
-  const token = raw.replace("Bearer ", "").trim();
-  if (!token) {
-    return sendAuthError(res, 401, tServer(locale, "auth.error.tokenMissing"), "AUTH_SESSION_REQUIRED");
-  }
+const findPasswordChangedAtFromDb = async (userId: string): Promise<Date | null> => {
+  const [row] = await db
+    .select({ passwordChangedAt: user.passwordChangedAt })
+    .from(user)
+    .where(eq(user.id, userId))
+    .limit(1);
+  return row?.passwordChangedAt ?? null;
+};
 
-  try {
-    req.authUser = verifyAccessToken(token);
-  } catch {
-    return sendAuthError(res, 401, tServer(locale, "auth.error.invalidToken"), "AUTH_INVALID_TOKEN");
-  }
+export const createAuthenticateBearerToken =
+  (deps: BearerAuthMiddlewareDeps) =>
+  async (req: Request, res: Response, next: NextFunction): Promise<void | Response> => {
+    const locale = resolveLocaleFromHeaders(req.headers);
+    const raw = req.headers.authorization;
+    if (!raw?.startsWith("Bearer ")) {
+      return sendAuthError(res, 401, tServer(locale, "auth.error.tokenMissing"), "AUTH_SESSION_REQUIRED");
+    }
 
-  // Check session-level revocation (logout)
-  const sessionRevoked = await isTokenRevoked(req.authUser.sessionId);
-  if (sessionRevoked) {
-    return sendAuthError(res, 401, tServer(locale, "auth.error.sessionRevoked"), "AUTH_SESSION_REVOKED");
-  }
+    const token = raw.replace("Bearer ", "").trim();
+    if (!token) {
+      return sendAuthError(res, 401, tServer(locale, "auth.error.tokenMissing"), "AUTH_SESSION_REQUIRED");
+    }
 
-  // Check user-level revocation (ban, manual revoke)
-  const userRevoked = await isUserTokenRevoked(req.authUser.sub);
-  if (userRevoked) {
-    return sendAuthError(res, 401, tServer(locale, "auth.error.sessionRevoked"), "AUTH_SESSION_REVOKED");
-  }
-
-  // Check password change — if password was changed after token was issued, reject
-  const decoded = jwt.decode(token, { complete: true });
-  const tokenIssuedAt = (decoded?.payload as { iat?: number } | null)?.iat;
-  if (tokenIssuedAt) {
+    let verified: VerifiedAccessToken;
     try {
-      const [row] = await db
-        .select({ passwordChangedAt: user.passwordChangedAt })
-        .from(user)
-        .where(eq(user.id, req.authUser.sub))
-        .limit(1);
-      if (row?.passwordChangedAt) {
-        const pwdChangedMs = row.passwordChangedAt.getTime();
-        if (tokenIssuedAt * 1000 < pwdChangedMs) {
-          return sendAuthError(
-            res,
-            401,
-            tServer(locale, "auth.error.sessionRevoked"),
-            "AUTH_SESSION_REVOKED",
-          );
-        }
+      verified = verifyAccessToken(token);
+    } catch {
+      return sendAuthError(res, 401, tServer(locale, "auth.error.invalidToken"), "AUTH_INVALID_TOKEN");
+    }
+
+    if (!isBindableSessionId(verified.sessionId)) {
+      return sendAuthError(res, 401, tServer(locale, "auth.error.sessionRevoked"), "AUTH_SESSION_REVOKED");
+    }
+
+    req.authUser = {
+      sub: verified.sub,
+      email: verified.email,
+      emailVerified: verified.emailVerified,
+      sessionId: verified.sessionId,
+    };
+
+    const sessionRevoked = await deps.isSessionRevoked(req.authUser.sessionId);
+    if (sessionRevoked) {
+      return sendAuthError(res, 401, tServer(locale, "auth.error.sessionRevoked"), "AUTH_SESSION_REVOKED");
+    }
+
+    const tokenIssuedAtMs = resolveAccessTokenIssuedAtMs(verified);
+    const userRevoked = await deps.isUserRevoked(req.authUser.sub, tokenIssuedAtMs);
+    if (userRevoked) {
+      return sendAuthError(res, 401, tServer(locale, "auth.error.sessionRevoked"), "AUTH_SESSION_REVOKED");
+    }
+
+    try {
+      const passwordChangedAt = await deps.findPasswordChangedAt(req.authUser.sub);
+      if (passwordChangedAt && isAccessTokenIssuedBeforePasswordChange(verified, passwordChangedAt)) {
+        return sendAuthError(
+          res,
+          401,
+          tServer(locale, "auth.error.sessionRevoked"),
+          "AUTH_SESSION_REVOKED",
+        );
       }
     } catch {
       // DB unavailable — allow token through (password change is rare;
       // fail-open is acceptable here since JWT TTL is only 10 minutes)
     }
-  }
 
-  next();
-};
+    next();
+  };
+
+export const authenticateBearerToken = createAuthenticateBearerToken({
+  isSessionRevoked: isTokenRevoked,
+  isUserRevoked: isUserTokenRevoked,
+  findPasswordChangedAt: findPasswordChangedAtFromDb,
+});

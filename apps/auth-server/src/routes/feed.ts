@@ -5,7 +5,6 @@ import { authenticateBearerToken } from "../auth/middleware.js";
 import { env } from "../config/env.js";
 import {
   createBanForUser,
-  deleteAuthSessionsForUser,
   listModerationBans,
   updateBanState,
 } from "../services/ban-enforcement.js";
@@ -36,7 +35,6 @@ import {
   asObject,
   ensureFeedViewerContext,
   jsonParser,
-  purgeDesktopClientSessionsForUser,
   requireBanManagementAccess,
   requireModerationAccess,
   requireNoActiveBan,
@@ -411,8 +409,6 @@ export function registerFeedRoutes(app: express.Express): void {
             evidence,
             expiresAt: expiresAt && Number.isFinite(expiresAt.getTime()) ? expiresAt : null,
           });
-          await deleteAuthSessionsForUser(targetUserId);
-          purgeDesktopClientSessionsForUser(targetUserId);
           return res.status(201).json({
             banId: activeBan.banId,
             activeBan: activeBan.presentation,

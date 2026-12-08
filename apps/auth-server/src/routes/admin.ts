@@ -14,7 +14,6 @@ import {
 } from "../services/admin-panel.js";
 import {
   createBanForUser,
-  deleteAuthSessionsForUser,
   listModerationBans,
   updateBanState,
 } from "../services/ban-enforcement.js";
@@ -52,7 +51,6 @@ import {
   ensureFeedViewerContext,
   getUserById,
   jsonParser,
-  purgeDesktopClientSessionsForUser,
   requireAdminPanelAccess,
   requireBanManagementAccess,
   requireManageContentAccess,
@@ -299,8 +297,6 @@ export function registerAdminRoutes(app: express.Express): void {
             evidence,
             expiresAt: expiresAt && Number.isFinite(expiresAt.getTime()) ? expiresAt : null,
           });
-          await deleteAuthSessionsForUser(targetUserId);
-          purgeDesktopClientSessionsForUser(targetUserId);
           return res.status(201).json({
             banId: activeBan.banId,
             activeBan: activeBan.presentation,

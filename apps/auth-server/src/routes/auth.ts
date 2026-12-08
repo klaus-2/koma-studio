@@ -10,6 +10,7 @@ import {
   revokeCreatedAuthSession,
 } from "../auth/login-completion.js";
 import { authenticateBearerToken, issueAccessToken } from "../auth/middleware.js";
+import { resolveBoundSessionId } from "../auth/session-binding.js";
 import { normalizeEmail, sanitizeName } from "../auth/validators.js";
 import { env, isWebRequest } from "../config/env.js";
 import { parseLegalAcceptancePayload } from "../legal/acceptance.js";
@@ -72,7 +73,6 @@ import {
   betterAuthHandler,
   parseJsonSafely,
   requireNoActiveBan,
-  resolveSessionId,
   resolveSessionUser,
   sendActiveBanResponse,
   sendHttpErrorResponse,
@@ -412,13 +412,18 @@ export function registerAuthRoutes(app: express.Express): void {
                 }
 
                 const localeAwareUser = await syncUserLocaleIfNeeded(signedInUserRow, locale);
+                const sessionId = await resolveBoundSessionId(sessionPayload, localeAwareUser.id);
+                if (!sessionId) {
+                  return { user: await buildAuthenticatedUserResponse(localeAwareUser), accessToken: null };
+                }
+
                 return {
                   user: await buildAuthenticatedUserResponse(localeAwareUser),
                   accessToken: issueAccessToken({
                     sub: localeAwareUser.id,
                     email: localeAwareUser.email,
                     emailVerified: localeAwareUser.emailVerified,
-                    sessionId: resolveSessionId(sessionPayload) ?? "cookie-session",
+                    sessionId,
                   }),
                 };
               },
@@ -685,11 +690,23 @@ export function registerAuthRoutes(app: express.Express): void {
           detectRequestLocale(req),
         );
 
+        const sessionId = await resolveBoundSessionId(sessionResult, localeAwareUser.id);
+        if (!sessionId) {
+          return sendAuthError(
+            res,
+            401,
+            {
+              error: tServer(resolveLocaleFromHeaders(req.headers), "auth.error.sessionRequired"),
+              code: "AUTH_SESSION_REQUIRED",
+            },
+          );
+        }
+
         const accessToken = issueAccessToken({
           sub: localeAwareUser.id,
           email: localeAwareUser.email,
           emailVerified: localeAwareUser.emailVerified,
-          sessionId: resolveSessionId(sessionResult) ?? "cookie-session",
+          sessionId,
         });
 
         return res.status(200).json({

@@ -16,13 +16,13 @@ import {
 } from "@koma/types/desktopSession";
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
-import { and, eq, or } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import { toNodeHandler } from "better-auth/node";
 
 import { auth } from "../auth/config.js";
 import { normalizeAuthErrorPayload } from "../auth/error-normalization.js";
 import { buildAuthForwardHeaders } from "../auth/forward-headers.js";
-import { authenticateBearerToken, issueAccessToken } from "../auth/middleware.js";
+import { isBindableSessionId } from "../auth/session-binding.js";
 import { normalizeEmail, sanitizeName } from "../auth/validators.js";
 import { env, validateEnv } from "../config/env.js";
 import { db } from "../db/client.js";
@@ -103,11 +103,7 @@ import {
 } from "../services/app-roles.js";
 import {
   buildBanCheckSignalsForRequest,
-  createBanForUser,
-  deleteAuthSessionsForUser,
   findActiveBanForSignals,
-  listModerationBans,
-  updateBanState,
   type ActiveBanMatch,
 } from "../services/ban-enforcement.js";
 import {
@@ -524,25 +520,29 @@ export const sendActiveBanResponse = (
 export const requireNoActiveBan = async (req: Request, res: Response, next: NextFunction): Promise<void | Response> => {
   const locale = resolveLocaleFromHeaders(req.headers);
   const authUser = req.authUser;
-  if (!authUser?.sub) {
+  if (!authUser?.sub || !isBindableSessionId(authUser.sessionId)) {
     return res.status(401).json({
       error: tServer(locale, "auth.error.tokenMissing"),
       code: "AUTH_SESSION_REQUIRED",
     });
   }
 
-  if (authUser.sessionId && authUser.sessionId !== "cookie-session") {
-    const [activeSession] = await db
-      .select({ id: session.id })
-      .from(session)
-      .where(and(eq(session.id, authUser.sessionId), eq(session.userId, authUser.sub)))
-      .limit(1);
-    if (!activeSession) {
-      return res.status(401).json({
-        error: tServer(locale, "auth.error.sessionRequired"),
-        code: "AUTH_SESSION_REQUIRED",
-      });
-    }
+  const [activeSession] = await db
+    .select({ id: session.id })
+    .from(session)
+    .where(
+      and(
+        eq(session.id, authUser.sessionId),
+        eq(session.userId, authUser.sub),
+        gt(session.expiresAt, new Date()),
+      ),
+    )
+    .limit(1);
+  if (!activeSession) {
+    return res.status(401).json({
+      error: tServer(locale, "auth.error.sessionRequired"),
+      code: "AUTH_SESSION_REQUIRED",
+    });
   }
 
   const body = asObject(req.body);
