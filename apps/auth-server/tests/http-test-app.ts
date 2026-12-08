@@ -1,15 +1,17 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 
-import { createApp } from "../src/routes/index.js";
+import { createApp, type CreateAppOptions } from "../src/routes/index.js";
 
 export interface ListeningTestApp {
   baseUrl: string;
   close: () => Promise<void>;
 }
 
-export const listenOnLoopback = async (): Promise<ListeningTestApp> => {
-  const server = http.createServer(createApp());
+export const listenOnLoopback = async (
+  options: CreateAppOptions = {},
+): Promise<ListeningTestApp> => {
+  const server = http.createServer(createApp(options));
   await new Promise<void>((resolve, reject) => {
     const onError = (error: Error): void => {
       server.off("listening", onListening);
@@ -49,8 +51,9 @@ export const listenOnLoopback = async (): Promise<ListeningTestApp> => {
 
 export const withLoopbackApp = async (
   run: (app: ListeningTestApp) => Promise<void>,
+  options: CreateAppOptions = {},
 ): Promise<void> => {
-  const app = await listenOnLoopback();
+  const app = await listenOnLoopback(options);
   try {
     await run(app);
   } finally {

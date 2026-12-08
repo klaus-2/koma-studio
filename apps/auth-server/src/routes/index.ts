@@ -1,11 +1,14 @@
 import cors, { type CorsOptions } from "cors";
 import type { NextFunction, Request, Response } from "express";
+import type { RateLimitRequestHandler } from "express-rate-limit";
 import express from "express";
 
 import { env, validateEnv } from "../config/env.js";
 import { connectRedis } from "../services/redis.js";
 import { ensureContentCatalogSeeded } from "../services/content-catalog.js";
+import { generalLimiter } from "../security/rate-limiter.js";
 import { applySensitiveResponseHeaders } from "../security/response-headers.js";
+import { wafHelmet } from "../security/waf.js";
 import { logger } from "../utils/logger.js";
 import { testDatabaseConnection } from "../db/client.js";
 
@@ -99,7 +102,12 @@ export async function createServer(): Promise<express.Express> {
   return createApp();
 }
 
-export function createApp(): express.Express {
+export interface CreateAppOptions {
+  generalLimiter?: RateLimitRequestHandler;
+  checkDbReachable?: () => Promise<boolean | null>;
+}
+
+export function createApp(options: CreateAppOptions = {}): express.Express {
   const app = express();
   app.disable("x-powered-by");
   // A bare `1` trusted the socket hop unconditionally, so a client reaching
@@ -107,7 +115,10 @@ export function createApp(): express.Express {
   // The default now trusts forwarded headers only from a loopback/private
   // proxy peer; see TRUST_PROXY in config/env.ts.
   app.set("trust proxy", env.trustProxy);
+  // cors ends every OPTIONS request with 204 and does not call next, so
+  // preflights are not rewritten by helmet and are not counted by the limiter.
   app.use(cors(corsOptions));
+  app.use(wafHelmet);
 
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (shouldApplySensitiveResponseHeaders(req.path)) {
@@ -117,8 +128,10 @@ export function createApp(): express.Express {
     next();
   });
 
+  app.use("/api", options.generalLimiter ?? generalLimiter);
+
   registerDesktopRoutes(app);
-  registerHealthRoutes(app);
+  registerHealthRoutes(app, { checkDbReachable: options.checkDbReachable });
   registerContentRoutes(app);
   registerAuthRoutes(app);
   registerAdminRoutes(app);

@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-import rateLimit, { MemoryStore } from "express-rate-limit";
+import rateLimit, { MemoryStore, type RateLimitRequestHandler } from "express-rate-limit";
 import { RedisStore } from "rate-limit-redis";
 
 import { env } from "../config/env.js";
@@ -30,15 +30,24 @@ const createLocalizedRateLimitHandler =
     res.status(429).json({ error: tServer(locale, translationKey) });
   };
 
-export const generalLimiter = rateLimit({
-  store: createStore("rl:general:"),
-  windowMs: env.rateLimitWindow,
-  max: env.rateLimitMax,
-  keyGenerator,
-  standardHeaders: true,
-  legacyHeaders: false,
-  handler: createLocalizedRateLimitHandler("auth.rateLimit.general"),
-});
+export interface GeneralLimiterOptions {
+  max?: number;
+}
+
+export const createGeneralLimiter = (
+  options: GeneralLimiterOptions = {},
+): RateLimitRequestHandler =>
+  rateLimit({
+    store: createStore("rl:general:"),
+    windowMs: env.rateLimitWindow,
+    max: options.max ?? env.rateLimitMax,
+    keyGenerator,
+    standardHeaders: true,
+    legacyHeaders: false,
+    handler: createLocalizedRateLimitHandler("auth.rateLimit.general"),
+  });
+
+export const generalLimiter = createGeneralLimiter();
 
 export const loginLimiter = rateLimit({
   store: createStore("rl:login:"),

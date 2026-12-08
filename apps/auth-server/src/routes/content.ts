@@ -36,9 +36,17 @@ export function registerContentRoutes(app: express.Express): void {
 
 }
 
-export function registerHealthRoutes(app: express.Express): void {
+export interface HealthRouteOptions {
+  checkDbReachable?: () => Promise<boolean | null>;
+}
+
+export function registerHealthRoutes(
+  app: express.Express,
+  options: HealthRouteOptions = {},
+): void {
+  const checkDb = options.checkDbReachable ?? getDbReachable;
   app.get("/health", async (_req, res) => {
-    const dbOk = await getDbReachable();
+    const dbOk = await checkDb();
     res.json({
       status: dbOk === false ? "degraded" : "ok",
       uptime: process.uptime(),

@@ -24,6 +24,11 @@ export const wafHelmet = helmet({
   referrerPolicy: {
     policy: "strict-origin-when-cross-origin",
   },
+  // Helmet 8 defaults this to same-origin, and Chrome applies it to CORS
+  // fetches. That would block the landing site and the Tauri webview even
+  // when Access-Control-Allow-Origin allows them. cross-origin leaves the
+  // allowlist in charge; same-site is not enough for app:// or tauri.localhost.
+  crossOriginResourcePolicy: { policy: "cross-origin" },
 });
 
 export const registerValidation = [
