@@ -160,6 +160,77 @@ import {
 import { sendDiscordWebhook } from "../services/discord-webhooks.js";
 import { logger } from "../utils/logger.js";
 
+interface HttpErrorShape {
+  status?: number;
+  statusCode?: number;
+  type?: string;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null;
+
+const readHttpErrorShape = (error: unknown): HttpErrorShape | null => {
+  if (!isRecord(error)) {
+    return null;
+  }
+
+  const status = error.status;
+  const statusCode = error.statusCode;
+  const type = error.type;
+  return {
+    status: typeof status === "number" ? status : undefined,
+    statusCode: typeof statusCode === "number" ? statusCode : undefined,
+    type: typeof type === "string" ? type : undefined,
+  };
+};
+
+const isMalformedJsonError = (error: unknown): boolean => {
+  if (!(error instanceof SyntaxError)) {
+    return false;
+  }
+
+  const shape = readHttpErrorShape(error);
+  const status = shape?.status ?? shape?.statusCode;
+  return status === 400 || shape?.type === "entity.parse.failed";
+};
+
+export const sendHttpErrorResponse = (
+  error: unknown,
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): void => {
+  if (res.headersSent) {
+    next(error);
+    return;
+  }
+
+  const shape = readHttpErrorShape(error);
+  const status = shape?.status ?? shape?.statusCode;
+  if (status === 413 || shape?.type === "entity.too.large") {
+    res.status(413).json({
+      error: "Request body too large.",
+    });
+    return;
+  }
+
+  if (isMalformedJsonError(error)) {
+    res.status(400).json({
+      error: tServer(resolveLocaleFromHeaders(req.headers), "auth.error.requestBodyInvalid"),
+    });
+    return;
+  }
+
+  const message = tServer(resolveLocaleFromHeaders(req.headers), "auth.error.serverInternal");
+  logger.error("Unhandled auth-server error", {
+    message,
+    stack: error instanceof Error ? error.stack : undefined,
+  });
+  res.status(500).json({
+    error: message,
+  });
+};
+
 export const jsonParser = express.json({ limit: "1mb" });
 export const urlEncodedParser = express.urlencoded({ extended: false, limit: "1mb" });
 export const betterAuthHandler = toNodeHandler(auth);

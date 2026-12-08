@@ -5,7 +5,6 @@ import express from "express";
 import { env, validateEnv } from "../config/env.js";
 import { connectRedis } from "../services/redis.js";
 import { ensureContentCatalogSeeded } from "../services/content-catalog.js";
-import { resolveLocaleFromHeaders, tServer } from "../services/server-i18n.js";
 import { applySensitiveResponseHeaders } from "../security/response-headers.js";
 import { logger } from "../utils/logger.js";
 import { testDatabaseConnection } from "../db/client.js";
@@ -16,7 +15,7 @@ import { registerAdminRoutes } from "./admin.js";
 import { registerFeedRoutes } from "./feed.js";
 import { registerModelReviewsRoutes } from "./models.js";
 import { registerContentRoutes, registerHealthRoutes } from "./content.js";
-import { shouldApplySensitiveResponseHeaders } from "./_shared.js";
+import { sendHttpErrorResponse, shouldApplySensitiveResponseHeaders } from "./_shared.js";
 
 export { registerDesktopRoutes } from "./desktop.js";
 export { registerAuthRoutes, registerAuthFallbackRoutes } from "./auth.js";
@@ -97,6 +96,10 @@ export async function createServer(): Promise<express.Express> {
     dbReachable,
   });
 
+  return createApp();
+}
+
+export function createApp(): express.Express {
   const app = express();
   app.disable("x-powered-by");
   // A bare `1` trusted the socket hop unconditionally, so a client reaching
@@ -106,7 +109,7 @@ export async function createServer(): Promise<express.Express> {
   app.set("trust proxy", env.trustProxy);
   app.use(cors(corsOptions));
 
-  app.use(async (req: Request, res: Response, next: NextFunction) => {
+  app.use((req: Request, res: Response, next: NextFunction) => {
     if (shouldApplySensitiveResponseHeaders(req.path)) {
       applySensitiveResponseHeaders(res);
     }
@@ -123,15 +126,8 @@ export async function createServer(): Promise<express.Express> {
   registerFeedRoutes(app);
   registerAuthFallbackRoutes(app);
 
-  app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    const message = tServer(resolveLocaleFromHeaders(_req.headers), "auth.error.serverInternal");
-    logger.error("Unhandled auth-server error", {
-      message,
-      stack: error instanceof Error ? error.stack : undefined,
-    });
-    res.status(500).json({
-      error: tServer(resolveLocaleFromHeaders(_req.headers), "auth.error.serverInternal"),
-    });
+  app.use((error: unknown, req: Request, res: Response, next: NextFunction) => {
+    sendHttpErrorResponse(error, req, res, next);
   });
 
   return app;

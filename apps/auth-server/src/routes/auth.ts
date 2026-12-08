@@ -72,6 +72,7 @@ import {
   resolveSessionId,
   resolveSessionUser,
   sendActiveBanResponse,
+  sendHttpErrorResponse,
   sendAuthError,
   sendNormalizedAuthApiError,
   syncUserLocaleIfNeeded,
@@ -805,35 +806,8 @@ export function registerAuthFallbackRoutes(app: express.Express): void {
       },
     );
 
-    app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
-      const errorObj =
-        typeof error === "object" && error !== null
-          ? (error as { status?: unknown; statusCode?: unknown; type?: unknown })
-          : null;
-      const status =
-        typeof errorObj?.status === "number"
-          ? errorObj.status
-          : typeof errorObj?.statusCode === "number"
-            ? errorObj.statusCode
-            : undefined;
-      if (status === 413 || errorObj?.type === "entity.too.large") {
-        res.status(413).json({
-          error: "Request body too large.",
-        });
-        return;
-      }
-
-      const message =
-        tServer(resolveLocaleFromHeaders(_req.headers), "auth.error.serverInternal");
-
-      logger.error("Unhandled auth-server error", {
-        message,
-        stack: error instanceof Error ? error.stack : undefined,
-      });
-
-      res.status(500).json({
-        error: tServer(resolveLocaleFromHeaders(_req.headers), "auth.error.serverInternal"),
-      });
+    app.use((error: unknown, req: Request, res: Response, next: NextFunction) => {
+      sendHttpErrorResponse(error, req, res, next);
     });
 
 }
