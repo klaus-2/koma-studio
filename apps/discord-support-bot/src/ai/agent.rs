@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer};
 use tracing::{debug, warn};
@@ -12,8 +13,8 @@ use crate::ai::decisions::{
 use crate::discord::prompts::build_agent_system_prompt;
 use crate::discord::BotState;
 use crate::rag::repo_tools::{
-    build_repo_snapshot, extract_version_mention, get_release_info, read_repo_file_lines,
-    support_tool_definitions,
+    build_repo_snapshot, extract_version_mention, get_release_info, get_release_info_async,
+    read_repo_file_lines_async, support_tool_definitions, RepoSnapshot,
 };
 use crate::rag::{ProposalKind, RetrievedChunk};
 
@@ -149,17 +150,36 @@ pub async fn run_support_agent(
     let model_override = classification.recommended_model_override(state.ai.chat_model());
     let task_type = classification.recommended_task_type();
 
-    let snapshot = build_repo_snapshot(&state.config.repo_root);
     let version_mention = extract_version_mention(question);
-    let version_context = version_mention.as_deref().map(|v| {
-        let (text, _) = get_release_info(&state.config.repo_root, Some(v));
-        text
+    let snapshot_repo_root = state.config.repo_root.clone();
+    let (snapshot, version_context, version_line_span) = tokio::task::spawn_blocking(move || {
+        let snapshot = build_repo_snapshot(&snapshot_repo_root);
+        let (version_context, version_line_span) = match version_mention.as_deref() {
+            Some(v) => {
+                let (text, span) = get_release_info(&snapshot_repo_root, Some(v));
+                (Some(text), span)
+            }
+            None => (None, None),
+        };
+        (snapshot, version_context, version_line_span)
+    })
+    .await
+    .unwrap_or_else(|_| {
+        (
+            RepoSnapshot {
+                current_version: "unknown".to_string(),
+                recent_releases: Vec::new(),
+            },
+            None,
+            None,
+        )
     });
 
     // Phase 2: Fast Hybrid RAG retrieval (/v1/embeddings + FTS5 v2).
     let has_embeddings = state
         .rag
-        .stats()
+        .run_blocking(|store| store.stats())
+        .await
         .map(|s| s.embedded_chunks_count > 0)
         .unwrap_or(false);
 
@@ -180,9 +200,15 @@ pub async fn run_support_agent(
     let initial_chunks = if classification.intent == "chitchat" {
         Vec::new()
     } else {
+        let search_question = question.to_string();
+        let search_vec = query_vec.clone();
+        let top_k = state.config.rag_top_k;
         state
             .rag
-            .hybrid_search(question, query_vec.as_deref(), state.config.rag_top_k)
+            .run_blocking(move |store| {
+                store.hybrid_search(&search_question, search_vec.as_deref(), top_k)
+            })
+            .await
             .unwrap_or_default()
     };
 
@@ -248,15 +274,12 @@ pub async fn run_support_agent(
     let mut github_opportunity: Option<GitHubOpportunity> = None;
     let mut tool_calls_used = 0usize;
 
-    if version_mention.is_some() {
-        let (_, line_span) = get_release_info(&state.config.repo_root, version_mention.as_deref());
-        if let Some((s, e)) = line_span {
-            verified_citations.push(SourceCitation {
-                file_path: "CHANGELOG.md".to_string(),
-                start_line: s,
-                end_line: e,
-            });
-        }
+    if let Some((s, e)) = version_line_span {
+        verified_citations.push(SourceCitation {
+            file_path: "CHANGELOG.md".to_string(),
+            start_line: s,
+            end_line: e,
+        });
     }
 
     // Phase 3: Decision Gate 2 — Skip tool loop if chitchat or context is already sufficient.
@@ -503,7 +526,10 @@ async fn execute_repo_tool(
             let parsed = serde_json::from_str::<ReleaseArgs>(args).unwrap_or(ReleaseArgs {
                 version: None,
             });
-            let (text, span) = get_release_info(&state.config.repo_root, parsed.version.as_deref());
+            let repo_root = state.config.repo_root.clone();
+            let (text, span) = get_release_info_async(repo_root, parsed.version)
+                .await
+                .unwrap_or_else(|err| (format!("Release info unavailable: {err}"), None));
             if let Some((s, e)) = span {
                 citations.push(SourceCitation {
                     file_path: "CHANGELOG.md".to_string(),
@@ -518,15 +544,21 @@ async fn execute_repo_tool(
                 return "Invalid JSON arguments for search_codebase.".to_string();
             };
             let limit = parsed.limit.unwrap_or(6).clamp(1, 8);
+            let query = parsed.query.clone();
+            let area = parsed.area.clone();
+            let path_prefix = parsed.path_prefix.clone();
             let chunks = state
                 .rag
-                .hybrid_search_filtered(
-                    &parsed.query,
-                    None,
-                    limit,
-                    parsed.area.as_deref(),
-                    parsed.path_prefix.as_deref(),
-                )
+                .run_blocking(move |store| {
+                    store.hybrid_search_filtered(
+                        &query,
+                        None,
+                        limit,
+                        area.as_deref(),
+                        path_prefix.as_deref(),
+                    )
+                })
+                .await
                 .unwrap_or_default();
             if chunks.is_empty() {
                 return format!("No codebase matches found for `{}`.", parsed.query);
@@ -551,9 +583,14 @@ async fn execute_repo_tool(
                 return "Invalid JSON arguments for grep_repo.".to_string();
             };
             let max_res = parsed.max_results.unwrap_or(12).clamp(1, 20);
+            let pattern = parsed.pattern.clone();
+            let path_prefix = parsed.path_prefix.clone();
             match state
                 .rag
-                .grep_indexed_chunks(&parsed.pattern, parsed.path_prefix.as_deref(), max_res)
+                .run_blocking(move |store| {
+                    store.grep_indexed_chunks(&pattern, path_prefix.as_deref(), max_res)
+                })
+                .await
             {
                 Ok(hits) if hits.is_empty() => {
                     format!("No exact matches for `{}`.", parsed.pattern)
@@ -581,11 +618,15 @@ async fn execute_repo_tool(
                 limit: None,
             });
             let limit = parsed.limit.unwrap_or(25).clamp(1, 40);
-            match state.rag.list_files_matching(
-                parsed.path_prefix.as_deref(),
-                parsed.name_contains.as_deref(),
-                limit,
-            ) {
+            let path_prefix = parsed.path_prefix.clone();
+            let name_contains = parsed.name_contains.clone();
+            match state
+                .rag
+                .run_blocking(move |store| {
+                    store.list_files_matching(path_prefix.as_deref(), name_contains.as_deref(), limit)
+                })
+                .await
+            {
                 Ok(files) if files.is_empty() => "No matching indexed files.".to_string(),
                 Ok(files) => files.join("\n"),
                 Err(err) => format!("list_files error: {err}"),
@@ -595,13 +636,15 @@ async fn execute_repo_tool(
             let Ok(parsed) = serde_json::from_str::<ReadFileArgs>(args) else {
                 return "Invalid JSON arguments for read_file_lines.".to_string();
             };
-            match read_repo_file_lines(
-                &state.config.repo_root,
-                &state.rag,
-                &parsed.file_path,
+            match read_repo_file_lines_async(
+                state.config.repo_root.clone(),
+                Arc::clone(&state.rag),
+                parsed.file_path.clone(),
                 parsed.start_line,
                 parsed.end_line,
-            ) {
+            )
+            .await
+            {
                 Ok(text) => {
                     let s = parsed.start_line.max(1);
                     let e = parsed.end_line.max(s).min(s + 119);

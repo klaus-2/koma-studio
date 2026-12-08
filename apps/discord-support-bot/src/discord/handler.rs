@@ -26,7 +26,7 @@ use crate::discord::prompts::{
 use crate::discord::releases::spawn_release_watcher;
 use crate::discord::BotState;
 use crate::moderation::ModAction;
-use crate::rag::sync_repository;
+use crate::rag::{sync_repository, SyncOutcome};
 
 pub struct Handler {
     pub state: Arc<BotState>,
@@ -93,38 +93,45 @@ impl EventHandler for Handler {
             }
         }
 
-        if let Ok(pruned) = self.state.rag.cleanup_expired_proposals(48) {
+        let rag = Arc::clone(&self.state.rag);
+        if let Ok(pruned) = rag
+            .run_blocking(|store| store.cleanup_expired_proposals(48))
+            .await
+        {
             if pruned > 0 {
                 info!("Cleaned up {pruned} expired GitHub proposals");
             }
         }
 
-        let state = Arc::clone(&self.state);
-        tokio::spawn(async move {
-            if let Err(err) = sync_repository(
-                Arc::clone(&state.rag),
-                Arc::clone(&state.ai),
-                &state.config,
-                false,
-            )
-            .await
-            {
-                warn!("Initial background RAG sync reported error: {err:#}");
-            }
-        });
-
         let sync_interval = self.state.config.rag_sync_interval_secs;
-        if sync_interval > 0
-            && !self
-                .state
-                .rag_sync_task_started
-                .swap(true, Ordering::AcqRel)
+        if !self
+            .state
+            .rag_sync_task_started
+            .swap(true, Ordering::AcqRel)
         {
             let state = Arc::clone(&self.state);
             tokio::spawn(async move {
+                match sync_repository(
+                    Arc::clone(&state.rag),
+                    Arc::clone(&state.ai),
+                    &state.config,
+                    false,
+                )
+                .await
+                {
+                    Ok(SyncOutcome::Completed(_)) => {}
+                    Ok(SyncOutcome::AlreadyInProgress) => {
+                        info!("Initial RAG sync skipped: already in progress");
+                    }
+                    Err(err) => warn!("Initial background RAG sync reported error: {err:#}"),
+                }
+
+                if sync_interval == 0 {
+                    return;
+                }
                 loop {
                     tokio::time::sleep(Duration::from_secs(sync_interval)).await;
-                    if let Err(err) = sync_repository(
+                    match sync_repository(
                         Arc::clone(&state.rag),
                         Arc::clone(&state.ai),
                         &state.config,
@@ -132,7 +139,11 @@ impl EventHandler for Handler {
                     )
                     .await
                     {
-                        warn!("Periodic background RAG sync reported error: {err:#}");
+                        Ok(SyncOutcome::Completed(_)) => {}
+                        Ok(SyncOutcome::AlreadyInProgress) => {
+                            info!("Periodic RAG sync skipped: already in progress");
+                        }
+                        Err(err) => warn!("Periodic background RAG sync reported error: {err:#}"),
                     }
                 }
             });
@@ -149,7 +160,12 @@ impl EventHandler for Handler {
             ctx.cache.current_user().id
         };
         if thread.owner_id == Some(bot_id) {
-            if let Err(err) = self.state.rag.register_thread(thread.id.get()) {
+            let thread_id = thread.id.get();
+            let rag = Arc::clone(&self.state.rag);
+            if let Err(err) = rag
+                .run_blocking(move |store| store.register_thread(thread_id))
+                .await
+            {
                 warn!(
                     "failed registering bot-owned thread {} on create: {err:#}",
                     thread.id
@@ -338,7 +354,12 @@ impl EventHandler for Handler {
                 .await
             {
                 Ok(thread) => {
-                    if let Err(err) = self.state.rag.register_thread(thread.id.get()) {
+                    let thread_id = thread.id.get();
+                    let rag = Arc::clone(&self.state.rag);
+                    if let Err(err) = rag
+                        .run_blocking(move |store| store.register_thread(thread_id))
+                        .await
+                    {
                         warn!("failed registering support thread {}: {err:#}", thread.id);
                     }
                     self.state
@@ -594,7 +615,13 @@ async fn resolve_is_bot_thread(
     let Some(guild_id) = msg.guild_id else {
         return false;
     };
-    if state.rag.is_bot_thread(msg.channel_id.get()).unwrap_or(false) {
+    let channel_id = msg.channel_id.get();
+    if state
+        .rag
+        .run_blocking(move |store| store.is_bot_thread(channel_id))
+        .await
+        .unwrap_or(false)
+    {
         return true;
     }
 
@@ -617,7 +644,11 @@ async fn resolve_is_bot_thread(
     match lookup {
         CacheLookup::RegularChannel => false,
         CacheLookup::ThreadOwned(true) => {
-            let _ = state.rag.register_thread(msg.channel_id.get());
+            let channel_id = msg.channel_id.get();
+            let _ = state
+                .rag
+                .run_blocking(move |store| store.register_thread(channel_id))
+                .await;
             true
         }
         CacheLookup::ThreadOwned(false) => false,
@@ -625,7 +656,11 @@ async fn resolve_is_bot_thread(
             Ok(Channel::Guild(ch))
                 if ch.thread_metadata.is_some() && ch.owner_id == Some(bot_id) =>
             {
-                let _ = state.rag.register_thread(msg.channel_id.get());
+                let channel_id = msg.channel_id.get();
+                let _ = state
+                    .rag
+                    .run_blocking(move |store| store.register_thread(channel_id))
+                    .await;
                 true
             }
             _ => false,

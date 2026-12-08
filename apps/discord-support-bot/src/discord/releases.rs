@@ -39,8 +39,12 @@ pub enum ReleaseCheckOutcome {
     },
 }
 
-pub fn effective_release_channel_id(state: &BotState) -> Option<u64> {
-    if let Ok(Some(raw)) = state.rag.get_meta(META_RELEASE_CHANNEL_ID) {
+pub async fn effective_release_channel_id(state: &BotState) -> Option<u64> {
+    if let Ok(Some(raw)) = state
+        .rag
+        .run_blocking(|store| store.get_meta(META_RELEASE_CHANNEL_ID))
+        .await
+    {
         if let Ok(id) = raw.trim().parse::<u64>() {
             if id > 0 {
                 return Some(id);
@@ -50,8 +54,12 @@ pub fn effective_release_channel_id(state: &BotState) -> Option<u64> {
     state.config.release_channel_id
 }
 
-pub fn effective_release_ping_role_id(state: &BotState) -> Option<u64> {
-    if let Ok(Some(raw)) = state.rag.get_meta(META_RELEASE_PING_ROLE_ID) {
+pub async fn effective_release_ping_role_id(state: &BotState) -> Option<u64> {
+    if let Ok(Some(raw)) = state
+        .rag
+        .run_blocking(|store| store.get_meta(META_RELEASE_PING_ROLE_ID))
+        .await
+    {
         let trimmed = raw.trim();
         if trimmed == "0" || trimmed.eq_ignore_ascii_case("none") {
             return None;
@@ -65,8 +73,12 @@ pub fn effective_release_ping_role_id(state: &BotState) -> Option<u64> {
     state.config.release_ping_role_id
 }
 
-pub fn effective_include_prereleases(state: &BotState) -> bool {
-    if let Ok(Some(raw)) = state.rag.get_meta(META_RELEASE_INCLUDE_PRERELEASES) {
+pub async fn effective_include_prereleases(state: &BotState) -> bool {
+    if let Ok(Some(raw)) = state
+        .rag
+        .run_blocking(|store| store.get_meta(META_RELEASE_INCLUDE_PRERELEASES))
+        .await
+    {
         match raw.trim().to_ascii_lowercase().as_str() {
             "true" | "1" | "yes" => return true,
             "false" | "0" | "no" => return false,
@@ -76,30 +88,33 @@ pub fn effective_include_prereleases(state: &BotState) -> bool {
     state.config.release_include_prereleases
 }
 
-pub fn save_release_config(
+pub async fn save_release_config(
     state: &BotState,
     channel_id: Option<u64>,
     ping_role_id: Option<Option<u64>>,
     include_prereleases: Option<bool>,
 ) -> Result<()> {
-    if let Some(ch) = channel_id {
-        state
-            .rag
-            .set_meta(META_RELEASE_CHANNEL_ID, &ch.to_string())?;
-    }
-    if let Some(role_opt) = ping_role_id {
-        let val = role_opt
-            .map(|id| id.to_string())
-            .unwrap_or_else(|| "0".to_string());
-        state.rag.set_meta(META_RELEASE_PING_ROLE_ID, &val)?;
-    }
-    if let Some(pre) = include_prereleases {
-        state.rag.set_meta(
-            META_RELEASE_INCLUDE_PRERELEASES,
-            if pre { "true" } else { "false" },
-        )?;
-    }
-    Ok(())
+    state
+        .rag
+        .run_blocking(move |store| {
+            if let Some(ch) = channel_id {
+                store.set_meta(META_RELEASE_CHANNEL_ID, &ch.to_string())?;
+            }
+            if let Some(role_opt) = ping_role_id {
+                let val = role_opt
+                    .map(|id| id.to_string())
+                    .unwrap_or_else(|| "0".to_string());
+                store.set_meta(META_RELEASE_PING_ROLE_ID, &val)?;
+            }
+            if let Some(pre) = include_prereleases {
+                store.set_meta(
+                    META_RELEASE_INCLUDE_PRERELEASES,
+                    if pre { "true" } else { "false" },
+                )?;
+            }
+            Ok(())
+        })
+        .await
 }
 
 pub fn spawn_release_watcher(http: Arc<Http>, state: Arc<BotState>) {
@@ -169,54 +184,54 @@ pub async fn check_and_announce_new_release(
     http: &Http,
     state: &BotState,
 ) -> Result<ReleaseCheckOutcome> {
-    let Some(channel_id) = effective_release_channel_id(state) else {
+    let Some(channel_id) = effective_release_channel_id(state).await else {
         return Ok(ReleaseCheckOutcome::NoChannelConfigured);
     };
 
-    let include_pre = effective_include_prereleases(state);
+    let include_pre = effective_include_prereleases(state).await;
     let Some(release) = fetch_target_release(state, include_pre).await? else {
         return Ok(ReleaseCheckOutcome::NoReleasesFound);
     };
 
-    if state
+    let tag = release.tag_name.clone();
+    let read_tag = tag.clone();
+    let (is_announced, already_seeded, has_any_announced) = state
         .rag
-        .is_release_announced(&release.tag_name)
-        .unwrap_or(false)
-    {
-        return Ok(ReleaseCheckOutcome::AlreadyAnnounced(release.tag_name));
-    }
+        .run_blocking(move |store| {
+            let announced = store.is_release_announced(&read_tag).unwrap_or(false);
+            let seeded = store
+                .get_meta(META_RELEASE_WATCHER_SEEDED)
+                .ok()
+                .flatten()
+                .is_some();
+            let any_announced = store.latest_announced_release().ok().flatten().is_some();
+            Ok((announced, seeded, any_announced))
+        })
+        .await?;
 
-    let already_seeded = state
-        .rag
-        .get_meta(META_RELEASE_WATCHER_SEEDED)
-        .ok()
-        .flatten()
-        .is_some();
-    let has_any_announced = state
-        .rag
-        .latest_announced_release()
-        .ok()
-        .flatten()
-        .is_some();
+    if is_announced {
+        return Ok(ReleaseCheckOutcome::AlreadyAnnounced(tag));
+    }
 
     if !already_seeded && !has_any_announced {
-        state.rag.set_meta(META_RELEASE_WATCHER_SEEDED, "1")?;
-        state.rag.record_announced_release(
-            &release.tag_name,
-            Some(release.id),
-            channel_id,
-            None,
-        )?;
-        return Ok(ReleaseCheckOutcome::SeededBaseline(release.tag_name));
+        let seed_tag = tag.clone();
+        let release_id = release.id;
+        state
+            .rag
+            .run_blocking(move |store| {
+                store.set_meta(META_RELEASE_WATCHER_SEEDED, "1")?;
+                store.record_announced_release(&seed_tag, Some(release_id), channel_id, None)
+            })
+            .await?;
+        return Ok(ReleaseCheckOutcome::SeededBaseline(tag));
     }
 
-    state.rag.set_meta(META_RELEASE_WATCHER_SEEDED, "1")?;
-    let ping_role = effective_release_ping_role_id(state);
+    let ping_role = effective_release_ping_role_id(state).await;
     let msg_id =
         post_release_announcement(http, state, channel_id, &release, ping_role, None, None).await?;
 
     Ok(ReleaseCheckOutcome::Announced {
-        tag_name: release.tag_name,
+        tag_name: tag,
         channel_id,
         message_id: msg_id,
     })
@@ -265,13 +280,21 @@ pub async fn post_release_announcement(
         tracing::debug!("crosspost skipped for channel {channel_id}: {err}");
     }
 
-    state.rag.set_meta(META_RELEASE_WATCHER_SEEDED, "1")?;
-    state.rag.record_announced_release(
-        &release.tag_name,
-        Some(release.id),
-        channel_id,
-        Some(sent.id.get()),
-    )?;
+    let tag = release.tag_name.clone();
+    let release_id = release.id;
+    let message_id = sent.id.get();
+    state
+        .rag
+        .run_blocking(move |store| {
+            store.set_meta(META_RELEASE_WATCHER_SEEDED, "1")?;
+            store.record_announced_release(
+                &tag,
+                Some(release_id),
+                channel_id,
+                Some(message_id),
+            )
+        })
+        .await?;
 
     Ok(sent.id.get())
 }

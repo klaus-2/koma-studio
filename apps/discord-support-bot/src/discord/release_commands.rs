@@ -268,11 +268,16 @@ async fn handle_release_post(
     opts: &[ResolvedOption<'_>],
 ) -> Result<()> {
     let tag_opt = get_str_opt(opts, "tag");
-    let channel_id = get_channel_opt(opts, "channel")
-        .or_else(|| effective_release_channel_id(state))
-        .unwrap_or_else(|| cmd.channel_id.get());
-    let ping_role_id = get_role_opt(opts, "mention_role")
-        .or_else(|| effective_release_ping_role_id(state));
+    let channel_id = match get_channel_opt(opts, "channel") {
+        Some(id) => id,
+        None => effective_release_channel_id(state)
+            .await
+            .unwrap_or_else(|| cmd.channel_id.get()),
+    };
+    let ping_role_id = match get_role_opt(opts, "mention_role") {
+        Some(id) => Some(id),
+        None => effective_release_ping_role_id(state).await,
+    };
     let note = get_str_opt(opts, "note");
     let banner_url = get_str_opt(opts, "banner_url");
     let force = get_bool_opt(opts, "force").unwrap_or(false);
@@ -286,7 +291,7 @@ async fn handle_release_post(
     let release = if let Some(ref tag) = tag_opt {
         state.github.fetch_release_by_tag(tag).await?
     } else {
-        fetch_target_release(state, effective_include_prereleases(state)).await?
+        fetch_target_release(state, effective_include_prereleases(state).await).await?
     };
 
     let Some(release) = release else {
@@ -302,12 +307,15 @@ async fn handle_release_post(
         return Ok(());
     };
 
-    if !force
-        && state
+    let already_announced = {
+        let tag = release.tag_name.clone();
+        state
             .rag
-            .is_release_announced(&release.tag_name)
+            .run_blocking(move |store| store.is_release_announced(&tag))
+            .await
             .unwrap_or(false)
-    {
+    };
+    if !force && already_announced {
         cmd.edit_response(
             &ctx.http,
             EditInteractionResponse::new().content(format!(
@@ -358,11 +366,16 @@ async fn handle_release_create(
     let prerelease = get_bool_opt(opts, "prerelease")
         .unwrap_or_else(|| tag.to_ascii_lowercase().contains("beta") || tag.to_ascii_lowercase().contains("rc"));
     let publish_github = get_bool_opt(opts, "publish_github").unwrap_or(false);
-    let channel_id = get_channel_opt(opts, "channel")
-        .or_else(|| effective_release_channel_id(state))
-        .unwrap_or_else(|| cmd.channel_id.get());
-    let ping_role_id = get_role_opt(opts, "mention_role")
-        .or_else(|| effective_release_ping_role_id(state));
+    let channel_id = match get_channel_opt(opts, "channel") {
+        Some(id) => id,
+        None => effective_release_channel_id(state)
+            .await
+            .unwrap_or_else(|| cmd.channel_id.get()),
+    };
+    let ping_role_id = match get_role_opt(opts, "mention_role") {
+        Some(id) => Some(id),
+        None => effective_release_ping_role_id(state).await,
+    };
     let banner_url = get_str_opt(opts, "banner_url");
 
     if notes.is_none() && !publish_github {
@@ -547,15 +560,17 @@ async fn handle_release_config(
         ping_role.map(Some)
     };
 
-    save_release_config(state, channel_id, role_update, include_pre)?;
+    save_release_config(state, channel_id, role_update, include_pre).await?;
 
     let eff_ch = effective_release_channel_id(state)
+        .await
         .map(|id| format!("<#{id}> (`{id}`)"))
         .unwrap_or_else(|| "Not set".to_string());
     let eff_role = effective_release_ping_role_id(state)
+        .await
         .map(|id| format!("<@&{id}> (`{id}`)"))
         .unwrap_or_else(|| "None".to_string());
-    let eff_pre = effective_include_prereleases(state);
+    let eff_pre = effective_include_prereleases(state).await;
 
     let embed = CreateEmbed::new()
         .title("⚙️ Release Watcher Configuration Saved")
@@ -589,15 +604,18 @@ async fn handle_release_status(
     .await?;
 
     let eff_ch = effective_release_channel_id(state)
+        .await
         .map(|id| format!("<#{id}>"))
         .unwrap_or_else(|| "Not configured".to_string());
     let eff_role = effective_release_ping_role_id(state)
+        .await
         .map(|id| format!("<@&{id}>"))
         .unwrap_or_else(|| "None".to_string());
-    let eff_pre = effective_include_prereleases(state);
+    let eff_pre = effective_include_prereleases(state).await;
     let last_announced = state
         .rag
-        .latest_announced_release()
+        .run_blocking(|store| store.latest_announced_release())
+        .await
         .ok()
         .flatten()
         .map(|(tag, at)| format!("`{tag}` ({at})"))

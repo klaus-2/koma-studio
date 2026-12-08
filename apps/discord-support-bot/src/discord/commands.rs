@@ -19,8 +19,8 @@ use crate::discord::release_commands::{handle_release, register_release_command}
 use crate::discord::releases::effective_release_channel_id;
 use crate::discord::BotState;
 use crate::github::{evaluate_viability, GitHubClient};
-use crate::rag::repo_tools::build_repo_snapshot;
-use crate::rag::{sync_repository, PendingProposal, ProposalKind};
+use crate::rag::repo_tools::build_repo_snapshot_async;
+use crate::rag::{sync_repository, PendingProposal, ProposalKind, SyncOutcome};
 
 pub use super::interactions::{handle_component_interaction, handle_modal_interaction};
 
@@ -183,7 +183,8 @@ pub async fn build_proposal_from_text(
 ) -> Result<(bool, PendingProposal, Vec<crate::github::ExistingIssue>)> {
     let has_embeddings = state
         .rag
-        .stats()
+        .run_blocking(|store| store.stats())
+        .await
         .map(|s| s.embedded_chunks_count > 0)
         .unwrap_or(false);
     let query_vec = if has_embeddings && state.ai.embeddings_likely_available() {
@@ -197,12 +198,17 @@ pub async fn build_proposal_from_text(
         None
     };
 
+    let search_description = description.to_string();
+    let search_vec = query_vec.clone();
     let chunks = state
         .rag
-        .hybrid_search(description, query_vec.as_deref(), 6)
+        .run_blocking(move |store| {
+            store.hybrid_search(&search_description, search_vec.as_deref(), 6)
+        })
+        .await
         .unwrap_or_default();
 
-    let snapshot = build_repo_snapshot(&state.config.repo_root);
+    let snapshot = build_repo_snapshot_async(state.config.repo_root.clone()).await?;
     let enriched_context = if conversation_context.trim().is_empty() {
         format!("Current KŌMA Studio version: v{}", snapshot.current_version)
     } else {
@@ -249,7 +255,11 @@ pub async fn build_proposal_from_text(
     };
 
     if is_viable {
-        state.rag.save_proposal(&proposal)?;
+        let proposal_to_save = proposal.clone();
+        state
+            .rag
+            .run_blocking(move |store| store.save_proposal(&proposal_to_save))
+            .await?;
     }
 
     Ok((is_viable, proposal, similar))
@@ -554,7 +564,8 @@ async fn handle_search(ctx: &Context, cmd: &CommandInteraction, state: &BotState
 
     let has_embeddings = state
         .rag
-        .stats()
+        .run_blocking(|store| store.stats())
+        .await
         .map(|s| s.embedded_chunks_count > 0)
         .unwrap_or(false);
     let query_vec = if has_embeddings && state.ai.embeddings_likely_available() {
@@ -568,9 +579,12 @@ async fn handle_search(ctx: &Context, cmd: &CommandInteraction, state: &BotState
         None
     };
 
+    let search_query = query.clone();
+    let search_vec = query_vec.clone();
     let chunks = state
         .rag
-        .hybrid_search(&query, query_vec.as_deref(), limit)?;
+        .run_blocking(move |store| store.hybrid_search(&search_query, search_vec.as_deref(), limit))
+        .await?;
     let embed = if chunks.is_empty() {
         CreateEmbed::new()
             .title("KŌMA Codebase Search")
@@ -670,10 +684,11 @@ async fn handle_status(ctx: &Context, cmd: &CommandInteraction, state: &BotState
     .await?;
 
     let health = state.ai.health_check().await;
-    let stats = state.rag.stats()?;
+    let stats = state.rag.run_blocking(|store| store.stats()).await?;
     let embed_sig = state
         .rag
-        .get_meta("embed_family_sig")
+        .run_blocking(|store| store.get_meta("embed_family_sig"))
+        .await
         .ok()
         .flatten()
         .unwrap_or_else(|| "none".to_string());
@@ -705,7 +720,7 @@ async fn handle_status(ctx: &Context, cmd: &CommandInteraction, state: &BotState
     };
     let mod_stats = state.moderator.stats();
     let uptime_secs = state.started_at.elapsed().as_secs();
-    let snapshot = build_repo_snapshot(&state.config.repo_root);
+    let snapshot = build_repo_snapshot_async(state.config.repo_root.clone()).await?;
 
     let ai_summary = if health.reachable {
         format!(
@@ -789,11 +804,13 @@ async fn handle_status(ctx: &Context, cmd: &CommandInteraction, state: &BotState
             "Release Watcher",
             {
                 let ch = effective_release_channel_id(state)
+                    .await
                     .map(|id| format!("<#{id}>"))
                     .unwrap_or_else(|| "unset".to_string());
                 let last = state
                     .rag
-                    .latest_announced_release()
+                    .run_blocking(|store| store.latest_announced_release())
+                    .await
                     .ok()
                     .flatten()
                     .map(|(tag, _)| format!("`{tag}`"))
@@ -836,7 +853,7 @@ async fn handle_reindex(
     )
     .await?;
 
-    let report = sync_repository(
+    let outcome = sync_repository(
         Arc::clone(&state.rag),
         Arc::clone(&state.ai),
         &state.config,
@@ -844,15 +861,20 @@ async fn handle_reindex(
     )
     .await?;
 
-    let msg = format!(
-        "Repository RAG re-index finished:\n- Scanned: `{}` files\n- Updated: `{}` (`{}` chunks)\n- Unchanged skipped: `{}`\n- Removed stale: `{}`\n- Embeddings enabled: `{}`",
-        report.scanned_files,
-        report.updated_files,
-        report.indexed_chunks,
-        report.skipped_unchanged,
-        report.removed_files,
-        report.embeddings_enabled
-    );
+    let msg = match outcome {
+        SyncOutcome::Completed(report) => format!(
+            "Repository RAG re-index finished:\n- Scanned: `{}` files\n- Updated: `{}` (`{}` chunks)\n- Unchanged skipped: `{}`\n- Removed stale: `{}`\n- Embeddings enabled: `{}`",
+            report.scanned_files,
+            report.updated_files,
+            report.indexed_chunks,
+            report.skipped_unchanged,
+            report.removed_files,
+            report.embeddings_enabled
+        ),
+        SyncOutcome::AlreadyInProgress => {
+            "Repository RAG re-index was skipped: another sync is already in progress.".to_string()
+        }
+    };
     cmd.edit_response(&ctx.http, EditInteractionResponse::new().content(msg))
         .await?;
     Ok(())

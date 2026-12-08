@@ -1,7 +1,8 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde_json::json;
 
 use crate::ai::client::ToolDefinition;
@@ -228,6 +229,37 @@ pub fn get_release_info(
     }
 
     (out, Some((min_line, max_line)))
+}
+
+pub(crate) async fn build_repo_snapshot_async(repo_root: PathBuf) -> Result<RepoSnapshot> {
+    tokio::task::spawn_blocking(move || build_repo_snapshot(&repo_root))
+        .await
+        .context("repo snapshot blocking task failed")
+}
+
+pub(crate) async fn get_release_info_async(
+    repo_root: PathBuf,
+    version_query: Option<String>,
+) -> Result<(String, Option<(usize, usize)>)> {
+    tokio::task::spawn_blocking(move || {
+        get_release_info(&repo_root, version_query.as_deref())
+    })
+    .await
+    .context("release info blocking task failed")
+}
+
+pub(crate) async fn read_repo_file_lines_async(
+    repo_root: PathBuf,
+    store: Arc<RagStore>,
+    rel_path: String,
+    start_line: usize,
+    end_line: usize,
+) -> Result<String> {
+    tokio::task::spawn_blocking(move || {
+        read_repo_file_lines(&repo_root, &store, &rel_path, start_line, end_line)
+    })
+    .await
+    .context("repo file read blocking task failed")?
 }
 
 fn is_forbidden_secret_path(norm_lower: &str) -> bool {
@@ -547,6 +579,72 @@ mod tests {
         assert!(read_repo_file_lines(&tmp, &store, ".env", 1, 10).is_err());
         assert!(read_repo_file_lines(&tmp, &store, "state/bot-deploy/.env", 1, 10).is_err());
         assert!(read_repo_file_lines(&tmp, &store, "not-indexed.rs", 1, 10).is_err());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn async_repo_tool_wrappers_offload_blocking_reads() {
+        let repo_root =
+            std::env::temp_dir().join(format!("koma-rag-async-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&repo_root).unwrap();
+        std::fs::write(
+            repo_root.join("CHANGELOG.md"),
+            "# Changelog\n\n## [1.4.8] - 2026-12-01\nAdded storage folder.\n",
+        )
+        .unwrap();
+        std::fs::write(repo_root.join("README.md"), "line one\nline two\nline three\n").unwrap();
+
+        let store = RagStore::open_in_memory().unwrap();
+        let chunks = vec![CodeChunk {
+            file_path: "README.md".into(),
+            start_line: 1,
+            end_line: 3,
+            area: "repository-docs".into(),
+            symbol: None,
+            content: "line one\nline two\nline three".into(),
+        }];
+        store
+            .upsert_file_chunks("README.md", "h1", &chunks, &[None])
+            .unwrap();
+
+        let snapshot = build_repo_snapshot_async(repo_root.clone()).await.unwrap();
+        assert_eq!(snapshot.current_version, "1.4.8");
+        let (info, span) = get_release_info_async(repo_root.clone(), Some("1.4.8".into()))
+            .await
+            .unwrap();
+        assert!(info.contains("1.4.8"));
+        assert!(span.is_some());
+        let lines = read_repo_file_lines_async(
+            repo_root.clone(),
+            Arc::new(store),
+            "README.md".into(),
+            1,
+            2,
+        )
+        .await
+        .unwrap();
+        assert!(lines.contains("line one"));
+
+        let store = RagStore::open_in_memory().unwrap();
+        assert!(read_repo_file_lines_async(
+            repo_root.clone(),
+            Arc::new(store),
+            "../../.env".into(),
+            1,
+            10,
+        )
+        .await
+        .is_err());
+        assert!(read_repo_file_lines_async(
+            repo_root.clone(),
+            Arc::new(RagStore::open_in_memory().unwrap()),
+            "not-indexed.rs".into(),
+            1,
+            10,
+        )
+        .await
+        .is_err());
+
+        let _ = std::fs::remove_dir_all(&repo_root);
     }
 
     #[test]

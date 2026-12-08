@@ -267,3 +267,38 @@ fn tracks_support_threads_across_queries() {
     store.register_thread(99887766).unwrap();
     assert!(store.is_bot_thread(99887766).unwrap());
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn run_blocking_runs_off_the_tokio_worker_without_stalling_concurrent_tasks() {
+    use std::sync::mpsc;
+
+    let store = Arc::new(RagStore::open_in_memory().unwrap());
+    let worker_thread = std::thread::current().id();
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+
+    let blocking_task = {
+        let store = Arc::clone(&store);
+        tokio::spawn(async move {
+            store
+                .run_blocking(move |rag| {
+                    let _ = started_tx.send(std::thread::current().id());
+                    release_rx.recv().expect("release signal");
+                    rag.stats()
+                })
+                .await
+                .unwrap()
+        })
+    };
+
+    let blocking_thread = started_rx.await.unwrap();
+    assert_ne!(blocking_thread, worker_thread);
+
+    let concurrent_progress = tokio::spawn(async { 42usize }).await.unwrap();
+    assert_eq!(concurrent_progress, 42);
+    assert!(!blocking_task.is_finished());
+
+    release_tx.send(()).unwrap();
+    let stats = blocking_task.await.unwrap();
+    assert_eq!(stats.files_count, 0);
+}

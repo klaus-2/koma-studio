@@ -34,7 +34,13 @@ pub async fn handle_component_interaction(
         return;
     }
 
-    let Ok(Some(proposal)) = state.rag.get_proposal(proposal_id) else {
+    let proposal_id = proposal_id.to_string();
+    let lookup_id = proposal_id.clone();
+    let Ok(Some(proposal)) = state
+        .rag
+        .run_blocking(move |store| store.get_proposal(&lookup_id))
+        .await
+    else {
         let _ = comp
             .create_response(
                 &ctx.http,
@@ -84,7 +90,12 @@ pub async fn handle_component_interaction(
 
     match action {
         "gh_cancel" => {
-            match state.rag.claim_proposal(proposal_id) {
+            let claim_id = proposal_id.clone();
+            match state
+                .rag
+                .run_blocking(move |store| store.claim_proposal(&claim_id))
+                .await
+            {
                 Ok(Some(_)) => {}
                 Ok(None) => {
                     let _ = comp
@@ -164,7 +175,12 @@ pub async fn handle_component_interaction(
             }
         }
         "gh_confirm_issue" | "gh_confirm_pr" => {
-            let claimed = match state.rag.claim_proposal(proposal_id) {
+            let claim_id = proposal_id.clone();
+            let claimed = match state
+                .rag
+                .run_blocking(move |store| store.claim_proposal(&claim_id))
+                .await
+            {
                 Ok(Some(claimed)) => claimed,
                 Ok(None) => {
                     let _ = comp
@@ -200,7 +216,7 @@ pub async fn handle_component_interaction(
                 .await
             {
                 error!("failed acknowledging confirmation click: {err:#}");
-                restore_proposal(&state, &claimed);
+                restore_proposal(&state, &claimed).await;
                 return;
             }
 
@@ -263,7 +279,7 @@ pub async fn handle_component_interaction(
                 }
                 Err(err) => {
                     error!("GitHub submission error: {err:#}");
-                    restore_proposal(&state, &claimed);
+                    restore_proposal(&state, &claimed).await;
                     let _ = comp
                         .edit_response(
                             &ctx.http,
@@ -298,7 +314,12 @@ pub async fn handle_modal_interaction(
         return;
     };
 
-    let Ok(Some(mut proposal)) = state.rag.get_proposal(proposal_id) else {
+    let proposal_id = proposal_id.to_string();
+    let Ok(Some(mut proposal)) = state
+        .rag
+        .run_blocking(move |store| store.get_proposal(&proposal_id))
+        .await
+    else {
         let _ = modal
             .create_response(
                 &ctx.http,
@@ -356,7 +377,12 @@ pub async fn handle_modal_interaction(
         }
     }
 
-    match state.rag.update_proposal(&proposal) {
+    let updated_proposal = proposal.clone();
+    match state
+        .rag
+        .run_blocking(move |store| store.update_proposal(&updated_proposal))
+        .await
+    {
         Ok(true) => {}
         Ok(false) => {
             let _ = modal
@@ -441,9 +467,15 @@ fn denial_message(denial: ProposalActionDenial) -> &'static str {
     }
 }
 
-fn restore_proposal(state: &BotState, proposal: &crate::rag::PendingProposal) {
-    if let Err(err) = state.rag.save_proposal(proposal) {
-        error!("failed restoring GitHub proposal {}: {err:#}", proposal.id);
+async fn restore_proposal(state: &BotState, proposal: &crate::rag::PendingProposal) {
+    let proposal_id = proposal.id.clone();
+    let proposal = proposal.clone();
+    if let Err(err) = state
+        .rag
+        .run_blocking(move |store| store.save_proposal(&proposal))
+        .await
+    {
+        error!("failed restoring GitHub proposal {proposal_id}: {err:#}");
     }
 }
 

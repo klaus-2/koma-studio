@@ -1,8 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
+use tokio::sync::{Mutex as AsyncMutex, MutexGuard};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use super::chunker::{is_test_or_noise_path, split_identifier_tokens, CodeChunk};
@@ -89,6 +90,7 @@ pub struct UnembeddedChunk {
 
 pub struct RagStore {
     conn: Mutex<Connection>,
+    sync_lock: AsyncMutex<()>,
 }
 
 fn proposal_from_row(row: &Row<'_>) -> rusqlite::Result<PendingProposal> {
@@ -254,7 +256,23 @@ impl RagStore {
 
         Ok(Self {
             conn: Mutex::new(conn),
+            sync_lock: AsyncMutex::new(()),
         })
+    }
+
+    pub(crate) fn try_lock_sync(&self) -> Option<MutexGuard<'_, ()>> {
+        self.sync_lock.try_lock().ok()
+    }
+
+    pub(crate) async fn run_blocking<T, F>(self: &Arc<Self>, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&RagStore) -> Result<T> + Send + 'static,
+    {
+        let store = Arc::clone(self);
+        tokio::task::spawn_blocking(move || f(&store))
+            .await
+            .context("RAG blocking task failed")?
     }
 
     pub fn get_file_hash(&self, file_path: &str) -> Result<Option<String>> {
