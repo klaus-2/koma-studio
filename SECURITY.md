@@ -78,10 +78,15 @@ Useful context when assessing an issue:
 - **API keys are user-provided** and stored locally. Reports about credentials
   leaking into logs, crash reports, bug reports or the Discord presence
   payload are especially welcome.
-- **Updates are signed** and verified before being applied. Anything that lets
-  an attacker bypass or downgrade that verification is critical.
-- **Certificate pinning** is applied to first-party endpoints
-  (`apps/tauri/src-tauri/src/security/`).
+- **Updates are signed** and verified before being applied. GitHub Releases
+  artifacts are verified with embedded Minisign/Ed25519 signatures; this is not
+  third-party TLS certificate pinning. Anything that lets an attacker bypass or
+  downgrade that verification is critical.
+- **Certificate pinning** is opt-in for first-party or self-hosted HTTPS
+  endpoints (`apps/tauri/src-tauri/src/security/`). Pins can be embedded at
+  build time and overridden at runtime; a non-empty value with no valid SHA-256
+  pin fails closed. Rotate by shipping a primary plus a backup SPKI pin (or an
+  intermediate pin) before the active certificate changes.
 - **Bug reports are opt-in and user-triggered.** They contain only what the
   user types and attaches.
 

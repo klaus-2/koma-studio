@@ -1,5 +1,7 @@
 fn main() {
     println!("cargo:rerun-if-env-changed=KOMA_EMBEDDED_MINI_BACKEND");
+    println!("cargo:rerun-if-env-changed=AUTH_API_CERT_PINS_SHA256");
+    println!("cargo:rerun-if-env-changed=UPDATE_SERVER_CERT_PINS_SHA256");
     let embedded = match std::env::var("KOMA_EMBEDDED_MINI_BACKEND").as_deref() {
         Ok("1") | Ok("true") | Ok("TRUE") => "1",
         _ => "0",
