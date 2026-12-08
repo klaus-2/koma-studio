@@ -2,6 +2,7 @@ import type express from "express";
 import type { Request, Response } from "express";
 
 import { authenticateBearerToken } from "../auth/middleware.js";
+import { asyncHandler } from "../http/async-handler.js";
 import { env } from "../config/env.js";
 import {
   createBanForUser,
@@ -43,10 +44,10 @@ import {
 } from "./_shared.js";
 
 export function registerFeedRoutes(app: express.Express): void {
-    app.get("/api/feed/profile", authenticateBearerToken, requireNoActiveBan, async (req: Request, res: Response) => {
+    app.get("/api/feed/profile", authenticateBearerToken, requireNoActiveBan, asyncHandler(async (req: Request, res: Response) => {
       const profile = await getFeedProfile(req.authUser!.sub);
       return res.status(200).json(profile);
-    });
+    }));
 
     app.patch(
       "/api/feed/profile",
@@ -54,7 +55,7 @@ export function registerFeedRoutes(app: express.Express): void {
       urlEncodedParser,
       authenticateBearerToken,
       requireNoActiveBan,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
         const profile = await upsertFeedProfile(
           req.authUser!.sub,
@@ -67,10 +68,10 @@ export function registerFeedRoutes(app: express.Express): void {
             error: tServer(resolveLocaleFromHeaders(req.headers), "feed.error.invalidProfile"),
           });
         }
-      },
+      }),
     );
 
-    app.get("/api/feed/posts", authenticateBearerToken, requireNoActiveBan, async (req: Request, res: Response) => {
+    app.get("/api/feed/posts", authenticateBearerToken, requireNoActiveBan, asyncHandler(async (req: Request, res: Response) => {
       try {
         const viewer = await ensureFeedViewerContext(req.authUser!.sub);
         const typeRaw = typeof req.query.type === "string" ? req.query.type.trim() : "all";
@@ -83,7 +84,7 @@ export function registerFeedRoutes(app: express.Express): void {
             error: tServer(resolveLocaleFromHeaders(req.headers), "feed.error.loadPostsFailed"),
           });
         }
-    });
+    }));
 
     app.post(
       "/api/feed/posts",
@@ -92,7 +93,7 @@ export function registerFeedRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireVerifiedEmail,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const viewer = await ensureFeedViewerContext(req.authUser!.sub);
           const post = await createFeedPost(viewer, req.body, {
@@ -106,7 +107,7 @@ export function registerFeedRoutes(app: express.Express): void {
             error: tServer(resolveLocaleFromHeaders(req.headers), "feed.error.createPostFailed"),
           });
         }
-      },
+      }),
     );
 
     app.patch(
@@ -116,7 +117,7 @@ export function registerFeedRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireVerifiedEmail,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const viewer = await ensureFeedViewerContext(req.authUser!.sub);
           const post = await updateFeedPost(viewer, req.body, {
@@ -128,7 +129,7 @@ export function registerFeedRoutes(app: express.Express): void {
             error: tServer(resolveLocaleFromHeaders(req.headers), "feed.error.updatePostFailed"),
           });
         }
-      },
+      }),
     );
 
     app.patch(
@@ -138,7 +139,7 @@ export function registerFeedRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireVerifiedEmail,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const viewer = await ensureFeedViewerContext(req.authUser!.sub);
           const post = await updateFeedPost(viewer, {
@@ -153,10 +154,10 @@ export function registerFeedRoutes(app: express.Express): void {
             error: tServer(resolveLocaleFromHeaders(req.headers), "feed.error.updatePostFailed"),
           });
         }
-      },
+      }),
     );
 
-    app.get("/api/feed/posts/:postId", authenticateBearerToken, requireNoActiveBan, async (req: Request, res: Response) => {
+    app.get("/api/feed/posts/:postId", authenticateBearerToken, requireNoActiveBan, asyncHandler(async (req: Request, res: Response) => {
       try {
         const viewer = await ensureFeedViewerContext(req.authUser!.sub);
         const postId = req.params.postId ?? "";
@@ -167,7 +168,7 @@ export function registerFeedRoutes(app: express.Express): void {
             error: tServer(resolveLocaleFromHeaders(req.headers), "feed.error.postNotFound"),
           });
       }
-    });
+    }));
 
     app.post(
       "/api/feed/posts/:postId/applications",
@@ -176,7 +177,7 @@ export function registerFeedRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireVerifiedEmail,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const viewer = await ensureFeedViewerContext(req.authUser!.sub);
           const postId = req.params.postId ?? "";
@@ -203,28 +204,28 @@ export function registerFeedRoutes(app: express.Express): void {
             error: tServer(resolveLocaleFromHeaders(req.headers), "feed.error.createApplicationFailed"),
           });
         }
-      },
+      }),
     );
 
     app.get(
       "/api/feed/applications/sent",
       authenticateBearerToken,
       requireNoActiveBan,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         const applications = await listSentFeedApplications(req.authUser!.sub);
         return res.status(200).json({ applications });
-      },
+      }),
     );
 
     app.get(
       "/api/feed/applications/received",
       authenticateBearerToken,
       requireNoActiveBan,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         const viewer = await ensureFeedViewerContext(req.authUser!.sub);
         const applications = await listReceivedFeedApplications(viewer);
         return res.status(200).json({ applications });
-      },
+      }),
     );
 
     app.patch(
@@ -233,7 +234,7 @@ export function registerFeedRoutes(app: express.Express): void {
       urlEncodedParser,
       authenticateBearerToken,
       requireNoActiveBan,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const viewer = await ensureFeedViewerContext(req.authUser!.sub);
           const applicationId = req.params.applicationId ?? "";
@@ -244,7 +245,7 @@ export function registerFeedRoutes(app: express.Express): void {
             error: tServer(resolveLocaleFromHeaders(req.headers), "feed.error.updateApplicationFailed"),
           });
         }
-      },
+      }),
     );
 
     app.post(
@@ -254,7 +255,7 @@ export function registerFeedRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireVerifiedEmail,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const body = asObject(req.body);
           const postId = typeof body?.postId === "string" ? body.postId.trim() : "";
@@ -281,7 +282,7 @@ export function registerFeedRoutes(app: express.Express): void {
             error: tServer(resolveLocaleFromHeaders(req.headers), "feed.error.createReportFailed"),
           });
         }
-      },
+      }),
     );
 
     app.get(
@@ -289,10 +290,10 @@ export function registerFeedRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireModerationAccess,
-      async (_req: Request, res: Response) => {
+      asyncHandler(async (_req: Request, res: Response) => {
         const reports = await listFeedReports();
         return res.status(200).json({ reports });
-      },
+      }),
     );
 
     app.patch(
@@ -302,7 +303,7 @@ export function registerFeedRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireModerationAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const body = asObject(req.body);
           const reportId = typeof body?.id === "string" ? body.id.trim() : "";
@@ -316,7 +317,7 @@ export function registerFeedRoutes(app: express.Express): void {
             error: tServer(resolveLocaleFromHeaders(req.headers), "feed.error.updateReportFailed"),
           });
         }
-      },
+      }),
     );
 
     app.get(
@@ -324,13 +325,13 @@ export function registerFeedRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireModerationAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         const viewer = await ensureFeedViewerContext(req.authUser!.sub);
         const typeRaw = typeof req.query.type === "string" ? req.query.type.trim() : "all";
         const type = typeRaw === "recruitment" || typeRaw === "showcase" ? typeRaw : "all";
         const posts = await listFeedPosts({ viewer, type, mine: false });
         return res.status(200).json({ posts });
-      },
+      }),
     );
 
     app.patch(
@@ -340,7 +341,7 @@ export function registerFeedRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireModerationAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const viewer = await ensureFeedViewerContext(req.authUser!.sub);
           const post = await updateFeedPost(viewer, req.body, {
@@ -352,7 +353,7 @@ export function registerFeedRoutes(app: express.Express): void {
             error: tServer(resolveLocaleFromHeaders(req.headers), "feed.error.updateModerationFailed"),
           });
         }
-      },
+      }),
     );
 
     app.get(
@@ -360,14 +361,14 @@ export function registerFeedRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireBanManagementAccess,
-      async (_req: Request, res: Response) => {
+      asyncHandler(async (_req: Request, res: Response) => {
         const bans = (await listModerationBans()).map((ban) => ({
           banId: ban.banId,
           activeBan: ban.presentation,
           matchedTargets: ban.matchedTargets,
         }));
         return res.status(200).json({ bans });
-      },
+      }),
     );
 
     app.post(
@@ -377,7 +378,7 @@ export function registerFeedRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireBanManagementAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const body = asObject(req.body);
           const targetUserId = typeof body?.targetUserId === "string" ? body.targetUserId.trim() : "";
@@ -419,7 +420,7 @@ export function registerFeedRoutes(app: express.Express): void {
             error: tServer(resolveLocaleFromHeaders(req.headers), "feed.error.createBanFailed"),
           });
         }
-      },
+      }),
     );
 
     app.patch(
@@ -429,7 +430,7 @@ export function registerFeedRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireBanManagementAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const body = asObject(req.body);
           const banId = typeof body?.banId === "string" ? body.banId.trim() : "";
@@ -454,7 +455,7 @@ export function registerFeedRoutes(app: express.Express): void {
             error: tServer(resolveLocaleFromHeaders(req.headers), "feed.error.updateBanFailed"),
           });
         }
-      },
+      }),
     );
 
 }

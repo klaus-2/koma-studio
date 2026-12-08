@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, inArray, isNull, or } from "drizzle-orm";
+import { and, count, desc, eq, gt, ilike, inArray, isNull, lte, or } from "drizzle-orm";
 
 import { db } from "../db/client.js";
 import {
@@ -39,30 +39,106 @@ const sanitizeOptionalText = (value: unknown, maxLength: number): string | null 
   return normalized || null;
 };
 
-const getActiveBanForUser = async (userId: string): Promise<{ id: string; reason: string; expiresAt: string | null } | null> => {
-  const rows = await db
-    .select()
-    .from(userBan)
-    .where(eq(userBan.targetUserId, userId))
-    .orderBy(desc(userBan.createdAt));
+interface ActiveBanSummary {
+  id: string;
+  reason: string;
+  expiresAt: string | null;
+}
 
-  const active = rows.find((row) =>
-    isBanActive({
-      startsAt: row.startsAt,
-      expiresAt: row.expiresAt,
-      liftedAt: row.liftedAt,
-    }),
+interface BanActivityRow {
+  id: string;
+  targetUserId: string | null;
+  reason: string;
+  startsAt: Date | null;
+  expiresAt: Date | null;
+  liftedAt: Date | null;
+  createdAt: Date;
+}
+
+/** SQL form of `isBanActive`: not lifted, already started, not yet expired. */
+export const activeBanCondition = (now: Date) =>
+  and(
+    or(isNull(userBan.liftedAt), gt(userBan.liftedAt, now)),
+    or(isNull(userBan.startsAt), lte(userBan.startsAt, now)),
+    or(isNull(userBan.expiresAt), gt(userBan.expiresAt, now)),
   );
 
-  if (!active) {
-    return null;
+const STAFF_APP_ROLES = ["moderator", "admin", "owner"] as const;
+
+const toActiveBanSummary = (row: {
+  id: string;
+  reason: string;
+  expiresAt: Date | null;
+}): ActiveBanSummary => ({
+  id: row.id,
+  reason: row.reason,
+  expiresAt: row.expiresAt?.toISOString() ?? null,
+});
+
+const pickNewestActiveBan = (rows: BanActivityRow[], now: Date): ActiveBanSummary | null => {
+  const active = rows.find((row) =>
+    isBanActive(
+      {
+        startsAt: row.startsAt,
+        expiresAt: row.expiresAt,
+        liftedAt: row.liftedAt,
+      },
+      now,
+    ),
+  );
+  return active ? toActiveBanSummary(active) : null;
+};
+
+const loadActiveBansForUsers = async (
+  userIds: string[],
+  now: Date,
+): Promise<Map<string, ActiveBanSummary>> => {
+  const bansByUser = new Map<string, ActiveBanSummary>();
+  if (userIds.length === 0) {
+    return bansByUser;
   }
 
-  return {
-    id: active.id,
-    reason: active.reason,
-    expiresAt: active.expiresAt?.toISOString() ?? null,
-  };
+  const rows = await db
+    .select({
+      id: userBan.id,
+      targetUserId: userBan.targetUserId,
+      reason: userBan.reason,
+      startsAt: userBan.startsAt,
+      expiresAt: userBan.expiresAt,
+      liftedAt: userBan.liftedAt,
+      createdAt: userBan.createdAt,
+    })
+    .from(userBan)
+    .where(and(inArray(userBan.targetUserId, userIds), activeBanCondition(now)))
+    .orderBy(desc(userBan.createdAt));
+
+  const grouped = new Map<string, BanActivityRow[]>();
+  for (const row of rows) {
+    if (!row.targetUserId) {
+      continue;
+    }
+    const bucket = grouped.get(row.targetUserId) ?? [];
+    bucket.push(row);
+    grouped.set(row.targetUserId, bucket);
+  }
+
+  for (const [userId, userRows] of grouped) {
+    const active = pickNewestActiveBan(userRows, now);
+    if (active) {
+      bansByUser.set(userId, active);
+    }
+  }
+  return bansByUser;
+};
+
+const getActiveBanForUser = async (userId: string): Promise<ActiveBanSummary | null> => {
+  const bans = await loadActiveBansForUsers([userId], new Date());
+  return bans.get(userId) ?? null;
+};
+
+export const readCount = (rows: ReadonlyArray<{ total: number | string }>): number => {
+  const numeric = Number(rows[0]?.total ?? 0);
+  return Number.isFinite(numeric) ? numeric : 0;
 };
 
 export const buildAdminPermissions = (role: AppRole) => ({
@@ -93,21 +169,24 @@ export const getAdminOverview = async (): Promise<{
     feedProfileStatus: string | null;
   }>;
 }> => {
+  const now = new Date();
   const [
-    users,
+    totalUsersRows,
+    staffUsersRows,
     reports,
     posts,
-    bans,
+    activeBanRows,
     publishedGuideEntries,
     publishedResourceEntries,
     recentUsersRows,
   ] = await Promise.all([
-    db.select().from(user),
-    db.select({ id: feedReport.id }).from(feedReport).where(inArray(feedReport.status, ["open", "reviewing"])),
-    db.select({ id: feedPost.id }).from(feedPost).where(inArray(feedPost.moderationStatus, ["flagged", "hidden"])),
-    db.select().from(userBan).orderBy(desc(userBan.createdAt)),
-    db.select({ id: guideEntry.id }).from(guideEntry).where(eq(guideEntry.status, "published")),
-    db.select({ id: resourceEntry.id }).from(resourceEntry).where(eq(resourceEntry.status, "published")),
+    db.select({ total: count() }).from(user),
+    db.select({ total: count() }).from(user).where(inArray(user.appRole, [...STAFF_APP_ROLES])),
+    db.select({ total: count() }).from(feedReport).where(inArray(feedReport.status, ["open", "reviewing"])),
+    db.select({ total: count() }).from(feedPost).where(inArray(feedPost.moderationStatus, ["flagged", "hidden"])),
+    db.select({ total: count() }).from(userBan).where(activeBanCondition(now)),
+    db.select({ total: count() }).from(guideEntry).where(eq(guideEntry.status, "published")),
+    db.select({ total: count() }).from(resourceEntry).where(eq(resourceEntry.status, "published")),
     db
       .select({
         id: user.id,
@@ -123,23 +202,15 @@ export const getAdminOverview = async (): Promise<{
       .limit(8),
   ]);
 
-  const activeBans = bans.filter((row) =>
-    isBanActive({
-      startsAt: row.startsAt,
-      expiresAt: row.expiresAt,
-      liftedAt: row.liftedAt,
-    }),
-  );
-
   return {
     metrics: {
-      totalUsers: users.length,
-      staffUsers: users.filter((row) => normalizeAppRole(row.appRole) !== "user").length,
-      openReports: reports.length,
-      flaggedPosts: posts.length,
-      activeBans: activeBans.length,
-      publishedGuides: publishedGuideEntries.length,
-      publishedResources: publishedResourceEntries.length,
+      totalUsers: readCount(totalUsersRows),
+      staffUsers: readCount(staffUsersRows),
+      openReports: readCount(reports),
+      flaggedPosts: readCount(posts),
+      activeBans: readCount(activeBanRows),
+      publishedGuides: readCount(publishedGuideEntries),
+      publishedResources: readCount(publishedResourceEntries),
     },
     recentUsers: recentUsersRows.map((row) => ({
       id: row.id,
@@ -177,37 +248,45 @@ export const listAdminUsers = async (params: {
     filters.push(eq(user.emailVerified, false));
   }
 
-  const rows = await db
-    .select({
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      emailVerified: user.emailVerified,
-      appRole: user.appRole,
-      createdAt: user.createdAt,
-      lastLoginAt: user.lastLoginAt,
-      feedProfileStatus: feedProfile.status,
-    })
-    .from(user)
-    .leftJoin(feedProfile, eq(feedProfile.userId, user.id))
-    .where(filters.length > 0 ? and(...filters) : undefined)
-    .orderBy(desc(user.createdAt));
+  const where = filters.length > 0 ? and(...filters) : undefined;
+  const now = new Date();
+  const [countRows, pagedRows] = await Promise.all([
+    db.select({ total: count() }).from(user).where(where),
+    db
+      .select({
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        emailVerified: user.emailVerified,
+        appRole: user.appRole,
+        createdAt: user.createdAt,
+        lastLoginAt: user.lastLoginAt,
+        feedProfileStatus: feedProfile.status,
+      })
+      .from(user)
+      .leftJoin(feedProfile, eq(feedProfile.userId, user.id))
+      .where(where)
+      .orderBy(desc(user.createdAt))
+      .limit(pageSize)
+      .offset((page - 1) * pageSize),
+  ]);
 
-  const total = rows.length;
-  const pagedRows = rows.slice((page - 1) * pageSize, page * pageSize);
-  const activeBanLookups = await Promise.all(pagedRows.map((row) => getActiveBanForUser(row.id)));
+  const activeBans = await loadActiveBansForUsers(
+    pagedRows.map((row) => row.id),
+    now,
+  );
 
   return {
     page,
     pageSize,
-    total,
-    users: pagedRows.map((row, index) => ({
+    total: readCount(countRows),
+    users: pagedRows.map((row) => ({
       ...row,
       appRole: normalizeAppRole(row.appRole),
       createdAt: row.createdAt.toISOString(),
       lastLoginAt: row.lastLoginAt?.toISOString() ?? null,
       feedProfileStatus: row.feedProfileStatus ?? null,
-      activeBan: activeBanLookups[index],
+      activeBan: activeBans.get(row.id) ?? null,
     })),
   };
 };

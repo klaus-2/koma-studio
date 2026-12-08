@@ -2,6 +2,7 @@ import type express from "express";
 import type { Request, Response } from "express";
 
 import { authenticateBearerToken } from "../auth/middleware.js";
+import { asyncHandler } from "../http/async-handler.js";
 import { modelReviewMutationLimiter } from "../security/rate-limiter.js";
 import {
   deleteModelReview,
@@ -27,7 +28,7 @@ import {
 } from "./_shared.js";
 
 export function registerModelReviewsRoutes(app: express.Express): void {
-    app.get("/api/model-reviews/leaderboard", authenticateBearerToken, requireNoActiveBan, async (req: Request, res: Response) => {
+    app.get("/api/model-reviews/leaderboard", authenticateBearerToken, requireNoActiveBan, asyncHandler(async (req: Request, res: Response) => {
       try {
         const filters: ModelReviewQueryFilters = {
           ranking: parseModelReviewRankingMetric(req.query.ranking),
@@ -48,9 +49,9 @@ export function registerModelReviewsRoutes(app: express.Express): void {
         });
         return res.status(500).json({ error: tServer(resolveLocaleFromHeaders(req.headers), "modelReviews.error.rankingLoadFailed") });
       }
-    });
+    }));
 
-    app.get("/api/model-reviews/models/:modelId", authenticateBearerToken, requireNoActiveBan, async (req: Request, res: Response) => {
+    app.get("/api/model-reviews/models/:modelId", authenticateBearerToken, requireNoActiveBan, asyncHandler(async (req: Request, res: Response) => {
       try {
         const modelId = parseTrimmedQuery(req.params.modelId);
         if (!modelId) {
@@ -81,7 +82,7 @@ export function registerModelReviewsRoutes(app: express.Express): void {
           error: statusCode === 404 ? invalidModelMessage : tServer(resolveLocaleFromHeaders(req.headers), "modelReviews.error.modelDetailsLoadFailed"),
         });
       }
-    });
+    }));
 
     app.put(
       "/api/model-reviews/models/:modelId/my-review",
@@ -91,7 +92,7 @@ export function registerModelReviewsRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireVerifiedEmail,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const modelId = parseTrimmedQuery(req.params.modelId);
           if (!modelId) {
@@ -135,7 +136,7 @@ export function registerModelReviewsRoutes(app: express.Express): void {
                   : tServer(resolveLocaleFromHeaders(req.headers), "modelReviews.error.reviewSaveFailed"),
           });
         }
-      },
+      }),
     );
 
     app.delete(
@@ -144,7 +145,7 @@ export function registerModelReviewsRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireVerifiedEmail,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const modelId = parseTrimmedQuery(req.params.modelId);
           if (!modelId) {
@@ -173,7 +174,7 @@ export function registerModelReviewsRoutes(app: express.Express): void {
             error: statusCode === 404 ? invalidModelMessage : tServer(resolveLocaleFromHeaders(req.headers), "modelReviews.error.reviewRemoveFailed"),
           });
         }
-      },
+      }),
     );
 
 }

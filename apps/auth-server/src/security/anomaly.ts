@@ -14,6 +14,183 @@ export interface AnomalyCheck {
   severity: "low" | "medium" | "high" | "critical";
 }
 
+const FAILED_LOGIN_TTL_MS = 15 * 60 * 1000;
+const RECENT_IPS_TTL_SEC = 60 * 60;
+const LAST_LOGIN_TTL_SEC = 24 * 60 * 60;
+const RECENT_IPS_TTL_MS = RECENT_IPS_TTL_SEC * 1000;
+const LAST_LOGIN_TTL_MS = LAST_LOGIN_TTL_SEC * 1000;
+export const MEMORY_COUNTER_MAX_ENTRIES = 10_000;
+export const MEMORY_RECENT_IPS_MAX_ENTRIES = 10_000;
+export const MEMORY_RECENT_IPS_PER_USER_MAX = 64;
+export const MEMORY_LAST_LOGIN_MAX_ENTRIES = 10_000;
+
+interface MemoryCounter {
+  count: number;
+  expiresAt: number;
+}
+
+interface MemoryRecentIpsEntry {
+  ips: Map<string, number>;
+  touchedAt: number;
+}
+
+interface MemoryLastLoginEntry {
+  ip: string;
+  userAgent: string;
+  timestamp: string;
+  touchedAt: number;
+}
+
+interface PrunableEntry {
+  touchedAt?: number;
+  expiresAt?: number;
+}
+
+const memoryCounters = new Map<string, MemoryCounter>();
+const memoryRecentIps = new Map<string, MemoryRecentIpsEntry>();
+const memoryLastLogin = new Map<string, MemoryLastLoginEntry>();
+
+const touchBoundedMap = <T>(map: Map<string, T>, key: string, value: T): void => {
+  if (map.has(key)) {
+    map.delete(key);
+  }
+  map.set(key, value);
+};
+
+export const pruneExpiredThenOldest = (
+  map: Map<string, PrunableEntry>,
+  maxEntries: number,
+  isExpired: (entry: PrunableEntry, now: number) => boolean,
+  now: number,
+): void => {
+  for (const [key, entry] of map) {
+    if (isExpired(entry, now)) {
+      map.delete(key);
+    }
+  }
+  while (map.size > maxEntries) {
+    const oldestKey = map.keys().next().value;
+    if (typeof oldestKey !== "string") {
+      break;
+    }
+    map.delete(oldestKey);
+  }
+};
+
+/**
+ * Amortized O(1) eviction for maps maintained in monotonic timestamp order via
+ * `touchBoundedMap`: removes expired entries from the head until the first live
+ * entry, then evicts the oldest remaining entries while above `maxEntries`.
+ */
+const pruneOrderedMap = <T>(
+  map: Map<string, T>,
+  maxEntries: number,
+  isExpired: (entry: T, now: number) => boolean,
+  now: number,
+): void => {
+  for (const [key, entry] of map) {
+    if (!isExpired(entry, now)) {
+      break;
+    }
+    map.delete(key);
+  }
+  while (map.size > maxEntries) {
+    const oldestKey = map.keys().next().value;
+    if (typeof oldestKey !== "string") {
+      break;
+    }
+    map.delete(oldestKey);
+  }
+};
+
+const bumpMemoryCounter = (key: string): number => {
+  const now = Date.now();
+  const entry = memoryCounters.get(key);
+  const count = entry && entry.expiresAt > now ? entry.count + 1 : 1;
+  touchBoundedMap(memoryCounters, key, {
+    count,
+    expiresAt: now + FAILED_LOGIN_TTL_MS,
+  });
+  pruneOrderedMap(
+    memoryCounters,
+    MEMORY_COUNTER_MAX_ENTRIES,
+    (candidate, current) => candidate.expiresAt <= current,
+    now,
+  );
+  return count;
+};
+
+const rememberMemoryRecentIps = (
+  userId: string,
+  ips: Map<string, number>,
+  now: number,
+): void => {
+  touchBoundedMap(memoryRecentIps, userId, { ips, touchedAt: now });
+  pruneOrderedMap(
+    memoryRecentIps,
+    MEMORY_RECENT_IPS_MAX_ENTRIES,
+    (candidate, current) => current - candidate.touchedAt > RECENT_IPS_TTL_MS,
+    now,
+  );
+};
+
+const rememberMemoryLastLogin = (
+  userId: string,
+  value: { ip: string; userAgent: string; timestamp: string },
+): void => {
+  const now = Date.now();
+  touchBoundedMap(memoryLastLogin, userId, { ...value, touchedAt: now });
+  pruneOrderedMap(
+    memoryLastLogin,
+    MEMORY_LAST_LOGIN_MAX_ENTRIES,
+    (candidate, current) => current - candidate.touchedAt > LAST_LOGIN_TTL_MS,
+    now,
+  );
+};
+
+/** Test-only sizes so unit tests can prove the caps without allocating 10k keys. */
+export const anomalyMemoryMapSizes = (): {
+  counters: number;
+  recentIps: number;
+  lastLogin: number;
+  maxRecentIpsPerUser: number;
+} => {
+  let maxRecentIpsPerUser = 0;
+  for (const entry of memoryRecentIps.values()) {
+    if (entry.ips.size > maxRecentIpsPerUser) {
+      maxRecentIpsPerUser = entry.ips.size;
+    }
+  }
+  return {
+    counters: memoryCounters.size,
+    recentIps: memoryRecentIps.size,
+    lastLogin: memoryLastLogin.size,
+    maxRecentIpsPerUser,
+  };
+};
+
+export const resetAnomalyMemoryForTests = (): void => {
+  memoryCounters.clear();
+  memoryRecentIps.clear();
+  memoryLastLogin.clear();
+};
+
+const readMemoryCounter = (key: string): number => {
+  const entry = memoryCounters.get(key);
+  if (!entry) return 0;
+  if (entry.expiresAt <= Date.now()) {
+    memoryCounters.delete(key);
+    return 0;
+  }
+  return entry.count;
+};
+
+const clearMemoryCounter = (key: string): void => {
+  memoryCounters.delete(key);
+};
+
+const redisUsable = (): boolean => redisClient.isReady;
+
 const normalizeIpAddress = (ipAddress: string): string => {
   const value = ipAddress.trim().toLowerCase();
 
@@ -52,11 +229,17 @@ export const recordSecurityLog = async (
   });
 };
 
+export interface DetectLoginAnomalyDeps {
+  recordSecurityLog?: typeof recordSecurityLog;
+}
+
 export const detectLoginAnomaly = async (
   userId: string,
   ipAddress: string,
   userAgent: string,
+  deps?: DetectLoginAnomalyDeps,
 ): Promise<AnomalyCheck> => {
+  const writeSecurityLog = deps?.recordSecurityLog ?? recordSecurityLog;
   const normalizedIp = normalizeIpAddress(ipAddress);
   const now = Date.now();
   const oneHourAgo = now - 60 * 60 * 1000;
@@ -79,6 +262,7 @@ export const detectLoginAnomaly = async (
       });
 
       await redisClient.zRemRangeByScore(recentIpsKey, 0, oneHourAgo);
+      await redisClient.expire(recentIpsKey, RECENT_IPS_TTL_SEC);
 
       uniqueIps = await redisClient.zRange(recentIpsKey, 0, -1);
       lastLogin = await redisClient.hGetAll(lastLoginKey);
@@ -87,24 +271,34 @@ export const detectLoginAnomaly = async (
       lastLogin = {};
     }
   } else {
-    const ips = memoryRecentIps.get(userId) ?? new Map<string, number>();
-    ips.set(normalizedIp, now);
-    for (const [ip, score] of ips) {
-      if (score <= oneHourAgo) {
-        ips.delete(ip);
-      }
-    }
-    memoryRecentIps.set(userId, ips);
+    const storedIps = memoryRecentIps.get(userId);
+    const ips =
+      storedIps && now - storedIps.touchedAt <= RECENT_IPS_TTL_MS
+        ? storedIps.ips
+        : new Map<string, number>();
+    touchBoundedMap(ips, normalizedIp, now);
+    pruneOrderedMap(
+      ips,
+      MEMORY_RECENT_IPS_PER_USER_MAX,
+      (score) => score <= oneHourAgo,
+      now,
+    );
+    rememberMemoryRecentIps(userId, ips, now);
     uniqueIps = [...ips.keys()];
 
-    const stored = memoryLastLogin.get(userId);
+    const storedEntry = memoryLastLogin.get(userId);
+    const stored =
+      storedEntry && now - storedEntry.touchedAt <= LAST_LOGIN_TTL_MS ? storedEntry : undefined;
+    if (storedEntry && !stored) {
+      memoryLastLogin.delete(userId);
+    }
     lastLogin = stored
       ? { ip: stored.ip, userAgent: stored.userAgent, timestamp: stored.timestamp }
       : {};
   }
 
   if (uniqueIps.length > 5) {
-    await recordSecurityLog(userId, "anomaly_multiple_ips", "warning", ipAddress, userAgent, {
+    await writeSecurityLog(userId, "anomaly_multiple_ips", "warning", ipAddress, userAgent, {
       uniqueIps: uniqueIps.length,
     });
 
@@ -121,7 +315,7 @@ export const detectLoginAnomaly = async (
       const delta = now - previousTimestamp;
       if (delta < 10 * 60 * 1000) {
         const retryAfterSeconds = Math.max(1, Math.ceil((10 * 60 * 1000 - delta) / 1000));
-        await recordSecurityLog(userId, "anomaly_impossible_travel", "critical", ipAddress, userAgent, {
+        await writeSecurityLog(userId, "anomaly_impossible_travel", "critical", ipAddress, userAgent, {
           previousIp: lastLogin.ip,
           currentIp: normalizedIp,
           deltaSeconds: Math.floor(delta / 1000),
@@ -138,7 +332,7 @@ export const detectLoginAnomaly = async (
   }
 
   if (lastLogin.userAgent && lastLogin.userAgent !== userAgent) {
-    await recordSecurityLog(userId, "anomaly_user_agent_change", "warning", ipAddress, userAgent, {
+    await writeSecurityLog(userId, "anomaly_user_agent_change", "warning", ipAddress, userAgent, {
       previousUserAgent: lastLogin.userAgent,
     });
 
@@ -156,10 +350,11 @@ export const detectLoginAnomaly = async (
         userAgent,
         timestamp: String(now),
       });
+      await redisClient.expire(lastLoginKey, LAST_LOGIN_TTL_SEC);
     } catch {
     }
   } else {
-    memoryLastLogin.set(userId, {
+    rememberMemoryLastLogin(userId, {
       ip: normalizedIp,
       userAgent,
       timestamp: String(now),
@@ -180,47 +375,6 @@ export interface FailedLoginCounts {
 const failedAccountKey = (email: string): string => `login:failed:account:${email}`;
 const failedClientKey = (email: string, ipAddress: string): string =>
   `login:failed:client:${email}:${ipAddress}`;
-
-const FAILED_LOGIN_TTL_MS = 15 * 60 * 1000;
-
-interface MemoryCounter {
-  count: number;
-  expiresAt: number;
-}
-
-const memoryCounters = new Map<string, MemoryCounter>();
-const memoryRecentIps = new Map<string, Map<string, number>>();
-const memoryLastLogin = new Map<
-  string,
-  { ip: string; userAgent: string; timestamp: string }
->();
-
-const bumpMemoryCounter = (key: string): number => {
-  const now = Date.now();
-  const entry = memoryCounters.get(key);
-  const count = entry && entry.expiresAt > now ? entry.count + 1 : 1;
-  memoryCounters.set(key, {
-    count,
-    expiresAt: now + FAILED_LOGIN_TTL_MS,
-  });
-  return count;
-};
-
-const readMemoryCounter = (key: string): number => {
-  const entry = memoryCounters.get(key);
-  if (!entry) return 0;
-  if (entry.expiresAt <= Date.now()) {
-    memoryCounters.delete(key);
-    return 0;
-  }
-  return entry.count;
-};
-
-const clearMemoryCounter = (key: string): void => {
-  memoryCounters.delete(key);
-};
-
-const redisUsable = (): boolean => redisClient.isReady;
 
 /**
  * Counts a failure twice: per account (so rotating the source address cannot

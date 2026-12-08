@@ -2,6 +2,7 @@ import type express from "express";
 import type { Request, Response } from "express";
 
 import { authenticateBearerToken } from "../auth/middleware.js";
+import { asyncHandler } from "../http/async-handler.js";
 import { env } from "../config/env.js";
 import {
   buildAdminPermissions,
@@ -66,7 +67,7 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireAdminPanelAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         const viewer = await ensureFeedViewerContext(req.authUser!.sub);
         const [overview, authenticatedUser] = await Promise.all([
           getAdminOverview(),
@@ -82,7 +83,7 @@ export function registerAdminRoutes(app: express.Express): void {
           permissions: buildAdminPermissions(viewer.appRole),
           overview,
         });
-      },
+      }),
     );
 
     app.get(
@@ -90,7 +91,7 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireManageUsersAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         const payload = await listAdminUsers({
           query: typeof req.query.q === "string" ? req.query.q : undefined,
           role: typeof req.query.role === "string" ? req.query.role : undefined,
@@ -99,7 +100,7 @@ export function registerAdminRoutes(app: express.Express): void {
           pageSize: typeof req.query.pageSize === "string" ? Number(req.query.pageSize) : undefined,
         });
         return res.status(200).json(payload);
-      },
+      }),
     );
 
     app.get(
@@ -107,7 +108,7 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireManageUsersAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const userId = typeof req.params.userId === "string" ? req.params.userId : "";
           const payload = await getAdminUserDetail(userId, resolveLocaleFromHeaders(req.headers));
@@ -117,7 +118,7 @@ export function registerAdminRoutes(app: express.Express): void {
             error: tServer(resolveLocaleFromHeaders(req.headers), "auth.error.userNotFound"),
           });
         }
-      },
+      }),
     );
 
     app.patch(
@@ -127,7 +128,7 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireManageUsersAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const actor = await ensureFeedViewerContext(req.authUser!.sub);
           const userId = typeof req.params.userId === "string" ? req.params.userId : "";
@@ -143,7 +144,7 @@ export function registerAdminRoutes(app: express.Express): void {
             error: tServer(resolveLocaleFromHeaders(req.headers), "auth.admin.userUpdateFailed"),
           });
         }
-      },
+      }),
     );
 
     app.get(
@@ -151,10 +152,10 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireAdminPanelAccess,
-      async (_req: Request, res: Response) => {
+      asyncHandler(async (_req: Request, res: Response) => {
         const profiles = await listAdminFeedProfiles();
         return res.status(200).json({ profiles });
-      },
+      }),
     );
 
     app.get(
@@ -162,10 +163,10 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireAdminPanelAccess,
-      async (_req: Request, res: Response) => {
+      asyncHandler(async (_req: Request, res: Response) => {
         const applications = await listAdminFeedApplications();
         return res.status(200).json({ applications });
-      },
+      }),
     );
 
     app.get(
@@ -173,13 +174,13 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireAdminPanelAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         const viewer = await ensureFeedViewerContext(req.authUser!.sub);
         const typeRaw = typeof req.query.type === "string" ? req.query.type.trim() : "all";
         const type = typeRaw === "recruitment" || typeRaw === "showcase" ? typeRaw : "all";
         const posts = await listFeedPosts({ viewer, type, mine: false });
         return res.status(200).json({ posts });
-      },
+      }),
     );
 
     app.patch(
@@ -189,7 +190,7 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireModerationAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const viewer = await ensureFeedViewerContext(req.authUser!.sub);
           const post = await updateFeedPost(
@@ -208,7 +209,7 @@ export function registerAdminRoutes(app: express.Express): void {
             error: tServer(resolveLocaleFromHeaders(req.headers), "feed.error.updatePostFailed"),
           });
         }
-      },
+      }),
     );
 
     app.get(
@@ -216,10 +217,10 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireModerationAccess,
-      async (_req: Request, res: Response) => {
+      asyncHandler(async (_req: Request, res: Response) => {
         const reports = await listFeedReports();
         return res.status(200).json({ reports });
-      },
+      }),
     );
 
     app.patch(
@@ -229,7 +230,7 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireModerationAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const reportId = typeof req.params.reportId === "string" ? req.params.reportId : "";
           const report = await updateFeedReport(req.authUser!.sub, reportId, req.body);
@@ -239,7 +240,7 @@ export function registerAdminRoutes(app: express.Express): void {
             error: tServer(resolveLocaleFromHeaders(req.headers), "feed.error.updateReportFailed"),
           });
         }
-      },
+      }),
     );
 
     app.get(
@@ -247,14 +248,14 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireBanManagementAccess,
-      async (_req: Request, res: Response) => {
+      asyncHandler(async (_req: Request, res: Response) => {
         const bans = (await listModerationBans()).map((ban) => ({
           banId: ban.banId,
           activeBan: ban.presentation,
           matchedTargets: ban.matchedTargets,
         }));
         return res.status(200).json({ bans });
-      },
+      }),
     );
 
     app.post(
@@ -264,7 +265,7 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireBanManagementAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const body = asObject(req.body);
           const targetUserId = typeof body?.targetUserId === "string" ? body.targetUserId.trim() : "";
@@ -307,7 +308,7 @@ export function registerAdminRoutes(app: express.Express): void {
             error: tServer(resolveLocaleFromHeaders(req.headers), "feed.error.createBanFailed"),
           });
         }
-      },
+      }),
     );
 
     app.patch(
@@ -317,7 +318,7 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireBanManagementAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const body = asObject(req.body);
           const banId = typeof req.params.banId === "string" ? req.params.banId : "";
@@ -339,7 +340,7 @@ export function registerAdminRoutes(app: express.Express): void {
             error: tServer(resolveLocaleFromHeaders(req.headers), "feed.error.updateBanFailed"),
           });
         }
-      },
+      }),
     );
 
     app.get(
@@ -347,10 +348,10 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireManageContentAccess,
-      async (_req: Request, res: Response) => {
+      asyncHandler(async (_req: Request, res: Response) => {
         const catalog = await getAdminGuideCatalog();
         return res.status(200).json(catalog);
-      },
+      }),
     );
 
     app.post(
@@ -360,14 +361,14 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireManageContentAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const category = await createGuideCategory(req.body);
           return res.status(201).json(category);
         } catch (error) {
           return res.status(400).json({ error: tServer(resolveLocaleFromHeaders(req.headers), "contentCatalog.error.failedToCreateGuideCategory") });
         }
-      },
+      }),
     );
 
     app.patch(
@@ -377,7 +378,7 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireManageContentAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const categoryId = typeof req.params.categoryId === "string" ? req.params.categoryId : "";
           const category = await updateGuideCategory(categoryId, req.body);
@@ -385,7 +386,7 @@ export function registerAdminRoutes(app: express.Express): void {
         } catch (error) {
           return res.status(400).json({ error: tServer(resolveLocaleFromHeaders(req.headers), "contentCatalog.error.failedToUpdateGuideCategory") });
         }
-      },
+      }),
     );
 
     app.delete(
@@ -393,11 +394,11 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireManageContentAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         const categoryId = typeof req.params.categoryId === "string" ? req.params.categoryId : "";
         await deleteGuideCategory(categoryId);
         return res.status(204).send();
-      },
+      }),
     );
 
     app.post(
@@ -407,14 +408,14 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireManageContentAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const entry = await createGuideEntry(req.body);
           return res.status(201).json(entry);
         } catch (error) {
           return res.status(400).json({ error: tServer(resolveLocaleFromHeaders(req.headers), "contentCatalog.error.failedToCreateGuide") });
         }
-      },
+      }),
     );
 
     app.patch(
@@ -424,7 +425,7 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireManageContentAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const entryId = typeof req.params.entryId === "string" ? req.params.entryId : "";
           const entry = await updateGuideEntry(entryId, req.body);
@@ -432,7 +433,7 @@ export function registerAdminRoutes(app: express.Express): void {
         } catch (error) {
           return res.status(400).json({ error: tServer(resolveLocaleFromHeaders(req.headers), "contentCatalog.error.failedToUpdateGuide") });
         }
-      },
+      }),
     );
 
     app.delete(
@@ -440,11 +441,11 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireManageContentAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         const entryId = typeof req.params.entryId === "string" ? req.params.entryId : "";
         await deleteGuideEntry(entryId);
         return res.status(204).send();
-      },
+      }),
     );
 
     app.get(
@@ -452,10 +453,10 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireManageContentAccess,
-      async (_req: Request, res: Response) => {
+      asyncHandler(async (_req: Request, res: Response) => {
         const catalog = await getAdminResourceCatalog();
         return res.status(200).json(catalog);
-      },
+      }),
     );
 
     app.post(
@@ -465,14 +466,14 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireManageContentAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const category = await createResourceCategory(req.body);
           return res.status(201).json(category);
         } catch (error) {
           return res.status(400).json({ error: tServer(resolveLocaleFromHeaders(req.headers), "contentCatalog.error.failedToCreateResourceCategory") });
         }
-      },
+      }),
     );
 
     app.patch(
@@ -482,7 +483,7 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireManageContentAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const categoryId = typeof req.params.categoryId === "string" ? req.params.categoryId : "";
           const category = await updateResourceCategory(categoryId, req.body);
@@ -490,7 +491,7 @@ export function registerAdminRoutes(app: express.Express): void {
         } catch (error) {
           return res.status(400).json({ error: tServer(resolveLocaleFromHeaders(req.headers), "contentCatalog.error.failedToUpdateResourceCategory") });
         }
-      },
+      }),
     );
 
     app.delete(
@@ -498,11 +499,11 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireManageContentAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         const categoryId = typeof req.params.categoryId === "string" ? req.params.categoryId : "";
         await deleteResourceCategory(categoryId);
         return res.status(204).send();
-      },
+      }),
     );
 
     app.post(
@@ -512,14 +513,14 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireManageContentAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const entry = await createResourceEntry(req.body);
           return res.status(201).json(entry);
         } catch (error) {
           return res.status(400).json({ error: tServer(resolveLocaleFromHeaders(req.headers), "contentCatalog.error.failedToCreateResource") });
         }
-      },
+      }),
     );
 
     app.patch(
@@ -529,7 +530,7 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireManageContentAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         try {
           const entryId = typeof req.params.entryId === "string" ? req.params.entryId : "";
           const entry = await updateResourceEntry(entryId, req.body);
@@ -537,7 +538,7 @@ export function registerAdminRoutes(app: express.Express): void {
         } catch (error) {
           return res.status(400).json({ error: tServer(resolveLocaleFromHeaders(req.headers), "contentCatalog.error.failedToUpdateResource") });
         }
-      },
+      }),
     );
 
     app.delete(
@@ -545,11 +546,11 @@ export function registerAdminRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       requireManageContentAccess,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         const entryId = typeof req.params.entryId === "string" ? req.params.entryId : "";
         await deleteResourceEntry(entryId);
         return res.status(204).send();
-      },
+      }),
     );
 
 }

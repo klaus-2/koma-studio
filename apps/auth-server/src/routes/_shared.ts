@@ -154,6 +154,7 @@ import {
   updateAdminUser,
 } from "../services/admin-panel.js";
 import { sendDiscordWebhook } from "../services/discord-webhooks.js";
+import { asyncHandler, type ExpressAsyncMiddleware } from "../http/async-handler.js";
 import { logger } from "../utils/logger.js";
 
 interface HttpErrorShape {
@@ -517,7 +518,7 @@ export const sendActiveBanResponse = (
     }
   );
 
-export const requireNoActiveBan = async (req: Request, res: Response, next: NextFunction): Promise<void | Response> => {
+export const requireNoActiveBan: ExpressAsyncMiddleware = asyncHandler(async (req: Request, res: Response, next: NextFunction): Promise<void | Response> => {
   const locale = resolveLocaleFromHeaders(req.headers);
   const authUser = req.authUser;
   if (!authUser?.sub || !isBindableSessionId(authUser.sessionId)) {
@@ -558,9 +559,9 @@ export const requireNoActiveBan = async (req: Request, res: Response, next: Next
   }
 
   next();
-};
+});
 
-export const requireModerationAccess = async (req: Request, res: Response, next: NextFunction): Promise<void | Response> => {
+export const requireModerationAccess: ExpressAsyncMiddleware = asyncHandler(async (req: Request, res: Response, next: NextFunction): Promise<void | Response> => {
   const locale = resolveLocaleFromHeaders(req.headers);
   const authUser = req.authUser;
   if (!authUser?.sub) {
@@ -579,9 +580,9 @@ export const requireModerationAccess = async (req: Request, res: Response, next:
   }
 
   next();
-};
+});
 
-export const requireBanManagementAccess = async (req: Request, res: Response, next: NextFunction): Promise<void | Response> => {
+export const requireBanManagementAccess: ExpressAsyncMiddleware = asyncHandler(async (req: Request, res: Response, next: NextFunction): Promise<void | Response> => {
   const locale = resolveLocaleFromHeaders(req.headers);
   const authUser = req.authUser;
   if (!authUser?.sub) {
@@ -600,9 +601,9 @@ export const requireBanManagementAccess = async (req: Request, res: Response, ne
   }
 
   next();
-};
+});
 
-export const requireAdminPanelAccess = async (req: Request, res: Response, next: NextFunction): Promise<void | Response> => {
+export const requireAdminPanelAccess: ExpressAsyncMiddleware = asyncHandler(async (req: Request, res: Response, next: NextFunction): Promise<void | Response> => {
   const locale = resolveLocaleFromHeaders(req.headers);
   const authUser = req.authUser;
   if (!authUser?.sub) {
@@ -621,9 +622,9 @@ export const requireAdminPanelAccess = async (req: Request, res: Response, next:
   }
 
   next();
-};
+});
 
-export const requireManageUsersAccess = async (req: Request, res: Response, next: NextFunction): Promise<void | Response> => {
+export const requireManageUsersAccess: ExpressAsyncMiddleware = asyncHandler(async (req: Request, res: Response, next: NextFunction): Promise<void | Response> => {
   const locale = resolveLocaleFromHeaders(req.headers);
   const authUser = req.authUser;
   if (!authUser?.sub) {
@@ -642,9 +643,9 @@ export const requireManageUsersAccess = async (req: Request, res: Response, next
   }
 
   next();
-};
+});
 
-export const requireManageContentAccess = async (req: Request, res: Response, next: NextFunction): Promise<void | Response> => {
+export const requireManageContentAccess: ExpressAsyncMiddleware = asyncHandler(async (req: Request, res: Response, next: NextFunction): Promise<void | Response> => {
   const locale = resolveLocaleFromHeaders(req.headers);
   const authUser = req.authUser;
   if (!authUser?.sub) {
@@ -663,9 +664,9 @@ export const requireManageContentAccess = async (req: Request, res: Response, ne
   }
 
   next();
-};
+});
 
-export const requireVerifiedEmail = async (
+export const requireVerifiedEmail: ExpressAsyncMiddleware = asyncHandler(async (
   req: Request,
   res: Response,
   next: NextFunction,
@@ -699,7 +700,7 @@ export const requireVerifiedEmail = async (
     emailVerified: true,
   };
   next();
-};
+});
 
 export const makeAuthUserResponse = (row: UserRow) => ({
   id: row.id,

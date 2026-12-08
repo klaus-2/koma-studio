@@ -10,6 +10,7 @@ import {
   revokeCreatedAuthSession,
 } from "../auth/login-completion.js";
 import { authenticateBearerToken, issueAccessToken } from "../auth/middleware.js";
+import { asyncHandler } from "../http/async-handler.js";
 import { resolveBoundSessionId } from "../auth/session-binding.js";
 import { normalizeEmail, sanitizeName } from "../auth/validators.js";
 import { env, isWebRequest } from "../config/env.js";
@@ -99,7 +100,7 @@ export function registerAuthRoutes(app: express.Express): void {
       registerLimiter,
       registerValidation,
       handleValidationErrors,
-      async (req: Request, res: Response, next: NextFunction) => {
+      asyncHandler(async (req: Request, res: Response, next: NextFunction) => {
         const body = asObject(req.body);
         if (!body) {
           return sendAuthError(
@@ -285,7 +286,7 @@ export function registerAuthRoutes(app: express.Express): void {
         } catch (error) {
           return next(error);
         }
-      },
+      }),
     );
 
     app.post(
@@ -295,7 +296,7 @@ export function registerAuthRoutes(app: express.Express): void {
       loginLimiter,
       loginValidation,
       handleValidationErrors,
-      async (req: Request, res: Response, next: NextFunction) => {
+      asyncHandler(async (req: Request, res: Response, next: NextFunction) => {
         const body = asObject(req.body);
         if (!body) {
           return sendAuthError(
@@ -435,7 +436,7 @@ export function registerAuthRoutes(app: express.Express): void {
         } catch (error) {
           return next(error);
         }
-      },
+      }),
     );
 
     app.post(
@@ -444,7 +445,7 @@ export function registerAuthRoutes(app: express.Express): void {
       urlEncodedParser,
       authenticateBearerToken,
       requireNoActiveBan,
-      async (req: Request, res: Response, next: NextFunction) => {
+      asyncHandler(async (req: Request, res: Response, next: NextFunction) => {
         try {
           const requestLocale = detectRequestLocale(req);
           if (!isEmailDeliveryEnabled()) {
@@ -489,14 +490,14 @@ export function registerAuthRoutes(app: express.Express): void {
         } catch (error) {
           return next(error);
         }
-      },
+      }),
     );
 
     app.post(
       "/api/auth/confirm-email",
       jsonParser,
       urlEncodedParser,
-      async (req: Request, res: Response, next: NextFunction) => {
+      asyncHandler(async (req: Request, res: Response, next: NextFunction) => {
         const body = asObject(req.body);
         if (!body) {
           return sendAuthError(res, 400, { error: tServer(resolveLocaleFromHeaders(req.headers), "auth.error.requestBodyInvalid") });
@@ -534,7 +535,7 @@ export function registerAuthRoutes(app: express.Express): void {
         } catch (error) {
           return next(error);
         }
-      },
+      }),
     );
 
     app.post(
@@ -544,7 +545,7 @@ export function registerAuthRoutes(app: express.Express): void {
       forgotPasswordLimiter,
       forgotPasswordValidation,
       handleValidationErrors,
-      async (req: Request, res: Response, next: NextFunction) => {
+      asyncHandler(async (req: Request, res: Response, next: NextFunction) => {
         const body = asObject(req.body);
         if (!body) {
           return sendAuthError(res, 400, { error: tServer(resolveLocaleFromHeaders(req.headers), "auth.error.requestBodyInvalid") });
@@ -588,7 +589,7 @@ export function registerAuthRoutes(app: express.Express): void {
         } catch (error) {
           return next(error);
         }
-      },
+      }),
     );
 
     app.post(
@@ -598,7 +599,7 @@ export function registerAuthRoutes(app: express.Express): void {
       resetPasswordLimiter,
       resetPasswordValidation,
       handleValidationErrors,
-      async (req: Request, res: Response, next: NextFunction) => {
+      asyncHandler(async (req: Request, res: Response, next: NextFunction) => {
         const body = asObject(req.body);
         if (!body) {
           return sendAuthError(res, 400, { error: tServer(resolveLocaleFromHeaders(req.headers), "auth.error.requestBodyInvalid") });
@@ -639,10 +640,10 @@ export function registerAuthRoutes(app: express.Express): void {
         } catch (error) {
           return next(error);
         }
-      },
+      }),
     );
 
-    app.get("/api/auth/session", async (req: Request, res: Response, next: NextFunction) => {
+    app.get("/api/auth/session", asyncHandler(async (req: Request, res: Response, next: NextFunction) => {
       try {
         const sessionResult = await auth.api.getSession({
           headers: buildAuthForwardHeaders(req.headers, {
@@ -716,7 +717,7 @@ export function registerAuthRoutes(app: express.Express): void {
       } catch (error) {
         return next(error);
       }
-    });
+    }));
 
     app.post(
       "/api/auth/dashboard/launch",
@@ -752,7 +753,7 @@ export function registerAuthRoutes(app: express.Express): void {
       },
     );
 
-    app.get("/api/auth/verify", authenticateBearerToken, requireNoActiveBan, async (req: Request, res: Response) => {
+    app.get("/api/auth/verify", authenticateBearerToken, requireNoActiveBan, asyncHandler(async (req: Request, res: Response) => {
       const userRow = await getUserById(req.authUser!.sub);
       if (!userRow) {
         return res.status(401).json({
@@ -763,7 +764,7 @@ export function registerAuthRoutes(app: express.Express): void {
 
       const normalizedUser = userRow;
       return res.json(await buildAuthenticatedUserResponse(normalizedUser));
-    });
+    }));
 
     app.post(
       "/api/auth/locale",
@@ -771,7 +772,7 @@ export function registerAuthRoutes(app: express.Express): void {
       urlEncodedParser,
       authenticateBearerToken,
       requireNoActiveBan,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         const authUser = req.authUser;
         if (!authUser?.sub) {
           return res.status(401).json({
@@ -802,7 +803,7 @@ export function registerAuthRoutes(app: express.Express): void {
           success: true,
           locale: updated.locale,
         });
-      },
+      }),
     );
 
 }
@@ -821,9 +822,9 @@ export function registerAuthFallbackRoutes(app: express.Express): void {
       preventPathTraversal,
       jsonParser,
       urlEncodedParser,
-      (req: Request, res: Response) => {
-        betterAuthHandler(req, res);
-      },
+      asyncHandler(async (req: Request, res: Response) => {
+        await betterAuthHandler(req, res);
+      }),
     );
 
     app.use((error: unknown, req: Request, res: Response, next: NextFunction) => {

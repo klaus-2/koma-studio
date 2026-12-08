@@ -2,6 +2,8 @@ import type { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import type { Algorithm, Secret } from "jsonwebtoken";
 
+import { asyncHandler, type ExpressAsyncMiddleware } from "../http/async-handler.js";
+
 import { env } from "../config/env.js";
 import { db } from "../db/client.js";
 import { user } from "../db/schema.js";
@@ -158,8 +160,8 @@ const findPasswordChangedAtFromDb = async (userId: string): Promise<Date | null>
 };
 
 export const createAuthenticateBearerToken =
-  (deps: BearerAuthMiddlewareDeps) =>
-  async (req: Request, res: Response, next: NextFunction): Promise<void | Response> => {
+  (deps: BearerAuthMiddlewareDeps): ExpressAsyncMiddleware =>
+  asyncHandler(async (req: Request, res: Response, next: NextFunction): Promise<void | Response> => {
     const locale = resolveLocaleFromHeaders(req.headers);
     const raw = req.headers.authorization;
     if (!raw?.startsWith("Bearer ")) {
@@ -216,7 +218,7 @@ export const createAuthenticateBearerToken =
     }
 
     next();
-  };
+  });
 
 export const authenticateBearerToken = createAuthenticateBearerToken({
   isSessionRevoked: isTokenRevoked,

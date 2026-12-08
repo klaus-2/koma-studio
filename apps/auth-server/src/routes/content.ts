@@ -2,6 +2,7 @@ import type express from "express";
 import type { Request, Response } from "express";
 
 import { env } from "../config/env.js";
+import { asyncHandler } from "../http/async-handler.js";
 import { getPublishedGuideCatalog, getPublishedResourceCatalog } from "../services/content-catalog.js";
 import { testDatabaseConnection } from "../db/client.js";
 
@@ -24,15 +25,15 @@ const getDbReachable = async (): Promise<boolean | null> => {
 };
 
 export function registerContentRoutes(app: express.Express): void {
-  app.get("/api/content/guides", async (_req: Request, res: Response) => {
+  app.get("/api/content/guides", asyncHandler(async (_req: Request, res: Response) => {
     const catalog = await getPublishedGuideCatalog();
     return res.status(200).json(catalog);
-  });
+  }));
 
-  app.get("/api/content/resources", async (_req: Request, res: Response) => {
+  app.get("/api/content/resources", asyncHandler(async (_req: Request, res: Response) => {
     const catalog = await getPublishedResourceCatalog();
     return res.status(200).json(catalog);
-  });
+  }));
 
 }
 
@@ -45,7 +46,7 @@ export function registerHealthRoutes(
   options: HealthRouteOptions = {},
 ): void {
   const checkDb = options.checkDbReachable ?? getDbReachable;
-  app.get("/health", async (_req, res) => {
+  app.get("/health", asyncHandler(async (_req, res) => {
     const dbOk = await checkDb();
     res.json({
       status: dbOk === false ? "degraded" : "ok",
@@ -54,6 +55,6 @@ export function registerHealthRoutes(
       dbReachable: dbOk,
       timestamp: new Date().toISOString(),
     });
-  });
+  }));
 
 }

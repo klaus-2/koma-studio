@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { auth } from "../auth/config.js";
 import { buildAuthForwardHeaders } from "../auth/forward-headers.js";
 import { env, isWebRequest } from "../config/env.js";
+import { asyncHandler } from "../http/async-handler.js";
 import { db } from "../db/client.js";
 import { desktopTravelToken } from "../db/schema.js";
 import { recordSecurityLog } from "../security/anomaly.js";
@@ -73,7 +74,7 @@ export function registerDesktopRoutes(app: express.Express): void {
       DESKTOP_DEVICE_REGISTER_PATH,
       jsonParser,
       desktopBootstrapLimiter,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         const body = asObject(req.body) ?? {};
 
         const deviceId = typeof body.deviceId === "string" ? body.deviceId.trim() : "";
@@ -240,14 +241,14 @@ export function registerDesktopRoutes(app: express.Express): void {
             code: "DESKTOP_REGISTER_FAILED",
           });
         }
-      },
+      }),
     );
 
     app.post(
       DESKTOP_BOOTSTRAP_PATH,
       jsonParser,
       desktopBootstrapLimiter,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         const body = asObject(req.body) ?? {};
 
         const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
@@ -345,10 +346,10 @@ export function registerDesktopRoutes(app: express.Express): void {
           expiresAt: new Date(clientSession.expiresAtMs).toISOString(),
         };
         return res.status(200).json(bootstrapResponse);
-      },
+      }),
     );
 
-    app.use(async (req: Request, res: Response, next: NextFunction) => {
+    app.use(asyncHandler(async (req: Request, res: Response, next: NextFunction) => {
       if (!env.enforceDesktopClient) {
         next();
         return;
@@ -409,13 +410,13 @@ export function registerDesktopRoutes(app: express.Express): void {
       }
 
       next();
-    });
+    }));
 
     app.post(
       DESKTOP_TRAVEL_TOKEN_PATH,
       jsonParser,
       desktopBootstrapLimiter,
-      async (req: Request, res: Response) => {
+      asyncHandler(async (req: Request, res: Response) => {
         const body = asObject(req.body) ?? {};
         const ttlMinutes = clampDesktopTravelTokenTtlMinutes(
           body.ttlMinutes,
@@ -566,7 +567,7 @@ export function registerDesktopRoutes(app: express.Express): void {
             code: "DESKTOP_TRAVEL_TOKEN_FAILED",
           });
         }
-      },
+      }),
     );
 
 }

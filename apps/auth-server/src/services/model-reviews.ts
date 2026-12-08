@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, avg, count, desc, eq, gte, inArray, max, sql } from "drizzle-orm";
 
 import { db } from "../db/client.js";
 import { modelReview, user } from "../db/schema.js";
@@ -211,14 +211,6 @@ const averageScore = (values: number[]): number | null => {
   return values.reduce((sum, value) => sum + value, 0) / values.length;
 };
 
-const scoreAccessors: Record<ModelReviewRankingMetric, (review: ModelReviewRow) => number> = {
-  overall: (review) => review.overallScore,
-  quality: (review) => review.qualityScore,
-  speed: (review) => review.speedScore,
-  costBenefit: (review) => review.costBenefitScore,
-  easeOfUse: (review) => review.easeOfUseScore,
-};
-
 const buildAverageScoreSet = (reviews: ModelReviewRow[]): ModelReviewScoreSet => ({
   overall: roundToTwo(averageScore(reviews.map((review) => review.overallScore))),
   quality: roundToTwo(averageScore(reviews.map((review) => review.qualityScore))),
@@ -305,6 +297,153 @@ const buildGlobalAverages = (
     averageScore(reviews.map((review) => review.easeOfUseScore)) ?? GLOBAL_FALLBACK_AVERAGE,
 });
 
+export interface SqlAverageRow {
+  overall: string | number | null;
+  quality: string | number | null;
+  speed: string | number | null;
+  costBenefit: string | number | null;
+  easeOfUse: string | number | null;
+  total: number | string;
+}
+
+export interface SqlModelReviewStatsRow extends SqlAverageRow {
+  dist1: number | string;
+  dist2: number | string;
+  dist3: number | string;
+  dist4: number | string;
+  dist5: number | string;
+  recentCount: number | string;
+  recentOverall: string | number | null;
+  lastReviewedAt: Date | string | null;
+}
+
+const readSqlCount = (value: number | string | null | undefined): number => {
+  const numeric = Number(value ?? 0);
+  return Number.isFinite(numeric) ? numeric : 0;
+};
+
+const parseSqlAverage = (value: string | number | null | undefined): number | null => {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : null;
+};
+
+const toIsoTimestamp = (value: Date | string | null | undefined): string | null => {
+  if (value instanceof Date) {
+    return Number.isFinite(value.getTime()) ? value.toISOString() : null;
+  }
+  if (typeof value === "string" && value.length > 0) {
+    const parsed = new Date(value);
+    return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : null;
+  }
+  return null;
+};
+
+const averageOrFallback = (value: string | number | null | undefined, total: number): number => {
+  if (total <= 0) {
+    return GLOBAL_FALLBACK_AVERAGE;
+  }
+  const numeric = parseSqlAverage(value);
+  return numeric ?? GLOBAL_FALLBACK_AVERAGE;
+};
+
+export const globalAveragesFromSql = (
+  row: SqlAverageRow | undefined,
+): Record<ModelReviewRankingMetric, number> => {
+  const total = readSqlCount(row?.total);
+  return {
+    overall: averageOrFallback(row?.overall, total),
+    quality: averageOrFallback(row?.quality, total),
+    speed: averageOrFallback(row?.speed, total),
+    costBenefit: averageOrFallback(row?.costBenefit, total),
+    easeOfUse: averageOrFallback(row?.easeOfUse, total),
+  };
+};
+
+export const buildAggregatePayloadFromSql = (
+  entry: ModelReviewCatalogEntry,
+  stats: SqlModelReviewStatsRow | undefined,
+  globalAverages: Record<ModelReviewRankingMetric, number>,
+): ModelReviewAggregatePayload => {
+  const reviewCount = readSqlCount(stats?.total);
+  const rawOverall = reviewCount > 0 ? parseSqlAverage(stats?.overall) : null;
+  const averages: ModelReviewScoreSet =
+    reviewCount > 0
+      ? {
+          overall: roundToTwo(rawOverall),
+          quality: roundToTwo(parseSqlAverage(stats?.quality)),
+          speed: roundToTwo(parseSqlAverage(stats?.speed)),
+          costBenefit: roundToTwo(parseSqlAverage(stats?.costBenefit)),
+          easeOfUse: roundToTwo(parseSqlAverage(stats?.easeOfUse)),
+        }
+      : {
+          overall: null,
+          quality: null,
+          speed: null,
+          costBenefit: null,
+          easeOfUse: null,
+        };
+
+  const recentCount = readSqlCount(stats?.recentCount);
+  const recentOverall = parseSqlAverage(stats?.recentOverall);
+  const trend30d =
+    reviewCount === 0 ||
+    recentCount < RECENT_TREND_MIN_REVIEWS ||
+    recentOverall === null ||
+    rawOverall === null
+      ? null
+      : roundToOne((recentOverall - rawOverall) * 20);
+
+  return {
+    modelId: entry.modelId,
+    modelName: entry.name,
+    stage: entry.stage,
+    sourceType: entry.sourceType,
+    reviewCount,
+    averages,
+    weightedScores: buildWeightedScoreSet(averages, reviewCount, globalAverages),
+    distribution: {
+      "1": readSqlCount(stats?.dist1),
+      "2": readSqlCount(stats?.dist2),
+      "3": readSqlCount(stats?.dist3),
+      "4": readSqlCount(stats?.dist4),
+      "5": readSqlCount(stats?.dist5),
+    },
+    trend30d,
+    lastReviewedAt: reviewCount > 0 ? toIsoTimestamp(stats?.lastReviewedAt) : null,
+  };
+};
+
+export const buildModelReviewStatsQuery = (modelId: string, thirtyDaysAgo: Date) => {
+  const modelPublished = and(
+    eq(modelReview.modelId, modelId),
+    eq(modelReview.status, REVIEW_STATUS_PUBLISHED),
+  );
+  const recentCondition = gte(modelReview.updatedAt, thirtyDaysAgo);
+
+  return db
+    .select({
+      overall: avg(modelReview.overallScore),
+      quality: avg(modelReview.qualityScore),
+      speed: avg(modelReview.speedScore),
+      costBenefit: avg(modelReview.costBenefitScore),
+      easeOfUse: avg(modelReview.easeOfUseScore),
+      total: count(),
+      dist1: sql<number>`count(*) filter (where ${modelReview.overallScore} = 1)`,
+      dist2: sql<number>`count(*) filter (where ${modelReview.overallScore} = 2)`,
+      dist3: sql<number>`count(*) filter (where ${modelReview.overallScore} = 3)`,
+      dist4: sql<number>`count(*) filter (where ${modelReview.overallScore} = 4)`,
+      dist5: sql<number>`count(*) filter (where ${modelReview.overallScore} = 5)`,
+      recentCount: sql<number>`count(*) filter (where ${recentCondition})`,
+      recentOverall: sql<string | null>`avg(${modelReview.overallScore}) filter (where ${recentCondition})`,
+      lastReviewedAt: max(modelReview.updatedAt),
+    })
+    .from(modelReview)
+    .where(modelPublished);
+};
+
 const buildAggregatePayload = (
   entry: ModelReviewCatalogEntry,
   reviews: ModelReviewRow[],
@@ -325,6 +464,12 @@ const buildAggregatePayload = (
     trend30d: buildTrend30d(reviews),
     lastReviewedAt: toIsoString(reviews[0]?.updatedAt ?? null),
   };
+};
+
+const sortCopies = <T>(rows: readonly T[], compare: (left: T, right: T) => number): T[] => {
+  const sorted = [...rows];
+  sorted.sort(compare);
+  return sorted;
 };
 
 const shapeReviewItem = (
@@ -367,7 +512,11 @@ const loadPublishedReviews = async (modelIds?: string[]): Promise<ModelReviewRow
     .orderBy(desc(modelReview.updatedAt));
 };
 
-const loadModelReviewsWithAuthors = async (modelId: string): Promise<ModelReviewWithAuthorRow[]> =>
+const loadModelReviewsWithAuthorsPage = async (
+  modelId: string,
+  pageSize: number,
+  offset: number,
+): Promise<ModelReviewWithAuthorRow[]> =>
   db
     .select({
       review: modelReview,
@@ -377,7 +526,35 @@ const loadModelReviewsWithAuthors = async (modelId: string): Promise<ModelReview
     .from(modelReview)
     .leftJoin(user, eq(modelReview.userId, user.id))
     .where(and(eq(modelReview.modelId, modelId), eq(modelReview.status, REVIEW_STATUS_PUBLISHED)))
-    .orderBy(desc(modelReview.updatedAt));
+    .orderBy(desc(modelReview.updatedAt))
+    .limit(pageSize)
+    .offset(offset);
+
+const loadViewerModelReview = async (
+  modelId: string,
+  viewerUserId: string | null,
+): Promise<ModelReviewWithAuthorRow | null> => {
+  if (viewerUserId === null) {
+    return null;
+  }
+  const [row] = await db
+    .select({
+      review: modelReview,
+      reviewerName: user.name,
+      reviewerEmail: user.email,
+    })
+    .from(modelReview)
+    .leftJoin(user, eq(modelReview.userId, user.id))
+    .where(
+      and(
+        eq(modelReview.modelId, modelId),
+        eq(modelReview.userId, viewerUserId),
+        eq(modelReview.status, REVIEW_STATUS_PUBLISHED),
+      ),
+    )
+    .limit(1);
+  return row ?? null;
+};
 
 export const parseModelReviewInput = (payload: unknown): ModelReviewMutationInput => {
   const body = payload !== null && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
@@ -460,40 +637,40 @@ export const listModelReviewLeaderboard = async (
           ),
         );
 
-  const rankedRows = catalogEntries
-    .map((entry) => {
-      const entryReviews = reviewsByModelId.get(entry.modelId) ?? [];
-      return {
-        ...buildAggregatePayload(entry, entryReviews, globalAverages),
-        isNew: entryReviews.length === 1,
-      };
-    })
-    .filter((entry) => entry.reviewCount >= filters.minReviews)
-    .sort((left, right) => {
-      const leftMetric = left.weightedScores[filters.ranking] ?? 0;
-      const rightMetric = right.weightedScores[filters.ranking] ?? 0;
+  const aggregates = catalogEntries.map((entry) => {
+    const entryReviews = reviewsByModelId.get(entry.modelId) ?? [];
+    return {
+      aggregate: buildAggregatePayload(entry, entryReviews, globalAverages),
+      isNew: entryReviews.length === 1,
+    };
+  });
 
-      if (rightMetric !== leftMetric) {
-        return rightMetric - leftMetric;
-      }
+  const rankedCandidates = aggregates
+    .filter((entry) => entry.aggregate.reviewCount >= filters.minReviews)
+    .map((entry) => ({ ...entry.aggregate, isNew: entry.isNew }));
+  const rankedRows = sortCopies(rankedCandidates, (left, right) => {
+    const leftMetric = left.weightedScores[filters.ranking] ?? 0;
+    const rightMetric = right.weightedScores[filters.ranking] ?? 0;
+    if (rightMetric !== leftMetric) {
+      return rightMetric - leftMetric;
+    }
+    if (right.reviewCount !== left.reviewCount) {
+      return right.reviewCount - left.reviewCount;
+    }
+    return left.modelName.localeCompare(right.modelName);
+  }).slice(0, filters.limit);
 
-      if (right.reviewCount !== left.reviewCount) {
-        return right.reviewCount - left.reviewCount;
-      }
-
-      return left.modelName.localeCompare(right.modelName);
-    })
-    .slice(0, filters.limit);
-
-  const bestOverallRow = catalogEntries
-    .map((entry) => buildAggregatePayload(entry, reviewsByModelId.get(entry.modelId) ?? [], globalAverages))
-    .filter((entry) => entry.reviewCount > 0 && entry.weightedScores.overall !== null)
-    .sort((left, right) => (right.weightedScores.overall ?? 0) - (left.weightedScores.overall ?? 0))[0];
-
-  const bestCostBenefitRow = catalogEntries
-    .map((entry) => buildAggregatePayload(entry, reviewsByModelId.get(entry.modelId) ?? [], globalAverages))
-    .filter((entry) => entry.reviewCount > 0 && entry.weightedScores.costBenefit !== null)
-    .sort((left, right) => (right.weightedScores.costBenefit ?? 0) - (left.weightedScores.costBenefit ?? 0))[0];
+  const reviewedAggregates = aggregates
+    .map((entry) => entry.aggregate)
+    .filter((entry) => entry.reviewCount > 0);
+  const bestOverallRow = sortCopies(
+    reviewedAggregates.filter((entry) => entry.weightedScores.overall !== null),
+    (left, right) => (right.weightedScores.overall ?? 0) - (left.weightedScores.overall ?? 0),
+  )[0];
+  const bestCostBenefitRow = sortCopies(
+    reviewedAggregates.filter((entry) => entry.weightedScores.costBenefit !== null),
+    (left, right) => (right.weightedScores.costBenefit ?? 0) - (left.weightedScores.costBenefit ?? 0),
+  )[0];
 
   return {
     leaderboard: rankedRows,
@@ -520,26 +697,33 @@ export const getModelReviewDetail = async (
     throw new Error(tServer(MODEL_REVIEW_LOCALE, "modelReviews.error.invalidModel"));
   }
 
-  const [allReviews, modelReviewRows] = await Promise.all([
-    loadPublishedReviews(),
-    loadModelReviewsWithAuthors(modelId),
+  const published = eq(modelReview.status, REVIEW_STATUS_PUBLISHED);
+  const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  const safePageSize = Math.max(1, Math.trunc(pageSize));
+  const [globalAverageRows, modelStatsRows, currentUserReview] = await Promise.all([
+    db
+      .select({
+        overall: avg(modelReview.overallScore),
+        quality: avg(modelReview.qualityScore),
+        speed: avg(modelReview.speedScore),
+        costBenefit: avg(modelReview.costBenefitScore),
+        easeOfUse: avg(modelReview.easeOfUseScore),
+        total: count(),
+      })
+      .from(modelReview)
+      .where(published),
+    buildModelReviewStatsQuery(modelId, thirtyDaysAgo),
+    loadViewerModelReview(modelId, viewerUserId),
   ]);
-  const globalAverages = buildGlobalAverages(allReviews);
-  const aggregate = buildAggregatePayload(
-    catalogEntry,
-    modelReviewRows.map((row) => row.review),
-    globalAverages,
-  );
-
-  const total = modelReviewRows.length;
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const globalAverages = globalAveragesFromSql(globalAverageRows[0]);
+  const aggregate = buildAggregatePayloadFromSql(catalogEntry, modelStatsRows[0], globalAverages);
+  const total = aggregate.reviewCount;
+  const totalPages = Math.max(1, Math.ceil(total / safePageSize));
   const safePage = Math.min(Math.max(page, 1), totalPages);
-  const startIndex = (safePage - 1) * pageSize;
-  const paginatedRows = modelReviewRows.slice(startIndex, startIndex + pageSize);
-  const currentUserReview =
-    viewerUserId === null
-      ? null
-      : modelReviewRows.find((row) => row.review.userId === viewerUserId) ?? null;
+  const startIndex = (safePage - 1) * safePageSize;
+
+  const paginatedRows =
+    total > 0 ? await loadModelReviewsWithAuthorsPage(modelId, safePageSize, startIndex) : [];
 
   return {
     aggregate,
@@ -547,7 +731,7 @@ export const getModelReviewDetail = async (
     reviews: paginatedRows.map((row) => shapeReviewItem(row, viewerUserId)),
     pagination: {
       page: safePage,
-      pageSize,
+      pageSize: safePageSize,
       total,
       totalPages,
     },

@@ -150,7 +150,7 @@ export const getDesktopDeviceByUserAndHwid = async (
   return null;
 };
 
-export const upsertDesktopDevice = async (params: {
+export const buildUpsertDesktopDeviceStatement = (params: {
   userId: string;
   slot: DesktopDeviceSlot;
   deviceHmac: string;
@@ -158,9 +158,10 @@ export const upsertDesktopDevice = async (params: {
   expiresAt?: Date | null;
   ipAddress?: string | null;
   userAgent?: string | null;
-}): Promise<DesktopAuthDeviceRow> => {
-  const now = new Date();
-  const existing = await getDesktopDeviceByUserAndSlot(params.userId, params.slot);
+  now?: Date;
+  id?: string;
+}) => {
+  const now = params.now ?? new Date();
   const values = {
     hwidHmac: params.deviceHmac,
     deviceKeyHash: params.deviceKeyHash,
@@ -171,32 +172,61 @@ export const upsertDesktopDevice = async (params: {
     updatedAt: now,
   };
 
-  if (!existing) {
-    const [created] = await db
-      .insert(desktopAuthDevice)
-      .values({
-        id: randomUUID(),
-        userId: params.userId,
-        slot: params.slot,
-        createdAt: now,
-        ...values,
-      })
-      .returning();
-    if (!created) {
-      throw new Error(tServer("en", "auth.desktop.linkCreateFailed"));
-    }
-    return created;
-  }
-
-  const [updated] = await db
-    .update(desktopAuthDevice)
-    .set(values)
-    .where(eq(desktopAuthDevice.id, existing.id))
+  return db
+    .insert(desktopAuthDevice)
+    .values({
+      id: params.id ?? randomUUID(),
+      userId: params.userId,
+      slot: params.slot,
+      createdAt: now,
+      ...values,
+    })
+    .onConflictDoUpdate({
+      target: [desktopAuthDevice.userId, desktopAuthDevice.slot],
+      set: values,
+    })
     .returning();
-  if (!updated) {
-    throw new Error(tServer("en", "auth.desktop.linkUpdateFailed"));
+};
+
+export const upsertDesktopDevice = async (params: {
+  userId: string;
+  slot: DesktopDeviceSlot;
+  deviceHmac: string;
+  deviceKeyHash: string;
+  expiresAt?: Date | null;
+  ipAddress?: string | null;
+  userAgent?: string | null;
+}): Promise<DesktopAuthDeviceRow> => {
+  const [row] = await buildUpsertDesktopDeviceStatement(params);
+  if (!row) {
+    throw new Error(tServer("en", "auth.desktop.linkCreateFailed"));
   }
-  return updated;
+  return row;
+};
+
+export const buildConsumeDesktopTravelTokenStatement = (params: {
+  userId: string;
+  tokenHash: string;
+  consumedByHwidHmac: string;
+  now?: Date;
+}) => {
+  const now = params.now ?? new Date();
+  return db
+    .update(desktopTravelToken)
+    .set({
+      consumedAt: now,
+      consumedByHwidHmac: params.consumedByHwidHmac,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(desktopTravelToken.userId, params.userId),
+        eq(desktopTravelToken.tokenHash, params.tokenHash),
+        isNull(desktopTravelToken.consumedAt),
+        gt(desktopTravelToken.expiresAt, now),
+      ),
+    )
+    .returning();
 };
 
 export const consumeDesktopTravelToken = async (params: {
@@ -204,35 +234,11 @@ export const consumeDesktopTravelToken = async (params: {
   token: string;
   consumedByHwidHmac: string;
 }): Promise<DesktopTravelTokenRow | null> => {
-  const tokenHash = sha256Hex(params.token);
-  const now = new Date();
-  const [row] = await db
-    .select()
-    .from(desktopTravelToken)
-    .where(
-      and(
-        eq(desktopTravelToken.userId, params.userId),
-        eq(desktopTravelToken.tokenHash, tokenHash),
-        isNull(desktopTravelToken.consumedAt),
-        gt(desktopTravelToken.expiresAt, now),
-      ),
-    )
-    .limit(1);
-
-  if (!row) {
-    return null;
-  }
-
-  const [consumed] = await db
-    .update(desktopTravelToken)
-    .set({
-      consumedAt: now,
-      consumedByHwidHmac: params.consumedByHwidHmac,
-      updatedAt: now,
-    })
-    .where(eq(desktopTravelToken.id, row.id))
-    .returning();
-
+  const [consumed] = await buildConsumeDesktopTravelTokenStatement({
+    userId: params.userId,
+    tokenHash: sha256Hex(params.token),
+    consumedByHwidHmac: params.consumedByHwidHmac,
+  });
   return consumed ?? null;
 };
 
