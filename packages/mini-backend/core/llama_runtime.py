@@ -28,16 +28,21 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-import httpx
-
-from core.cancellation import raise_if_cancelled
+from core.cancellation import ExecutionCancelledError, raise_if_cancelled
 from core.device import get_device_info
+from core.llama_archive import (
+    LLAMA_CPP_RELEASE_TAG,
+    download_pinned_archive,
+    extract_tar_members,
+    extract_zip_members,
+    staging_name,
+)
 
 logger = logging.getLogger(__name__)
 
 # Exact ggml-org/llama.cpp release tag matching commit f5e6915c28f10330885fcb9243a93ae98d3115ab
 # vendored in llama-cpp-python==0.3.38 (zero ABI drift in llama.h / mtmd.h).
-DEFAULT_LLAMA_CPP_TAG = "b12651"
+DEFAULT_LLAMA_CPP_TAG = LLAMA_CPP_RELEASE_TAG
 LLAMA_LIB_DIR_ENV = "KOMA_LLAMA_LIB_DIR"
 _PROVISION_LOCK = threading.Lock()
 _DOWNLOAD_TIMEOUT_SECONDS = 300.0
@@ -125,7 +130,7 @@ def _platform_asset_suffixes(*, prefer_gpu: bool) -> list[str]:
 
     if sys.platform == "win32":
         if is_arm64:
-            return ["bin-win-cpu-arm64.zip", "bin-win-arm64.zip"]
+            return ["bin-win-cpu-arm64.zip"]
         if prefer_gpu:
             return ["bin-win-vulkan-x64.zip", "bin-win-cpu-x64.zip"]
         return ["bin-win-cpu-x64.zip", "bin-win-vulkan-x64.zip"]
@@ -246,50 +251,46 @@ def _probe_llama_cpp(lib_dir: Path | None, *, require_mtmd: bool = False) -> tup
     return True, has_gpu
 
 
+def _include_zip_lib(member: zipfile.ZipInfo) -> bool:
+    return _is_shared_lib_member(member.filename)
+
+
+def _include_tar_lib(member: tarfile.TarInfo) -> bool:
+    return _is_shared_lib_member(member.name)
+
+
+def _same_dir_lib_symlink(member: tarfile.TarInfo) -> bool:
+    if not member.issym() or not _is_shared_lib_member(member.name):
+        return False
+    link_name = member.linkname
+    return (
+        bool(link_name)
+        and "\x00" not in link_name
+        and "/" not in link_name
+        and "\\" not in link_name
+        and ":" not in link_name
+        and link_name not in {".", ".."}
+        and _is_shared_lib_member(link_name)
+    )
+
+
 def _extract_shared_libs_zip(archive_path: Path, dest_dir: Path) -> int:
-    dest_resolved = dest_dir.resolve()
-    extracted = 0
-    with zipfile.ZipFile(archive_path, "r") as zf:
-        for member in zf.infolist():
-            if member.is_dir():
-                continue
-            if not _is_shared_lib_member(member.filename):
-                continue
-            flat_name = Path(member.filename).name
-            target = (dest_resolved / flat_name).resolve()
-            if not str(target).startswith(str(dest_resolved)):
-                raise RuntimeError(f"Unsafe archive member path: {member.filename}")
-            with zf.open(member, "r") as src, target.open("wb") as dst:
-                shutil.copyfileobj(src, dst)
-            extracted += 1
-    return extracted
+    return extract_zip_members(
+        archive_path,
+        dest_dir,
+        include=_include_zip_lib,
+        flatten=True,
+    )
 
 
 def _extract_shared_libs_tar(archive_path: Path, dest_dir: Path) -> int:
-    dest_resolved = dest_dir.resolve()
-    extracted = 0
-    with tarfile.open(archive_path, "r:*") as tf:
-        for member in tf.getmembers():
-            if not member.isfile() and not member.issym():
-                continue
-            if not _is_shared_lib_member(member.name):
-                continue
-            flat_name = Path(member.name).name
-            target = (dest_resolved / flat_name).resolve()
-            if not str(target).startswith(str(dest_resolved)):
-                raise RuntimeError(f"Unsafe archive member path: {member.name}")
-            if member.issym():
-                link_target = Path(member.linkname).name
-                if target.exists() or target.is_symlink():
-                    target.unlink()
-                os.symlink(link_target, target)
-            else:
-                src = tf.extractfile(member)
-                if src is not None:
-                    with src, target.open("wb") as dst:
-                        shutil.copyfileobj(src, dst)
-            extracted += 1
-    return extracted
+    return extract_tar_members(
+        archive_path,
+        dest_dir,
+        include=_include_tar_lib,
+        same_dir_symlink=_same_dir_lib_symlink,
+        flatten=True,
+    )
 
 
 def _fetch_release_candidates(*, prefer_gpu: bool) -> list[tuple[str, dict[str, Any]]]:
@@ -306,13 +307,12 @@ def _download_and_install_libs(tag: str, asset: dict[str, Any], *, require_mtmd:
     with tempfile.TemporaryDirectory(prefix="koma-llama-lib-", dir=str(target_dir.parent)) as tmp:
         tmp_path = Path(tmp)
         archive_path = tmp_path / name
-        with httpx.Client(timeout=_DOWNLOAD_TIMEOUT_SECONDS, follow_redirects=True) as client:
-            with client.stream("GET", url) as resp:
-                resp.raise_for_status()
-                with archive_path.open("wb") as handle:
-                    for chunk in resp.iter_bytes(chunk_size=1024 * 1024):
-                        raise_if_cancelled()
-                        handle.write(chunk)
+        download_pinned_archive(
+            name,
+            url,
+            archive_path,
+            timeout_seconds=_DOWNLOAD_TIMEOUT_SECONDS,
+        )
 
         extract_dir = tmp_path / "libs"
         extract_dir.mkdir(parents=True, exist_ok=True)
@@ -328,13 +328,17 @@ def _download_and_install_libs(tag: str, asset: dict[str, Any], *, require_mtmd:
         if not healthy:
             raise RuntimeError(f"Extracted shared libraries from '{name}' failed in-process probe.")
 
-        staging = target_dir.with_name(f"{target_dir.name}.staging-{os.getpid()}")
+        staging = target_dir.with_name(staging_name(target_dir.name))
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
-        shutil.copytree(extract_dir, staging, symlinks=True)
-        if target_dir.exists():
-            shutil.rmtree(target_dir, ignore_errors=True)
-        staging.rename(target_dir)
+        try:
+            shutil.copytree(extract_dir, staging, symlinks=True)
+            if target_dir.exists():
+                shutil.rmtree(target_dir, ignore_errors=True)
+            staging.rename(target_dir)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
 
     logger.info(
         "llama_runtime.provision.ready",
@@ -441,6 +445,7 @@ def ensure_llama_cpp_ready(
                     last_error = exc
 
                 for tag, asset in candidates:
+                    raise_if_cancelled()
                     try:
                         installed_dir = _download_and_install_libs(
                             tag, asset, require_mtmd=require_mtmd
@@ -454,6 +459,8 @@ def ensure_llama_cpp_ready(
                         _, has_gpu = _probe_llama_cpp(installed_dir, require_mtmd=require_mtmd)
                         _ACTIVE_HAS_GPU = has_gpu
                         return llama_cpp
+                    except ExecutionCancelledError:
+                        raise
                     except Exception as exc:  # noqa: BLE001
                         last_error = exc
                         logger.warning(

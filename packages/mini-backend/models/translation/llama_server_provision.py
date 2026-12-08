@@ -6,23 +6,26 @@ import platform
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import threading
-import zipfile
 from pathlib import Path
 from typing import Any
 
-import httpx
-
-from core.cancellation import raise_if_cancelled
+from core.cancellation import ExecutionCancelledError, raise_if_cancelled
 from core.device import get_device_info
+from core.llama_archive import (
+    LLAMA_CPP_RELEASE_TAG,
+    download_pinned_archive,
+    extract_tar_members,
+    extract_zip_members,
+    staging_name,
+)
 from models.translation.errors import LocalModelError
 
 logger = logging.getLogger(__name__)
 
 _GITHUB_RELEASES_DOWNLOAD_BASE = "https://github.com/ggml-org/llama.cpp/releases/download"
-_FALLBACK_RELEASE_TAG = "b12651"
+_FALLBACK_RELEASE_TAG = LLAMA_CPP_RELEASE_TAG
 _PROVISION_LOCK = threading.Lock()
 _DOWNLOAD_TIMEOUT_SECONDS = 300.0
 _VERIFY_TIMEOUT_SECONDS = 15.0
@@ -34,10 +37,10 @@ def _platform_asset_suffixes(*, prefer_gpu: bool) -> list[str]:
 
     if sys.platform == "win32":
         if is_arm64:
-            return ["bin-win-cpu-arm64.zip", "bin-win-arm64.zip"]
+            return ["bin-win-cpu-arm64.zip"]
         if prefer_gpu:
-            return ["bin-win-vulkan-x64.zip", "bin-win-cpu-x64.zip", "bin-win-avx2-x64.zip"]
-        return ["bin-win-cpu-x64.zip", "bin-win-vulkan-x64.zip", "bin-win-avx2-x64.zip"]
+            return ["bin-win-vulkan-x64.zip", "bin-win-cpu-x64.zip"]
+        return ["bin-win-cpu-x64.zip", "bin-win-vulkan-x64.zip"]
     if sys.platform == "darwin":
         return ["bin-macos-arm64.tar.gz"] if is_arm64 else ["bin-macos-x64.tar.gz"]
     if is_arm64:
@@ -86,23 +89,11 @@ def resolve_managed_llama_server_binary() -> Path | None:
 
 
 def _safe_extract_zip(archive_path: Path, dest_dir: Path) -> None:
-    dest_resolved = dest_dir.resolve()
-    with zipfile.ZipFile(archive_path, "r") as zf:
-        for member in zf.infolist():
-            target = (dest_resolved / member.filename).resolve()
-            if not str(target).startswith(str(dest_resolved)):
-                raise LocalModelError(f"Unsafe archive member path: {member.filename}")
-        zf.extractall(dest_resolved)
+    extract_zip_members(archive_path, dest_dir)
 
 
 def _safe_extract_tar(archive_path: Path, dest_dir: Path) -> None:
-    dest_resolved = dest_dir.resolve()
-    with tarfile.open(archive_path, "r:*") as tf:
-        for member in tf.getmembers():
-            target = (dest_resolved / member.name).resolve()
-            if not str(target).startswith(str(dest_resolved)):
-                raise LocalModelError(f"Unsafe archive member path: {member.name}")
-        tf.extractall(dest_resolved)
+    extract_tar_members(archive_path, dest_dir)
 
 
 def _verify_binary(binary_path: Path) -> bool:
@@ -130,13 +121,12 @@ def _download_and_extract(asset: dict[str, Any], target_dir: Path) -> Path:
     with tempfile.TemporaryDirectory(prefix="koma-llama-server-", dir=str(target_dir.parent)) as tmp:
         tmp_path = Path(tmp)
         archive_path = tmp_path / name
-        with httpx.Client(timeout=_DOWNLOAD_TIMEOUT_SECONDS, follow_redirects=True) as client:
-            with client.stream("GET", url) as resp:
-                resp.raise_for_status()
-                with archive_path.open("wb") as handle:
-                    for chunk in resp.iter_bytes(chunk_size=1024 * 1024):
-                        raise_if_cancelled()
-                        handle.write(chunk)
+        download_pinned_archive(
+            name,
+            url,
+            archive_path,
+            timeout_seconds=_DOWNLOAD_TIMEOUT_SECONDS,
+        )
 
         extract_dir = tmp_path / "extracted"
         extract_dir.mkdir(parents=True, exist_ok=True)
@@ -155,13 +145,17 @@ def _download_and_extract(asset: dict[str, Any], target_dir: Path) -> Path:
             raise LocalModelError(f"Downloaded '{name}' failed --version verification.")
 
         install_src = binary.parent
-        staging = target_dir.with_name(f"{target_dir.name}.staging-{os.getpid()}")
+        staging = target_dir.with_name(staging_name(target_dir.name))
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
-        shutil.copytree(install_src, staging)
-        if target_dir.exists():
-            shutil.rmtree(target_dir, ignore_errors=True)
-        staging.rename(target_dir)
+        try:
+            shutil.copytree(install_src, staging)
+            if target_dir.exists():
+                shutil.rmtree(target_dir, ignore_errors=True)
+            staging.rename(target_dir)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
 
     installed = resolve_managed_llama_server_binary()
     if installed is None:
@@ -194,8 +188,11 @@ def ensure_llama_server_binary(*, allow_download: bool = True) -> Path:
         last_error: Exception | None = None
 
         for asset in _direct_release_candidates(_FALLBACK_RELEASE_TAG, prefer_gpu=prefer_gpu):
+            raise_if_cancelled()
             try:
                 return _download_and_extract(asset, target_dir)
+            except ExecutionCancelledError:
+                raise
             except Exception as exc:  # noqa: BLE001
                 last_error = exc
                 logger.warning(

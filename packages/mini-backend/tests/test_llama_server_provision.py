@@ -41,11 +41,6 @@ def test_ensure_llama_server_binary_uses_direct_cdn_only(
 
     monkeypatch.setattr(llama_server_provision, "_download_and_extract", _fail_download)
 
-    def _forbid_httpx(*_args: object, **_kwargs: object) -> object:
-        raise AssertionError("httpx.Client should never be invoked for api.github.com")
-
-    monkeypatch.setattr(llama_server_provision.httpx, "Client", _forbid_httpx)
-
     with pytest.raises(LocalModelError, match="direct CDN"):
         llama_server_provision.ensure_llama_server_binary(allow_download=True)
 
