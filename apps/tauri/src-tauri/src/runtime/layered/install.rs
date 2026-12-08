@@ -12,8 +12,8 @@ use sha2::{Digest, Sha256, Sha512};
 use tauri::{AppHandle, Runtime};
 
 use crate::runtime::manifest_trust::{
-    PINNED_ARTIFACTS_PUBKEY, ensure_runtime_archive_url, validate_manifest_relative_path,
-    verify_artifacts_manifest_signature,
+    ensure_runtime_archive_url, validate_digest_pair, validate_manifest_relative_path,
+    verify_fetched_manifest_signature,
 };
 use crate::runtime::profiles::{
     MiniBackendRuntimeArtifactOption, MiniBackendRuntimePatch, MiniBackendRuntimeSelection,
@@ -90,24 +90,7 @@ pub(crate) async fn fetch_layered_manifest<R: Runtime>(
         {
             Ok(response) if response.status().is_success() => {
                 let body = response.text().await?;
-                if let Some(public_key) =
-                    PINNED_ARTIFACTS_PUBKEY.filter(|key| !key.trim().is_empty())
-                {
-                    let signature_url = format!("{manifest_url}.sig");
-                    let sig_res = client
-                        .get(&signature_url)
-                        .timeout(Duration::from_secs(30))
-                        .send()
-                        .await?;
-                    if !sig_res.status().is_success() {
-                        return Err(RuntimeError::Integrity(format!(
-                            "layered runtime manifest signature unavailable (HTTP {})",
-                            sig_res.status()
-                        )));
-                    }
-                    let signature = sig_res.text().await?;
-                    verify_artifacts_manifest_signature(public_key, body.as_bytes(), &signature)?;
-                }
+                verify_fetched_manifest_signature(&client, &manifest_url, body.as_bytes()).await?;
                 let manifest: LayeredRuntimeManifest = serde_json::from_str(&body)?;
                 ensure_manifest_schema_v3(&manifest)?;
                 return Ok(LayeredManifestFetch::Found(
@@ -395,11 +378,9 @@ where
 const CHECKSUM_BUF_BYTES: usize = 256 * 1024;
 
 fn verify_part_checksum(path: &Path, part: &LayeredArtifactPart) -> Result<(), RuntimeError> {
+    validate_digest_pair(&part.sha256, &part.sha512, &format!("runtime part {}", part.file))?;
     let expected_sha512 = part.sha512.trim();
     let expected_sha256 = part.sha256.trim();
-    if expected_sha512.is_empty() && expected_sha256.is_empty() {
-        return Ok(());
-    }
 
     let mut file = fs::File::open(path)?;
     let mut sha512 = (!expected_sha512.is_empty()).then(Sha512::new);
@@ -503,9 +484,9 @@ pub(crate) async fn ensure_remote_overlay_installed<R: Runtime>(
     let file_clone = overlay.file.clone();
 
     tokio::task::spawn_blocking(move || {
-        if !expected_sha512.trim().is_empty()
-            && sha512_base64_file(&archive_clone)? != expected_sha512.trim()
-        {
+        validate_digest_pair(&expected_sha256, &expected_sha512, "backend overlay")?;
+        let expected_sha512 = expected_sha512.trim();
+        if !expected_sha512.is_empty() && sha512_base64_file(&archive_clone)? != expected_sha512 {
             return Err(RuntimeError::Integrity(format!(
                 "Backend overlay sha512 mismatch: {file_clone}"
             )));

@@ -6,7 +6,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime};
 
-use crate::runtime::manifest_trust::{ensure_runtime_archive_url, validate_manifest_relative_path};
+use crate::runtime::manifest_trust::{
+    ensure_runtime_archive_url, validate_manifest_relative_path, validate_sha256_hex,
+};
 use crate::runtime::profiles::{RuntimeError, now_millis};
 
 use super::manifest::{
@@ -148,18 +150,18 @@ pub fn extract_verified_overlay_atomic(
 ) -> Result<PathBuf, RuntimeError> {
     validate_manifest_relative_path(overlay_hash)?;
     validate_safe_subpath(entry)?;
+    validate_sha256_hex(expected_sha256, "backend overlay")?;
+    let expected_sha256 = expected_sha256.trim();
     let target_dir = overlay_install_dir(runtimes_root, overlay_hash)?;
     if is_overlay_dir_valid(&target_dir, entry, required_files) {
         return Ok(target_dir);
     }
 
-    if !expected_sha256.trim().is_empty() {
-        let actual_sha256 = sha256_hex_file(archive_path)?;
-        if !actual_sha256.eq_ignore_ascii_case(expected_sha256.trim()) {
-            return Err(RuntimeError::Integrity(format!(
-                "backend overlay sha256 mismatch: expected {expected_sha256}, got {actual_sha256}"
-            )));
-        }
+    let actual_sha256 = sha256_hex_file(archive_path)?;
+    if !actual_sha256.eq_ignore_ascii_case(expected_sha256) {
+        return Err(RuntimeError::Integrity(format!(
+            "backend overlay sha256 mismatch: expected {expected_sha256}, got {actual_sha256}"
+        )));
     }
 
     let tmp_dir = PathBuf::from(format!("{}.tmp", target_dir.to_string_lossy()));

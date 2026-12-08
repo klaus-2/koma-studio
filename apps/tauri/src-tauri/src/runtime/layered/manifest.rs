@@ -7,7 +7,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime};
 
-use crate::runtime::manifest_trust::validate_manifest_relative_path;
+use crate::runtime::manifest_trust::{
+    validate_digest_pair, validate_manifest_relative_path, validate_sha256_hex,
+};
 use crate::runtime::profiles::{RuntimeError, sanitize_profile};
 
 pub(crate) const LAYERED_STATE_FILE_NAME: &str = "layered-state.json";
@@ -219,7 +221,29 @@ pub fn ensure_manifest_schema_v3(manifest: &LayeredRuntimeManifest) -> Result<()
     validate_manifest_relative_path(&manifest.engine_abi)?;
     validate_manifest_relative_path(&manifest.engine_version)?;
     validate_manifest_relative_path(&manifest.overlay.overlay_hash)?;
+    validate_manifest_relative_path(&manifest.overlay.file)?;
     validate_safe_subpath(&manifest.overlay.entry)?;
+    validate_sha256_hex(&manifest.overlay.sha256, "layered runtime overlay")?;
+    validate_digest_pair(
+        &manifest.overlay.sha256,
+        &manifest.overlay.sha512,
+        "layered runtime overlay",
+    )?;
+    for (profile_name, record) in &manifest.profiles {
+        if record.parts.is_empty() {
+            return Err(RuntimeError::Integrity(format!(
+                "layered runtime profile {profile_name} has no artifact parts"
+            )));
+        }
+        for part in &record.parts {
+            validate_manifest_relative_path(&part.file)?;
+            validate_digest_pair(
+                &part.sha256,
+                &part.sha512,
+                &format!("layered runtime part {}", part.file),
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -306,6 +330,15 @@ pub fn write_layered_state(
 }
 
 #[cfg(test)]
+fn valid_sha() -> (String, String) {
+    use base64::Engine;
+    (
+        "ab".repeat(32),
+        base64::engine::general_purpose::STANDARD.encode([0xcd_u8; 64]),
+    )
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -350,6 +383,113 @@ mod tests {
         assert!(!is_semver_downgrade("1.5.0", "1.5.0"));
         assert!(!is_semver_downgrade("1.5.0", "1.5.1"));
         assert!(!is_semver_downgrade("", "1.4.0"));
+    }
+
+    fn sample_part(file: &str, sha256: &str, sha512: &str) -> LayeredArtifactPart {
+        LayeredArtifactPart {
+            file: file.to_string(),
+            url: format!("https://example.com/{file}"),
+            sha256: sha256.to_string(),
+            sha512: sha512.to_string(),
+            size: 10,
+        }
+    }
+
+    fn sample_v3() -> LayeredRuntimeManifest {
+        let (sha256, sha512) = valid_sha();
+        let mut profiles = HashMap::new();
+        profiles.insert(
+            "cpu".to_string(),
+            LayeredEngineProfileRecord {
+                profile: "cpu".to_string(),
+                engine_abi: "v1".to_string(),
+                engine_version: "1.2.0".to_string(),
+                platform: "win32".to_string(),
+                arch: "x64".to_string(),
+                python_entry: "python.exe".to_string(),
+                requirements_sha256: None,
+                parts: vec![sample_part("cpu.part0.tar.zst", &sha256, &sha512)],
+            },
+        );
+        LayeredRuntimeManifest {
+            schema_version: 3,
+            engine_abi: "v1".to_string(),
+            engine_version: "1.2.0".to_string(),
+            generated_at: "2026-01-01T00:00:00Z".to_string(),
+            platform: "win32".to_string(),
+            arch: "x64".to_string(),
+            default_profile: "cpu".to_string(),
+            overlay: LayeredOverlayDescriptor {
+                overlay_hash: "abc123".to_string(),
+                app_version: "1.5.2".to_string(),
+                file: "overlay.tar.zst".to_string(),
+                url: "https://example.com/overlay.tar.zst".to_string(),
+                sha256,
+                sha512,
+                size: 250,
+                entry: "main.py".to_string(),
+                required_files: vec![],
+                requirements_sha256: None,
+            },
+            profiles,
+        }
+    }
+
+    #[test]
+    fn schema_v3_rejects_empty_or_malformed_digests_and_unsafe_part_names() {
+        assert!(ensure_manifest_schema_v3(&sample_v3()).is_ok());
+
+        let mut empty_overlay = sample_v3();
+        empty_overlay.overlay.sha256.clear();
+        empty_overlay.overlay.sha512.clear();
+        assert!(matches!(
+            ensure_manifest_schema_v3(&empty_overlay),
+            Err(RuntimeError::Integrity(_))
+        ));
+
+        let mut malformed_overlay = sample_v3();
+        malformed_overlay.overlay.sha256 = "abcd".to_string();
+        malformed_overlay.overlay.sha512.clear();
+        assert!(matches!(
+            ensure_manifest_schema_v3(&malformed_overlay),
+            Err(RuntimeError::Integrity(_))
+        ));
+
+        let mut empty_part = sample_v3();
+        empty_part.profiles.get_mut("cpu").unwrap().parts[0].sha256.clear();
+        empty_part.profiles.get_mut("cpu").unwrap().parts[0].sha512.clear();
+        assert!(matches!(
+            ensure_manifest_schema_v3(&empty_part),
+            Err(RuntimeError::Integrity(_))
+        ));
+
+        let mut malformed_part = sample_v3();
+        malformed_part.profiles.get_mut("cpu").unwrap().parts[0].sha512 = "zz".to_string();
+        assert!(matches!(
+            ensure_manifest_schema_v3(&malformed_part),
+            Err(RuntimeError::Integrity(_))
+        ));
+
+        let mut missing_overlay_sha256 = sample_v3();
+        missing_overlay_sha256.overlay.sha256.clear();
+        assert!(matches!(
+            ensure_manifest_schema_v3(&missing_overlay_sha256),
+            Err(RuntimeError::Integrity(_))
+        ));
+
+        let mut empty_parts = sample_v3();
+        empty_parts.profiles.get_mut("cpu").unwrap().parts.clear();
+        assert!(matches!(
+            ensure_manifest_schema_v3(&empty_parts),
+            Err(RuntimeError::Integrity(_))
+        ));
+
+        let mut unsafe_file = sample_v3();
+        unsafe_file.profiles.get_mut("cpu").unwrap().parts[0].file = "../escape.tar.zst".to_string();
+        assert!(matches!(
+            ensure_manifest_schema_v3(&unsafe_file),
+            Err(RuntimeError::Integrity(_))
+        ));
     }
 
     #[test]

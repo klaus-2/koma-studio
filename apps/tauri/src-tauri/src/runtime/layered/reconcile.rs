@@ -207,6 +207,8 @@ pub(crate) async fn reconcile_startup_overlay<R: Runtime>(
 mod tests {
     use std::{collections::HashMap, fs};
 
+    use base64::Engine;
+
     use super::super::manifest::{
         LayeredArtifactPart, LayeredEngineProfileRecord, LayeredOverlayDescriptor,
     };
@@ -252,8 +254,8 @@ mod tests {
                 parts: vec![LayeredArtifactPart {
                     file: "part1.tar.zst".to_string(),
                     url: "https://example.com/part1.tar.zst".to_string(),
-                    sha256: String::new(),
-                    sha512: String::new(),
+                    sha256: "ab".repeat(32),
+                    sha512: base64::engine::general_purpose::STANDARD.encode([0xcd_u8; 64]),
                     size: 1_000_000,
                 }],
             },
@@ -271,8 +273,8 @@ mod tests {
                 app_version: overlay_app_version.to_string(),
                 file: format!("koma-backend-overlay-{overlay_hash}.tar.zst"),
                 url: format!("https://example.com/koma-backend-overlay-{overlay_hash}.tar.zst"),
-                sha256: String::new(),
-                sha512: String::new(),
+                sha256: "ab".repeat(32),
+                sha512: base64::engine::general_purpose::STANDARD.encode([0xcd_u8; 64]),
                 size: 500_000,
                 entry: "app.py".to_string(),
                 required_files: Vec::new(),

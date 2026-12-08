@@ -9,8 +9,8 @@ use crate::runtime::layered::{
     resolve_active_layered_runtime,
 };
 use crate::runtime::manifest_trust::{
-    PINNED_ARTIFACTS_PUBKEY, ensure_runtime_archive_url, validate_manifest_relative_path,
-    verify_artifacts_manifest_signature,
+    ensure_runtime_archive_url, validate_manifest_relative_path, validate_sha512_base64,
+    verify_fetched_manifest_signature,
 };
 
 pub(super) async fn install_recommended_runtime<R: Runtime>(
@@ -312,8 +312,10 @@ async fn ensure_downloaded_runtime<R: Runtime>(
         ensure_runtime_disk_space(&disk_targets, required_bytes)?;
         let mut completed_bytes: u64 = 0;
         for (part, part_path) in record.parts.iter().zip(&part_paths) {
+            let expected_sha512 = part.sha512.trim();
+            validate_sha512_base64(expected_sha512, &format!("runtime part {}", part.file))?;
             if fs::metadata(part_path).map(|meta| meta.len()).ok() == Some(part.size)
-                && sha512_base64_file(part_path)? == part.sha512
+                && sha512_base64_file(part_path)? == expected_sha512
             {
                 completed_bytes += part.size;
                 continue;
@@ -346,7 +348,7 @@ async fn ensure_downloaded_runtime<R: Runtime>(
             let actual_sha512 = tokio::task::spawn_blocking(move || sha512_base64_file(&check_path))
                 .await
                 .map_err(|error| RuntimeError::Message(error.to_string()))??;
-            if actual_sha512 != part.sha512 {
+            if actual_sha512 != expected_sha512 {
                 return Err(RuntimeError::Integrity(format!(
                     "Runtime part sha512 mismatch: {}",
                     part.file
@@ -541,24 +543,7 @@ async fn read_runtime_manifest<R: Runtime>(
         {
             Ok(response) if response.status().is_success() => {
                 let body = response.text().await?;
-                if let Some(public_key) =
-                    PINNED_ARTIFACTS_PUBKEY.filter(|key| !key.trim().is_empty())
-                {
-                    let signature_url = format!("{manifest_url}.sig");
-                    let signature_response = client
-                        .get(&signature_url)
-                        .timeout(Duration::from_secs(30))
-                        .send()
-                        .await?;
-                    if !signature_response.status().is_success() {
-                        return Err(RuntimeError::Integrity(format!(
-                            "runtime manifest signature unavailable (HTTP {})",
-                            signature_response.status()
-                        )));
-                    }
-                    let signature = signature_response.text().await?;
-                    verify_artifacts_manifest_signature(public_key, body.as_bytes(), &signature)?;
-                }
+                verify_fetched_manifest_signature(&client, &manifest_url, body.as_bytes()).await?;
                 let manifest: MiniBackendRuntimeArtifactManifest = serde_json::from_str(&body)?;
                 ensure_manifest_schema_v2(&manifest)?;
                 return Ok(Some(manifest));

@@ -47,6 +47,8 @@ fn sample_part(sha256: &str, sha512: &str) -> LayeredArtifactPart {
 }
 
 fn sample_manifest() -> LayeredRuntimeManifest {
+    let sha256 = "ab".repeat(32);
+    let sha512 = base64::engine::general_purpose::STANDARD.encode([0xcd_u8; 64]);
     let mut profiles = HashMap::new();
     profiles.insert(
         "cpu".to_string(),
@@ -61,8 +63,8 @@ fn sample_manifest() -> LayeredRuntimeManifest {
             parts: vec![LayeredArtifactPart {
                 file: "cpu.part0.tar.zst".to_string(),
                 url: "https://example.com/cpu.part0.tar.zst".to_string(),
-                sha256: String::new(),
-                sha512: String::new(),
+                sha256: sha256.clone(),
+                sha512: sha512.clone(),
                 size: 1_000,
             }],
         },
@@ -81,15 +83,15 @@ fn sample_manifest() -> LayeredRuntimeManifest {
                 LayeredArtifactPart {
                     file: "cuda.part0.tar.zst".to_string(),
                     url: "https://example.com/cuda.part0.tar.zst".to_string(),
-                    sha256: String::new(),
-                    sha512: String::new(),
+                    sha256: sha256.clone(),
+                    sha512: sha512.clone(),
                     size: 2_000,
                 },
                 LayeredArtifactPart {
                     file: "cuda.part1.tar.zst".to_string(),
                     url: "https://example.com/cuda.part1.tar.zst".to_string(),
-                    sha256: String::new(),
-                    sha512: String::new(),
+                    sha256: sha256.clone(),
+                    sha512: sha512.clone(),
                     size: 500,
                 },
             ],
@@ -109,8 +111,8 @@ fn sample_manifest() -> LayeredRuntimeManifest {
             app_version: "1.5.2".to_string(),
             file: "overlay.tar.zst".to_string(),
             url: "https://example.com/overlay.tar.zst".to_string(),
-            sha256: String::new(),
-            sha512: String::new(),
+            sha256,
+            sha512,
             size: 250,
             entry: "main.py".to_string(),
             required_files: vec![],
@@ -136,6 +138,12 @@ fn verify_part_checksum_validates_sha256_and_sha512_in_single_pass() {
     let upper_sha256 = sample_part(&expected_sha256.to_ascii_uppercase(), "");
     assert!(verify_part_checksum(&file_path, &upper_sha256).is_ok());
 
+    let empty = sample_part("  ", "");
+    assert!(matches!(
+        verify_part_checksum(&file_path, &empty),
+        Err(RuntimeError::Integrity(_))
+    ));
+
     let bad_sha512 = sample_part(&expected_sha256, "invalid-sha512");
     assert!(matches!(
         verify_part_checksum(&file_path, &bad_sha512),
@@ -150,14 +158,25 @@ fn verify_part_checksum_validates_sha256_and_sha512_in_single_pass() {
 }
 
 #[test]
-fn verify_part_checksum_skips_when_empty_and_errors_on_missing_file() {
+fn verify_part_checksum_rejects_empty_and_malformed_digests() {
     let dir = tempfile::tempdir().unwrap();
+    let file_path = dir.path().join("part.bin");
+    fs::write(&file_path, b"hello world").unwrap();
     let missing = dir.path().join("does-not-exist.bin");
 
-    let empty_hashes = sample_part("  ", "");
-    assert!(verify_part_checksum(&missing, &empty_hashes).is_ok());
+    for (sha256, sha512) in [("", ""), ("  ", "\t"), ("abcd", ""), ("", "not-base64-or-hex")] {
+        let part = sample_part(sha256, sha512);
+        assert!(
+            matches!(
+                verify_part_checksum(&file_path, &part),
+                Err(RuntimeError::Integrity(_))
+            ),
+            "{sha256:?}/{sha512:?} must fail closed"
+        );
+    }
 
-    let with_hash = sample_part("deadbeef", "");
+    let valid_sha256 = "d".repeat(64);
+    let with_hash = sample_part(&valid_sha256, "");
     assert!(matches!(
         verify_part_checksum(&missing, &with_hash),
         Err(RuntimeError::Io(_))
@@ -197,6 +216,15 @@ fn overlay_swap_replaces_active_dir_and_failed_checksum_keeps_it() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let (first, first_sha) = overlay_archive(root, "overlay-a.tar.zst", "app.py");
+    for bad_sha in ["", "   ", "deadbeef", &"z".repeat(64)] {
+        assert!(
+            matches!(
+                extract_verified_overlay_atomic(&first, bad_sha, root, "hash-bad", "app.py", &[]),
+                Err(RuntimeError::Integrity(_))
+            ),
+            "expected {bad_sha:?} to be rejected"
+        );
+    }
     let installed =
         extract_verified_overlay_atomic(&first, &first_sha, root, "hash-a", "app.py", &[]).unwrap();
     assert_eq!(fs::read_to_string(installed.join("app.py")).unwrap(), "# app\n");

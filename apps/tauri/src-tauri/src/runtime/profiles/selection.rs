@@ -235,14 +235,27 @@ pub fn is_manifest_for_current_platform(manifest: &MiniBackendRuntimeArtifactMan
 pub fn ensure_manifest_schema_v2(
     manifest: &MiniBackendRuntimeArtifactManifest,
 ) -> Result<(), RuntimeError> {
-    if manifest.schema_version == 2 {
-        Ok(())
-    } else {
-        Err(RuntimeError::Integrity(format!(
+    if manifest.schema_version != 2 {
+        return Err(RuntimeError::Integrity(format!(
             "unsupported runtime manifest schemaVersion {}",
             manifest.schema_version
-        )))
+        )));
     }
+    for (profile_name, record) in &manifest.profiles {
+        if record.parts.is_empty() {
+            return Err(RuntimeError::Integrity(format!(
+                "runtime profile {profile_name} has no artifact parts"
+            )));
+        }
+        for part in &record.parts {
+            crate::runtime::manifest_trust::validate_manifest_relative_path(&part.file)?;
+            crate::runtime::manifest_trust::validate_sha512_base64(
+                &part.sha512,
+                &format!("runtime part {}", part.file),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn resolve_manifest_url_for_platform(

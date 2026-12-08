@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+use base64::Engine;
+
 use super::archive::{estimate_runtime_install_required_bytes, is_retryable_error};
 use super::selection::{
     ensure_manifest_schema_v2, is_manifest_for_current_platform, list_artifact_options, node_arch,
@@ -63,8 +65,14 @@ fn golden_manifest_fixture_parses_for_both_shells() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../electron/scripts/fixtures/mini-backend-manifest-v2.golden.json"
     ));
-    let manifest: MiniBackendRuntimeArtifactManifest = serde_json::from_str(raw).unwrap();
+    let mut manifest: MiniBackendRuntimeArtifactManifest = serde_json::from_str(raw).unwrap();
     assert_eq!(manifest.schema_version, 2);
+    let valid_sha512 = base64::engine::general_purpose::STANDARD.encode([0xab_u8; 64]);
+    for record in manifest.profiles.values_mut() {
+        for part in &mut record.parts {
+            part.sha512 = valid_sha512.clone();
+        }
+    }
     ensure_manifest_schema_v2(&manifest).unwrap();
     assert_eq!(manifest.profiles.len(), 2);
     let cuda = manifest.profiles.get("nvidia-cuda").unwrap();
@@ -87,6 +95,43 @@ fn rejects_schema_versions_other_than_two() {
         ..sample_manifest()
     };
     assert!(ensure_manifest_schema_v2(&manifest).is_err());
+}
+
+#[test]
+fn schema_v2_rejects_empty_and_malformed_part_digests() {
+    let mut empty = sample_manifest();
+    empty
+        .profiles
+        .get_mut("cpu")
+        .unwrap()
+        .parts[0]
+        .sha512
+        .clear();
+    assert!(matches!(
+        ensure_manifest_schema_v2(&empty),
+        Err(RuntimeError::Integrity(_))
+    ));
+
+    let mut malformed = sample_manifest();
+    malformed.profiles.get_mut("cpu").unwrap().parts[0].sha512 = "sha".to_string();
+    assert!(matches!(
+        ensure_manifest_schema_v2(&malformed),
+        Err(RuntimeError::Integrity(_))
+    ));
+
+    let mut empty_parts = sample_manifest();
+    empty_parts.profiles.get_mut("cpu").unwrap().parts.clear();
+    assert!(matches!(
+        ensure_manifest_schema_v2(&empty_parts),
+        Err(RuntimeError::Integrity(_))
+    ));
+
+    let mut unsafe_file = sample_manifest();
+    unsafe_file.profiles.get_mut("cpu").unwrap().parts[0].file = "../part.zip".to_string();
+    assert!(matches!(
+        ensure_manifest_schema_v2(&unsafe_file),
+        Err(RuntimeError::Integrity(_))
+    ));
 }
 
 #[test]
@@ -171,7 +216,7 @@ fn record(profile: &str, size: u64) -> MiniBackendRuntimeArtifactRecord {
             url: format!(
                 "https://github.com/klaus-2/koma-studio/releases/download/runtime-v1.0.0/{profile}.part-1-of-1.zip"
             ),
-            sha512: "sha".to_string(),
+            sha512: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".to_string(),
             size,
         }],
     }
