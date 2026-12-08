@@ -1,17 +1,18 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
-
+from collections.abc import Callable, Iterator
 from io import BytesIO
 import json
 import os
 import re
-from typing import Any
+import tempfile
+from typing import IO, Any
 import zipfile
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
 from PIL import Image, UnidentifiedImageError
 
 from routers._boundary import read_upload_bytes
@@ -85,6 +86,36 @@ _MAX_ENTRIES = 2000
 # is what bounds memory.
 _MAX_REQUEST_OUTPUT_BYTES = 1024 * 1024 * 1024
 _OUTPUT_BUDGET_EXCEEDED = "{source_file}: output exceeds the supported size, remaining items skipped"
+_INGEST_SPOOL_MAX_BYTES = 32 * 1024 * 1024
+_INGEST_CHUNK_BYTES = 64 * 1024
+_STORED_IMAGE_EXTENSIONS = {
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".avif",
+    ".gif",
+    ".jxl",
+    ".heic",
+    ".heif",
+}
+
+
+def _zip_compress_type(name: str) -> int:
+    if _file_extension(name) in _STORED_IMAGE_EXTENSIONS:
+        return zipfile.ZIP_STORED
+    return zipfile.ZIP_DEFLATED
+
+
+def _iter_ingest_archive(
+    handle: IO[bytes],
+    chunk_size: int = _INGEST_CHUNK_BYTES,
+) -> Iterator[bytes]:
+    try:
+        while chunk := handle.read(chunk_size):
+            yield chunk
+    finally:
+        handle.close()
 
 
 def _select_image_entries(
@@ -417,28 +448,33 @@ async def ingest_images(files: list[UploadFile] = File(...)):
         detail = warnings[0] if warnings else "No valid image was found."
         raise HTTPException(status_code=400, detail=detail)
 
-    def _build_archive() -> BytesIO:
-        buffer = BytesIO()
-        _write_ingest_zip(buffer, files, extracted_items, warnings)
-        buffer.seek(0)
-        return buffer
+    def _build_archive() -> IO[bytes]:
+        spool = tempfile.SpooledTemporaryFile(max_size=_INGEST_SPOOL_MAX_BYTES)
+        try:
+            _write_ingest_zip(spool, files, extracted_items, warnings)
+            spool.seek(0)
+        except BaseException:
+            spool.close()
+            raise
+        return spool
 
-    archive_buffer = await asyncio.to_thread(_build_archive)
+    archive = await asyncio.to_thread(_build_archive)
     return StreamingResponse(
-        archive_buffer,
+        _iter_ingest_archive(archive),
         media_type="application/zip",
         headers={"Content-Disposition": "attachment; filename=ingested-images.zip"},
+        background=BackgroundTask(archive.close),
     )
 
 
 def _write_ingest_zip(
-    archive_buffer: BytesIO,
+    archive_buffer: IO[bytes],
     files: list[UploadFile],
     extracted_items: list[dict[str, Any]],
     warnings: list[str],
 ) -> None:
     manifest_items: list[dict[str, str]] = []
-    with zipfile.ZipFile(archive_buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(archive_buffer, mode="w") as archive:
         for sequence, item in enumerate(extracted_items, start=1):
             output_name = _build_output_name(
                 sequence=sequence,
@@ -446,7 +482,11 @@ def _write_ingest_zip(
                 original_name=str(item["original_name"]),
             )
             archive_path = f"images/{output_name}"
-            archive.writestr(archive_path, item["payload"])
+            archive.writestr(
+                archive_path,
+                item["payload"],
+                compress_type=_zip_compress_type(archive_path),
+            )
             manifest_items.append(
                 {
                     "path": archive_path,
@@ -468,6 +508,7 @@ def _write_ingest_zip(
                 ensure_ascii=False,
                 indent=2,
             ).encode("utf-8"),
+            compress_type=zipfile.ZIP_DEFLATED,
         )
 
 

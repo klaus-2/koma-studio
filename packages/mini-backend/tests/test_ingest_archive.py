@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 import zipfile
 from unittest.mock import patch
@@ -267,6 +268,110 @@ class IngestRequestBudgetTests(unittest.TestCase):
         self.assertTrue(
             any("output exceeds the supported size" in warning for warning in manifest["warnings"])
         )
+
+    def test_response_stores_png_deflates_manifest_and_closes_spool(self) -> None:
+        created: list[tempfile.SpooledTemporaryFile[bytes]] = []
+        real_spool = tempfile.SpooledTemporaryFile
+
+        def tracking_spool(*args: object, **kwargs: object) -> tempfile.SpooledTemporaryFile[bytes]:
+            spool = real_spool(*args, **kwargs)
+            created.append(spool)
+            return spool
+
+        with patch("tempfile.SpooledTemporaryFile", tracking_spool):
+            response = self._post_two_images()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(created), 1)
+        self.assertTrue(created[0].closed)
+        with zipfile.ZipFile(BytesIO(response.content)) as bundle:
+            for name in bundle.namelist():
+                info = bundle.getinfo(name)
+                if name == "manifest.json":
+                    self.assertEqual(info.compress_type, zipfile.ZIP_DEFLATED)
+                else:
+                    self.assertTrue(name.endswith(".png"))
+                    self.assertEqual(info.compress_type, zipfile.ZIP_STORED)
+
+    def test_write_error_closes_spool_without_leaking(self) -> None:
+        created: list[tempfile.SpooledTemporaryFile[bytes]] = []
+        real_spool = tempfile.SpooledTemporaryFile
+
+        def tracking_spool(*args: object, **kwargs: object) -> tempfile.SpooledTemporaryFile[bytes]:
+            spool = real_spool(*args, **kwargs)
+            created.append(spool)
+            return spool
+
+        with (
+            patch("tempfile.SpooledTemporaryFile", tracking_spool),
+            patch.object(ingest, "_write_ingest_zip", side_effect=RuntimeError("disk full")),
+            self.assertRaises(RuntimeError),
+        ):
+            self._post_two_images()
+
+        self.assertEqual(len(created), 1)
+        self.assertTrue(created[0].closed)
+
+
+@unittest.skipIf(IMPORT_ERROR is not None, f"optional runtime dependencies missing: {IMPORT_ERROR}")
+class IngestZipCompressionTests(unittest.TestCase):
+    def test_zip_compress_type_follows_extension(self) -> None:
+        self.assertEqual(ingest._zip_compress_type("a.PNG"), zipfile.ZIP_STORED)
+        self.assertEqual(ingest._zip_compress_type("dir/a.JPG"), zipfile.ZIP_STORED)
+        self.assertEqual(ingest._zip_compress_type("a.jpeg"), zipfile.ZIP_STORED)
+        self.assertEqual(ingest._zip_compress_type("a.webp"), zipfile.ZIP_STORED)
+        self.assertEqual(ingest._zip_compress_type("a.avif"), zipfile.ZIP_STORED)
+        self.assertEqual(ingest._zip_compress_type("a.gif"), zipfile.ZIP_STORED)
+        self.assertEqual(ingest._zip_compress_type("a.jxl"), zipfile.ZIP_STORED)
+        self.assertEqual(ingest._zip_compress_type("a.HEIC"), zipfile.ZIP_STORED)
+        self.assertEqual(ingest._zip_compress_type("a.heif"), zipfile.ZIP_STORED)
+        self.assertEqual(ingest._zip_compress_type(".png"), zipfile.ZIP_DEFLATED)
+        self.assertEqual(ingest._zip_compress_type("README"), zipfile.ZIP_DEFLATED)
+        self.assertEqual(ingest._zip_compress_type("manifest.json"), zipfile.ZIP_DEFLATED)
+        self.assertEqual(ingest._zip_compress_type("note.txt"), zipfile.ZIP_DEFLATED)
+
+    def test_write_ingest_zip_stores_images_and_deflates_manifest(self) -> None:
+        spool = tempfile.SpooledTemporaryFile(max_size=32)
+        try:
+            ingest._write_ingest_zip(
+                spool,
+                [],
+                [
+                    {
+                        "source_file": "chapter.png",
+                        "original_name": "page.jpg",
+                        "mime_type": "image/jpeg",
+                        "payload": b"jpeg-bytes",
+                    }
+                ],
+                [],
+            )
+            spool.seek(0)
+            with zipfile.ZipFile(spool) as archive:
+                image_name = "images/0001-chapter-page.png"
+                self.assertEqual(archive.read(image_name), b"jpeg-bytes")
+                self.assertEqual(
+                    archive.getinfo(image_name).compress_type,
+                    zipfile.ZIP_STORED,
+                )
+                self.assertEqual(
+                    archive.getinfo("manifest.json").compress_type,
+                    zipfile.ZIP_DEFLATED,
+                )
+        finally:
+            spool.close()
+
+    def test_iter_ingest_archive_closes_spool(self) -> None:
+        spool = tempfile.SpooledTemporaryFile(max_size=8)
+        payload = b"abcdefghij" * 20
+        spool.write(payload)
+        spool.seek(0)
+        chunks = list(ingest._iter_ingest_archive(spool, chunk_size=7))
+        self.assertEqual(b"".join(chunks), payload)
+        self.assertTrue(spool.closed)
+        # BackgroundTask(archive.close) runs after generator cleanup; double-close must be safe.
+        spool.close()
+        self.assertTrue(spool.closed)
 
 
 if __name__ == "__main__":

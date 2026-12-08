@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 
 import { strToU8, zipSync } from 'fflate';
+import type { Zippable } from 'fflate';
 
 export interface WorkerZipEntry {
   readonly path: string;
@@ -46,14 +47,57 @@ export interface ExportPackageFailure {
 export type ExportWorkerRequest = ExportPackageRequest;
 export type ExportWorkerResponse = ExportPackageSuccess | ExportPackageFailure;
 
-const buildZipBlob = (
-  request: ExportPackageRequest,
-): { blob: Blob; mimeType: string } => {
-  const zipFiles: Record<string, Uint8Array> = {};
-  for (const entry of request.zipEntries) {
-    zipFiles[entry.path] = entry.bytes;
+interface BuiltPackageBytes {
+  readonly blobBytes: ArrayBuffer;
+  readonly mimeType: string;
+}
+
+const STORED_IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'webp',
+  'avif',
+  'gif',
+  'jxl',
+  'heic',
+  'heif',
+]);
+
+const entryExtension = (path: string): string => {
+  const slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  const base = path.slice(slash + 1);
+  const dot = base.lastIndexOf('.');
+  if (dot <= 0 || dot === base.length - 1) {
+    return '';
   }
-  zipFiles['manifest.json'] = strToU8(JSON.stringify({
+  return base.slice(dot + 1).toLowerCase();
+};
+
+const zipLevelForPath = (path: string): 0 | 6 => (
+  STORED_IMAGE_EXTENSIONS.has(entryExtension(path)) ? 0 : 6
+);
+
+const toStandaloneArrayBuffer = (bytes: Uint8Array): ArrayBuffer => {
+  const { buffer, byteOffset, byteLength } = bytes;
+  if (
+    byteOffset === 0
+    && byteLength === buffer.byteLength
+    && buffer instanceof ArrayBuffer
+  ) {
+    return buffer;
+  }
+  const copy = new ArrayBuffer(byteLength);
+  new Uint8Array(copy).set(bytes);
+  return copy;
+};
+
+const buildZipBytes = (request: ExportPackageRequest): BuiltPackageBytes => {
+  const zipFiles: Zippable = {};
+  for (const entry of request.zipEntries) {
+    zipFiles[entry.path] = [entry.bytes, { level: zipLevelForPath(entry.path) }];
+  }
+  const manifest = strToU8(JSON.stringify({
     scope: request.scope,
     bundleFormat: request.bundleFormat,
     imageFormat: request.outFormat,
@@ -64,19 +108,15 @@ const buildZipBlob = (
     includesTypographerSession: request.flags.includesTypographerSession,
     files: Object.keys(zipFiles).sort(),
   }, null, 2));
+  zipFiles['manifest.json'] = [manifest, { level: 6 }];
 
-  const zipped = zipSync(zipFiles, { level: 6 });
-  const copy = new Uint8Array(zipped.byteLength);
-  copy.set(zipped);
   return {
-    blob: new Blob([copy.buffer], { type: 'application/zip' }),
+    blobBytes: toStandaloneArrayBuffer(zipSync(zipFiles)),
     mimeType: 'application/zip',
   };
 };
 
-const buildPdfBlob = async (
-  request: ExportPackageRequest,
-): Promise<{ blob: Blob; mimeType: string }> => {
+const buildPdfBytes = async (request: ExportPackageRequest): Promise<BuiltPackageBytes> => {
   const { PDFDocument } = await import('pdf-lib');
   const pdf = await PDFDocument.create();
   for (const page of request.pdfPages ?? []) {
@@ -92,29 +132,27 @@ const buildPdfBlob = async (
     });
   }
   const pdfBytes = await pdf.save();
-  const pdfBytesCopy = new Uint8Array(pdfBytes.byteLength);
-  pdfBytesCopy.set(pdfBytes);
   return {
-    blob: new Blob([pdfBytesCopy.buffer], { type: 'application/pdf' }),
+    blobBytes: toStandaloneArrayBuffer(pdfBytes),
     mimeType: 'application/pdf',
   };
 };
 
-let messageTarget: {
+/**
+ * Narrow message scope so the DOM `self` type does not pull in
+ * `window.postMessage`. Same pattern as workspaceSerializerWorker.ts.
+ */
+interface ExportWorkerMessageScope {
+  postMessage(response: ExportWorkerResponse, transfer?: Transferable[]): void;
   onmessage: ((event: MessageEvent<ExportWorkerRequest>) => void) | null;
-  postMessage: (response: ExportWorkerResponse) => void;
-} = self as unknown as {
-  onmessage: ((event: MessageEvent<ExportWorkerRequest>) => void) | null;
-  postMessage: (response: ExportWorkerResponse) => void;
-};
+}
 
-export const attachWorkerScopeForTest = (
-  scope: {
-    onmessage: ((event: MessageEvent<ExportWorkerRequest>) => void) | null;
-    postMessage: (response: ExportWorkerResponse) => void;
-  } | null,
-): void => {
-  messageTarget = scope ?? (self as unknown as typeof messageTarget);
+declare const self: ExportWorkerMessageScope;
+
+let messageTarget: ExportWorkerMessageScope = self;
+
+export const attachWorkerScopeForTest = (scope: ExportWorkerMessageScope | null): void => {
+  messageTarget = scope ?? self;
   messageTarget.onmessage = handleWorkerMessage;
 };
 
@@ -123,25 +161,23 @@ function handleWorkerMessage(event: MessageEvent<ExportWorkerRequest>): void {
   if (request.kind !== 'package') return;
   void (async () => {
     try {
-      const result =
-        request.bundleFormat === 'pdf'
-          ? await buildPdfBlob(request)
-          : buildZipBlob(request);
-      const bytes = await result.blob.arrayBuffer();
+      const result = request.bundleFormat === 'pdf'
+        ? await buildPdfBytes(request)
+        : buildZipBytes(request);
       const response: ExportPackageSuccess = {
         kind: 'package-success',
         jobId: request.jobId,
-        blobBytes: bytes,
+        blobBytes: result.blobBytes,
         mimeType: result.mimeType,
       };
-      messageTarget.postMessage(response);
+      messageTarget.postMessage(response, [result.blobBytes]);
     } catch (error) {
       const response: ExportPackageFailure = {
         kind: 'package-failure',
         jobId: request.jobId,
         message: error instanceof Error ? error.message : String(error),
       };
-      messageTarget.postMessage(response);
+      messageTarget.postMessage(response, []);
     }
   })();
 }

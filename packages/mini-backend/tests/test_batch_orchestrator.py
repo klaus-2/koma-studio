@@ -6,6 +6,7 @@ from unittest.mock import patch
 from io import BytesIO
 import os
 from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 from typing import cast
 import sys
@@ -23,7 +24,7 @@ if str(MINI_BACKEND_DIR) not in sys.path:
 IMPORT_ERROR: Exception | None = None
 try:
     from pipelines import detection_seeds
-    from pipelines.batch import orchestrator, stages
+    from pipelines.batch import archive as archive_module, orchestrator, stages
     from pipelines.batch.archive import REPORT_FILENAME, build_batch_archive
     from pipelines.batch.orchestrator import (
         BatchImageTask,
@@ -129,17 +130,56 @@ class BatchRecordsTests(unittest.TestCase):
         self.assertNotIn("Next page context", context)
 
     def test_build_batch_archive_round_trip(self) -> None:
-        cleaned = [orchestrator.CleanedImage(0, "cleaned/000-a.png", b"png-a")]
-        handle = build_batch_archive(cleaned, {"total_images": 1})
+        cleaned = [
+            orchestrator.CleanedImage(0, "cleaned/000-a.png", b"png-a"),
+            orchestrator.CleanedImage(1, "cleaned/001-b.jpg", b"jpg-b"),
+        ]
+        handle = build_batch_archive(cleaned, {"total_images": 2})
         try:
             with zipfile.ZipFile(handle) as archive:
                 self.assertEqual(
                     sorted(archive.namelist()),
-                    [REPORT_FILENAME, "cleaned/000-a.png"],
+                    [REPORT_FILENAME, "cleaned/000-a.png", "cleaned/001-b.jpg"],
                 )
                 self.assertEqual(archive.read("cleaned/000-a.png"), b"png-a")
+                self.assertEqual(archive.read("cleaned/001-b.jpg"), b"jpg-b")
+                self.assertEqual(
+                    archive.getinfo("cleaned/000-a.png").compress_type,
+                    zipfile.ZIP_STORED,
+                )
+                self.assertEqual(
+                    archive.getinfo("cleaned/001-b.jpg").compress_type,
+                    zipfile.ZIP_STORED,
+                )
+                self.assertEqual(
+                    archive.getinfo(REPORT_FILENAME).compress_type,
+                    zipfile.ZIP_DEFLATED,
+                )
         finally:
             handle.close()
+
+    def test_batch_archive_compress_type_edge_cases_and_error_cleanup(self) -> None:
+        for name in ("001.PNG", "dir/002.jxl", "003.HEIC", "004.heif"):
+            self.assertEqual(archive_module._entry_compress_type(name), zipfile.ZIP_STORED)
+        for name in (".png", "README", "notes.xml", "scan.bmp", "scan.tiff"):
+            self.assertEqual(archive_module._entry_compress_type(name), zipfile.ZIP_DEFLATED)
+
+        created: list[tempfile.SpooledTemporaryFile[bytes]] = []
+        real_spool = tempfile.SpooledTemporaryFile
+
+        def tracking_spool(*args: object, **kwargs: object) -> tempfile.SpooledTemporaryFile[bytes]:
+            spool = real_spool(*args, **kwargs)
+            created.append(spool)
+            return spool
+
+        with (
+            patch("pipelines.batch.archive.tempfile.SpooledTemporaryFile", tracking_spool),
+            self.assertRaises(TypeError),
+        ):
+            build_batch_archive([], {"bad": object()})
+
+        self.assertEqual(len(created), 1)
+        self.assertTrue(created[0].closed)
 
     def test_inference_worker_capacity_matches_the_pool(self) -> None:
         capacity = execution_module.get_inference_worker_capacity()

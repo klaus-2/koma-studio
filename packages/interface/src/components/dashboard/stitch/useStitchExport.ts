@@ -282,7 +282,7 @@ export function useStitchExport(args: UseStitchExportArgs) {
         const extension = getExtensionFromMimeType(result.blob.type);
         zipFiles[`${safeFileStem}_${String(batchIndex + 1).padStart(3, '0')}.${extension}`] = new Uint8Array(await result.blob.arrayBuffer());
       }
-      triggerBlobDownload(new Blob([zipSync(zipFiles, { level: 6 })], { type: 'application/zip' }), `${safeFileStem}.zip`);
+      triggerBlobDownload(new Blob([zipSync(zipFiles, { level: 0 })], { type: 'application/zip' }), `${safeFileStem}.zip`);
       recordProcessedPages(totalPages);
       setStatusMessage(tRef.current('stitch.workspace.zipReady', { count: batchPlans.length }));
     } catch (error) {

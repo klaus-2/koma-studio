@@ -389,7 +389,7 @@ export default function ChapterOptimizerWorkspaceClassic({
             new Uint8Array(await output.blob.arrayBuffer()),
           ] as const),
         ));
-        const zipBlob = new Blob([zipSync(files, { level: 6 })], {
+        const zipBlob = new Blob([zipSync(files, { level: 0 })], {
           type: 'application/zip',
         });
         triggerBlobDownload(zipBlob, `chapter-optimizer-${recipe.preset}.zip`);

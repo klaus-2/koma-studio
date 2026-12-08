@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
 import json
+import os
 import tempfile
 from typing import IO
 import zipfile
@@ -15,6 +16,16 @@ from pipelines.batch.orchestrator import CleanedImage
 _SPOOL_MAX_BYTES = 32 * 1024 * 1024
 _CHUNK_BYTES = 64 * 1024
 REPORT_FILENAME = "batch_report.json"
+_STORED_IMAGE_EXTENSIONS = frozenset(
+    {".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif", ".jxl", ".heic", ".heif"}
+)
+
+
+def _entry_compress_type(name: str) -> int:
+    extension = os.path.splitext((name or "").strip().lower())[1]
+    if extension in _STORED_IMAGE_EXTENSIONS:
+        return zipfile.ZIP_STORED
+    return zipfile.ZIP_DEFLATED
 
 
 def build_batch_archive(
@@ -23,13 +34,23 @@ def build_batch_archive(
 ) -> IO[bytes]:
     """Return a readable, rewound file object owned by the caller (must close)."""
     spool = tempfile.SpooledTemporaryFile(max_size=_SPOOL_MAX_BYTES)
-    with zipfile.ZipFile(spool, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for item in cleaned:
-            archive.writestr(item.output_file, item.png)
-        archive.writestr(
-            REPORT_FILENAME, json.dumps(report_payload, ensure_ascii=False, indent=2)
-        )
-    spool.seek(0)
+    try:
+        with zipfile.ZipFile(spool, mode="w") as archive:
+            for item in cleaned:
+                archive.writestr(
+                    item.output_file,
+                    item.png,
+                    compress_type=_entry_compress_type(item.output_file),
+                )
+            archive.writestr(
+                REPORT_FILENAME,
+                json.dumps(report_payload, ensure_ascii=False, indent=2),
+                compress_type=zipfile.ZIP_DEFLATED,
+            )
+        spool.seek(0)
+    except BaseException:
+        spool.close()
+        raise
     return spool
 
 

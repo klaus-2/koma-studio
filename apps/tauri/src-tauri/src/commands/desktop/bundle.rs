@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions},
-    io::Write,
+    io::{BufWriter, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, RwLock},
     time::SystemTime,
@@ -28,6 +28,7 @@ const MAX_ENTRY_NAME_INPUT_BYTES: usize = 1024;
 const BUNDLE_SESSION_TTL_MS: u64 = 10 * 60 * 1000;
 const SESSION_ID_HEADER: &str = "x-koma-session-id";
 const ENTRY_NAME_HEADER: &str = "x-koma-entry-name";
+const BUNDLE_IO_BUFFER_BYTES: usize = 256 * 1024;
 
 fn unix_millis() -> u64 {
     SystemTime::now()
@@ -88,7 +89,7 @@ pub(crate) struct BundleFinalizeResult {
 }
 
 struct BundleSession {
-    writer: ZipWriter<File>,
+    writer: ZipWriter<BufWriter<File>>,
     temp_path: PathBuf,
     target_path: PathBuf,
     used_names: HashSet<String>,
@@ -268,7 +269,7 @@ fn begin_session(sessions: &SessionMap, target: &Path) -> AppResult<String> {
     map.insert(
         session_id.clone(),
         Arc::new(Mutex::new(Some(BundleSession {
-            writer: ZipWriter::new(file),
+            writer: ZipWriter::new(BufWriter::with_capacity(BUNDLE_IO_BUFFER_BYTES, file)),
             temp_path,
             target_path: target.to_path_buf(),
             used_names: HashSet::new(),
@@ -317,6 +318,28 @@ fn append_session_entry(
     outcome
 }
 
+fn is_stored_image_entry(name: &str) -> bool {
+    let extension = Path::new(name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.to_ascii_lowercase());
+    matches!(
+        extension.as_deref(),
+        Some("png" | "jpg" | "jpeg" | "webp" | "avif" | "gif" | "jxl" | "heic" | "heif")
+    )
+}
+
+fn zip_options_for_entry(name: &str) -> SimpleFileOptions {
+    let options = SimpleFileOptions::default().unix_permissions(0o644);
+    if is_stored_image_entry(name) {
+        options.compression_method(CompressionMethod::Stored)
+    } else {
+        options
+            .compression_method(CompressionMethod::Deflated)
+            .compression_level(Some(6))
+    }
+}
+
 fn write_session_entry(
     sessions: &SessionMap,
     session_id: &str,
@@ -336,10 +359,7 @@ fn write_session_entry(
     };
 
     let name = sanitize_entry_name(raw_name, &mut session.used_names)?;
-    let options = SimpleFileOptions::default()
-        .compression_method(CompressionMethod::Deflated)
-        .compression_level(Some(6))
-        .unix_permissions(0o644);
+    let options = zip_options_for_entry(name.as_str());
 
     session.writer.start_file(name.as_str(), options)?;
     session.writer.write_all(bytes)?;
@@ -381,8 +401,10 @@ fn finalize_session(sessions: &SessionMap, session_id: &str) -> AppResult<PathBu
     } = session;
 
     let outcome = (|| -> AppResult<PathBuf> {
-        let file = writer.finish()?;
+        let buffered = writer.finish()?;
+        let file = buffered.into_inner().map_err(|error| error.into_error())?;
         file.sync_all()?;
+        drop(file);
         atomic_replace(&temp_path, &target_path)?;
         Ok(target_path.clone())
     })();
@@ -700,14 +722,24 @@ mod tests {
 
         let t1 = std::thread::spawn(move || {
             for i in 0..5 {
-                append_session_entry(&sessions_a, &id_a_clone, &format!("a-{i}.png"), b"payload-a")
-                    .unwrap();
+                append_session_entry(
+                    &sessions_a,
+                    &id_a_clone,
+                    &format!("a-{i}.png"),
+                    b"payload-a",
+                )
+                .unwrap();
             }
         });
         let t2 = std::thread::spawn(move || {
             for i in 0..5 {
-                append_session_entry(&sessions_b, &id_b_clone, &format!("b-{i}.png"), b"payload-b")
-                    .unwrap();
+                append_session_entry(
+                    &sessions_b,
+                    &id_b_clone,
+                    &format!("b-{i}.png"),
+                    b"payload-b",
+                )
+                .unwrap();
             }
         });
         t1.join().unwrap();
@@ -715,7 +747,125 @@ mod tests {
 
         finalize_session(&store.sessions, &id_a).unwrap();
         finalize_session(&store.sessions, &id_b).unwrap();
-        assert_eq!(zip::ZipArchive::new(File::open(&target_a).unwrap()).unwrap().len(), 5);
-        assert_eq!(zip::ZipArchive::new(File::open(&target_b).unwrap()).unwrap().len(), 5);
+        assert_eq!(
+            zip::ZipArchive::new(File::open(&target_a).unwrap())
+                .unwrap()
+                .len(),
+            5
+        );
+        assert_eq!(
+            zip::ZipArchive::new(File::open(&target_b).unwrap())
+                .unwrap()
+                .len(),
+            5
+        );
+    }
+
+    fn assert_entry(
+        archive: &mut zip::ZipArchive<File>,
+        name: &str,
+        expected_method: CompressionMethod,
+        expected_bytes: &[u8],
+    ) {
+        let mut entry = archive.by_name(name).expect(name);
+        assert_eq!(entry.compression(), expected_method, "{name}");
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, expected_bytes, "{name}");
+    }
+
+    #[test]
+    fn precompressed_images_are_stored_and_text_is_deflated() {
+        let temp = tempfile::tempdir().unwrap();
+        let target = temp.path().join("chapter.cbz");
+        let store = new_store();
+        let session_id = begin_at(&store, &target);
+        let image = b"image-bytes";
+        let stored = [
+            "pages/001.PNG",
+            "002.jpg",
+            "003.jpeg",
+            "004.webp",
+            "005.avif",
+            "006.gif",
+            "007.jxl",
+            "008.HEIC",
+            "009.heif",
+        ];
+        for name in stored {
+            append_session_entry(&store.sessions, &session_id, name, image).unwrap();
+        }
+        append_session_entry(
+            &store.sessions,
+            &session_id,
+            "manifest.json",
+            b"{\"ok\":true}",
+        )
+        .unwrap();
+        append_session_entry(&store.sessions, &session_id, "notes/readme.txt", b"hello").unwrap();
+        append_session_entry(&store.sessions, &session_id, "notes/info.xml", b"<a/>").unwrap();
+        append_session_entry(&store.sessions, &session_id, "layers.psd", b"psd").unwrap();
+        append_session_entry(&store.sessions, &session_id, "cover.bmp", b"bmp").unwrap();
+        append_session_entry(&store.sessions, &session_id, "scan.tif", b"tif").unwrap();
+        append_session_entry(&store.sessions, &session_id, "scan.tiff", b"tiff").unwrap();
+        append_session_entry(&store.sessions, &session_id, "README", b"readme").unwrap();
+        finalize_session(&store.sessions, &session_id).unwrap();
+
+        assert!(!is_stored_image_entry(".png"));
+        assert!(!is_stored_image_entry("dir/.jpg"));
+        assert!(!is_stored_image_entry("README"));
+
+        let mut archive = zip::ZipArchive::new(File::open(&target).unwrap()).unwrap();
+        for name in stored {
+            assert_entry(&mut archive, name, CompressionMethod::Stored, image);
+        }
+        assert_entry(
+            &mut archive,
+            "manifest.json",
+            CompressionMethod::Deflated,
+            b"{\"ok\":true}",
+        );
+        assert_entry(
+            &mut archive,
+            "notes/readme.txt",
+            CompressionMethod::Deflated,
+            b"hello",
+        );
+        assert_entry(
+            &mut archive,
+            "notes/info.xml",
+            CompressionMethod::Deflated,
+            b"<a/>",
+        );
+        assert_entry(
+            &mut archive,
+            "layers.psd",
+            CompressionMethod::Deflated,
+            b"psd",
+        );
+        assert_entry(
+            &mut archive,
+            "cover.bmp",
+            CompressionMethod::Deflated,
+            b"bmp",
+        );
+        assert_entry(
+            &mut archive,
+            "scan.tif",
+            CompressionMethod::Deflated,
+            b"tif",
+        );
+        assert_entry(
+            &mut archive,
+            "scan.tiff",
+            CompressionMethod::Deflated,
+            b"tiff",
+        );
+        assert_entry(
+            &mut archive,
+            "README",
+            CompressionMethod::Deflated,
+            b"readme",
+        );
     }
 }

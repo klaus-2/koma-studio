@@ -61,7 +61,7 @@ const buildZipBlob = async (entries: Array<{ fileName: string; blob: Blob }>): P
   const files = Object.fromEntries(await Promise.all(
     entries.map(async (entry) => [entry.fileName, new Uint8Array(await entry.blob.arrayBuffer())] as const),
   ));
-  const zipped = zipSync(files, { level: 6 });
+  const zipped = zipSync(files, { level: 0 });
   const zippedCopy = new Uint8Array(zipped.byteLength);
   zippedCopy.set(zipped);
   return new Blob([zippedCopy.buffer], { type: 'application/zip' });

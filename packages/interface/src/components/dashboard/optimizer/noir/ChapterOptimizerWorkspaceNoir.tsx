@@ -545,7 +545,7 @@ export default function ChapterOptimizerWorkspace({
         }
 
         const zipData = zipSync(files, {
-          level: 6,
+          level: 0,
         });
 
         const zipBlob = new Blob(
