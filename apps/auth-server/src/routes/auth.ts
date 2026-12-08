@@ -4,6 +4,11 @@ import { safeTokenEquals, sha256Hex } from "../utils/crypto.js";
 import { readHeaderValue } from "../utils/http.js";
 import { auth } from "../auth/config.js";
 import { buildAuthForwardHeaders } from "../auth/forward-headers.js";
+import {
+  commitSignInHeaders,
+  finalizeAuthenticatedEmailLogin,
+  revokeCreatedAuthSession,
+} from "../auth/login-completion.js";
 import { authenticateBearerToken, issueAccessToken } from "../auth/middleware.js";
 import { normalizeEmail, sanitizeName } from "../auth/validators.js";
 import { env, isWebRequest } from "../config/env.js";
@@ -49,8 +54,6 @@ import {
   recordRegistrationLegalAcceptance,
 } from "../services/registration.js";
 import { logger } from "../utils/logger.js";
-
-import type { AuthUserResponsePayload } from "./_shared.js";
 
 import {
   appendHeaders,
@@ -347,8 +350,6 @@ export function registerAuthRoutes(app: express.Express): void {
             asResponse: true,
           });
 
-          appendHeaders(response.headers, res);
-
           if (!response.ok) {
             const responsePayload = await parseJsonSafely(response);
             const normalizedAuthError = buildNormalizedAuthErrorBody(responsePayload, {
@@ -386,44 +387,46 @@ export function registerAuthRoutes(app: express.Express): void {
 
           const payload = await parseJsonSafely(response);
           const resolvedSessionUser = resolveSessionUser(payload);
-          let loginUserResponse: AuthUserResponsePayload | null = null;
-          let accessToken: string | null = null;
+          const completion = await finalizeAuthenticatedEmailLogin(
+            {
+              email,
+              ipAddress,
+              userAgent: String(userAgent),
+              payload,
+              userId: resolvedSessionUser?.id ?? null,
+              suspiciousError: tServer(resolveLocaleFromHeaders(req.headers), "auth.login.suspicious"),
+              suspiciousHint: tServer(resolveLocaleFromHeaders(req.headers), "auth.login.suspiciousHint"),
+              successMessage: tServer(resolveLocaleFromHeaders(req.headers), "auth.login.success"),
+              requestLocale,
+            },
+            {
+              detectLoginAnomaly,
+              clearFailedLoginAttempts,
+              clearUserLock,
+              updateUserLoginMeta,
+              revokeCreatedAuthSession,
+              buildSuccessBody: async ({ userId, payload: sessionPayload, requestLocale: locale }) => {
+                const signedInUserRow = await getUserById(userId);
+                if (!signedInUserRow) {
+                  return { user: null, accessToken: null };
+                }
 
-          if (resolvedSessionUser?.id) {
-            await clearFailedLoginAttempts(email, ipAddress);
-            await clearUserLock(resolvedSessionUser.id);
-            await updateUserLoginMeta(resolvedSessionUser.id, ipAddress, true);
+                const localeAwareUser = await syncUserLocaleIfNeeded(signedInUserRow, locale);
+                return {
+                  user: await buildAuthenticatedUserResponse(localeAwareUser),
+                  accessToken: issueAccessToken({
+                    sub: localeAwareUser.id,
+                    email: localeAwareUser.email,
+                    emailVerified: localeAwareUser.emailVerified,
+                    sessionId: resolveSessionId(sessionPayload) ?? "cookie-session",
+                  }),
+                };
+              },
+            },
+          );
 
-            const anomaly = await detectLoginAnomaly(resolvedSessionUser.id, ipAddress, String(userAgent));
-            if (anomaly.isAnomalous && anomaly.severity === "critical") {
-              return res.status(403).json({
-                error: tServer(resolveLocaleFromHeaders(req.headers), "auth.login.suspicious"),
-                requiresVerification: true,
-                retryAfterSeconds: anomaly.retryAfterSeconds ?? 600,
-                verificationHint: tServer(resolveLocaleFromHeaders(req.headers), "auth.login.suspiciousHint"),
-              });
-            }
-
-          const signedInUserRow = await getUserById(resolvedSessionUser.id);
-          if (signedInUserRow) {
-            const normalizedUser = signedInUserRow;
-            const localeAwareUser = await syncUserLocaleIfNeeded(normalizedUser, requestLocale);
-            loginUserResponse = await buildAuthenticatedUserResponse(localeAwareUser);
-            accessToken = issueAccessToken({
-              sub: localeAwareUser.id,
-              email: localeAwareUser.email,
-              emailVerified: localeAwareUser.emailVerified,
-              sessionId: resolveSessionId(payload) ?? "cookie-session",
-            });
-          }
-          }
-
-          return res.status(200).json({
-            success: true,
-            message: tServer(resolveLocaleFromHeaders(req.headers), "auth.login.success"),
-            user: loginUserResponse,
-            accessToken,
-          });
+          commitSignInHeaders(completion.forwardSignInHeaders, response.headers, res);
+          return res.status(completion.status).json(completion.body);
         } catch (error) {
           return next(error);
         }

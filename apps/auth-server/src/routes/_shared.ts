@@ -259,7 +259,12 @@ export const parseJsonSafely = async (response: globalThis.Response): Promise<un
   }
 };
 
-export const appendHeaders = (source: Headers, target: Response): void => {
+export interface ResponseHeaderWriter {
+  setHeader(name: string, value: string | number | readonly string[]): void;
+  append(name: string, value: string): void;
+}
+
+export const appendHeaders = (source: Headers, target: ResponseHeaderWriter): void => {
   source.forEach((value, key) => {
     if (key.toLowerCase() === "set-cookie") {
       target.append("set-cookie", value);
