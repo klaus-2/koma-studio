@@ -20,6 +20,7 @@ vi.mock('@tanstack/react-query', () => ({
 const useQueryMock = vi.mocked(useQuery);
 const LOCAL_URL = 'http://127.0.0.1:8765';
 const ORIGINAL_MODE = useUiShellStore.getState().mode;
+const ORIGINAL_PROCESSING = useUiShellStore.getState().processing;
 
 function lastQueryOptions() {
   const options = useQueryMock.mock.calls.at(-1)?.[0];
@@ -28,23 +29,30 @@ function lastQueryOptions() {
 }
 
 afterEach(() => {
-  useUiShellStore.setState({ mode: ORIGINAL_MODE });
+  useUiShellStore.setState({ mode: ORIGINAL_MODE, processing: ORIGINAL_PROCESSING });
   useQueryMock.mockClear();
 });
 
 describe('useMiniBackendMemoryStats', () => {
   it('polls only in AIO mode and only with a local API URL', () => {
-    useUiShellStore.setState({ mode: 'cleaner' });
+    useUiShellStore.setState({ mode: 'cleaner', processing: false });
     renderHook(() => useMiniBackendMemoryStats(LOCAL_URL));
     expect(lastQueryOptions().enabled).toBe(false);
 
-    useUiShellStore.setState({ mode: 'aio' });
+    useUiShellStore.setState({ mode: 'aio', processing: false });
     renderHook(() => useMiniBackendMemoryStats(LOCAL_URL));
-    const options = lastQueryOptions();
-    expect(options.enabled).toBe(true);
-    expect(options.queryKey).toEqual(['aio', 'memory-stats', LOCAL_URL]);
-    expect(options.refetchInterval).toBe(1500);
-    expect(options.staleTime).toBe(1000);
+    const idleOptions = lastQueryOptions();
+    expect(idleOptions.enabled).toBe(true);
+    expect(idleOptions.queryKey).toEqual(['aio', 'memory-stats', LOCAL_URL]);
+    expect(idleOptions.refetchInterval).toBe(4000);
+    expect(idleOptions.staleTime).toBe(3500);
+
+    useUiShellStore.setState({ mode: 'aio', processing: true });
+    renderHook(() => useMiniBackendMemoryStats(LOCAL_URL));
+    const processingOptions = lastQueryOptions();
+    expect(processingOptions.enabled).toBe(true);
+    expect(processingOptions.refetchInterval).toBe(1500);
+    expect(processingOptions.staleTime).toBe(1000);
 
     renderHook(() => useMiniBackendMemoryStats(''));
     expect(lastQueryOptions().enabled).toBe(false);
