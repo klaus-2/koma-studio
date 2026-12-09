@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     fs,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,8 @@ use tauri::{AppHandle, Manager, Runtime};
 use crate::runtime::manifest_trust::{
     validate_digest_pair, validate_manifest_relative_path, validate_sha256_hex,
 };
-use crate::runtime::profiles::{RuntimeError, sanitize_profile};
+use crate::runtime::shared::{RuntimeError, sanitize_profile};
+pub use crate::runtime::shared::validate_safe_subpath;
 
 pub(crate) const LAYERED_STATE_FILE_NAME: &str = "layered-state.json";
 
@@ -138,48 +139,6 @@ pub fn overlay_install_dir(
 ) -> Result<PathBuf, RuntimeError> {
     validate_manifest_relative_path(overlay_hash)?;
     Ok(runtimes_root.join("overlays").join(overlay_hash))
-}
-
-pub fn validate_safe_subpath(raw: &str) -> Result<PathBuf, RuntimeError> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty()
-        || trimmed != raw
-        || raw.len() > 240
-        || raw.starts_with('/')
-        || raw.starts_with('\\')
-        || raw.contains('\\')
-        || raw.contains(':')
-        || raw.chars().any(char::is_control)
-    {
-        return Err(RuntimeError::Integrity(format!(
-            "unsafe relative path in runtime manifest: {raw:?}"
-        )));
-    }
-    let mut clean = PathBuf::new();
-    for component in Path::new(trimmed).components() {
-        match component {
-            Component::Normal(part) => {
-                let s = part.to_string_lossy();
-                if s.ends_with('.') || s.ends_with(' ') || s == ".." {
-                    return Err(RuntimeError::Integrity(format!(
-                        "unsafe path segment in runtime manifest: {raw:?}"
-                    )));
-                }
-                clean.push(part);
-            }
-            _ => {
-                return Err(RuntimeError::Integrity(format!(
-                    "unsafe path component in runtime manifest: {raw:?}"
-                )));
-            }
-        }
-    }
-    if clean.as_os_str().is_empty() {
-        return Err(RuntimeError::Integrity(format!(
-            "empty relative path in runtime manifest: {raw:?}"
-        )));
-    }
-    Ok(clean)
 }
 
 pub fn resolve_layered_manifest_url(

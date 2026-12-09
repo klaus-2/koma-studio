@@ -2,7 +2,7 @@ use std::path::Path;
 
 use tauri::{AppHandle, Runtime};
 
-use crate::runtime::profiles::{
+use crate::runtime::shared::{
     MiniBackendEngineUpdateInfo, MiniBackendRuntimePatch, MiniBackendRuntimeStore, RuntimeError,
     now_millis, patch_runtime_state, sanitize_profile,
 };

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use tauri::{AppHandle, Runtime};
 
-use crate::runtime::profiles::RuntimeError;
+use crate::runtime::shared::RuntimeError;
 
 use self::{
     manifest::{

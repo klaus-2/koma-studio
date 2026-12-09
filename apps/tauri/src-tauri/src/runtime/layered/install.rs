@@ -15,7 +15,7 @@ use crate::runtime::manifest_trust::{
     ensure_runtime_archive_url, validate_digest_pair, validate_manifest_relative_path,
     verify_fetched_manifest_signature,
 };
-use crate::runtime::profiles::{
+use crate::runtime::shared::{
     MiniBackendRuntimeArtifactOption, MiniBackendRuntimePatch, MiniBackendRuntimeSelection,
     MiniBackendRuntimeStore, RUNTIME_DOWNLOAD_DIR, RUNTIME_DOWNLOAD_RETRY_COUNT, RuntimeError,
     artifact_profile_order, ensure_runtime_disk_space, estimate_runtime_install_required_bytes,

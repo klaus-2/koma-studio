@@ -7,7 +7,6 @@
 //! afterwards pays only a pointer clone. Only public configuration keys may
 //! be resolved; secrets cannot pass through this layer at all.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::{collections::HashSet, path::Path, time::Duration};
 
 use serde::{Deserialize, Serialize};
@@ -471,13 +470,8 @@ fn clamp_megapixels_value(value: f64) -> Option<f64> {
     Some(value.clamp(4.0, 64.0))
 }
 
-/// Per-call sequence number for temp-file names: two concurrent IPC writes
-/// must never share one temp path (the process id alone does not separate
-/// them), mirroring the Electron writer's `randomUUID()` intent.
-static THREAD_OVERRIDE_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-
 /// Persists `mini-backend-thread-override.json` atomically (temp file +
-/// rename) so a concurrent sidecar spawn never reads a half-written file.
+/// atomic replace) so a concurrent sidecar spawn never reads a half-written file.
 pub(crate) fn write_mini_backend_thread_override_at(
     user_data_dir: &Path,
     payload: &MiniBackendThreadOverridePayload,
@@ -499,33 +493,11 @@ pub(crate) fn write_mini_backend_thread_override_at(
     };
     let json = serde_json::to_string(&override_env).map_err(|_| DesktopError::ThreadOverride)?;
     let target = user_data_dir.join(MINI_BACKEND_THREAD_OVERRIDE_FILE);
-    let temp_sequence = THREAD_OVERRIDE_TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let temp = user_data_dir.join(format!(
-        "{MINI_BACKEND_THREAD_OVERRIDE_FILE}.{}.{}.tmp",
-        std::process::id(),
-        temp_sequence,
-    ));
-    std::fs::write(&temp, json).map_err(|_| DesktopError::ThreadOverride)?;
-    // The target is cleared before the rename, mirroring the Electron
-    // workspace writer precedent (writeWorkspacePackageToFile,
-    // apps/electron/electron/modules/workspace.ts:71-74).
-    if target.exists() {
-        std::fs::remove_file(&target).map_err(|error| {
-            let _ = std::fs::remove_file(&temp);
-            tracing::error!(
-                operation = "set_mini_backend_thread_override",
-                error_kind = ?error.kind(),
-                "failed to replace the thread override file"
-            );
-            DesktopError::ThreadOverride
-        })?;
-    }
-    std::fs::rename(&temp, &target).map_err(|error| {
-        let _ = std::fs::remove_file(&temp);
+    crate::services::atomic_fs::write_bytes_atomic(&target, json.as_bytes()).map_err(|error| {
         tracing::error!(
             operation = "set_mini_backend_thread_override",
-            error_kind = ?error.kind(),
-            "failed to finalize the thread override file"
+            error = %error,
+            "failed to persist the thread override file"
         );
         DesktopError::ThreadOverride
     })?;

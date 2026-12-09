@@ -6,19 +6,21 @@ use std::{
 
 use tauri::{AppHandle, Manager, Runtime};
 
-use crate::commands::desktop::build_runtime_config;
 use crate::runtime::gpu::{
     collect_gpu_vendors, has_vendor_match, is_amd_vendor, is_intel_vendor,
     is_legacy_nvidia_descriptor, is_nvidia_vendor, platform_key,
 };
 use crate::runtime::launch_manifest::resolve_spawnable_runtime_binary;
 use crate::runtime::manifest_trust::validate_manifest_relative_path;
+use crate::runtime::shared::{
+    artifact_profile_order, resolve_artifacts_url, runtime_selection_path, validate_safe_subpath,
+};
+pub use crate::runtime::shared::{node_arch, node_platform, sanitize_profile};
 
 use super::patch_runtime_state;
 use super::types::{
     MiniBackendRuntimeArtifactManifest, MiniBackendRuntimeArtifactOption, MiniBackendRuntimePatch,
-    MiniBackendRuntimeSelection, MiniBackendRuntimeStore, PROFILES, RUNTIME_SELECTION_FILE_NAME,
-    RuntimeError,
+    MiniBackendRuntimeSelection, MiniBackendRuntimeStore, PROFILES, RuntimeError,
 };
 
 pub fn resolve_runtime_profile<R: Runtime>(
@@ -94,7 +96,7 @@ pub fn resolve_selected_runtime_binary_path<R: Runtime>(
     let Some(selection) = read_runtime_selection(app)? else {
         return Ok(None);
     };
-    crate::runtime::layered::manifest::validate_safe_subpath(&selection.entry)?;
+    validate_safe_subpath(&selection.entry)?;
     let install_dir = runtime_install_dir(app, &selection.version, &selection.profile)?;
     Ok(resolve_spawnable_runtime_binary(
         &install_dir,
@@ -116,19 +118,6 @@ pub fn runtime_install_dir<R: Runtime>(
         .join("mini-backend-runtimes")
         .join(version)
         .join(sanitize_profile(profile)))
-}
-
-pub fn sanitize_profile(profile: &str) -> String {
-    profile
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() || ch == '-' {
-                ch.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect()
 }
 
 pub fn normalize_profile_override(value: Option<String>) -> String {
@@ -173,29 +162,6 @@ pub fn resolve_acceleration_profile(
     "cpu".to_string()
 }
 
-fn runtime_selection_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, RuntimeError> {
-    Ok(app.path().app_data_dir()?.join(RUNTIME_SELECTION_FILE_NAME))
-}
-
-pub(crate) fn write_runtime_selection<R: Runtime>(
-    app: &AppHandle<R>,
-    selection: &MiniBackendRuntimeSelection,
-) -> Result<(), RuntimeError> {
-    let file_path = runtime_selection_path(app)?;
-    if let Some(parent) = file_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let raw = serde_json::to_string_pretty(selection)?;
-    fs::write(file_path, format!("{raw}\n"))?;
-    Ok(())
-}
-
-pub(crate) fn resolve_artifacts_url<R: Runtime>(
-    app: &AppHandle<R>,
-) -> Result<Option<String>, RuntimeError> {
-    Ok(Some(build_runtime_config(app).runtime_artifacts_url))
-}
-
 pub(super) fn resolve_manifest_url<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<Option<String>, RuntimeError> {
@@ -206,22 +172,6 @@ pub(super) fn resolve_manifest_url<R: Runtime>(
 
 fn resolve_manifest_url_from_base(raw_url: Option<&str>) -> Option<String> {
     resolve_manifest_url_for_platform(raw_url, node_platform(), node_arch())
-}
-
-pub fn node_platform() -> &'static str {
-    match env::consts::OS {
-        "windows" => "win32",
-        "macos" => "darwin",
-        other => other,
-    }
-}
-
-pub fn node_arch() -> &'static str {
-    match env::consts::ARCH {
-        "x86_64" => "x64",
-        "aarch64" => "arm64",
-        other => other,
-    }
 }
 
 fn runtime_manifest_file_name(platform: &str, arch: &str) -> String {
@@ -319,33 +269,6 @@ pub(super) fn list_artifact_options(
             recommended: recommended_profile == Some(entry.profile.as_str()),
         })
         .collect()
-}
-
-pub(crate) fn artifact_profile_order(platform: &str, include_tensorrt: bool) -> Vec<&'static str> {
-    match platform {
-        "win32" => {
-            let mut profiles = vec![
-                "cpu",
-                "nvidia-cuda",
-                "nvidia-cuda-legacy",
-                "intel-openvino",
-                "windows-directml",
-            ];
-            if include_tensorrt {
-                profiles.push("nvidia-tensorrt");
-            }
-            profiles
-        }
-        "linux" => {
-            let mut profiles = vec!["cpu", "nvidia-cuda", "amd-rocm", "intel-openvino"];
-            if include_tensorrt {
-                profiles.push("nvidia-tensorrt");
-            }
-            profiles
-        }
-        "darwin" => vec!["cpu", "apple-mps"],
-        _ => vec!["cpu"],
-    }
 }
 
 pub(super) fn format_runtime_fallback_reason(value: Option<&str>) -> Option<String> {

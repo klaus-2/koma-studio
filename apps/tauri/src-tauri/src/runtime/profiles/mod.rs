@@ -5,16 +5,16 @@ use std::{
     time::Duration,
 };
 
-use tauri::{AppHandle, Emitter, Manager, Runtime, State, ipc::JavaScriptChannelId};
+use tauri::{AppHandle, Manager, Runtime, State, ipc::JavaScriptChannelId};
 
 use crate::commands::desktop::build_runtime_config;
 
 use super::launch_manifest::resolve_spawnable_runtime_binary;
+pub(super) use super::shared::types;
 
 mod archive;
 mod install;
 mod selection;
-mod types;
 
 #[cfg(test)]
 mod tests;
@@ -23,30 +23,25 @@ pub(crate) use install::ensure_startup_runtime;
 use install::{install_recommended_runtime, install_runtime_profile, list_runtime_artifacts};
 
 use archive::extract_runtime_archive;
-pub(crate) use archive::{
-    ensure_runtime_disk_space, estimate_runtime_install_required_bytes, existing_download_bytes,
-    is_retryable_error, is_retryable_status, progress_snapshot, resolve_runtime_transfer_timeout,
-    sha512_base64_file,
+use super::shared::{
+    ensure_runtime_disk_space, estimate_runtime_install_required_bytes, is_retryable_status,
+    node_arch, node_platform, resolve_artifacts_url, sha512_base64_file, write_runtime_selection,
 };
+pub use super::shared::patch_runtime_state;
 use selection::{
     ensure_manifest_schema_v2, format_runtime_fallback_reason, is_manifest_for_current_platform,
     list_artifact_options, normalize_profile_override, resolve_manifest_url, runtime_install_dir,
 };
-pub(crate) use selection::{
-    artifact_profile_order, node_arch, node_platform, resolve_artifacts_url, sanitize_profile,
-    write_runtime_selection,
-};
 pub use selection::{resolve_runtime_profile, resolve_selected_runtime_binary_path};
+use types::{MiniBackendRuntimeArtifactManifest, MiniBackendRuntimeInstallResult};
+#[cfg(test)]
+pub(crate) use types::apply_patch;
 use types::{
-    MiniBackendRuntimeArtifactManifest, MiniBackendRuntimeInstallResult, RUNTIME_EVENT_CHANNEL,
-};
-pub(crate) use types::{
     MiniBackendRuntimeArtifactOption, MiniBackendRuntimeSelection, RUNTIME_DOWNLOAD_DIR,
-    RUNTIME_DOWNLOAD_RETRY_COUNT, apply_patch, install_result, now_millis,
+    RUNTIME_DOWNLOAD_RETRY_COUNT, install_result,
 };
 pub use types::{
-    MiniBackendEngineUpdateInfo, MiniBackendRuntimePatch, MiniBackendRuntimeState,
-    MiniBackendRuntimeStore, RuntimeError,
+    MiniBackendRuntimePatch, MiniBackendRuntimeState, MiniBackendRuntimeStore, RuntimeError,
 };
 
 #[tauri::command(rename = "desktop:list-mini-backend-runtime-artifacts")]
@@ -117,37 +112,6 @@ pub fn snapshot_runtime_state<R: Runtime>(
         .lock()
         .map_err(|_| RuntimeError::StatePoisoned)?;
     Ok(guard.clone())
-}
-
-pub fn patch_runtime_state<R: Runtime>(
-    app: &AppHandle<R>,
-    store: &MiniBackendRuntimeStore,
-    patch: MiniBackendRuntimePatch,
-) -> Result<MiniBackendRuntimeState, RuntimeError> {
-    let snapshot = {
-        let mut guard = store
-            .state
-            .lock()
-            .map_err(|_| RuntimeError::StatePoisoned)?;
-        apply_patch(&mut guard, patch);
-        guard.updated_at = Some(now_millis());
-        guard.clone()
-    };
-    let channel = store
-        .progress_channel
-        .lock()
-        .ok()
-        .and_then(|guard| guard.clone());
-    if let Some(channel) = channel {
-        if let Err(error) = channel.send(snapshot.clone()) {
-            tracing::warn!(
-                error = %error,
-                "runtime install progress receiver disconnected"
-            );
-        }
-    }
-    let _ = app.emit_to("main", RUNTIME_EVENT_CHANNEL, snapshot.clone());
-    Ok(snapshot)
 }
 
 pub async fn sync_runtime_state_from_api<R: Runtime>(

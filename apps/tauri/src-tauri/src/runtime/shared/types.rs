@@ -12,13 +12,13 @@ use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 
 pub(crate) const RUNTIME_DOWNLOAD_DIR: &str = "koma-runtime-downloads";
-pub(super) const RUNTIME_SELECTION_FILE_NAME: &str = "mini-backend-runtime-selection.json";
+pub(crate) const RUNTIME_SELECTION_FILE_NAME: &str = "mini-backend-runtime-selection.json";
 pub(crate) const RUNTIME_DOWNLOAD_RETRY_COUNT: u32 = 2;
-pub(super) const MIN_RUNTIME_INSTALL_REQUIRED_BYTES: u64 = 512 * 1024 * 1024;
-pub(super) const RUNTIME_EVENT_CHANNEL: &str = "mini-backend-runtime:event";
-pub(super) const RUNTIME_RETRYABLE_HTTP_STATUSES: &[u16] = &[408, 429, 500, 502, 503, 504];
+pub(crate) const MIN_RUNTIME_INSTALL_REQUIRED_BYTES: u64 = 512 * 1024 * 1024;
+pub(crate) const RUNTIME_EVENT_CHANNEL: &str = "mini-backend-runtime:event";
+pub(crate) const RUNTIME_RETRYABLE_HTTP_STATUSES: &[u16] = &[408, 429, 500, 502, 503, 504];
 
-pub(super) const PROFILES: &[&str] = &[
+pub(crate) const PROFILES: &[&str] = &[
     "cpu",
     "nvidia-cuda",
     "nvidia-cuda-legacy",
@@ -84,10 +84,10 @@ impl From<RuntimeError> for String {
 }
 
 pub struct MiniBackendRuntimeStore {
-    pub(super) state: Mutex<MiniBackendRuntimeState>,
-    pub(super) installing: AtomicBool,
-    pub(super) cancel_requested: AtomicBool,
-    pub(super) progress_channel: Mutex<Option<Channel<MiniBackendRuntimeState>>>,
+    pub(crate) state: Mutex<MiniBackendRuntimeState>,
+    pub(crate) installing: AtomicBool,
+    pub(crate) cancel_requested: AtomicBool,
+    pub(crate) progress_channel: Mutex<Option<Channel<MiniBackendRuntimeState>>>,
 }
 
 impl fmt::Debug for MiniBackendRuntimeStore {
@@ -117,7 +117,7 @@ impl Default for MiniBackendRuntimeStore {
     }
 }
 
-pub(super) struct InstallSessionGuard<'a> {
+pub(crate) struct InstallSessionGuard<'a> {
     store: &'a MiniBackendRuntimeStore,
 }
 
@@ -132,7 +132,7 @@ impl Drop for InstallSessionGuard<'_> {
 }
 
 impl MiniBackendRuntimeStore {
-    pub(super) fn try_begin_install(
+    pub(crate) fn try_begin_install(
         &self,
         channel: Option<Channel<MiniBackendRuntimeState>>,
     ) -> Option<InstallSessionGuard<'_>> {

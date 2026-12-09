@@ -6,7 +6,7 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use crate::runtime::profiles::RuntimeError;
+use crate::runtime::shared::RuntimeError;
 
 pub fn sha256_hex_file(path: &Path) -> Result<String, RuntimeError> {
     let mut file = File::open(path)?;

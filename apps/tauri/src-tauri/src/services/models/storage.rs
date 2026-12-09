@@ -4,6 +4,7 @@
 //! (`manga_ocr`, `sugoi_v4_ja_en_ct2`, ...) — they name the on-disk
 //! directories under `KOMA_MODELS_ROOT` and must never be renamed in lockstep
 //! with the registry.
+use crate::services::atomic_fs::{replace_file, sync_directory};
 
 use std::{
     collections::HashSet,
@@ -744,56 +745,6 @@ fn set_private_permissions(file: &File) -> AppResult<()> {
 
 #[cfg(not(unix))]
 fn set_private_permissions(_file: &File) -> AppResult<()> {
-    Ok(())
-}
-
-#[cfg(unix)]
-fn sync_directory(path: &Path) -> AppResult<()> {
-    File::open(path)?.sync_all()?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn sync_directory(_path: &Path) -> AppResult<()> {
-    Ok(())
-}
-
-#[cfg(not(target_os = "windows"))]
-fn replace_file(source: &Path, destination: &Path) -> AppResult<()> {
-    fs::rename(source, destination)?;
-    Ok(())
-}
-
-#[cfg(target_os = "windows")]
-fn replace_file(source: &Path, destination: &Path) -> AppResult<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::{
-        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
-    };
-
-    let source = source
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
-    let destination = destination
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
-
-    let result = unsafe {
-        MoveFileExW(
-            source.as_ptr(),
-            destination.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-    };
-
-    if result == 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-
     Ok(())
 }
 

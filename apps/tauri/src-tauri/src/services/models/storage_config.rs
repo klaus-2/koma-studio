@@ -2,7 +2,6 @@ use std::{
     fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
 };
 
 use serde::{Deserialize, Serialize};
@@ -11,14 +10,13 @@ use uuid::Uuid;
 use crate::{
     error::{AppError, AppResult},
     models::model_manager::DesktopModelStorageConfig,
+    services::atomic_fs::write_json_atomic,
 };
 
 use super::checksum;
 
 pub const MODELS_STORAGE_CONFIG_FILE: &str = "models-storage.json";
 const DEFAULT_MODELS_DIR_NAME: &str = "models";
-
-static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -99,30 +97,7 @@ fn verify_directory_writable(directory: &Path) -> AppResult<()> {
 }
 
 fn write_config_atomically(config_path: &Path, payload: &PersistedModelsStorageConfig) -> AppResult<()> {
-    let parent = config_path
-        .parent()
-        .ok_or_else(|| AppError::InvalidPath("Invalid app data directory.".to_string()))?;
-    fs::create_dir_all(parent)?;
-    let json = serde_json::to_string_pretty(payload)
-        .map_err(|error| AppError::Serialization(error.to_string()))?;
-    let seq = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let temp_path = parent.join(format!(
-        "{MODELS_STORAGE_CONFIG_FILE}.{}.{}.tmp",
-        std::process::id(),
-        seq
-    ));
-    fs::write(&temp_path, json)?;
-    if config_path.exists()
-        && let Err(error) = fs::remove_file(config_path)
-    {
-        let _ = fs::remove_file(&temp_path);
-        return Err(error.into());
-    }
-    if let Err(error) = fs::rename(&temp_path, config_path) {
-        let _ = fs::remove_file(&temp_path);
-        return Err(error.into());
-    }
-    Ok(())
+    write_json_atomic(config_path, payload)
 }
 
 pub fn set_custom_models_root_at(

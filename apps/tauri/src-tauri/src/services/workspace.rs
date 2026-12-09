@@ -664,16 +664,7 @@ pub fn read_workspace_package(file_path: &Path) -> AppResult<LoadedWorkspace> {
     Ok(LoadedWorkspace { manifest, assets })
 }
 
-#[cfg(unix)]
-pub(crate) fn sync_directory(path: &Path) -> AppResult<()> {
-    File::open(path)?.sync_all()?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-pub(crate) fn sync_directory(_path: &Path) -> AppResult<()> {
-    Ok(())
-}
+pub(crate) use crate::services::atomic_fs::sync_directory;
 
 #[cfg(test)]
 mod tests {

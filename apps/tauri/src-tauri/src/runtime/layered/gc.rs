@@ -1,6 +1,6 @@
 use std::{collections::HashSet, fs, path::Path};
 
-use crate::runtime::profiles::RuntimeError;
+use crate::runtime::shared::RuntimeError;
 
 #[derive(Debug, Default)]
 pub struct LayeredGcReport {

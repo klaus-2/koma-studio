@@ -1,4 +1,5 @@
 //! Pooled HTTP + JSON file helpers for the desktop API commands.
+use crate::services::atomic_fs::{replace_file, sync_directory};
 
 use std::{
     fs::{self, File, OpenOptions},
@@ -379,12 +380,8 @@ pub fn write_json_file<T: Serialize>(path: &Path, value: &T) -> AppResult<()> {
         Ok(())
     })();
 
-    if operation.is_err() {
-        if let Err(error) = fs::remove_file(&temp_path) {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                tracing::warn!(error_kind = ?error.kind(), "temporary metadata cleanup failed");
-            }
-        }
+    if operation.is_err() && let Err(error) = fs::remove_file(&temp_path) && error.kind() != std::io::ErrorKind::NotFound {
+        tracing::warn!(error_kind = ?error.kind(), "temporary metadata cleanup failed");
     }
 
     operation
@@ -439,55 +436,5 @@ fn set_private_permissions(file: &File) -> AppResult<()> {
 
 #[cfg(not(unix))]
 fn set_private_permissions(_file: &File) -> AppResult<()> {
-    Ok(())
-}
-
-#[cfg(unix)]
-fn sync_directory(path: &Path) -> AppResult<()> {
-    File::open(path)?.sync_all()?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn sync_directory(_path: &Path) -> AppResult<()> {
-    Ok(())
-}
-
-#[cfg(not(target_os = "windows"))]
-fn replace_file(source: &Path, destination: &Path) -> AppResult<()> {
-    fs::rename(source, destination)?;
-    Ok(())
-}
-
-#[cfg(target_os = "windows")]
-fn replace_file(source: &Path, destination: &Path) -> AppResult<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::{
-        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
-    };
-
-    let source: Vec<u16> = source
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let destination: Vec<u16> = destination
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-
-    let result = unsafe {
-        MoveFileExW(
-            source.as_ptr(),
-            destination.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-    };
-
-    if result == 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-
     Ok(())
 }

@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::runtime::profiles::RuntimeError;
+use crate::runtime::shared::RuntimeError;
 
 use super::super::tar_zst::extract_tar_zst_file;
 

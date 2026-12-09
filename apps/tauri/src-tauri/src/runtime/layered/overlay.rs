@@ -9,7 +9,7 @@ use tauri::{AppHandle, Manager, Runtime};
 use crate::runtime::manifest_trust::{
     ensure_runtime_archive_url, validate_manifest_relative_path, validate_sha256_hex,
 };
-use crate::runtime::profiles::{RuntimeError, now_millis};
+use crate::runtime::shared::{RuntimeError, now_millis};
 
 use super::manifest::{
     LayeredOverlayDescriptor, LayeredStateLedger, overlay_install_dir, swap_dir_two_phase,
