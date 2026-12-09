@@ -329,6 +329,8 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "runtime.fallback.nativeCrash": "L’environnement d’exécution GPU s’est arrêté de façon inattendue. KŌMA est passé automatiquement en mode CPU pour continuer à fonctionner.",
   "runtime.fallback.archUnsupported": "Votre GPU nécessite un moteur CUDA plus récent. KŌMA fonctionne en toute sécurité sur CPU jusqu’à l’installation d’un moteur mis à jour dans Paramètres → Exécution.",
   "runtime.fallback.probeFailed": "La vérification de démarrage de l’environnement GPU a échoué. KŌMA est passé automatiquement en mode CPU.",
+  "runtime.fallback.driverTooOld": "Votre pilote NVIDIA est trop ancien pour ce moteur CUDA. Mettez-le à jour ou passez à DirectML pour retrouver l’accélération GPU.",
+  "runtime.fallback.switchDirectml": "Passer à DirectML (GPU)",
   "runtime.engineUpdate.later": "Plus tard",
   "runtime.engineUpdate.title": "Mise à jour du moteur runtime disponible",
   "runtime.engineUpdate.updateNow": "Mettre à jour le runtime",

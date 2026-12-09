@@ -158,8 +158,11 @@ pub(super) fn is_legacy_nvidia_descriptor(vendor: &str) -> bool {
         return false;
     }
     [
-        "gtx 10", "1050", "1060", "1070", "1080", "titan x", "p1000", "p2000", "p4000", "p5000",
-        "p6000",
+        "gtx 750", "gtx 950", "gtx 960", "gtx 970", "gtx 980",
+        "gtx 10", "1050", "1060", "1070", "1080",
+        "titan x", "titan v", "v100",
+        "mx110", "mx130", "mx150", "mx230", "mx250", "mx330",
+        "p1000", "p2000", "p4000", "p5000", "p6000", "m1000", "m2000", "m4000", "m5000", "m6000",
     ]
     .iter()
     .any(|needle| vendor.contains(needle))
@@ -187,5 +190,33 @@ mod tests {
         ));
         assert!(!is_legacy_nvidia_descriptor("radeon rx 1060m mock"));
         assert!(is_amd_vendor("amd radeon rx 7800 xt"));
+    }
+
+    #[test]
+    fn legacy_matcher_covers_maxwell_and_volta_without_touching_modern_cuda() {
+        for descriptor in [
+            "nvidia geforce gtx 750 ti",
+            "nvidia geforce gtx 980 ti",
+            "nvidia geforce mx150",
+            "nvidia tesla v100-sxm2",
+            "nvidia titan v",
+        ] {
+            assert!(
+                is_legacy_nvidia_descriptor(descriptor),
+                "{descriptor} must use nvidia-cuda-legacy"
+            );
+        }
+        for descriptor in [
+            "nvidia geforce gtx 1650",
+            "nvidia geforce rtx 2060",
+            "nvidia geforce rtx 3060",
+            "nvidia geforce rtx 4090",
+            "nvidia geforce rtx 5060 laptop",
+        ] {
+            assert!(
+                !is_legacy_nvidia_descriptor(descriptor),
+                "{descriptor} must stay on nvidia-cuda"
+            );
+        }
     }
 }

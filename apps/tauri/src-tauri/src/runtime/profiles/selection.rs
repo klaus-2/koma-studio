@@ -310,6 +310,9 @@ pub(super) fn format_runtime_fallback_reason(value: Option<&str>) -> Option<Stri
         "gpu_runtime_probe_failed_to_cpu" => {
             "The GPU runtime failed its startup compatibility check, so KŌMA switched automatically to CPU mode."
         }
+        "nvidia_driver_too_old_to_cpu" => {
+            "Your NVIDIA driver is older than the installed CUDA engine requires. Update the driver or switch to DirectML to restore GPU acceleration."
+        }
         other => other,
     };
     Some(message.to_string())

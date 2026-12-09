@@ -354,6 +354,8 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "runtime.fallback.nativeCrash": "Среда выполнения GPU неожиданно остановилась, поэтому KŌMA автоматически переключилась в режим CPU, чтобы продолжить работу.",
   "runtime.fallback.archUnsupported": "Для вашего GPU требуется более новая версия CUDA. KŌMA безопасно работает на CPU, пока в «Настройки → Среда выполнения» не будет установлено обновлённое ядро.",
   "runtime.fallback.probeFailed": "Проверка среды выполнения GPU при запуске не пройдена, поэтому KŌMA автоматически переключилась в режим CPU.",
+  "runtime.fallback.driverTooOld": "Драйвер NVIDIA старше, чем требует этот CUDA-движок. Обновите драйвер или переключитесь на DirectML, чтобы восстановить ускорение GPU.",
+  "runtime.fallback.switchDirectml": "Переключиться на DirectML (GPU)",
   "runtime.engineUpdate.later": "Позже",
   "runtime.engineUpdate.title": "Доступно обновление движка среды выполнения",
   "runtime.engineUpdate.updateNow": "Обновить среду",

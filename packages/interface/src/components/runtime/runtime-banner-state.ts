@@ -13,24 +13,33 @@ export const IN_PROGRESS_RUNTIME_STATUSES = new Set<DesktopMiniBackendRuntimeSta
   "extracting",
 ]);
 
+export interface RuntimeBannerAction {
+  kind: "update-engine" | "switch-directml";
+  profile: string;
+  labelKey: TranslationKey;
+}
+
 export interface RuntimeBannerToast {
   title: string;
   description: string;
   titleKey?: TranslationKey;
   descriptionKey?: TranslationKey;
   crashLogPath?: string | null;
+  action?: RuntimeBannerAction;
 }
 
 const VISIBLE_FALLBACK_REASONS = new Set<string>([
   "gpu_native_crash_to_cpu",
   "cuda_arch_unsupported_to_cpu",
   "gpu_runtime_probe_failed_to_cpu",
+  "nvidia_driver_too_old_to_cpu",
 ]);
 
 const FALLBACK_DESCRIPTION_KEYS: Record<string, TranslationKey> = {
   gpu_native_crash_to_cpu: "runtime.fallback.nativeCrash",
   cuda_arch_unsupported_to_cpu: "runtime.fallback.archUnsupported",
   gpu_runtime_probe_failed_to_cpu: "runtime.fallback.probeFailed",
+  nvidia_driver_too_old_to_cpu: "runtime.fallback.driverTooOld",
 };
 
 export const localizeRuntimeBannerToast = (
@@ -75,6 +84,7 @@ export const buildRuntimeBannerToast = (
   runtimeState: DesktopMiniBackendRuntimeState | null,
   showReadyNotice: boolean,
   t?: TranslateFn,
+  platform: string = "",
 ): RuntimeBannerToast | null => {
   if (!runtimeState) {
     return null;
@@ -90,12 +100,31 @@ export const buildRuntimeBannerToast = (
       const withLog = runtimeState.crashLogPath
         ? `${summary} Post-mortem: ${runtimeState.crashLogPath}`
         : summary;
+      const engineUpdate = resolveRuntimeEngineUpdate(runtimeState);
+      let action: RuntimeBannerAction | undefined;
+      if (engineUpdate) {
+        action = {
+          kind: "update-engine",
+          profile: engineUpdate.profile,
+          labelKey: "runtime.engineUpdate.updateNow",
+        };
+      } else if (
+        platform.toLowerCase().includes("win")
+        && runtimeState.requestedProfile.startsWith("nvidia-")
+      ) {
+        action = {
+          kind: "switch-directml",
+          profile: "windows-directml",
+          labelKey: "runtime.fallback.switchDirectml",
+        };
+      }
       const banner: RuntimeBannerToast = {
         title: "Switched to CPU mode",
         description: withLog,
         titleKey: "runtime.fallback.title",
         descriptionKey,
         crashLogPath: runtimeState.crashLogPath,
+        action,
       };
       return t ? localizeRuntimeBannerToast(banner, t) : banner;
     }

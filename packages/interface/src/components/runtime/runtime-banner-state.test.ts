@@ -91,6 +91,54 @@ test("buildRuntimeBannerToast surfaces severe GPU fallbacks", () => {
   }
 });
 
+test("buildRuntimeBannerToast offers engine update or DirectML recovery", () => {
+  const engineUpdate = {
+    profile: "nvidia-cuda",
+    installedEngineAbi: "v1",
+    installedEngineVersion: "1.0.0",
+    availableEngineAbi: "v1",
+    availableEngineVersion: "1.1.0",
+    downloadSizeBytes: 1_500_000_000,
+    abiBreaking: false,
+  };
+  const fallback = {
+    status: "fallback" as const,
+    requestedProfile: "nvidia-cuda",
+    activeProfile: "cpu",
+    lastError: "nvidia_driver_too_old_to_cpu",
+  };
+
+  const withUpdate = buildRuntimeBannerToast(
+    createRuntimeState({ ...fallback, engineUpdate }),
+    false,
+    undefined,
+    "Win32",
+  );
+  assert.deepEqual(withUpdate?.action, {
+    kind: "update-engine",
+    profile: "nvidia-cuda",
+    labelKey: "runtime.engineUpdate.updateNow",
+  });
+  assert.equal(withUpdate?.descriptionKey, "runtime.fallback.driverTooOld");
+
+  const withoutUpdate = buildRuntimeBannerToast(
+    createRuntimeState(fallback),
+    false,
+    undefined,
+    "Win32",
+  );
+  assert.deepEqual(withoutUpdate?.action, {
+    kind: "switch-directml",
+    profile: "windows-directml",
+    labelKey: "runtime.fallback.switchDirectml",
+  });
+
+  assert.equal(
+    buildRuntimeBannerToast(createRuntimeState(fallback), false, undefined, "Linux")?.action,
+    undefined,
+  );
+});
+
 test("buildRuntimeBannerToast keeps hard runtime errors visible", () => {
   const toast = buildRuntimeBannerToast(
     createRuntimeState({

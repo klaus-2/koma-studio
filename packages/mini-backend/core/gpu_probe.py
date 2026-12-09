@@ -12,6 +12,7 @@ from typing import Final
 
 GPU_PROBE_TIMEOUT_SECONDS: Final = 25.0
 EXIT_CUDA_ARCH_UNSUPPORTED: Final = 42
+EXIT_NVIDIA_DRIVER_TOO_OLD: Final = 43
 PROFILES_WITHOUT_GPU_PROBE: Final = frozenset({"cpu", "apple-mps"})
 _MINI_BACKEND_DIR: Final = Path(__file__).resolve().parents[1]
 CUDA_PROFILES: Final = frozenset({"nvidia-cuda", "nvidia-cuda-legacy", "nvidia-tensorrt"})
@@ -90,10 +91,32 @@ def _run_torch_cuda_probe() -> int | None:
     except ImportError:
         return None
 
+    from core.device_vram import _probe_nvml_driver_version
+    from core.device_providers import (
+        is_nvidia_driver_supported_for_torch,
+        is_torch_cuda_arch_supported,
+    )
+
+    driver_version = _probe_nvml_driver_version()
+    supported_driver, required_driver = is_nvidia_driver_supported_for_torch(
+        torch, driver_version
+    )
+    if not supported_driver:
+        detected = ".".join(str(part) for part in driver_version) if driver_version else "unknown"
+        print(
+            json.dumps(
+                {
+                    "reason_code": "nvidia_driver_too_old_to_cpu",
+                    "detail": f"NVIDIA driver {detected} is older than required driver {required_driver}.",
+                    "driver_version": detected,
+                    "required_driver": required_driver,
+                }
+            )
+        )
+        return EXIT_NVIDIA_DRIVER_TOO_OLD
+
     if not torch.cuda.is_available():
         return None
-
-    from core.device_providers import is_torch_cuda_arch_supported
 
     supported, capability = is_torch_cuda_arch_supported(torch)
     if not supported:
@@ -204,7 +227,7 @@ def probe_gpu_runtime(
     detail = _redacted_tail(completed.stderr.strip() or completed.stdout.strip())
     capability: str | None = None
     reason_code = "gpu_runtime_probe_failed_to_cpu"
-    if completed.returncode == EXIT_CUDA_ARCH_UNSUPPORTED:
+    if completed.returncode in (EXIT_CUDA_ARCH_UNSUPPORTED, EXIT_NVIDIA_DRIVER_TOO_OLD):
         try:
             payload = json.loads(completed.stdout.strip().splitlines()[-1])
         except (IndexError, ValueError):

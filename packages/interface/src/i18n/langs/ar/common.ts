@@ -354,6 +354,8 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "runtime.fallback.nativeCrash": "توقف وقت تشغيل GPU بشكل غير متوقع، لذا قام KŌMA بالتبديل تلقائياً إلى وضع CPU لمواصلة العمل.",
   "runtime.fallback.archUnsupported": "يتطلب GPU لديك وقت تشغيل CUDA أحدث. يعمل KŌMA بأمان على CPU حتى تثبيت تحديث محرك في الإعدادات ← وقت التشغيل.",
   "runtime.fallback.probeFailed": "فشل التحقق من توافق وقت تشغيل GPU عند بدء التشغيل، لذا قام KŌMA بالتبديل تلقائياً إلى وضع CPU.",
+  "runtime.fallback.driverTooOld": "برنامج NVIDIA أقدم من المتطلبات؛ حدّثه أو بدّل إلى DirectML لاستعادة تسريع GPU.",
+  "runtime.fallback.switchDirectml": "التبديل إلى DirectML (GPU)",
   "runtime.engineUpdate.later": "لاحقاً",
   "runtime.engineUpdate.title": "يتوفر تحديث لمحرك بيئة التشغيل",
   "runtime.engineUpdate.updateNow": "تحديث بيئة التشغيل",

@@ -354,6 +354,8 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "runtime.fallback.nativeCrash": "GPU 런타임이 예기치 않게 중지되어 KŌMA가 작업을 계속하기 위해 자동으로 CPU 모드로 전환했습니다.",
   "runtime.fallback.archUnsupported": "GPU에 더 새로운 CUDA 런타임 엔진이 필요합니다. 설정 → 런타임에서 업데이트된 엔진을 설치할 때까지 KŌMA는 안전하게 CPU에서 실행됩니다.",
   "runtime.fallback.probeFailed": "GPU 런타임 시작 검증에 실패하여 KŌMA가 자동으로 CPU 모드로 전환했습니다.",
+  "runtime.fallback.driverTooOld": "NVIDIA 드라이버가 이 CUDA 엔진의 요구 버전보다 오래되었습니다. 드라이버를 업데이트하거나 DirectML로 전환해 GPU 가속을 복원하세요.",
+  "runtime.fallback.switchDirectml": "DirectML (GPU)로 전환",
   "runtime.engineUpdate.later": "나중에",
   "runtime.engineUpdate.title": "런타임 엔진 업데이트 사용 가능",
   "runtime.engineUpdate.updateNow": "런타임 업데이트",

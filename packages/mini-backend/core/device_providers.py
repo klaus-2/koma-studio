@@ -17,7 +17,13 @@ import sys
 from types import ModuleType
 from typing import Any
 
-from core.device_vram import DeviceInfo, TorchRuntimeInfo, _read_total_memory_gb
+from core.device_vram import (
+    DeviceInfo,
+    TorchRuntimeInfo,
+    _probe_dxgi_best_adapter,
+    _read_total_memory_gb,
+    should_use_exact_cuda_arena,
+)
 
 LOGGER = logging.getLogger("mini-backend")
 
@@ -35,8 +41,8 @@ PROFILE_PROVIDER_ORDER: dict[AccelerationProfile, tuple[str, ...]] = {
     "apple-mps": ("CoreMLExecutionProvider", "CPUExecutionProvider"),
     "intel-openvino": ("OpenVINOExecutionProvider", "CPUExecutionProvider"),
     "windows-directml": (
-        "WebGPUExecutionProvider",
         "DmlExecutionProvider",
+        "WebGPUExecutionProvider",
         "CPUExecutionProvider",
     ),
     "cpu": ("CPUExecutionProvider",),
@@ -139,6 +145,25 @@ def is_torch_cuda_arch_supported(torch_module: Any) -> tuple[bool, str | None]:
             if parsed is not None and parsed <= (int(major), int(minor)):
                 return True, capability
     return False, capability
+
+
+def is_nvidia_driver_supported_for_torch(
+    torch_module: Any, driver_version: tuple[int, int] | None
+) -> tuple[bool, int | None]:
+    if driver_version is None:
+        return True, None
+    raw_version = str(getattr(getattr(torch_module, "version", None), "cuda", "") or "")
+    parts = raw_version.split(".")
+    if not parts or not parts[0].isdigit():
+        return True, None
+    major = int(parts[0])
+    if major >= 13:
+        required = 580
+    elif major == 12 and len(parts) > 1 and parts[1].isdigit() and int(parts[1]) >= 8:
+        required = 570
+    else:
+        return True, None
+    return driver_version[0] >= required, required
 
 
 def _coerce_torch_runtime_info(
@@ -435,8 +460,16 @@ def get_onnx_execution_providers(
         if provider in available_set and provider not in seen:
             if is_legacy and provider == "CUDAExecutionProvider":
                 ordered.append((provider, dict(_CUDA_LEGACY_PROVIDER_OPTIONS)))
-            elif provider == "CUDAExecutionProvider" and facade.is_low_vram_gpu(device_info):
+            elif provider == "CUDAExecutionProvider" and (
+                facade.is_low_vram_gpu(device_info) or should_use_exact_cuda_arena(device_info)
+            ):
                 ordered.append((provider, dict(_LOW_VRAM_CUDA_PROVIDER_OPTIONS)))
+            elif provider == "DmlExecutionProvider":
+                best_adapter = facade._probe_dxgi_best_adapter()
+                if best_adapter is None:
+                    ordered.append(provider)
+                else:
+                    ordered.append((provider, {"device_id": str(best_adapter[0])}))
             else:
                 ordered.append(provider)
             seen.add(provider)

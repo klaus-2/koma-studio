@@ -354,6 +354,8 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "runtime.fallback.nativeCrash": "GPU 執行階段意外停止，因此 KŌMA 已自動切換到 CPU 模式以繼續運作。",
   "runtime.fallback.archUnsupported": "你的 GPU 需要更新的 CUDA 執行階段引擎。在「設定 → 執行階段」安裝更新引擎前，KŌMA 會以 CPU 模式安全運作。",
   "runtime.fallback.probeFailed": "GPU 執行階段啟動驗證失敗，因此 KŌMA 已自動切換到 CPU 模式。",
+  "runtime.fallback.driverTooOld": "你的 NVIDIA 驅動程式版本低於此 CUDA 引擎需求。請更新驅動程式或切換到 DirectML 以恢復 GPU 加速。",
+  "runtime.fallback.switchDirectml": "切換到 DirectML (GPU)",
   "runtime.engineUpdate.later": "稍後",
   "runtime.engineUpdate.title": "有可用的執行階段引擎更新",
   "runtime.engineUpdate.updateNow": "更新執行階段",

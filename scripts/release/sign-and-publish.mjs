@@ -163,6 +163,7 @@ const applyOverlayToRuntimeManifest = ({ manifestObj, backendOverlay, version })
       size: backendOverlay.size,
       entry: existingOverlay.entry ?? "app.py",
       requiredFiles: existingOverlay.requiredFiles ?? ["models/manifests/model-assets.json"],
+      requirementsSha256: backendOverlay.requirementsSha256 ?? existingOverlay.requirementsSha256,
     },
   };
 };

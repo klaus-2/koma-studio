@@ -623,7 +623,11 @@ async def test_torch_cuda_installs_from_the_pytorch_index_when_cpu_only(
         if token == "--reinstall-package"
     ]
     assert reinstalled == ["torch", "torchvision"]
-    assert install_call[-2:] == ["torch", "torchvision"]
+    expected_specs = ["torch", "torchvision"] if profile == "nvidia-cuda-legacy" else [
+        "torch==2.14.1",
+        "torchvision==0.29.1",
+    ]
+    assert install_call[-2:] == expected_specs
 
 
 @pytest.mark.skipif(
@@ -722,6 +726,7 @@ async def test_provisioning_removes_the_off_family_cuda_wheels_only(
         "onnxruntime-gpu",
         "nvidia-cublas-cu11",
         "nvidia-cudnn-cu12",
+        "nvidia-cudnn-cu13",
         "numpy",
     }
 
@@ -751,6 +756,7 @@ async def test_provisioning_removes_the_off_family_cuda_wheels_only(
         "the cu12 (cuDNN 9) wheels are the off-family on the Windows legacy "
         "profile and must be removed before the CUDA provider loads"
     )
+    assert "nvidia-cudnn-cu13" in uninstall_call
     assert "onnxruntime" in uninstall_call
     assert "nvidia-cublas-cu11" not in uninstall_call, (
         "the cu11 wheels are the profile's own family and must never be removed"

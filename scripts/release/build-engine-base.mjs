@@ -13,6 +13,25 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const MINI_BACKEND_DIR = path.join(REPO_ROOT, "packages", "mini-backend");
 
+const CUDA_CAPABILITY_SMOKE = `
+import sys
+import core.device as device
+import onnxruntime as ort
+import torch
+assert str(torch.version.cuda).startswith("13."), torch.version.cuda
+arch_list = torch.cuda.get_arch_list()
+assert "sm_120" in arch_list, arch_list
+if sys.platform == "win32":
+    preload = getattr(ort, "preload_dlls", None)
+    if callable(preload):
+        preload(cuda=True, cudnn=True, msvc=True)
+    ok, missing = device.verify_profile_dlls("nvidia-cuda")
+    assert ok, missing
+assert "CUDAExecutionProvider" in ort.get_available_providers()
+print("TORCH_CUDA_VERSION=" + str(torch.version.cuda))
+print("TORCH_CUDA_ARCH_LIST=" + ",".join(arch_list))
+`;
+
 export const ENGINE_PART_BUDGET_BYTES = Math.floor(1.85 * 1024 * 1024 * 1024);
 
 export const PROFILES_BY_PLATFORM = Object.freeze({
@@ -184,6 +203,7 @@ const smokeRelocatedEngine = async ({
   parts,
   overlayArchivePath,
   pythonEntry,
+  profile,
 }) => {
   const smokeRoot = fs.realpathSync.native(
     fs.mkdtempSync(path.join(os.tmpdir(), "koma-engine-smoke-")),
@@ -242,6 +262,34 @@ const smokeRelocatedEngine = async ({
       if (!ok) {
         throw new Error(`Relocated engine /health timeout on port ${port}: ${stderr}`);
       }
+
+      const expectedProvider = {
+        "nvidia-cuda": null,
+        "windows-directml": "DmlExecutionProvider",
+        "intel-openvino": "OpenVINOExecutionProvider",
+        "apple-mps": "CoreMLExecutionProvider",
+      }[profile];
+      const smokeScript = expectedProvider === null
+        ? CUDA_CAPABILITY_SMOKE
+        : expectedProvider
+          ? `import onnxruntime as ort\nassert "${expectedProvider}" in ort.get_available_providers()\n`
+          : "import onnxruntime\n";
+      const capability = spawnSync(pythonBin, ["-s", "-B", "-c", smokeScript], {
+        cwd: overlayDir,
+        env: {
+          ...process.env,
+          PYTHONNOUSERSITE: "1",
+          PYTHONPATH: overlayDir,
+          MINI_BACKEND_ACCELERATION_PROFILE: profile,
+        },
+        encoding: "utf8",
+      });
+      if (capability.status !== 0) {
+        throw new Error(
+          `Relocated engine capability smoke failed for ${profile}: ${capability.stderr || capability.stdout}`,
+        );
+      }
+      console.log(`[release:engine] ${profile} capability smoke: ${capability.stdout.trim()}`);
     } finally {
       if (child.exitCode === null) {
         await new Promise((resolve) => {
@@ -371,6 +419,7 @@ export const buildEngineProfiles = async ({
 
       if (!skipSmoke) {
         await smokeRelocatedEngine({
+          profile,
           parts,
           overlayArchivePath: overlayBuild.archivePath,
           pythonEntry: resolvePythonEntryRelative(),
@@ -435,6 +484,7 @@ export const buildEngineProfiles = async ({
       size: overlayBuild.metadata.size,
       entry: "app.py",
       requiredFiles: overlayBuild.metadata.requiredFiles,
+      requirementsSha256: overlayBuild.metadata.requirementsSha256,
     },
     profiles: manifestProfiles,
   };

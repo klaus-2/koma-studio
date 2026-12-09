@@ -354,6 +354,8 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "runtime.fallback.nativeCrash": "Die GPU-Laufzeit wurde unerwartet beendet. KŌMA ist automatisch in den CPU-Modus gewechselt, damit du weiterarbeiten kannst.",
   "runtime.fallback.archUnsupported": "Deine GPU benötigt eine neuere CUDA-Laufzeit. KŌMA läuft sicher auf der CPU, bis ein aktualisiertes Engine in Einstellungen → Laufzeit installiert ist.",
   "runtime.fallback.probeFailed": "Die GPU-Laufzeit hat den Start-Kompatibilitätstest nicht bestanden. KŌMA ist automatisch in den CPU-Modus gewechselt.",
+  "runtime.fallback.driverTooOld": "Der NVIDIA-Treiber ist zu alt. Aktualisiere ihn oder wechsle zu DirectML, um GPU-Beschleunigung wiederherzustellen.",
+  "runtime.fallback.switchDirectml": "Zu DirectML wechseln (GPU)",
   "runtime.engineUpdate.later": "Später",
   "runtime.engineUpdate.title": "Runtime-Engine-Update verfügbar",
   "runtime.engineUpdate.updateNow": "Runtime aktualisieren",

@@ -200,7 +200,7 @@ export const RuntimeStartupToastClassic = () => {
   }, [runtimeState]);
 
   const bannerToast = useMemo(() => {
-    const banner = buildRuntimeBannerToast(runtimeState, showReadyNotice, t);
+    const banner = buildRuntimeBannerToast(runtimeState, showReadyNotice, t, typeof navigator === "undefined" ? "" : navigator.platform);
     if (!banner) {
       return null;
     }
@@ -409,7 +409,6 @@ export const RuntimeStartupToastClassic = () => {
           <path d="M4.293 4.293a1 1 0 011.414 0L8 6.586l2.293-2.293a1 1 0 111.414 1.414L9.414 8l2.293 2.293a1 1 0 01-1.414 1.414L8 9.414l-2.293 2.293a1 1 0 01-1.414-1.414L6.586 8 4.293 5.707a1 1 0 010-1.414z" />
         </svg>
       </button>
-
       <div className="koma-toast__icon">
         {runtimeState.status === "ready" ? (
           <svg viewBox="0 0 20 20" width="18" height="18" fill="currentColor">
@@ -421,10 +420,10 @@ export const RuntimeStartupToastClassic = () => {
           </svg>
         )}
       </div>
-
       <div className="koma-toast__body">
         <h3 className="koma-toast__title">{bannerToast.title}</h3>
         <p className="koma-toast__desc">{bannerToast.description}</p>
+        {bannerToast.action && <div className="koma-toast__actions"><button type="button" disabled={engineUpdateStarting} className="koma-toast__btn koma-toast__btn--primary" onClick={() => { const action = bannerToast.action; if (!action || engineUpdateStarting) return; setEngineUpdateStarting(true); void desktopBridge.desktop?.installMiniBackendRuntimeProfile?.(action.profile).catch(() => { setEngineUpdateStarting(false); }); }}>{t(bannerToast.action.labelKey)}</button></div>}
       </div>
     </div>
   );

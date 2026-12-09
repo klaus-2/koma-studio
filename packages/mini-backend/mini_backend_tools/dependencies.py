@@ -31,6 +31,7 @@ from mini_backend_tools.torch_wheels import (
     drop_torch_entries_from_lock,
     linux_cpu_torch,
     should_override_torch_wheel,
+    torch_cuda_install_specs,
     torch_cuda_query_child,
     torch_index_url_for_profile,
 )
@@ -98,22 +99,58 @@ else:
 if sys.platform == "win32" and profile.startswith("nvidia-"):
     from pathlib import Path
     root = Path(ort.__file__).resolve().parent.parent
-    patterns = [
-        "onnxruntime/capi/onnxruntime_providers_cuda.dll",
+    torch_lib = None
+    try:
+        import torch
+        torch_lib = Path(torch.__file__).resolve().parent / "lib"
+        if profile == "nvidia-cuda":
+            print("TORCH_CUDA_VERSION=" + str(torch.version.cuda))
+            print("TORCH_CUDA_ARCH_LIST=" + ",".join(torch.cuda.get_arch_list()))
+    except Exception:
+        torch_lib = None
+
+    patterns = ["onnxruntime/capi/onnxruntime_providers_cuda.dll"]
+    nvidia_patterns = [
         "nvidia/cuda_runtime/bin/cudart64_*.dll",
         "nvidia/cublas/bin/cublas64_*.dll",
         "nvidia/cublas/bin/cublasLt64_*.dll",
         "nvidia/cudnn/bin/cudnn64_*.dll",
     ]
+    torch_patterns = ["cudart64_*.dll", "cublas64_*.dll", "cublasLt64_*.dll", "cudnn64_*.dll"]
     if profile != "nvidia-cuda-legacy":
-        patterns.extend([
+        nvidia_patterns.extend([
             "nvidia/cudnn/bin/cudnn_engines_precompiled64_*.dll",
             "nvidia/cudnn/bin/cudnn_engines_runtime_compiled64_*.dll",
             "nvidia/cudnn/bin/cudnn_graph64_*.dll",
             "nvidia/cudnn/bin/cudnn_heuristic64_*.dll",
         ])
-    if any(not any(path.is_file() for path in root.glob(p)) for p in patterns):
+        torch_patterns.extend([
+            "cudnn_engines_precompiled64_*.dll",
+            "cudnn_engines_runtime_compiled64_*.dll",
+            "cudnn_graph64_*.dll",
+            "cudnn_heuristic64_*.dll",
+        ])
+
+    missing = not any(root.glob(patterns[0]))
+    missing = missing or any(
+        not any(root.glob(pattern)) and not (torch_lib is not None and any(torch_lib.glob(torch_pattern)))
+        for pattern, torch_pattern in zip(nvidia_patterns, torch_patterns)
+    )
+    if missing:
         raise SystemExit(12)
+"""
+
+TORCH_BUILD_SMOKE = r"""
+import onnxruntime as ort
+import torch
+
+assert str(torch.version.cuda).startswith("13."), torch.version.cuda
+arch_list = torch.cuda.get_arch_list()
+assert "sm_120" in arch_list, arch_list
+assert "CUDAExecutionProvider" in ort.get_available_providers()
+print("TORCH_CUDA_VERSION=" + str(torch.version.cuda))
+print("TORCH_CUDA_ARCH_LIST=" + ",".join(arch_list))
+print("ORT_PROVIDERS=" + ",".join(ort.get_available_providers()))
 """
 
 _ENVIRONMENT_QUERY = r"""
@@ -575,8 +612,7 @@ async def _ensure_torch_cuda(
             "torch",
             "--reinstall-package",
             "torchvision",
-            "torch",
-            "torchvision",
+            *torch_cuda_install_specs(profile),
         ],
         timeout_seconds=settings.timeout_seconds,
         stage=TORCH_INSTALL_STAGE,
@@ -784,16 +820,17 @@ async def provision(
             conflicting = variants - {expected}
             if selected in NVIDIA_PROFILES:
                 legacy = selected == "nvidia-cuda-legacy" and sys.platform == "win32"
-                # The OFF-family suffix: the legacy Windows profile runs on the
-                # cu11 (CUDA 11.8 + cuDNN 8) wheels and must not co-exist with
-                # cu12, whose cuDNN 9 DLLs the Windows loader pairs by module
-                # name and crashes the provider. Everywhere else (including a
-                # Linux legacy profile, which uses the cu12-based file) the
-                # cu11 wheels are the off-family.
-                suffix = "-cu12" if legacy else "-cu11"
+                if legacy:
+                    suffixes = ("-cu12", "-cu13")
+                elif sys.platform == "win32":
+                    suffixes = ("-cu11", "-cu12", "-cu13")
+                else:
+                    suffixes = ("-cu11", "-cu12")
                 conflicting |= {
-                    name for name in installed
-                    if name.startswith("nvidia-") and name.endswith(suffix)
+                    name
+                    for name in installed
+                    if name.startswith("nvidia-")
+                    and any(name.endswith(suffix) for suffix in suffixes)
                 }
 
             if conflicting:

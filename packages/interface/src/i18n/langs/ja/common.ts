@@ -354,6 +354,8 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "runtime.fallback.nativeCrash": "GPUランタイムが予期せず停止したため、KŌMAは処理を続けるために自動的にCPUモードへ切り替えました。",
   "runtime.fallback.archUnsupported": "このGPUには新しいCUDAランタイムエンジンが必要です。設定 → ランタイムで更新版エンジンをインストールするまで、KŌMAは安全にCPUで動作します。",
   "runtime.fallback.probeFailed": "GPUランタイムの起動確認に失敗したため、KŌMAは自動的にCPUモードへ切り替えました。",
+  "runtime.fallback.driverTooOld": "NVIDIA ドライバーがこの CUDA エンジンの要件より古いです。ドライバーを更新するか DirectML に切り替えて GPU アクセラレーションを復元してください。",
+  "runtime.fallback.switchDirectml": "DirectML (GPU) に切り替える",
   "runtime.engineUpdate.later": "後で",
   "runtime.engineUpdate.title": "ランタイムエンジンの更新があります",
   "runtime.engineUpdate.updateNow": "ランタイムを更新",

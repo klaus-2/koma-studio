@@ -107,6 +107,39 @@ def _probe_nvml_vram_info() -> tuple[int, int] | None:
                 pass
 
 
+def _probe_nvml_driver_version() -> tuple[int, int] | None:
+    lib_name = "nvml.dll" if os.name == "nt" else "libnvidia-ml.so.1"
+    try:
+        nvml = ctypes.CDLL(lib_name)
+    except OSError:
+        return None
+    initialized = False
+    try:
+        if nvml.nvmlInit_v2() != 0:
+            return None
+        initialized = True
+        getter = nvml.nvmlSystemGetDriverVersion
+        getter.argtypes = [ctypes.c_char_p, ctypes.c_uint]
+        getter.restype = ctypes.c_int
+        buffer = ctypes.create_string_buffer(128)
+        if getter(buffer, ctypes.c_uint(len(buffer))) != 0:
+            return None
+        raw = buffer.value.decode("utf-8", errors="replace").strip()
+        parts = raw.split(".")
+        if len(parts) < 2 or not parts[0].isdigit() or not parts[1].isdigit():
+            return None
+        return int(parts[0]), int(parts[1])
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug("nvml driver probe failed: %s", type(exc).__name__)
+        return None
+    finally:
+        if initialized:
+            try:
+                nvml.nvmlShutdown()
+            except Exception:  # noqa: BLE001
+                pass
+
+
 class _Guid(ctypes.Structure):
     _fields_ = [
         ("Data1", ctypes.c_uint32),
@@ -141,7 +174,8 @@ def _com_vtable_fn(obj_ptr: ctypes.c_void_p, index: int, restype: Any, *argtypes
     return proto(vtable[index])
 
 
-def _probe_dxgi_vram_bytes() -> int | None:
+def _probe_dxgi_best_adapter() -> tuple[int, int] | None:
+    """Return (adapter index, dedicated VRAM bytes) for the best non-software adapter."""
     if os.name != "nt":
         return None
     try:
@@ -163,12 +197,14 @@ def _probe_dxgi_vram_bytes() -> int | None:
             return None
         enum_adapters1 = _com_vtable_fn(factory_ptr, 12, ctypes.c_long, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p))
         best_vram = 0
+        best_index = 0
         idx = 0
         while True:
             adapter_ptr = ctypes.c_void_p()
             hr = enum_adapters1(factory_ptr, idx, ctypes.byref(adapter_ptr))
             if hr != 0 or not adapter_ptr:
                 break
+            adapter_index = idx
             idx += 1
             try:
                 get_desc1 = _com_vtable_fn(adapter_ptr, 10, ctypes.c_long, ctypes.POINTER(_DxgiAdapterDesc1))
@@ -177,10 +213,11 @@ def _probe_dxgi_vram_bytes() -> int | None:
                     # Skip software/WARP adapters (DXGI_ADAPTER_FLAG_SOFTWARE = 2).
                     if (desc.Flags & 2) == 0 and int(desc.DedicatedVideoMemory) > best_vram:
                         best_vram = int(desc.DedicatedVideoMemory)
+                        best_index = adapter_index
             finally:
                 release_adapter = _com_vtable_fn(adapter_ptr, 2, ctypes.c_ulong)
                 release_adapter(adapter_ptr)
-        return best_vram if best_vram > 0 else None
+        return (best_index, best_vram) if best_vram > 0 else None
     except Exception:  # noqa: BLE001
         return None
     finally:
@@ -190,6 +227,11 @@ def _probe_dxgi_vram_bytes() -> int | None:
                 release_factory(factory_ptr)
             except Exception:  # noqa: BLE001
                 pass
+
+
+def _probe_dxgi_vram_bytes() -> int | None:
+    best = _probe_dxgi_best_adapter()
+    return best[1] if best is not None else None
 
 
 def _probe_fallback_vram_gb() -> float | None:
@@ -218,8 +260,17 @@ def _probe_fallback_vram_gb() -> float | None:
 
 
 LOW_VRAM_THRESHOLD_GB: Final[float] = 6.0
+CUDA_EXACT_ARENA_THRESHOLD_GB: Final[float] = 8.5
 
 _CONSERVATIVE_LOW_VRAM_WARNED = False
+
+
+def should_use_exact_cuda_arena(device_info: DeviceInfo) -> bool:
+    if not device_info.has_gpu or device_info.vram_gb is None:
+        return False
+    if device_info.acceleration_profile not in {"nvidia-cuda", "nvidia-tensorrt"}:
+        return False
+    return device_info.vram_gb <= CUDA_EXACT_ARENA_THRESHOLD_GB
 
 
 def is_low_vram_gpu(device_info: DeviceInfo) -> bool:

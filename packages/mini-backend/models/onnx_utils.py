@@ -453,8 +453,14 @@ def create_session_with_trt_fallback(
     if sess_options is None and _is_cpu_only_providers(providers):
         resolved_options.enable_cpu_mem_arena = False
         resolved_options.enable_mem_pattern = False
+    uses_directml = "DmlExecutionProvider" in {
+        _provider_name(spec) for spec in providers
+    }
+    if sess_options is None and uses_directml:
+        resolved_options.enable_mem_pattern = False
+        resolved_options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
     model_file = Path(model_path)
-    if sess_options is None:
+    if sess_options is None and not uses_directml:
         apply_graph_cache(model_file, providers, resolved_options)
     assigned_cache: str = getattr(resolved_options, "optimized_model_filepath", "")
     graph_cache_file = Path(assigned_cache) if assigned_cache else None

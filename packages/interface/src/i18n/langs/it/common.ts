@@ -352,6 +352,8 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "runtime.fallback.nativeCrash": "Il runtime GPU si è arrestato inaspettatamente, quindi KŌMA è passato automaticamente alla modalità CPU per continuare a funzionare.",
   "runtime.fallback.archUnsupported": "La tua GPU richiede un motore CUDA più recente. KŌMA funziona in sicurezza sulla CPU fino all’installazione di un motore aggiornato in Impostazioni → Runtime.",
   "runtime.fallback.probeFailed": "La verifica di avvio del runtime GPU non è riuscita, quindi KŌMA è passato automaticamente alla modalità CPU.",
+  "runtime.fallback.driverTooOld": "Il driver NVIDIA è più vecchio di quanto richiesto dal motore CUDA. Aggiorna il driver o passa a DirectML per ripristinare l’accelerazione GPU.",
+  "runtime.fallback.switchDirectml": "Passa a DirectML (GPU)",
   "runtime.engineUpdate.later": "Più tardi",
   "runtime.engineUpdate.title": "Aggiornamento del motore runtime disponibile",
   "runtime.engineUpdate.updateNow": "Aggiorna runtime",

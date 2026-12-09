@@ -58,6 +58,8 @@ class EnvironmentSnapshotTests(unittest.TestCase):
             "torch_cuda_version",
             "torch_cudnn_version",
             "nvidia_cudnn_version",
+            "nvidia_driver_version",
+            "torch_cuda_arch_list",
         ):
             self.assertIn(key, snapshot)
             value = snapshot[key]

@@ -57,6 +57,20 @@ _CUDA11_PRELOAD_ORDER: tuple[str, ...] = (
     "cusolver/bin/cusolver64_11.dll",
     "cusparse/bin/cusparse64_11.dll",
 )
+_TORCH_LIB_CRITICAL_FILES: tuple[str, ...] = (
+    "onnxruntime/capi/onnxruntime_providers_cuda.dll",
+    "torch/lib/cudart64_*.dll",
+    "torch/lib/cublas64_*.dll",
+    "torch/lib/cublasLt64_*.dll",
+    "torch/lib/cudnn64_*.dll",
+    "torch/lib/cudnn_ops64_*.dll",
+    "torch/lib/cudnn_cnn64_*.dll",
+    "torch/lib/cudnn_engines_precompiled64_*.dll",
+    "torch/lib/cudnn_engines_runtime_compiled64_*.dll",
+    "torch/lib/cudnn_graph64_*.dll",
+    "torch/lib/cudnn_heuristic64_*.dll",
+)
+
 _NON_NVIDIA_PROFILES: frozenset[str] = frozenset(
     {"cpu", "apple-mps", "intel-openvino", "amd-rocm", "windows-directml"}
 )
@@ -108,6 +122,48 @@ def _cudnn9_preload_is_atomic(nvidia_root: Path) -> bool:
     return all((nvidia_root / rel).exists() for rel in _CUDNN9_REQUIRED_ATOMIC)
 
 
+def _torch_lib_dir() -> Path | None:
+    candidate = Path(sys.prefix) / "Lib" / "site-packages" / "torch" / "lib"
+    return candidate if candidate.is_dir() else None
+
+
+def _torch_cudnn9_is_atomic(torch_lib: Path) -> bool:
+    return all(
+        (torch_lib / name).exists()
+        for name in ("cudnn_ops64_9.dll", "cudnn_graph64_9.dll", "cudnn64_9.dll")
+    )
+
+
+def _preload_single_source_torch_lib(torch_lib: Path) -> None:
+    facade = _facade()
+    dir_str = str(torch_lib)
+    try:
+        facade.os.add_dll_directory(dir_str)
+    except OSError:
+        LOGGER.warning("[dll-preload] Could not register torch/lib DLL directory")
+    if dir_str not in facade.os.environ.get("PATH", ""):
+        facade.os.environ["PATH"] = dir_str + facade.os.pathsep + facade.os.environ.get("PATH", "")
+    ort_module = getattr(facade, "ort", None)
+    preload = getattr(ort_module, "preload_dlls", None)
+    if callable(preload):
+        try:
+            preload(cuda=True, cudnn=True, msvc=True)
+            return
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("[dll-preload] ort.preload_dlls failed: %s", type(exc).__name__)
+    if not _torch_cudnn9_is_atomic(torch_lib):
+        LOGGER.warning("[dll-preload] Incomplete cuDNN 9 in torch/lib; skipping facade preload")
+        return
+    for rel in _CUDNN9_PRELOAD_ORDER:
+        candidate = torch_lib / Path(rel).name
+        if not candidate.exists():
+            continue
+        try:
+            facade.ctypes.WinDLL(str(candidate))
+        except OSError:
+            LOGGER.warning("[dll-preload] Failed to preload %s from torch/lib", candidate.name)
+
+
 def _preload_nvidia_dlls() -> None:
     """Load NVIDIA DLLs in dependency order BEFORE importing onnxruntime.
 
@@ -125,6 +181,14 @@ def _preload_nvidia_dlls() -> None:
 
     site_packages = Path(sys.prefix) / "Lib" / "site-packages"
     nvidia_root = site_packages / "nvidia"
+    if (
+        profile != "nvidia-cuda-legacy"
+        and not (nvidia_root / "cudnn" / "bin" / "cudnn64_9.dll").exists()
+    ):
+        torch_lib = _torch_lib_dir()
+        if torch_lib is not None and (torch_lib / "cudnn64_9.dll").exists():
+            _preload_single_source_torch_lib(torch_lib)
+            return
     if not nvidia_root.is_dir():
         return
 
@@ -335,6 +399,13 @@ def verify_profile_dlls(profile: str | None = None) -> tuple[bool, list[str]]:
             resolution_error or "unknown onnxruntime import error",
         ]
 
+    if (
+        profile in {"nvidia-cuda", "nvidia-tensorrt"}
+        and not _glob_exists(site_packages, "nvidia/cudnn/bin/cudnn64_9.dll")
+        and _glob_exists(site_packages, "torch/lib/cudnn64_9.dll")
+    ):
+        critical = _TORCH_LIB_CRITICAL_FILES
+
     missing: list[str] = []
     for pattern in critical:
         if not _glob_exists(site_packages, pattern):
@@ -447,7 +518,8 @@ def _add_nvidia_dll_directories() -> None:
 
 
 def _preload_onnx_runtime_gpu_dlls() -> None:
-    preload = getattr(_facade().ort, "preload_dlls", None)
+    facade = _facade()
+    preload = getattr(facade.ort, "preload_dlls", None)
     if not callable(preload):
         return
 
@@ -456,11 +528,25 @@ def _preload_onnx_runtime_gpu_dlls() -> None:
     except Exception:
         pass
 
+    profile = (facade.os.getenv("MINI_BACKEND_ACCELERATION_PROFILE") or "").strip().lower()
+    site_packages = Path(sys.prefix) / "Lib" / "site-packages"
+    use_default_first = (
+        facade.os.name == "nt"
+        and profile != "nvidia-cuda-legacy"
+        and not (site_packages / "nvidia" / "cudnn" / "bin" / "cudnn64_9.dll").exists()
+        and (site_packages / "torch" / "lib" / "cudnn64_9.dll").exists()
+    )
+    if use_default_first:
+        try:
+            preload(cuda=True, cudnn=True, msvc=True)
+            return
+        except Exception:
+            pass
+
     try:
         preload(directory="")
     except Exception:
         try:
             preload()
         except Exception:
-            # Best-effort only. If preload fails we fall back to ORT defaults.
             return

@@ -32,8 +32,10 @@ from mini_backend_tools.torch_wheels import (  # noqa: E402
     TORCH_CPU_INDEX_URL,
     TORCH_CUDA_INDEX_URL,
     TORCH_CUDA_LEGACY_INDEX_URL,
+    TORCH_CUDA_SPECS,
     drop_torch_entries_from_lock,
     should_override_torch_wheel,
+    torch_cuda_install_specs,
     torch_index_url_for_profile,
 )
 
@@ -120,6 +122,31 @@ def test_torch_wheel_index_policy_separates_legacy_and_linux_cpu() -> None:
     assert should_override_torch_wheel("cpu", platform_name="linux") is True
     assert should_override_torch_wheel("nvidia-cuda-legacy", platform_name="win32") is True
     assert should_override_torch_wheel("windows-directml", platform_name="win32") is False
+
+
+def test_torch_cuda_13_policy_pins_wheels_and_covers_linux() -> None:
+    assert TORCH_CUDA_INDEX_URL.endswith("/cu130")
+    assert TORCH_CUDA_SPECS == ("torch==2.14.1", "torchvision==0.29.1")
+    assert torch_cuda_install_specs("nvidia-cuda") == TORCH_CUDA_SPECS
+    assert torch_cuda_install_specs("nvidia-cuda-legacy") == ("torch", "torchvision")
+    assert torch_index_url_for_profile("nvidia-cuda", platform_name="linux") == TORCH_CUDA_INDEX_URL
+
+
+def test_probe_accepts_single_source_torch_lib_and_logs_arch_list() -> None:
+    from mini_backend_tools import dependencies
+
+    assert '"cuda_runtime/bin/cudart64_*.dll"' not in dependencies._PROBE
+    assert '"cudart64_*.dll"' in dependencies._PROBE
+    assert "torch_lib" in dependencies._PROBE
+    assert "TORCH_CUDA_ARCH_LIST=" in dependencies._PROBE
+    assert 'assert "sm_120" in arch_list' in dependencies.TORCH_BUILD_SMOKE
+
+
+def test_nvidia_requirements_drop_duplicate_cudnn_wheels() -> None:
+    text = (MINI_BACKEND_DIR / "requirements-windows-nvidia.txt").read_text(encoding="utf-8")
+    assert "onnxruntime-gpu==1.32.0" in text
+    assert "nvidia-cudnn-cu12" not in text
+    assert "nvidia-cublas-cu12" not in text
 
 
 def test_read_requirements_resolves_includes_and_rejects_urls(

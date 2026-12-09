@@ -354,6 +354,8 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "runtime.fallback.nativeCrash": "GPU रनटाइम अप्रत्याशित रूप से रुक गया, इसलिए KŌMA ने काम जारी रखने के लिए स्वतः CPU मोड में बदल दिया।",
   "runtime.fallback.archUnsupported": "आपके GPU को नया CUDA रनटाइम इंजन चाहिए। सेटिंग्स → रनटाइम में अपडेटेड इंजन install होने तक KŌMA सुरक्षित रूप से CPU पर चल रहा है।",
   "runtime.fallback.probeFailed": "GPU रनटाइम का स्टार्टअप सत्यापन विफल रहा, इसलिए KŌMA ने स्वतः CPU मोड में बदल दिया।",
+  "runtime.fallback.driverTooOld": "आपका NVIDIA ड्राइवर इस CUDA इंजन की आवश्यकता से पुराना है। GPU त्वरण बहाल करने के लिए ड्राइवर अपडेट करें या DirectML पर स्विच करें।",
+  "runtime.fallback.switchDirectml": "DirectML (GPU) पर स्विच करें",
   "runtime.engineUpdate.later": "बाद में",
   "runtime.engineUpdate.title": "रनटाइम इंजन अपडेट उपलब्ध है",
   "runtime.engineUpdate.updateNow": "रनटाइम अपडेट करें",

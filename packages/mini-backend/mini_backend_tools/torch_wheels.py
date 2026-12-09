@@ -25,8 +25,9 @@ NVIDIA_PROFILES = frozenset(
 )
 
 TORCH_PACKAGES = frozenset({"torch", "torchvision"})
-TORCH_CUDA_INDEX_URL = "https://download.pytorch.org/whl/cu124"
+TORCH_CUDA_INDEX_URL = "https://download.pytorch.org/whl/cu130"
 TORCH_CUDA_LEGACY_INDEX_URL = "https://download.pytorch.org/whl/cu118"
+TORCH_CUDA_SPECS: tuple[str, ...] = ("torch==2.14.1", "torchvision==0.29.1")
 TORCH_CPU_INDEX_URL = "https://download.pytorch.org/whl/cpu"
 LINUX_CPU_TORCH_PROFILES = frozenset({"cpu", "intel-openvino"})
 
@@ -75,7 +76,23 @@ def torch_index_url_for_profile(
         return None
     if plat.startswith("linux") and profile in LINUX_CPU_TORCH_PROFILES:
         return TORCH_CPU_INDEX_URL
+    if plat.startswith("linux") and profile in {"nvidia-cuda", "nvidia-tensorrt"}:
+        return TORCH_CUDA_INDEX_URL
     return None
+
+
+def torch_cuda_install_specs(
+    profile: str, *, platform_name: str | None = None
+) -> tuple[str, ...]:
+    """Exact wheel specs for the pinned CUDA 13 stack; legacy keeps unpinned cu118."""
+    plat = sys.platform if platform_name is None else platform_name
+    if profile == "nvidia-cuda-legacy":
+        return ("torch", "torchvision")
+    if platform_name is not None and plat == "win32" and profile not in NVIDIA_PROFILES:
+        return ("torch", "torchvision")
+    if profile in NVIDIA_PROFILES:
+        return TORCH_CUDA_SPECS
+    return ("torch", "torchvision")
 
 
 def should_override_torch_wheel(

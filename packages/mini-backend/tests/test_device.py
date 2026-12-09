@@ -139,6 +139,26 @@ class DeviceInfoTests(unittest.TestCase):
             ],
         )
 
+    def test_eight_gb_cuda_uses_exact_arena_without_changing_low_vram_threshold(self) -> None:
+        eight_gb = device_module.DeviceInfo(
+            name="RTX 5060 Laptop",
+            has_gpu=True,
+            onnx_provider="CUDAExecutionProvider",
+            available_onnx_providers=("CUDAExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=7.96,
+            acceleration_profile="nvidia-cuda",
+        )
+
+        self.assertFalse(device_module.is_low_vram_gpu(eight_gb))
+        self.assertTrue(device_module.should_use_exact_cuda_arena(eight_gb))
+        self.assertEqual(
+            device_module.get_onnx_execution_providers(eight_gb),
+            [
+                ("CUDAExecutionProvider", {"arena_extend_strategy": "kSameAsRequested"}),
+                "CPUExecutionProvider",
+            ],
+        )
+
     @patch.object(
         device_module, "_detect_torch_device", return_value=(True, "RTX 4090", 24.0)
     )
@@ -211,21 +231,26 @@ class DeviceInfoTests(unittest.TestCase):
             ["OpenVINOExecutionProvider", "CPUExecutionProvider"],
         )
 
+    @patch.object(device_module, "_probe_dxgi_best_adapter", return_value=(1, 8 * 1024**3))
     @patch.object(device_module, "_detect_torch_device", return_value=(False, "AMD Radeon", None))
     @patch.object(
         device_module,
         "_detect_onnx_providers",
         return_value=(("WebGPUExecutionProvider", "DmlExecutionProvider", "CPUExecutionProvider"), False),
     )
-    def test_windows_directml_profile_prefers_webgpu_then_directml(self, *_mocks: object) -> None:
+    def test_windows_directml_profile_prefers_directml_with_discrete_adapter(self, *_mocks: object) -> None:
         info = device_module.get_device_info()
 
         self.assertTrue(info.has_gpu)
         self.assertEqual(info.acceleration_profile, "windows-directml")
-        self.assertEqual(info.onnx_provider, "WebGPUExecutionProvider")
+        self.assertEqual(info.onnx_provider, "DmlExecutionProvider")
         self.assertEqual(
             device_module.get_onnx_execution_providers(info),
-            ["WebGPUExecutionProvider", "DmlExecutionProvider", "CPUExecutionProvider"],
+            [
+                ("DmlExecutionProvider", {"device_id": "1"}),
+                "WebGPUExecutionProvider",
+                "CPUExecutionProvider",
+            ],
         )
 
     @patch.object(device_module, "_detect_torch_device", return_value=(False, "CPU", None))
@@ -440,6 +465,37 @@ class DllVerificationTests(unittest.TestCase):
         purge_mock.assert_called_once()
         reload_mock.assert_called_once()
 
+    @unittest.skipIf(os.name != "nt", "DLL verification is Windows-only")
+    def test_verify_profile_dlls_accepts_single_source_torch_lib_layout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            site_packages = Path(tmp_dir)
+            torch_lib = site_packages / "torch" / "lib"
+            torch_lib.mkdir(parents=True)
+            (site_packages / "onnxruntime" / "capi").mkdir(parents=True)
+            (site_packages / "onnxruntime" / "capi" / "onnxruntime_providers_cuda.dll").touch()
+            for name in (
+                "cudart64_13.dll",
+                "cublas64_13.dll",
+                "cublasLt64_13.dll",
+                "cudnn64_9.dll",
+                "cudnn_ops64_9.dll",
+                "cudnn_cnn64_9.dll",
+                "cudnn_engines_precompiled64_9.dll",
+                "cudnn_engines_runtime_compiled64_9.dll",
+                "cudnn_graph64_9.dll",
+                "cudnn_heuristic64_9.dll",
+            ):
+                (torch_lib / name).touch()
+
+            with patch.object(
+                device_module,
+                "_resolve_onnxruntime_site_packages_root",
+                return_value=(site_packages, None),
+            ):
+                ok, missing = device_module.verify_profile_dlls("nvidia-cuda")
+
+            self.assertTrue(ok, missing)
+
 
 class CudnnPreloadSelectionTests(unittest.TestCase):
     """Contract: the preloaded cuDNN generation must match the active profile.
@@ -514,6 +570,93 @@ class CudnnPreloadSelectionTests(unittest.TestCase):
     def test_cpu_profile_skips_nvidia_dll_preload(self) -> None:
         self.assertEqual(device_module._cudnn_preload_dlls_for_profile("cpu"), ())
         self.assertEqual(device_module._cuda_preload_dlls_for_profile("cpu"), ())
+
+    def test_single_source_torch_lib_uses_ort_preload(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            torch_lib = Path(tmp_dir) / "Lib" / "site-packages" / "torch" / "lib"
+            torch_lib.mkdir(parents=True)
+            (torch_lib / "cudnn64_9.dll").touch()
+            (torch_lib / "cudnn_ops64_9.dll").touch()
+            (torch_lib / "cudnn_graph64_9.dll").touch()
+
+            preload_calls: list[dict[str, bool]] = []
+            fake_ort = SimpleNamespace(
+                preload_dlls=lambda **kwargs: preload_calls.append(kwargs)
+            )
+            fake_os = SimpleNamespace(
+                name="nt",
+                environ={"MINI_BACKEND_ACCELERATION_PROFILE": "nvidia-cuda"},
+                getenv=lambda key, default=None: fake_os.environ.get(key, default),
+                add_dll_directory=lambda _path: None,
+                pathsep=";",
+            )
+            with (
+                patch.object(device_module.sys, "prefix", tmp_dir, create=True),
+                patch.object(device_module.sys, "modules", {"core.device": device_module}),
+                patch.object(device_module, "os", fake_os),
+                patch.object(device_module, "ort", fake_ort),
+            ):
+                device_module._preload_nvidia_dlls()
+
+            self.assertEqual(
+                preload_calls, [{"cuda": True, "cudnn": True, "msvc": True}]
+            )
+
+    def test_single_source_torch_lib_works_before_ort_is_imported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            torch_lib = Path(tmp_dir) / "Lib" / "site-packages" / "torch" / "lib"
+            torch_lib.mkdir(parents=True)
+            for name in ("cudnn_ops64_9.dll", "cudnn_graph64_9.dll", "cudnn64_9.dll"):
+                (torch_lib / name).touch()
+
+            loaded: list[str] = []
+            fake_os = SimpleNamespace(
+                name="nt",
+                environ={"MINI_BACKEND_ACCELERATION_PROFILE": "nvidia-cuda"},
+                getenv=lambda key, default=None: fake_os.environ.get(key, default),
+                add_dll_directory=lambda _path: None,
+                pathsep=";",
+            )
+            fake_facade = SimpleNamespace(
+                os=fake_os,
+                ctypes=SimpleNamespace(WinDLL=lambda path: loaded.append(Path(path).name)),
+            )
+            with (
+                patch.object(device_module.sys, "prefix", tmp_dir, create=True),
+                patch.object(device_module.sys, "modules", {"core.device": fake_facade}),
+            ):
+                device_module._preload_nvidia_dlls()
+
+            self.assertEqual(loaded, ["cudnn_ops64_9.dll", "cudnn_graph64_9.dll", "cudnn64_9.dll"])
+
+    def test_legacy_cuda_still_preloads_nvidia_dir_without_cudnn9(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cudnn_bin = Path(tmp_dir) / "Lib" / "site-packages" / "nvidia" / "cudnn" / "bin"
+            cudnn_bin.mkdir(parents=True)
+            (cudnn_bin / "cudnn64_8.dll").touch()
+
+            loaded: list[str] = []
+            fake_os = SimpleNamespace(
+                name="nt",
+                environ={"MINI_BACKEND_ACCELERATION_PROFILE": "nvidia-cuda-legacy"},
+                getenv=lambda key, default=None: fake_os.environ.get(key, default),
+                add_dll_directory=lambda _path: None,
+                pathsep=";",
+            )
+            with (
+                patch.object(device_module.sys, "prefix", tmp_dir, create=True),
+                patch.object(device_module.sys, "modules", {"core.device": device_module}),
+                patch.object(device_module, "os", fake_os),
+                patch.object(
+                    device_module.ctypes,
+                    "WinDLL",
+                    side_effect=lambda path: loaded.append(Path(path).name),
+                    create=True,
+                ),
+            ):
+                device_module._preload_nvidia_dlls()
+
+            self.assertIn("cudnn64_8.dll", loaded)
 
     def test_unknown_profile_keeps_tolerant_both_generations(self) -> None:
         dlls = device_module._cudnn_preload_dlls_for_profile("")

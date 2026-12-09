@@ -59,8 +59,6 @@ export const RuntimeStartupToastNoir = () => {
   const [engineUpdateStarting, setEngineUpdateStarting] = useState(false);
   const [showReadyNotice, setShowReadyNotice] = useState(false);
   const previousStateRef = useRef<DesktopMiniBackendRuntimeState | null>(null);
-
-
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
@@ -133,7 +131,7 @@ export const RuntimeStartupToastNoir = () => {
   }, [runtimeState]);
 
   const bannerToast = useMemo(() => {
-    const banner = buildRuntimeBannerToast(runtimeState, showReadyNotice, t);
+    const banner = buildRuntimeBannerToast(runtimeState, showReadyNotice, t, typeof navigator === "undefined" ? "" : navigator.platform);
     if (!banner) return null;
     if (banner.title === "Runtime ready" && runtimeState) {
       return {
@@ -344,6 +342,7 @@ export const RuntimeStartupToastNoir = () => {
               {bannerToast.title}
             </h3>
             <p className="mt-0.5 font-mono text-[10px] text-paper/50">{bannerToast.description}</p>
+            {bannerToast.action && <div className="mt-2"><button type="button" disabled={engineUpdateStarting} className={btnPrimary} onClick={() => { const action = bannerToast.action; if (!action || engineUpdateStarting) return; setEngineUpdateStarting(true); void desktopBridge.desktop?.installMiniBackendRuntimeProfile?.(action.profile).catch(() => { setEngineUpdateStarting(false); }); }}>{t(bannerToast.action.labelKey)}</button></div>}
           </div>
         </div>
       </m.div>

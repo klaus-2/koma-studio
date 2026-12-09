@@ -132,6 +132,8 @@ export const commonMessages = {
   "runtime.fallback.nativeCrash": "The GPU runtime stopped unexpectedly, so KŌMA switched automatically to CPU mode to keep working.",
   "runtime.fallback.archUnsupported": "Your GPU requires a newer CUDA runtime engine. KŌMA is running safely on CPU until an updated engine is installed in Settings → Runtime.",
   "runtime.fallback.probeFailed": "The GPU runtime failed startup verification, so KŌMA switched automatically to CPU mode.",
+  "runtime.fallback.driverTooOld": "Your NVIDIA driver is older than this CUDA engine requires. Update the driver or switch to DirectML to restore GPU acceleration.",
+  "runtime.fallback.switchDirectml": "Switch to DirectML (GPU)",
   "dropzone.invalidImageAlert": "Please upload a valid image file (PNG/JPG).",
   "dropzone.clickOrDrag": "Click or drag the image here",
   "dropzone.supports": "Supports PNG and JPG",

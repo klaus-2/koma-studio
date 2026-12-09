@@ -63,6 +63,8 @@ def _compute_environment_snapshot() -> dict[str, _SnapshotValue]:
         "torch_cuda_version": None,
         "torch_cudnn_version": None,
         "nvidia_cudnn_version": None,
+        "nvidia_driver_version": None,
+        "torch_cuda_arch_list": None,
     }
     _collect_build_identity(snapshot)
     _collect_torch_info(snapshot)
@@ -98,7 +100,7 @@ def _collect_build_identity(snapshot: dict[str, _SnapshotValue]) -> None:
     snapshot["engine_version"] = _env_or_manifest(
         ENGINE_VERSION_ENV, _ENGINE_MANIFEST_PATH, "engineVersion"
     )
-    for distribution in ("nvidia-cudnn-cu12", "nvidia-cudnn-cu11"):
+    for distribution in ("nvidia-cudnn-cu13", "nvidia-cudnn-cu12", "nvidia-cudnn-cu11"):
         try:
             snapshot["nvidia_cudnn_version"] = metadata.version(distribution)
             return
@@ -116,6 +118,23 @@ def _collect_torch_info(snapshot: dict[str, _SnapshotValue]) -> None:
     torch_cuda_version = getattr(getattr(torch, "version", None), "cuda", None)
     if torch_cuda_version:
         snapshot["torch_cuda_version"] = str(torch_cuda_version)
+    try:
+        from core.device_vram import _probe_nvml_driver_version
+
+        driver = _probe_nvml_driver_version()
+        if driver is not None:
+            snapshot["nvidia_driver_version"] = ".".join(str(part) for part in driver)
+    except Exception as exc:
+        logger.debug("environment snapshot NVML probe failed: %s", type(exc).__name__)
+    try:
+        arch_getter = getattr(torch.cuda, "get_arch_list", None)
+        if callable(arch_getter):
+            raw_architectures = arch_getter()
+            if isinstance(raw_architectures, (list, tuple)):
+                architectures = [str(arch) for arch in raw_architectures][:32]
+                snapshot["torch_cuda_arch_list"] = ",".join(architectures)[:512]
+    except Exception as exc:
+        logger.debug("environment snapshot arch list failed: %s", type(exc).__name__)
     try:
         cudnn_version = torch.backends.cudnn.version()
         if cudnn_version is not None:
