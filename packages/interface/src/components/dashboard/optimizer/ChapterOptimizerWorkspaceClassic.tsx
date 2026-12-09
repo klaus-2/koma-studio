@@ -1,3 +1,4 @@
+import { resolveInitialActiveImageId, resolveInitialPreset, resolveInitialRecipe } from './useChapterOptimizerController';
 import { hasDirectoryPicker } from '@shared/fs-access';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { zipSync } from 'fflate';
@@ -34,7 +35,6 @@ import {
   normalizeRecipe,
   PRESET_RECIPES,
   STORAGE_KEY,
-  type OptimizerPersistedRecipe,
 } from './optimizerRecipe';
 
 export type { ChapterOptimizerWorkspaceState } from './ChapterOptimizerWorkspace.types';
@@ -96,21 +96,14 @@ export default function ChapterOptimizerWorkspaceClassic({
     return `${(value / (1024 * 1024)).toFixed(2)} ${t("update.units.megabytes")}`;
   }, [t]);
 
-  const [recipe, setRecipe] = useState<OptimizationRecipe>(() => {
-    if (workspaceState?.recipe) return normalizeRecipe(workspaceState.recipe);
-    if (typeof window === 'undefined') return PRESET_RECIPES['web-light'];
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      return raw ? normalizeRecipe(JSON.parse(raw) as OptimizerPersistedRecipe) : PRESET_RECIPES['web-light'];
-    } catch {
-      return PRESET_RECIPES['web-light'];
-    }
-  });
-  const [selectedPreset, setSelectedPreset] = useState<OptimizationPreset>(
-    workspaceState?.selectedPreset ?? recipe.preset,
+  const [recipe, setRecipe] = useState<OptimizationRecipe>(() =>
+    resolveInitialRecipe(workspaceState),
   );
-  const [activeImageId, setActiveImageId] = useState<string | null>(
-    workspaceState?.activeImageId ?? images[0]?.id ?? null,
+  const [selectedPreset, setSelectedPreset] = useState<OptimizationPreset>(() =>
+    resolveInitialPreset(workspaceState, recipe),
+  );
+  const [activeImageId, setActiveImageId] = useState<string | null>(() =>
+    resolveInitialActiveImageId(workspaceState, images),
   );
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [originalPreviewUrl, setOriginalPreviewUrl] = useState<string | null>(null);

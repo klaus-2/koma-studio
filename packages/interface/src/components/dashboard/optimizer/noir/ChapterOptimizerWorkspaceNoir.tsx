@@ -1,3 +1,4 @@
+import { resolveInitialActiveImageId, resolveInitialPreset, resolveInitialRecipe } from '../useChapterOptimizerController';
 import {
   useCallback,
   useEffect,
@@ -32,8 +33,8 @@ import { buildOutputName } from '../optimizerOutputName';
 import {
   normalizeRecipe,
   PRESET_RECIPES,
-  STORAGE_KEY,
   type OptimizerPersistedRecipe,
+  STORAGE_KEY,
 } from '../optimizerRecipe';
 import ChapterOptimizerControlPanelNoir from './ChapterOptimizerControlPanelNoir';
 import ChapterOptimizerHeroNoir from './ChapterOptimizerHeroNoir';
@@ -97,47 +98,17 @@ export default function ChapterOptimizerWorkspace({
   const { t } = useI18n();
   const reduceMotion = useReducedMotion();
 
-  const [recipe, setRecipe] =
-    useState<OptimizationRecipe>(() => {
-      if (workspaceState?.recipe) {
-        return normalizeRecipe(
-          workspaceState.recipe as OptimizerPersistedRecipe,
-        );
-      }
+  const [recipe, setRecipe] = useState<OptimizationRecipe>(() =>
+    resolveInitialRecipe(workspaceState),
+  );
 
-      if (typeof window === 'undefined') {
-        return PRESET_RECIPES['web-light'];
-      }
+  const [selectedPreset, setSelectedPreset] = useState<OptimizationPreset>(() =>
+    resolveInitialPreset(workspaceState, recipe),
+  );
 
-      try {
-        const savedRecipe =
-          window.localStorage.getItem(STORAGE_KEY);
-
-        return savedRecipe
-          ? {
-            ...PRESET_RECIPES['web-light'],
-            ...(JSON.parse(
-              savedRecipe,
-            ) as Partial<OptimizationRecipe>),
-          }
-          : PRESET_RECIPES['web-light'];
-      } catch {
-        return PRESET_RECIPES['web-light'];
-      }
-    });
-
-  const [selectedPreset, setSelectedPreset] =
-    useState<OptimizationPreset>(
-      workspaceState?.selectedPreset ??
-      recipe.preset,
-    );
-
-  const [activeImageId, setActiveImageId] =
-    useState<string | null>(
-      workspaceState?.activeImageId ??
-      images[0]?.id ??
-      null,
-    );
+  const [activeImageId, setActiveImageId] = useState<string | null>(() =>
+    resolveInitialActiveImageId(workspaceState, images),
+  );
 
   const [results, setResults] = useState<
     OptimizationResult[]

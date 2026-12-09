@@ -17,6 +17,7 @@ export const DOM_TS_TESTS: readonly string[] = [
   "src/components/usePageTransitionPhase.test.ts",
   "src/hooks/tourNavigation.test.ts",
   "src/hooks/useAioExecutionPreparation.test.ts",
+  "src/hooks/useAioManualStageSkip.test.ts",
   "src/hooks/useDashboardProcessingStats.test.ts",
   "src/hooks/useModelManager.reconciliation.test.ts",
   "src/hooks/usePageTransition.test.ts",

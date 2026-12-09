@@ -1,3 +1,4 @@
+import { buildWatermarkOutputName as defaultBuildOutputName, supportsWatermarkDirectorySave as defaultSupportsDirectorySave } from './useWatermarkWorkspaceController';
 import {
   useCallback,
   useEffect,
@@ -52,36 +53,6 @@ import {
   ZOOM_STEPS,
 } from './watermark-ui-constants';
 
-const sanitizeFileStem = (value: string): string =>
-  value
-    .replace(/\.[^.]+$/u, '')
-    .trim()
-    .replace(/\s+/g, '-')
-    .replace(/[^a-zA-Z0-9_-]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '') || 'watermark';
-
-const getOutputExtension = (outputType: string): string => {
-  if (outputType === 'image/jpeg' || outputType === 'jpeg') return 'jpg';
-  if (outputType === 'image/png' || outputType === 'png') return 'png';
-  if (outputType === 'image/webp' || outputType === 'webp') return 'webp';
-  return 'png';
-};
-
-const defaultBuildOutputName = (
-  originalName: string,
-  draft: WatermarkDraft,
-  outputType: string,
-): string =>
-  `${sanitizeFileStem(originalName)}-${sanitizeFileStem(draft.baseName || 'watermark')}.${getOutputExtension(outputType)}`;
-
-const defaultSupportsDirectorySave = (): boolean =>
-  typeof window !== 'undefined' &&
-  typeof (
-    window as Window & {
-      showDirectoryPicker?: unknown;
-    }
-  ).showDirectoryPicker === 'function';
 
 const defaultCreateWorker = (): Worker | null => {
   if (typeof Worker === 'undefined') return null;

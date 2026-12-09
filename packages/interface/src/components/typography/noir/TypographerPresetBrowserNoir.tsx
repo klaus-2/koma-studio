@@ -1,4 +1,5 @@
-import React, { useState, useMemo, useCallback, useRef, useEffect } from "react";
+import { countPresetsInNode, useTypographerPresetBrowserController, type FolderNode } from '../useTypographerPresetBrowserController';
+import React, { useState, useCallback } from "react";
 import { m, AnimatePresence } from "framer-motion";
 import {
   Search, ChevronRight, FolderOpen, Folder,
@@ -10,7 +11,6 @@ import {
   useSfxModePresetId,
   type PresetApplyScope,
 } from "../../../typography/presetBrowserShared";
-import { publishPresetPreview } from "../../../typography/presetPreviewSignal";
 import type {
   TypographyStylePreset, TypographyStyleFolder, TypographyShapeKind,
 } from "../../../typography/types";
@@ -33,50 +33,28 @@ interface TypographerPresetBrowserProps {
   regionsCount: number;
 }
 
-interface FolderNode {
-  folder: TypographyStyleFolder;
-  children: FolderNode[];
-  presets: TypographyStylePreset[];
-}
-
-/* ── Tree helpers — V1 intactos ── */
-function buildFolderTree(folders: TypographyStyleFolder[], presets: TypographyStylePreset[]) {
-  const folderMap = new Map<string, FolderNode>();
-  for (const folder of folders) folderMap.set(folder.id, { folder, children: [], presets: [] });
-  const roots: FolderNode[] = [];
-  for (const node of folderMap.values()) {
-    if (node.folder.parentId && folderMap.has(node.folder.parentId)) {
-      folderMap.get(node.folder.parentId)?.children.push(node);
-    } else roots.push(node);
-  }
-  roots.sort((a, b) => a.folder.order - b.folder.order || a.folder.name.localeCompare(b.folder.name));
-  for (const node of folderMap.values()) {
-    node.children.sort((a, b) => a.folder.order - b.folder.order || a.folder.name.localeCompare(b.folder.name));
-  }
-  const rootPresets: TypographyStylePreset[] = [];
-  for (const preset of presets) {
-    if (preset.folderId && folderMap.has(preset.folderId)) folderMap.get(preset.folderId)?.presets.push(preset);
-    else rootPresets.push(preset);
-  }
-  return { roots, rootPresets };
-}
-function countPresetsInNode(node: FolderNode): number {
-  let count = node.presets.length;
-  for (const child of node.children) count += countPresetsInNode(child);
-  return count;
-}
-
 export const TypographerPresetBrowserNoir = ({
   presets, folders, selectedPresetId, availableFonts,
   onSelectPreset, onApplyToSelection, onApplyToImage, onUpdatePreset,
   hasActiveRegion, regionsCount,
 }: TypographerPresetBrowserProps) => {
-  const [search, setSearch] = useState("");
-  const [folderFilter, setFolderFilter] = useState<string | null>(null);
-  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
-  const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
+  const {
+    search,
+    setSearch,
+    folderFilter,
+    setFolderFilter,
+    expandedFolders,
+    toggleFolder,
+    editingPresetId,
+    setEditingPresetId,
+    popoutRef,
+    filteredPresets,
+    roots,
+    rootPresets,
+    isSearching,
+    previewPreset,
+  } = useTypographerPresetBrowserController({ presets, folders });
   const { t } = useI18n();
-  const popoutRef = useRef<HTMLDivElement | null>(null);
   const {
     saveName,
     setSaveName,
@@ -86,56 +64,6 @@ export const TypographerPresetBrowserNoir = ({
   } = usePresetBrowserActions();
   const sfxModePresetId = useSfxModePresetId(presets);
 
-  const toggleFolder = useCallback((folderId: string) => {
-    setExpandedFolders((prev) => {
-      const next = new Set(prev);
-      if (next.has(folderId)) next.delete(folderId);
-      else next.add(folderId);
-      return next;
-    });
-  }, []);
-
-  const filteredPresets = useMemo(() => {
-    let list = presets;
-    if (search.trim()) {
-      const q = search.trim().toLowerCase();
-      list = list.filter((p) => p.name.toLowerCase().includes(q));
-    }
-    if (folderFilter !== null) {
-      if (folderFilter === "__none__") list = list.filter((p) => !p.folderId);
-      else {
-        const descendants = new Set<string>([folderFilter]);
-        let changed = true;
-        while (changed) {
-          changed = false;
-          for (const f of folders) {
-            if (f.parentId && descendants.has(f.parentId) && !descendants.has(f.id)) {
-              descendants.add(f.id);
-              changed = true;
-            }
-          }
-        }
-        list = list.filter((p) => p.folderId && descendants.has(p.folderId));
-      }
-    }
-    return list;
-  }, [presets, search, folderFilter, folders]);
-
-  const { roots, rootPresets } = useMemo(
-    () => buildFolderTree(folders, filteredPresets), [folders, filteredPresets]);
-  const isSearching = search.trim().length > 0 || folderFilter !== null;
-
-  useEffect(() => {
-    if (!editingPresetId) return;
-    const handler = (e: MouseEvent) => {
-      if (popoutRef.current && !popoutRef.current.contains(e.target as Node)) setEditingPresetId(null);
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [editingPresetId]);
-
-  useEffect(() => () => publishPresetPreview(null), []);
-
   const editingPreset = editingPresetId ? presets.find((p) => p.id === editingPresetId) ?? null : null;
 
   const renderPresetItem = (preset: TypographyStylePreset) => {
@@ -143,8 +71,8 @@ export const TypographerPresetBrowserNoir = ({
     const fillColor = preset.style.color || "#ffffff";
     return (
       <div key={preset.id}
-        onMouseEnter={() => publishPresetPreview(preset.id)}
-        onMouseLeave={() => publishPresetPreview(null)}
+        onMouseEnter={() => previewPreset(preset.id)}
+        onMouseLeave={() => previewPreset(null)}
         onClick={() => handlePresetClick(preset.id, selectedPresetId, onSelectPreset, onApplyToSelection)}
         title={t("typo.presets.previewHint")}
         className={`panel-cut-sm group relative flex cursor-pointer items-center gap-2 border px-2 py-1.5 transition-all ${isSelected

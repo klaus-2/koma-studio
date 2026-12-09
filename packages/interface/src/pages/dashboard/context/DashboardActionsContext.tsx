@@ -1,18 +1,11 @@
-import { createContext, useContext, type ReactNode, type RefObject } from 'react';
+import { createContext, memo, useContext, type ReactNode, type RefObject } from 'react';
 
 import type { AioStageOption } from '@/models/aioStageCatalog';
 import type { KeyboardShortcutConfigV2 } from '@/shortcuts/keyboardShortcuts';
 import type { AioStageKey } from '@/types/aioModelPresets';
-import type {
-  AioManualStageStatus,
-  AioPipelineSnapshotKey,
-  DownloadItem,
-  LoadedImage,
-  ProcessableMode,
-  SubMode,
-  ToolMode,
-} from '@/types/dashboard.types';
+import type { AioManualStageStatus, AioPipelineSnapshotKey, DownloadItem, LoadedImage, ProcessableMode, SubMode, ToolMode } from '@/types/dashboard.types';
 import type { CustomLlmProfile } from '@/utils/customLlm';
+import { useShallowStableObject } from '@/utils/shallowStable';
 import type { StageTabDef } from '@/pages/AioStageTabBar';
 import type { SnapshotLabels } from '@/pages/dashboard/hooks/aio-snapshot.normalization';
 import type { OnboardingState } from '@/hooks/useOnboardingFlow';
@@ -382,25 +375,29 @@ export interface DashboardActionsProviderProps {
   children: ReactNode;
 }
 
-export function DashboardActionsProvider({
+export const DashboardActionsProvider = memo(function DashboardActionsProvider({
   shell,
   region,
   pipeline,
   models,
   children,
 }: DashboardActionsProviderProps) {
+  const stableShell = useShallowStableObject(shell);
+  const stableRegion = useShallowStableObject(region);
+  const stablePipeline = useShallowStableObject(pipeline);
+  const stableModels = useShallowStableObject(models);
   return (
-    <ShellActionsContext.Provider value={shell}>
-      <RegionActionsContext.Provider value={region}>
-        <PipelineActionsContext.Provider value={pipeline}>
-          <ModelsActionsContext.Provider value={models}>
+    <ShellActionsContext.Provider value={stableShell}>
+      <RegionActionsContext.Provider value={stableRegion}>
+        <PipelineActionsContext.Provider value={stablePipeline}>
+          <ModelsActionsContext.Provider value={stableModels}>
             {children}
           </ModelsActionsContext.Provider>
         </PipelineActionsContext.Provider>
       </RegionActionsContext.Provider>
     </ShellActionsContext.Provider>
   );
-}
+});
 
 export function useDashboardShellActions(): DashboardShellActionsContextValue {
   const ctx = useContext(ShellActionsContext);
