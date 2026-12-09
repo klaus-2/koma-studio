@@ -24,6 +24,7 @@ pub(crate) enum RestartTrigger {
     UnexpectedExit {
         code: Option<i32>,
         health_confirmed: bool,
+        ready_confirmed: bool,
     },
     HealthTimeout,
     SpawnError,
@@ -32,10 +33,19 @@ pub(crate) enum RestartTrigger {
 impl RestartTrigger {
     pub(crate) fn label(self) -> String {
         match self {
-            Self::UnexpectedExit { code, .. } => format!(
-                "exited unexpectedly (code {})",
-                code.map_or_else(|| "unknown".to_string(), |value| value.to_string())
-            ),
+            Self::UnexpectedExit { code, .. } => {
+                let formatted = code.map_or_else(
+                    || "unknown".to_string(),
+                    |value| {
+                        if value <= -0x10000 {
+                            format!("{value} / 0x{:08X}", value as u32)
+                        } else {
+                            value.to_string()
+                        }
+                    },
+                );
+                format!("exited unexpectedly (code {formatted})")
+            }
             Self::HealthTimeout => "did not become healthy in time".to_string(),
             Self::SpawnError => "could not be started".to_string(),
         }
@@ -99,7 +109,8 @@ impl RestartPolicy {
             RestartTrigger::UnexpectedExit {
                 code,
                 health_confirmed,
-            } => !health_confirmed && is_non_zero_exit(code),
+                ready_confirmed,
+            } => (!health_confirmed || !ready_confirmed) && is_non_zero_exit(code),
             _ => false,
         };
         if pre_health_crash {
@@ -158,4 +169,39 @@ impl RestartPolicy {
 
 fn is_non_zero_exit(code: Option<i32>) -> bool {
     matches!(code, Some(value) if value != 0)
+}
+
+pub(crate) fn is_native_gpu_crash(
+    active_profile: &str,
+    exit_code: Option<i32>,
+    stderr_tail: &str,
+) -> bool {
+    if active_profile.eq_ignore_ascii_case("cpu") || active_profile.is_empty() {
+        return false;
+    }
+
+    const NATIVE_CODES: [i32; 13] = [
+        -1073740791, -1073741819, -1073741795, -1073740940, -1073741571, 134, -6, 139, -11, 132,
+        -4, 135, -7,
+    ];
+    if exit_code.is_some_and(|code| NATIVE_CODES.contains(&code)) {
+        return true;
+    }
+
+    let lowered = stderr_tail.to_ascii_lowercase();
+    const GPU_SIGNATURES: [&str; 12] = [
+        "cudnngetlibconfig",
+        "cudnn",
+        "cudaerror",
+        "onnxruntime_providers_cuda",
+        "onnxruntime_providers_rocm",
+        "onnxruntime_providers_openvino",
+        "onnxruntime_providers_dml",
+        "no kernel image is available",
+        "invalidptx",
+        "cublas_status",
+        "error code 127",
+        "0xc0000409",
+    ];
+    GPU_SIGNATURES.iter().any(|signature| lowered.contains(signature))
 }

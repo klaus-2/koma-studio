@@ -15,12 +15,13 @@ from core.device import (
     release_gpu_memory,
     run_oom_transition_releasers,
 )
-from core.runtime_errors import is_insufficient_memory_error
+from core.runtime_errors import is_gpu_runtime_fallback_error, is_insufficient_memory_error
 from models.execution import InferenceBusyError
 
 logger = logging.getLogger(__name__)
 
 GPU_OOM_REASON: Final = "gpu_runtime_out_of_memory"
+GPU_RUNTIME_ERROR_REASON: Final = "gpu_runtime_error_to_cpu"
 
 _SKIP_GPU_RELEASE_ENV: Final = "KOMA_SKIP_GPU_RELEASE"
 
@@ -104,15 +105,22 @@ async def run_with_cpu_fallback[T](
     # only be recognised by inspecting the instance, hence the broad catch here
     # and nowhere else.
     except Exception as gpu_error:  # noqa: BLE001
-        if not (use_gpu and is_insufficient_memory_error(gpu_error)):
+        is_oom = is_insufficient_memory_error(gpu_error)
+        is_gpu_runtime_error = is_gpu_runtime_fallback_error(gpu_error)
+        if not (use_gpu and (is_oom or is_gpu_runtime_error)):
             raise ExecutionFailedError(gpu_error, stage=stage) from gpu_error
         run_oom_transition_releasers()
         release_gpu_memory(force=True)
 
-        cpu_device = build_cpu_device_info(device, fallback_reason=GPU_OOM_REASON)
+        fallback_reason = GPU_OOM_REASON if is_oom else GPU_RUNTIME_ERROR_REASON
+        cpu_device = build_cpu_device_info(device, fallback_reason=fallback_reason)
         logger.warning(
-            "execution.gpu_oom_fallback",
-            extra={"stage": stage, "gpu_error": type(gpu_error).__name__},
+            "execution.gpu_oom_fallback" if is_oom else "execution.gpu_runtime_error_fallback",
+            extra={
+                "stage": stage,
+                "reason": fallback_reason,
+                "gpu_error": type(gpu_error).__name__,
+            },
         )
         try:
             result = await operation(cpu_device, False)

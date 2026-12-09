@@ -21,6 +21,46 @@ from types import ModuleType
 
 LOGGER = logging.getLogger("mini-backend")
 
+_CUDNN9_PRELOAD_ORDER: tuple[str, ...] = (
+    "cudnn/bin/cudnn_ops64_9.dll",
+    "cudnn/bin/cudnn_graph64_9.dll",
+    "cudnn/bin/cudnn_heuristic64_9.dll",
+    "cudnn/bin/cudnn_engines_precompiled64_9.dll",
+    "cudnn/bin/cudnn_engines_runtime_compiled64_9.dll",
+    "cudnn/bin/cudnn_cnn64_9.dll",
+    "cudnn/bin/cudnn_adv64_9.dll",
+    "cudnn/bin/cudnn64_9.dll",
+)
+_CUDNN9_REQUIRED_ATOMIC: tuple[str, ...] = (
+    "cudnn/bin/cudnn_ops64_9.dll",
+    "cudnn/bin/cudnn_graph64_9.dll",
+    "cudnn/bin/cudnn64_9.dll",
+)
+
+_CUDA12_PRELOAD_ORDER: tuple[str, ...] = (
+    "cuda_runtime/bin/cudart64_12.dll",
+    "cuda_nvrtc/bin/nvrtc64_120_0.dll",
+    "nvjitlink/bin/nvJitLink_120_0.dll",
+    "cublas/bin/cublasLt64_12.dll",
+    "cublas/bin/cublas64_12.dll",
+    "cufft/bin/cufft64_11.dll",
+    "curand/bin/curand64_10.dll",
+    "cusolver/bin/cusolver64_11.dll",
+    "cusparse/bin/cusparse64_12.dll",
+)
+_CUDA11_PRELOAD_ORDER: tuple[str, ...] = (
+    "cuda_runtime/bin/cudart64_110.dll",
+    "cublas/bin/cublasLt64_11.dll",
+    "cublas/bin/cublas64_11.dll",
+    "cufft/bin/cufft64_10.dll",
+    "curand/bin/curand64_10.dll",
+    "cusolver/bin/cusolver64_11.dll",
+    "cusparse/bin/cusparse64_11.dll",
+)
+_NON_NVIDIA_PROFILES: frozenset[str] = frozenset(
+    {"cpu", "apple-mps", "intel-openvino", "amd-rocm", "windows-directml"}
+)
+
 
 def _facade() -> ModuleType:
     """The ``core.device`` facade module (falls back to this module when imported standalone)."""
@@ -38,17 +78,34 @@ def _cudnn_preload_dlls_for_profile(profile: str) -> tuple[str, ...]:
     """
     if profile == "nvidia-cuda-legacy":
         return (
-            "cudnn/bin/cudnn64_8.dll",
+            "cudnn/bin/cudnn_ops_infer64_8.dll",
             "cudnn/bin/cudnn_cnn_infer64_8.dll",
+            "cudnn/bin/cudnn64_8.dll",
         )
     if profile in {"nvidia-cuda", "nvidia-tensorrt"}:
-        return ("cudnn/bin/cudnn64_9.dll",)
+        return _CUDNN9_PRELOAD_ORDER
+    if profile in _NON_NVIDIA_PROFILES:
+        return ()
     # No explicit profile: keep the tolerant both-generations attempt.
     return (
         "cudnn/bin/cudnn64_8.dll",
         "cudnn/bin/cudnn_cnn_infer64_8.dll",
-        "cudnn/bin/cudnn64_9.dll",
+        *_CUDNN9_PRELOAD_ORDER,
     )
+
+
+def _cuda_preload_dlls_for_profile(profile: str) -> tuple[str, ...]:
+    """CUDA DLL generation to preload for *profile* (never mix cu11/cu12)."""
+    if profile == "nvidia-cuda-legacy":
+        return _CUDA11_PRELOAD_ORDER
+    if profile in {"nvidia-cuda", "nvidia-tensorrt"}:
+        return _CUDA12_PRELOAD_ORDER
+    return ()
+
+
+def _cudnn9_preload_is_atomic(nvidia_root: Path) -> bool:
+    """Only allow the cuDNN 9 facade when its core sub-DLLs are all present."""
+    return all((nvidia_root / rel).exists() for rel in _CUDNN9_REQUIRED_ATOMIC)
 
 
 def _preload_nvidia_dlls() -> None:
@@ -61,6 +118,11 @@ def _preload_nvidia_dlls() -> None:
     facade = _facade()
     if facade.os.name != "nt":
         return
+
+    profile = (facade.os.getenv("MINI_BACKEND_ACCELERATION_PROFILE") or "").strip().lower()
+    if profile in _NON_NVIDIA_PROFILES:
+        return
+
     site_packages = Path(sys.prefix) / "Lib" / "site-packages"
     nvidia_root = site_packages / "nvidia"
     if not nvidia_root.is_dir():
@@ -69,6 +131,7 @@ def _preload_nvidia_dlls() -> None:
     ordered = [
         "cuda_runtime/bin",
         "cuda_nvrtc/bin",
+        "nvjitlink/bin",
         "cublas/bin",
         "cufft/bin",
         "curand/bin",
@@ -96,19 +159,20 @@ def _preload_nvidia_dlls() -> None:
 
     # Only preload the cuDNN generation matching the active profile; see
     # `_cudnn_preload_dlls_for_profile` for why mixing generations crashes.
-    profile = (facade.os.getenv("MINI_BACKEND_ACCELERATION_PROFILE") or "").strip().lower()
     cudnn_preloads = _cudnn_preload_dlls_for_profile(profile)
+    if any(rel in _CUDNN9_PRELOAD_ORDER for rel in cudnn_preloads) and not _cudnn9_preload_is_atomic(
+        nvidia_root
+    ):
+        LOGGER.warning(
+            "[dll-preload] Incomplete cuDNN 9 install; skipping facade preload "
+            "to avoid a native DLL split-brain abort."
+        )
+        cudnn_preloads = tuple(
+            rel for rel in cudnn_preloads if rel not in _CUDNN9_PRELOAD_ORDER
+        )
 
     for rel in (
-        "cuda_runtime/bin/cudart64_110.dll",
-        "cuda_runtime/bin/cudart64_12.dll",
-        "cublas/bin/cublas64_11.dll",
-        "cublas/bin/cublasLt64_11.dll",
-        "cublas/bin/cublas64_12.dll",
-        "cufft/bin/cufft64_10.dll",
-        "curand/bin/curand64_10.dll",
-        "cusolver/bin/cusolver64_11.dll",
-        "cusparse/bin/cusparse64_11.dll",
+        *_cuda_preload_dlls_for_profile(profile),
         *cudnn_preloads,
     ):
         dll = nvidia_root / rel
@@ -134,6 +198,8 @@ _NVIDIA_DLL_CRITICAL_FILES: tuple[str, ...] = (
     "nvidia/cublas/bin/cublasLt64_*.dll",
     # cuDNN 9 (cu12 wheels expose the new engine/graph DLLs)
     "nvidia/cudnn/bin/cudnn64_*.dll",
+    "nvidia/cudnn/bin/cudnn_ops64_*.dll",
+    "nvidia/cudnn/bin/cudnn_cnn64_*.dll",
     "nvidia/cudnn/bin/cudnn_engines_precompiled64_*.dll",
     "nvidia/cudnn/bin/cudnn_engines_runtime_compiled64_*.dll",
     "nvidia/cudnn/bin/cudnn_graph64_*.dll",

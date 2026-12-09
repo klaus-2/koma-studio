@@ -50,6 +50,14 @@ class EnvironmentSnapshotTests(unittest.TestCase):
             "ram_total_gb",
             "torch_version",
             "onnxruntime_version",
+            "overlay_hash",
+            "overlay_app_version",
+            "engine_abi",
+            "engine_version",
+            "gpu_compute_capability",
+            "torch_cuda_version",
+            "torch_cudnn_version",
+            "nvidia_cudnn_version",
         ):
             self.assertIn(key, snapshot)
             value = snapshot[key]
@@ -98,6 +106,57 @@ class EnvironmentSnapshotTests(unittest.TestCase):
             snapshot = diagnostics.get_environment_snapshot()
 
         self.assertEqual(snapshot["app_version"], "9.9.9-test")
+
+    def test_shell_overlay_engine_identity_from_env(self) -> None:
+        with patch.dict(
+            "os.environ",
+            {
+                "KOMA_OVERLAY_HASH": "abc123",
+                "KOMA_OVERLAY_APP_VERSION": "1.6.1",
+                "KOMA_ENGINE_ABI": "v1",
+                "KOMA_ENGINE_VERSION": "1.0.0",
+            },
+        ):
+            diagnostics.reset_environment_snapshot_cache()
+            snapshot = diagnostics.get_environment_snapshot()
+
+        self.assertEqual(snapshot["overlay_hash"], "abc123")
+        self.assertEqual(snapshot["overlay_app_version"], "1.6.1")
+        self.assertEqual(snapshot["engine_abi"], "v1")
+        self.assertEqual(snapshot["engine_version"], "1.0.0")
+
+    def test_identity_falls_back_to_installed_manifests(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            overlay_manifest = Path(tmp_dir) / "overlay-manifest.json"
+            engine_manifest = Path(tmp_dir) / "engine-manifest.json"
+            overlay_manifest.write_text(
+                '{"overlayHash":"manifest-hash","appVersion":"1.5.2"}', encoding="utf-8"
+            )
+            engine_manifest.write_text(
+                '{"engineAbi":"v2","engineVersion":"1.1.0"}', encoding="utf-8"
+            )
+            env = {
+                name: value
+                for name, value in os.environ.items()
+                if name not in {
+                    "KOMA_OVERLAY_HASH",
+                    "KOMA_OVERLAY_APP_VERSION",
+                    "KOMA_ENGINE_ABI",
+                    "KOMA_ENGINE_VERSION",
+                }
+            }
+            with (
+                patch.dict("os.environ", env, clear=True),
+                patch.object(diagnostics, "_OVERLAY_MANIFEST_PATH", overlay_manifest),
+                patch.object(diagnostics, "_ENGINE_MANIFEST_PATH", engine_manifest),
+            ):
+                diagnostics.reset_environment_snapshot_cache()
+                snapshot = diagnostics.get_environment_snapshot()
+
+        self.assertEqual(snapshot["overlay_hash"], "manifest-hash")
+        self.assertEqual(snapshot["overlay_app_version"], "1.5.2")
+        self.assertEqual(snapshot["engine_abi"], "v2")
+        self.assertEqual(snapshot["engine_version"], "1.1.0")
 
     def test_no_secret_values_leak_into_the_snapshot(self) -> None:
         env = dict(os.environ)

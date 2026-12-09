@@ -49,6 +49,48 @@ test("buildRuntimeBannerToast suppresses fallback banners", () => {
   assert.equal(toast, null);
 });
 
+test("buildRuntimeBannerToast surfaces severe GPU fallbacks", () => {
+  const cases = [
+    ["gpu_native_crash_to_cpu", "runtime.fallback.nativeCrash"],
+    ["cuda_arch_unsupported_to_cpu", "runtime.fallback.archUnsupported"],
+    ["gpu_runtime_probe_failed_to_cpu", "runtime.fallback.probeFailed"],
+  ] as const;
+
+  for (const [reason, key] of cases) {
+    const toast = buildRuntimeBannerToast(
+      createRuntimeState({
+        status: "fallback",
+        requestedProfile: "nvidia-cuda",
+        activeProfile: "cpu",
+        lastError: reason,
+        statusMessage: `${reason} message`,
+        crashLogPath: "C:/Users/koma/crash.log",
+      }),
+      false,
+    );
+
+    assert.equal(toast?.title, "Switched to CPU mode");
+    assert.equal(toast?.titleKey, "runtime.fallback.title");
+    assert.equal(toast?.descriptionKey, key);
+    assert.match(toast?.description ?? "", /Post-mortem: C:\/Users\/koma\/crash\.log/);
+
+    const localized = buildRuntimeBannerToast(
+      createRuntimeState({
+        status: "fallback",
+        requestedProfile: "nvidia-cuda",
+        activeProfile: "cpu",
+        lastError: reason,
+        crashLogPath: "C:/Users/koma/crash.log",
+      }),
+      false,
+      (translationKey) => `[${translationKey}]`,
+    );
+
+    assert.equal(localized?.title, "[runtime.fallback.title]");
+    assert.equal(localized?.description, `[${key}] Post-mortem: C:/Users/koma/crash.log`);
+  }
+});
+
 test("buildRuntimeBannerToast keeps hard runtime errors visible", () => {
   const toast = buildRuntimeBannerToast(
     createRuntimeState({

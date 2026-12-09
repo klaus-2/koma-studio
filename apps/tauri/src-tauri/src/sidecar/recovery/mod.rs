@@ -13,7 +13,7 @@ use tauri_plugin_shell::process::CommandChild;
 use super::failure_report::{RestartDecision, describe_failure};
 use super::mini_backend::{process_group::SidecarJobObject, start_mini_backend, stop_mini_backend};
 use crate::runtime::profiles::{
-    MiniBackendRuntimePatch, MiniBackendRuntimeStore, patch_runtime_state,
+    MiniBackendRuntimePatch, MiniBackendRuntimeStore, patch_runtime_state, snapshot_runtime_state,
 };
 
 mod policy;
@@ -23,7 +23,7 @@ mod redact;
 mod tests;
 
 pub use policy::StartOutcome;
-pub(crate) use policy::{RESTART_MAX_ATTEMPTS, RestartPolicy, RestartTrigger};
+pub(crate) use policy::{RESTART_MAX_ATTEMPTS, RestartPolicy, RestartTrigger, is_native_gpu_crash};
 use policy::{RESTART_TRANSITION_POLL_INTERVAL, RESTART_TRANSITION_TIMEOUT};
 pub(crate) use redact::now_millis;
 #[cfg(test)]
@@ -73,6 +73,8 @@ pub struct MiniBackendSidecarStore {
     restart_policy: Mutex<RestartPolicy>,
     restart_epoch: Mutex<u64>,
     health_confirmed: AtomicBool,
+    ready_confirmed: AtomicBool,
+    forced_cpu_fallback: Mutex<Option<String>>,
     session_secret: Mutex<Option<String>>,
     active_local_api_url: Mutex<Option<String>>,
 }
@@ -186,6 +188,7 @@ impl MiniBackendSidecarStore {
     pub(crate) fn record_spawn(&self) -> Result<u64, String> {
         self.expected_stop.store(false, Ordering::SeqCst);
         self.health_confirmed.store(false, Ordering::SeqCst);
+        self.ready_confirmed.store(false, Ordering::SeqCst);
         lock_store(&self.last_stderr)?.clear();
         let mut generation = lock_store(&self.generation)?;
         *generation = generation.saturating_add(1);
@@ -212,14 +215,41 @@ impl MiniBackendSidecarStore {
         Ok(())
     }
 
-    pub(crate) fn mark_healthy(&self, now_ms: u64) -> Result<(), String> {
+    pub(crate) fn mark_healthy(&self, _now_ms: u64) -> Result<(), String> {
         self.health_confirmed.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    pub(crate) fn mark_ready(&self, now_ms: u64) -> Result<(), String> {
+        self.health_confirmed.store(true, Ordering::SeqCst);
+        self.ready_confirmed.store(true, Ordering::SeqCst);
         lock_store(&self.restart_policy)?.record_health_confirmed(now_ms);
         Ok(())
     }
 
     pub(crate) fn health_confirmed(&self) -> bool {
         self.health_confirmed.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn ready_confirmed(&self) -> bool {
+        self.ready_confirmed.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn set_forced_cpu_fallback(&self, reason: String) -> Result<(), String> {
+        *lock_store(&self.forced_cpu_fallback)? = Some(reason);
+        Ok(())
+    }
+
+    pub(crate) fn forced_cpu_fallback(&self) -> Option<String> {
+        self.forced_cpu_fallback
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
+    }
+
+    pub(crate) fn clear_forced_cpu_fallback(&self) -> Result<(), String> {
+        *lock_store(&self.forced_cpu_fallback)? = None;
+        Ok(())
     }
 
     pub(crate) fn push_stderr(&self, line: &str) {
@@ -319,6 +349,52 @@ pub(crate) fn fold_sidecar_failure<R: Runtime + 'static>(
     } else {
         write_crash_log(app, trigger, &tail)
     };
+    let runtime_store = app.state::<MiniBackendRuntimeStore>();
+    let snapshot = snapshot_runtime_state(app, &runtime_store).ok();
+    let active_profile = snapshot
+        .as_ref()
+        .map(|state| state.active_profile.clone())
+        .unwrap_or_default();
+    let already_forced = sidecar_store.forced_cpu_fallback().is_some();
+    if !report.expected_stop
+        && !already_forced
+        && is_native_gpu_crash(&active_profile, trigger.exit_code(), &tail)
+    {
+        let reason = "gpu_native_crash_to_cpu".to_string();
+        sidecar_store.set_forced_cpu_fallback(reason.clone())?;
+        log::error!(
+            "mini-backend: native GPU crash ({cause}); downgrading to CPU{}",
+            crash_log_path
+                .as_ref()
+                .map(|path| format!("; post-mortem written to {path}"))
+                .unwrap_or_default()
+        );
+        patch_runtime_state(
+            app,
+            &runtime_store,
+            MiniBackendRuntimePatch {
+                status: Some("fallback".to_string()),
+                status_message: Some(Some(
+                    "The GPU runtime crashed natively; switching automatically to CPU mode."
+                        .to_string(),
+                )),
+                requested_profile: snapshot.as_ref().map(|state| state.requested_profile.clone()),
+                active_profile: Some("cpu".to_string()),
+                last_error: Some(Some(reason)),
+                attempt: Some(1),
+                max_attempts: Some(RESTART_MAX_ATTEMPTS),
+                exit_code: Some(trigger.exit_code()),
+                last_stderr: Some(if tail.is_empty() { None } else { Some(tail) }),
+                crash_log_path: Some(crash_log_path),
+                progress: Some(None),
+                ..Default::default()
+            },
+        )
+        .map_err(|error| error.to_string())?;
+        schedule_restart(app.clone(), epoch, 1, Duration::from_millis(250));
+        return Ok(());
+    }
+
     let (status, message, retry_after) = (report.status, report.message, report.retry_after);
 
     if report.expected_stop {

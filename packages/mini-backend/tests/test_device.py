@@ -460,9 +460,60 @@ class CudnnPreloadSelectionTests(unittest.TestCase):
         for profile in ("nvidia-cuda", "nvidia-tensorrt"):
             with self.subTest(profile=profile):
                 dlls = device_module._cudnn_preload_dlls_for_profile(profile)
-                self.assertTrue(dlls)
-                self.assertTrue(any(rel.endswith("cudnn64_9.dll") for rel in dlls))
+                self.assertEqual(
+                    dlls,
+                    (
+                        "cudnn/bin/cudnn_ops64_9.dll",
+                        "cudnn/bin/cudnn_graph64_9.dll",
+                        "cudnn/bin/cudnn_heuristic64_9.dll",
+                        "cudnn/bin/cudnn_engines_precompiled64_9.dll",
+                        "cudnn/bin/cudnn_engines_runtime_compiled64_9.dll",
+                        "cudnn/bin/cudnn_cnn64_9.dll",
+                        "cudnn/bin/cudnn_adv64_9.dll",
+                        "cudnn/bin/cudnn64_9.dll",
+                    ),
+                )
                 self.assertFalse(any("64_8" in rel for rel in dlls))
+
+    def test_modern_cuda_preloads_all_cudnn9_sub_dlls_before_facade(self) -> None:
+        dlls = device_module._cudnn_preload_dlls_for_profile("nvidia-cuda")
+        facade_index = dlls.index("cudnn/bin/cudnn64_9.dll")
+        self.assertLess(dlls.index("cudnn/bin/cudnn_ops64_9.dll"), facade_index)
+        self.assertLess(dlls.index("cudnn/bin/cudnn_graph64_9.dll"), facade_index)
+
+    def test_incomplete_cudnn9_directory_skips_partial_facade_preload(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            nvidia_root = Path(tmp_dir) / "Lib" / "site-packages" / "nvidia"
+            (nvidia_root / "cudnn" / "bin").mkdir(parents=True)
+            (nvidia_root / "cudnn" / "bin" / "cudnn64_9.dll").touch()
+            self.assertFalse(device_module._cudnn9_preload_is_atomic(nvidia_root))
+
+            fake_os = SimpleNamespace(
+                name="nt",
+                environ={"MINI_BACKEND_ACCELERATION_PROFILE": "nvidia-cuda"},
+                getenv=lambda key, default=None: fake_os.environ.get(key, default),
+                add_dll_directory=lambda _path: None,
+                pathsep=";",
+            )
+            loaded: list[str] = []
+            with (
+                patch.object(device_module.sys, "prefix", tmp_dir, create=True),
+                patch.object(device_module.sys, "modules", {"core.device": device_module}),
+                patch.object(device_module, "os", fake_os),
+                patch.object(
+                    device_module.ctypes,
+                    "WinDLL",
+                    side_effect=lambda path: loaded.append(path),
+                    create=True,
+                ),
+            ):
+                device_module._preload_nvidia_dlls()
+
+            self.assertFalse(any(path.endswith("cudnn64_9.dll") for path in loaded))
+
+    def test_cpu_profile_skips_nvidia_dll_preload(self) -> None:
+        self.assertEqual(device_module._cudnn_preload_dlls_for_profile("cpu"), ())
+        self.assertEqual(device_module._cuda_preload_dlls_for_profile("cpu"), ())
 
     def test_unknown_profile_keeps_tolerant_both_generations(self) -> None:
         dlls = device_module._cudnn_preload_dlls_for_profile("")

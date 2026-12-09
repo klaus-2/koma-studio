@@ -167,6 +167,9 @@ async fn install_and_restart<R: Runtime>(
             entry: installed.entry,
         },
     )?;
+    app.state::<crate::sidecar::recovery::MiniBackendSidecarStore>()
+        .clear_forced_cpu_fallback()
+        .map_err(RuntimeError::Message)?;
     crate::sidecar::mini_backend::restart_mini_backend(app.clone())
         .await
         .map_err(RuntimeError::Message)?;

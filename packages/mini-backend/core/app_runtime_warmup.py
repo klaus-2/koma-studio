@@ -27,6 +27,7 @@ from core.device import (
     reset_device_runtime_cache as _reset_device_runtime_cache,
     verify_profile_dlls,
 )
+from core.gpu_probe import GpuProbeResult, probe_gpu_runtime as _probe_gpu_runtime
 from core.warmup_state import set_warmup_state
 from models.detection.base_detector import BaseDetector
 from models.detection.errors import DetectionModelCorruptedError, DetectionModelNotInstalledError
@@ -63,9 +64,11 @@ def _current_profile() -> str:
     return (os.getenv("MINI_BACKEND_ACCELERATION_PROFILE") or "").strip().lower() or "cpu"
 
 
-def _switch_to_cpu_profile() -> None:
+def _switch_to_cpu_profile(*, reason: str | None = None) -> None:
     previous = _current_profile()
     os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = "cpu"
+    if reason:
+        os.environ["KOMA_RUNTIME_FALLBACK_REASON"] = reason
     reset_cache: Callable[[], None] = _facade_attr(
         "reset_device_runtime_cache", _reset_device_runtime_cache
     )
@@ -74,7 +77,38 @@ def _switch_to_cpu_profile() -> None:
     clear_cache()
     if previous != "cpu":
         marker: str = _facade_attr("CPU_FALLBACK_LOG_MARKER", "runtime.falling_back_to_cpu")
-        logger.warning(marker, extra={"from_profile": previous})
+        logger.warning(
+            marker,
+            extra={"from_profile": previous, "reason": reason or "runtime_warmup_fallback_to_cpu"},
+        )
+
+
+def _probe_profile_runtime(profile: str) -> str | None:
+    """Return ``"cpu"`` after a downgrade, or ``None`` when GPU probe passes."""
+    env_flag: Callable[..., bool] = _facade_attr("_env_flag", _env_flag)
+    if not env_flag("MINI_BACKEND_GPU_PROBE", default=True):
+        return None
+    probe_runtime: Callable[[str], GpuProbeResult] = _facade_attr(
+        "probe_gpu_runtime", _probe_gpu_runtime
+    )
+    probe = probe_runtime(profile)
+    if probe.ok:
+        return None
+    logger.warning(
+        "runtime.gpu_probe_failed",
+        extra={
+            "profile": profile,
+            "reason": probe.reason_code,
+            "detail": probe.detail,
+            "exit_code": probe.exit_code,
+            "compute_capability": probe.compute_capability,
+        },
+    )
+    switch_to_cpu: Callable[..., None] = _facade_attr(
+        "_switch_to_cpu_profile", _switch_to_cpu_profile
+    )
+    switch_to_cpu(reason=probe.reason_code or "gpu_runtime_probe_failed_to_cpu")
+    return "cpu"
 
 
 def _ensure_profile_runtime(profile: str) -> str:
@@ -82,21 +116,23 @@ def _ensure_profile_runtime(profile: str) -> str:
         return profile
     ok, missing = verify_profile_dlls(profile)
     if ok:
-        return profile
+        probed = _probe_profile_runtime(profile)
+        return probed or profile
     logger.warning("dll.verify_failed", extra={"profile": profile, "missing": missing})
     if _repair_profile_dlls(profile):
         ok, missing = verify_profile_dlls(profile)
         if ok:
             logger.info("dll.repaired", extra={"profile": profile})
             _reset_device_runtime_cache()
-            return profile
+            probed = _probe_profile_runtime(profile)
+            return probed or profile
         logger.warning(
             "dll.still_missing_after_repair",
             extra={"profile": profile, "missing": missing},
         )
     else:
         logger.error("dll.repair_failed", extra={"profile": profile})
-    switch_to_cpu: Callable[[], None] = _facade_attr("_switch_to_cpu_profile", _switch_to_cpu_profile)
+    switch_to_cpu: Callable[..., None] = _facade_attr("_switch_to_cpu_profile", _switch_to_cpu_profile)
     switch_to_cpu()
     return "cpu"
 
@@ -148,7 +184,7 @@ async def warmup_text_detection_model() -> None:
         except Exception as exc:  # noqa: BLE001 — native runtime boundary (onnxruntime/torch)
             logger.warning("warmup.failed", extra={"profile": attempt}, exc_info=True)
             if attempt != "cpu":
-                switch_to_cpu: Callable[[], None] = _facade_attr(
+                switch_to_cpu: Callable[..., None] = _facade_attr(
                     "_switch_to_cpu_profile", _switch_to_cpu_profile
                 )
                 switch_to_cpu()

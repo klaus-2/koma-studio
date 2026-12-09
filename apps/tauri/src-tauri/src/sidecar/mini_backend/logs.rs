@@ -161,14 +161,18 @@ pub(crate) async fn handle_command_event<R: Runtime + 'static>(
         }
         CommandEvent::Terminated(payload) => {
             let exit_code = payload.code;
-            let (is_current, health_confirmed) = {
+            let (is_current, health_confirmed, ready_confirmed) = {
                 let store = app.state::<MiniBackendSidecarStore>();
                 let is_current = store.is_current_generation(generation);
                 if is_current {
                     store.clear_child_for_pid(pid);
                     let _ = store.set_active_local_api_url(None);
                 }
-                (is_current, store.health_confirmed())
+                (
+                    is_current,
+                    store.health_confirmed(),
+                    store.ready_confirmed(),
+                )
             };
             if !is_current {
                 log::info!(
@@ -182,6 +186,7 @@ pub(crate) async fn handle_command_event<R: Runtime + 'static>(
                 RestartTrigger::UnexpectedExit {
                     code: exit_code,
                     health_confirmed,
+                    ready_confirmed,
                 },
             ) {
                 log::error!("mini-backend: crash post-mortem failed: {error}");

@@ -301,6 +301,15 @@ pub(super) fn format_runtime_fallback_reason(value: Option<&str>) -> Option<Stri
         "runtime_warmup_fallback_to_cpu" => {
             "The selected runtime profile failed warmup and was downgraded to CPU."
         }
+        "gpu_native_crash_to_cpu" => {
+            "The GPU runtime crashed unexpectedly, so KŌMA switched automatically to CPU mode."
+        }
+        "cuda_arch_unsupported_to_cpu" => {
+            "Your GPU architecture is not supported by the installed CUDA engine, so KŌMA switched automatically to CPU mode. Check Settings → Runtime for engine updates."
+        }
+        "gpu_runtime_probe_failed_to_cpu" => {
+            "The GPU runtime failed its startup compatibility check, so KŌMA switched automatically to CPU mode."
+        }
         other => other,
     };
     Some(message.to_string())

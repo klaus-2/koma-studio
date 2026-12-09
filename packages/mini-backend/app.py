@@ -112,6 +112,7 @@ from core.app_memory_stats import (  # noqa: E402
     get_segmenter_cache_size,
     get_translator_cache_size,
 )
+from core.gpu_probe import probe_gpu_runtime  # noqa: E402
 from core.app_runtime_warmup import (  # noqa: E402
     PROFILES_WITHOUT_DLLS,
     _current_profile,

@@ -1,3 +1,5 @@
+import type { TranslateFn } from "../../i18n";
+import type { TranslationKey } from "../../i18n/messages";
 import type {
   DesktopMiniBackendEngineUpdateInfo,
   DesktopMiniBackendRuntimeState,
@@ -14,7 +16,39 @@ export const IN_PROGRESS_RUNTIME_STATUSES = new Set<DesktopMiniBackendRuntimeSta
 export interface RuntimeBannerToast {
   title: string;
   description: string;
+  titleKey?: TranslationKey;
+  descriptionKey?: TranslationKey;
+  crashLogPath?: string | null;
 }
+
+const VISIBLE_FALLBACK_REASONS = new Set<string>([
+  "gpu_native_crash_to_cpu",
+  "cuda_arch_unsupported_to_cpu",
+  "gpu_runtime_probe_failed_to_cpu",
+]);
+
+const FALLBACK_DESCRIPTION_KEYS: Record<string, TranslationKey> = {
+  gpu_native_crash_to_cpu: "runtime.fallback.nativeCrash",
+  cuda_arch_unsupported_to_cpu: "runtime.fallback.archUnsupported",
+  gpu_runtime_probe_failed_to_cpu: "runtime.fallback.probeFailed",
+};
+
+export const localizeRuntimeBannerToast = (
+  banner: RuntimeBannerToast,
+  t: TranslateFn,
+): RuntimeBannerToast => {
+  if (!banner.titleKey && !banner.descriptionKey) {
+    return banner;
+  }
+  const localizedDescription = banner.descriptionKey ? t(banner.descriptionKey) : banner.description;
+  return {
+    ...banner,
+    title: banner.titleKey ? t(banner.titleKey) : banner.title,
+    description: banner.crashLogPath
+      ? `${localizedDescription} Post-mortem: ${banner.crashLogPath}`
+      : localizedDescription,
+  };
+};
 
 export const resolveRuntimeEngineUpdate = (
   runtimeState: DesktopMiniBackendRuntimeState | null,
@@ -40,12 +74,31 @@ export const getRuntimeEngineUpdateDismissKey = (
 export const buildRuntimeBannerToast = (
   runtimeState: DesktopMiniBackendRuntimeState | null,
   showReadyNotice: boolean,
+  t?: TranslateFn,
 ): RuntimeBannerToast | null => {
   if (!runtimeState) {
     return null;
   }
 
   if (runtimeState.status === "fallback") {
+    const reason = runtimeState.lastError;
+    if (reason && VISIBLE_FALLBACK_REASONS.has(reason)) {
+      const descriptionKey = FALLBACK_DESCRIPTION_KEYS[reason];
+      const summary = runtimeState.statusMessage?.trim()
+        ? runtimeState.statusMessage.trim()
+        : "KŌMA switched automatically to CPU mode.";
+      const withLog = runtimeState.crashLogPath
+        ? `${summary} Post-mortem: ${runtimeState.crashLogPath}`
+        : summary;
+      const banner: RuntimeBannerToast = {
+        title: "Switched to CPU mode",
+        description: withLog,
+        titleKey: "runtime.fallback.title",
+        descriptionKey,
+        crashLogPath: runtimeState.crashLogPath,
+      };
+      return t ? localizeRuntimeBannerToast(banner, t) : banner;
+    }
     return null;
   }
 

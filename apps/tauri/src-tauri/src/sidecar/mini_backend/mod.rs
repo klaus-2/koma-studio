@@ -319,12 +319,19 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
         .set_session_secret(session_secret.clone())
         .map_err(StartFailure::raw)?;
 
+    let cpu_fallback_reason = sidecar_store.forced_cpu_fallback();
+    let spawn_profile = if cpu_fallback_reason.is_some() {
+        "cpu".to_string()
+    } else {
+        command_spec.profile.clone()
+    };
+
     patch_runtime_state(
         &app,
         &runtime_store,
         MiniBackendRuntimePatch {
             requested_profile: Some(command_spec.profile.clone()),
-            active_profile: Some(command_spec.profile.clone()),
+            active_profile: Some(spawn_profile.clone()),
             source: Some(command_spec.source.clone()),
             install_dir: Some(
                 command_spec
@@ -384,8 +391,12 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
     .env("KOMA_APP_DATA_DIR", path_to_string(&app_data_dir))
     .env("PYTHONUTF8", "1")
     .env("PYTHONIOENCODING", "utf-8")
-    .env("MINI_BACKEND_ACCELERATION_PROFILE", &command_spec.profile)
+    .env("MINI_BACKEND_ACCELERATION_PROFILE", &spawn_profile)
     .env("KOMA_APP_VERSION", app.package_info().version.to_string());
+
+    if let Some(reason) = &cpu_fallback_reason {
+        command = command.env("KOMA_RUNTIME_FALLBACK_REASON", reason);
+    }
 
     if let Ok(path_value) = env::var("PATH") {
         command = command.env("PATH", path_value);
@@ -509,7 +520,8 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
         &app,
         &runtime_store,
         MiniBackendRuntimePatch {
-            status: Some("ready".to_string()),
+            status: Some("checking".to_string()),
+            status_message: Some(Some("Warming up local runtime.".to_string())),
             ..Default::default()
         },
     )
@@ -553,6 +565,9 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
                 return;
             }
             if check_local_backend_ready(&active_url).await {
+                let _ = sync_app
+                    .state::<MiniBackendSidecarStore>()
+                    .mark_ready(now_millis());
                 break;
             }
             tokio::time::sleep(Duration::from_secs(1)).await;

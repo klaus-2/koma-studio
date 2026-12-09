@@ -45,7 +45,9 @@ from core.device_memory import (  # noqa: E402
 from core.device_dlls import (  # noqa: E402
     _add_nvidia_dll_directories,
     _AMD_DLL_CRITICAL_FILES,
+    _cuda_preload_dlls_for_profile,
     _cudnn_preload_dlls_for_profile,
+    _cudnn9_preload_is_atomic,
     _get_site_packages_root,
     _glob_exists,
     _INTEL_DLL_CRITICAL_FILES,

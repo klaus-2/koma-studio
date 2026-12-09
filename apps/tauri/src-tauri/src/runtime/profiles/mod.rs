@@ -143,11 +143,13 @@ pub async fn sync_runtime_state_from_api<R: Runtime>(
             .map(ToOwned::to_owned),
     );
     let current = snapshot_runtime_state(app, store)?;
-    let requested_profile = if requested == "auto" {
-        current.requested_profile
-    } else {
-        requested
-    };
+    let raw_fallback_reason = payload
+        .get("fallback_reason")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned);
+    let status_message = format_runtime_fallback_reason(raw_fallback_reason.as_deref());
     let active_override = normalize_profile_override(
         payload
             .get("active_profile")
@@ -155,23 +157,24 @@ pub async fn sync_runtime_state_from_api<R: Runtime>(
             .map(ToOwned::to_owned),
     );
     let active_profile = if active_override == "auto" {
-        requested_profile.clone()
+        normalize_profile_override(Some(requested.clone()))
     } else {
         active_override
     };
-    let fallback_reason = format_runtime_fallback_reason(
-        payload
-            .get("fallback_reason")
-            .and_then(|value| value.as_str()),
-    );
-
+    let requested_profile = if requested == "auto"
+        || (raw_fallback_reason.is_some() && active_profile == "cpu")
+    {
+        current.requested_profile
+    } else {
+        requested
+    };
     patch_runtime_state(
         app,
         store,
         MiniBackendRuntimePatch {
             requested_profile: Some(requested_profile),
             active_profile: Some(active_profile),
-            last_error: Some(fallback_reason.clone()),
+            last_error: Some(raw_fallback_reason),
             gpu_name: Some(
                 payload
                     .get("name")
@@ -180,12 +183,12 @@ pub async fn sync_runtime_state_from_api<R: Runtime>(
                     .map(|value| value.trim().to_string()),
             ),
             vram_gb: Some(payload.get("vram_gb").and_then(|value| value.as_f64())),
-            status: Some(if fallback_reason.is_some() {
+            status: Some(if status_message.is_some() {
                 "fallback".to_string()
             } else {
                 "ready".to_string()
             }),
-            status_message: Some(fallback_reason),
+            status_message: Some(status_message),
             ..Default::default()
         },
     )?;

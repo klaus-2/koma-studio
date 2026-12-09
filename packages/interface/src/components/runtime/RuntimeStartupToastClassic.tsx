@@ -200,7 +200,7 @@ export const RuntimeStartupToastClassic = () => {
   }, [runtimeState]);
 
   const bannerToast = useMemo(() => {
-    const banner = buildRuntimeBannerToast(runtimeState, showReadyNotice);
+    const banner = buildRuntimeBannerToast(runtimeState, showReadyNotice, t);
     if (!banner) {
       return null;
     }
@@ -213,7 +213,7 @@ export const RuntimeStartupToastClassic = () => {
     }
 
     return banner;
-  }, [runtimeState, showReadyNotice]);
+  }, [runtimeState, showReadyNotice, t]);
 
   const persistentDismissKey = useMemo(() => {
     if (!runtimeState) {

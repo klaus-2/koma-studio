@@ -242,6 +242,13 @@ pub fn should_promote_bundled_overlay(
     if !bundled.engine_abi.trim().is_empty() && bundled.engine_abi != state.engine_abi {
         return false;
     }
+    if let (Some(state_requirements), Some(bundled_requirements)) = (
+        state.requirements_sha256.as_ref(),
+        bundled.requirements_sha256.as_ref(),
+    ) && state_requirements != bundled_requirements
+    {
+        return false;
+    }
     if !is_overlay_dir_valid(active_overlay_dir, &bundled.entry, &bundled.required_files) {
         return true;
     }
@@ -433,5 +440,27 @@ mod tests {
             "app.py",
             &["models/manifests/model-assets.json".to_string()]
         ));
+    }
+
+    #[test]
+    fn does_not_promote_bundled_overlay_with_incompatible_requirements() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_valid_overlay_dir(root, "hash150", "1.5.0", "v1");
+        create_valid_overlay_dir(root, "hash160", "1.6.0", "v1");
+        let active_dir = overlay_install_dir(root, "hash150").unwrap();
+        let manifest_path = active_dir.join("overlay-manifest.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
+        manifest["requirementsSha256"] = serde_json::json!("aaa");
+        fs::write(&manifest_path, serde_json::to_string(&manifest).unwrap()).unwrap();
+
+        let mut state = sample_state("hash150");
+        state.requirements_sha256 = Some("aaa".to_string());
+        let mut bundled = sample_bundled("hash160", "1.6.0", "v1");
+        bundled.requirements_sha256 = Some("bbb".to_string());
+
+        assert!(!should_promote_bundled_overlay(&state, &bundled, &active_dir));
+        assert!(!promote_bundled_overlay_if_newer(root, &mut state, &bundled).unwrap());
     }
 }

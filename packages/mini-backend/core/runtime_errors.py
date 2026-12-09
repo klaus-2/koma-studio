@@ -16,6 +16,15 @@ _MEMORY_ERROR_PATTERNS = (
     "unable to allocate",  # NumPy MemoryError: "Unable to allocate N MiB for array ..."
 )
 
+_GPU_RUNTIME_FALLBACK_PATTERNS = (
+    "no kernel image is available",
+    "cudaerrorinvalidptx",
+    "invalid ptx",
+    "cudnn_status_not_initialized",
+    "cudnn_status_execution_failed",
+    "cudnn_status_arch_mismatch",
+)
+
 _STAGE_LABELS: dict[str, str] = {
     "detect": "Text detection",
     "ocr": "OCR",
@@ -56,6 +65,11 @@ def is_insufficient_memory_error(error: BaseException) -> bool:
         return True
     message = flatten_exception_message(error).lower()
     return any(pattern in message for pattern in _MEMORY_ERROR_PATTERNS)
+
+
+def is_gpu_runtime_fallback_error(error: BaseException) -> bool:
+    message = flatten_exception_message(error).lower()
+    return any(pattern in message for pattern in _GPU_RUNTIME_FALLBACK_PATTERNS)
 
 
 def build_runtime_error_detail(

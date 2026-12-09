@@ -83,6 +83,8 @@ pub(crate) fn resolve_mini_backend_command<R: Runtime>(
     {
         let short_hash = &layered.overlay_hash[..layered.overlay_hash.len().min(8)];
         let overlay_str = path_to_string(&layered.overlay_dir);
+        let installed_manifest =
+            crate::runtime::layered::overlay::read_installed_overlay_manifest(&layered.overlay_dir);
         return Ok(MiniBackendCommandSpec {
             program: layered.python_bin,
             args: vec![
@@ -102,6 +104,18 @@ pub(crate) fn resolve_mini_backend_command<R: Runtime>(
             extra_env: vec![
                 ("PYTHONNOUSERSITE".to_string(), "1".to_string()),
                 ("PYTHONPATH".to_string(), overlay_str),
+                ("KOMA_ENGINE_ABI".to_string(), layered.engine_abi.clone()),
+                (
+                    "KOMA_ENGINE_VERSION".to_string(),
+                    layered.engine_version.clone(),
+                ),
+                ("KOMA_OVERLAY_HASH".to_string(), layered.overlay_hash.clone()),
+                (
+                    "KOMA_OVERLAY_APP_VERSION".to_string(),
+                    installed_manifest
+                        .map(|manifest| manifest.app_version)
+                        .unwrap_or_default(),
+                ),
             ],
         });
     }

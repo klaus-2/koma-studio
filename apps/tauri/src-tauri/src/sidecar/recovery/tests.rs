@@ -6,6 +6,7 @@ fn exit(code: Option<i32>) -> RestartTrigger {
     RestartTrigger::UnexpectedExit {
         code,
         health_confirmed: false,
+        ready_confirmed: false,
     }
 }
 
@@ -13,6 +14,7 @@ fn healthy_exit(code: Option<i32>) -> RestartTrigger {
     RestartTrigger::UnexpectedExit {
         code,
         health_confirmed: true,
+        ready_confirmed: true,
     }
 }
 
@@ -380,4 +382,88 @@ fn startup_guard_releases_the_latch_on_drop() {
         );
     }
     assert!(!flag.load(Ordering::SeqCst));
+}
+
+#[test]
+fn a_warmup_crash_after_health_counts_as_pre_ready_crash_loop() {
+    let mut policy = RestartPolicy::default();
+    let warmup_crash = |code| RestartTrigger::UnexpectedExit {
+        code,
+        health_confirmed: true,
+        ready_confirmed: false,
+    };
+    assert!(matches!(
+        policy.evaluate(0, warmup_crash(Some(1)), false, false),
+        RestartDecision::Restart { attempt: 1, .. }
+    ));
+    assert!(matches!(
+        policy.evaluate(40_000, warmup_crash(Some(1)), false, false),
+        RestartDecision::Restart { attempt: 2, .. }
+    ));
+    assert_eq!(
+        policy.evaluate(80_000, warmup_crash(Some(-1)), false, false),
+        RestartDecision::Stop {
+            reason: RestartStopReason::CrashLoop,
+            attempt: 2,
+        }
+    );
+}
+
+#[test]
+fn native_gpu_crash_classifier_covers_windows_unix_and_cudnn_signatures() {
+    assert!(is_native_gpu_crash(
+        "nvidia-cuda",
+        Some(-1073740791),
+        "Could not load symbol cudnnGetLibConfig. Error code 127"
+    ));
+    assert!(is_native_gpu_crash(
+        "nvidia-cuda",
+        None,
+        "CUDA error: no kernel image is available for execution on the device"
+    ));
+    assert!(is_native_gpu_crash("nvidia-cuda", Some(134), ""));
+    assert!(is_native_gpu_crash("nvidia-cuda", Some(139), ""));
+    assert!(!is_native_gpu_crash("cpu", Some(-1073740791), "cudnn"));
+    assert!(!is_native_gpu_crash("nvidia-cuda", Some(1), "ordinary failure"));
+}
+
+#[test]
+fn ntstatus_exit_code_is_rendered_with_hex() {
+    let label = RestartTrigger::UnexpectedExit {
+        code: Some(-1073740791),
+        health_confirmed: true,
+        ready_confirmed: false,
+    }
+    .label();
+    assert_eq!(
+        label,
+        "exited unexpectedly (code -1073740791 / 0xC0000409)"
+    );
+    let signal_label = RestartTrigger::UnexpectedExit {
+        code: Some(-6),
+        health_confirmed: true,
+        ready_confirmed: false,
+    }
+    .label();
+    assert_eq!(signal_label, "exited unexpectedly (code -6)");
+}
+
+#[test]
+fn ready_confirmed_requires_the_full_probe() {
+    let store = MiniBackendSidecarStore::default();
+    store.record_spawn().expect("spawn");
+    store.mark_healthy(now_millis()).expect("health");
+    assert!(store.health_confirmed());
+    assert!(!store.ready_confirmed());
+
+    store.mark_ready(now_millis()).expect("ready");
+    assert!(store.ready_confirmed());
+
+    store.set_forced_cpu_fallback("gpu_native_crash_to_cpu".to_string()).expect("latch");
+    assert_eq!(
+        store.forced_cpu_fallback().as_deref(),
+        Some("gpu_native_crash_to_cpu")
+    );
+    store.clear_forced_cpu_fallback().expect("clear");
+    assert_eq!(store.forced_cpu_fallback(), None);
 }

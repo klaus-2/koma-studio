@@ -61,6 +61,32 @@ class DeviceFallbackTests(unittest.IsolatedAsyncioTestCase):
             "gpu_oom_to_cpu",
         )
 
+    async def test_cuda_kernel_error_falls_back_to_cpu(self) -> None:
+        calls: list[bool] = []
+        reasons: list[str | None] = []
+
+        async def op(device: DeviceInfo, has_gpu: bool) -> str:
+            calls.append(has_gpu)
+            if has_gpu:
+                raise RuntimeError(
+                    "CUDA error: no kernel image is available for execution on the device"
+                )
+            reasons.append(getattr(device, "fallback_reason", None))
+            return device.name
+
+        with unittest.mock.patch.object(
+            fallback,
+            "build_cpu_device_info",
+            side_effect=lambda _d, *, fallback_reason: type(
+                "D", (), {"has_gpu": False, "name": "cpu", "fallback_reason": fallback_reason}
+            )(),
+        ):
+            outcome = await run_with_cpu_fallback(op, device=self.device, use_gpu=True, stage="t")
+
+        self.assertEqual(calls, [True, False])
+        self.assertEqual(reasons, ["gpu_runtime_error_to_cpu"])
+        self.assertTrue(outcome.fell_back_to_cpu)
+
     async def test_non_oom_raises_execution_failed(self) -> None:
         async def op(device: DeviceInfo, has_gpu: bool) -> str:
             raise ValueError("bad tensor")

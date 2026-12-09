@@ -99,6 +99,48 @@ def _detect_torch_device() -> TorchRuntimeInfo:
     )
 
 
+def _parse_compute_capability_token(token: str) -> tuple[int, int] | None:
+    if "." in token:
+        parts = token.split(".")
+        if len(parts) != 2 or not all(part.isdigit() for part in parts):
+            return None
+        return int(parts[0]), int(parts[1])
+    if len(token) < 2 or not token.isdigit():
+        return None
+    numeric = int(token)
+    return numeric // 10, numeric % 10
+
+
+def is_torch_cuda_arch_supported(torch_module: Any) -> tuple[bool, str | None]:
+    try:
+        major, minor = torch_module.cuda.get_device_capability(0)
+    except Exception:
+        return True, None
+
+    capability = f"{major}.{minor}"
+    get_arch_list = getattr(torch_module.cuda, "get_arch_list", None)
+    if not callable(get_arch_list):
+        return True, capability
+    try:
+        arch_list_raw = get_arch_list()
+    except Exception:
+        return True, capability
+    if not isinstance(arch_list_raw, (list, tuple)) or not arch_list_raw:
+        return True, capability
+    arch_list = tuple(str(arch) for arch in arch_list_raw)
+
+    target_sm = f"sm_{major}{minor}"
+    for arch in arch_list:
+        normalized = arch.strip().lower()
+        if normalized in (target_sm, f"{target_sm}a"):
+            return True, capability
+        if normalized.startswith("compute_"):
+            parsed = _parse_compute_capability_token(normalized.removeprefix("compute_"))
+            if parsed is not None and parsed <= (int(major), int(minor)):
+                return True, capability
+    return False, capability
+
+
 def _coerce_torch_runtime_info(
     value: TorchRuntimeInfo | tuple[bool, str, float | None],
 ) -> TorchRuntimeInfo:
@@ -275,6 +317,7 @@ def get_device_info() -> DeviceInfo:
     system_ram_gb = facade._detect_system_ram_gb()
 
     if requested_profile == "cpu":
+        fallback_reason = (os.getenv("KOMA_RUNTIME_FALLBACK_REASON") or "").strip() or None
         return DeviceInfo(
             name="CPU (forced)" if _resolve_forced_profile() == "cpu" else "CPU",
             has_gpu=False,
@@ -282,7 +325,7 @@ def get_device_info() -> DeviceInfo:
             available_onnx_providers=providers,
             vram_gb=None,
             acceleration_profile="cpu",
-            fallback_reason=None,
+            fallback_reason=fallback_reason,
             system_ram_gb=system_ram_gb,
         )
 
