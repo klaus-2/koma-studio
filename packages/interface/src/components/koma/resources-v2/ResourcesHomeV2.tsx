@@ -1,3 +1,4 @@
+import type { TranslationKey } from '@/i18n/messages';
 import {
   Boxes,
   ChevronRight,
@@ -117,19 +118,19 @@ export default function ResourcesHomeV2() {
               const descriptionKey = `resources.category.${category.id}.description`;
 
               const translatedLabel = t(
-                labelKey as any,
+                labelKey as TranslationKey,
               );
 
               const translatedDescription =
                 t(
-                  descriptionKey as any,
+                  descriptionKey as TranslationKey,
                 );
 
               const label =
                 translatedLabel ===
                 labelKey
                   ? t(
-                      category.label as any,
+                      category.label as TranslationKey,
                     )
                   : translatedLabel;
 
@@ -137,7 +138,7 @@ export default function ResourcesHomeV2() {
                 translatedDescription ===
                 descriptionKey
                   ? t(
-                      category.description as any,
+                      category.description as TranslationKey,
                     )
                   : translatedDescription;
 

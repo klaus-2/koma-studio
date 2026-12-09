@@ -274,7 +274,7 @@ export const renderSettingsTypographerTabNoir = ({ t, textFill, typography }: Se
                 {/* Chapter header */}
                 <div className="flex items-center gap-2.5 border-b border-paper/8 px-3.5 py-2.5">
                   {folder.id !== null && (
-                    <button type="button" onClick={() => typography.handleToggleFolderCollapse(folder.id!)}
+                    <button type="button" onClick={() => typography.handleToggleFolderCollapse((folder.id ?? ""))}
                       aria-label={isCollapsed ? t("common.expand") : t("common.collapse")}
                       aria-expanded={!isCollapsed}
                       className="text-paper/40 transition-colors hover:text-paper">
@@ -296,10 +296,10 @@ export const renderSettingsTypographerTabNoir = ({ t, textFill, typography }: Se
                           value={typography.folderRenameName}
                           onChange={(e) => typography.setFolderRenameName(e.target.value)}
                           onKeyDown={(e) => {
-                            if (e.key === "Enter") typography.handleCommitFolderRename(folder.id!);
+                            if (e.key === "Enter") typography.handleCommitFolderRename((folder.id ?? ""));
                             if (e.key === "Escape") { typography.setFolderRenameId(null); typography.setFolderRenameName(""); }
                           }} />
-                        <button type="button" className={iconBtn} onClick={() => typography.handleCommitFolderRename(folder.id!)}>
+                        <button type="button" className={iconBtn} onClick={() => typography.handleCommitFolderRename((folder.id ?? ""))}>
                           <Check size={11} className="text-mint" />
                         </button>
                         <button type="button" className={iconBtn}

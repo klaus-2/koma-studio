@@ -390,15 +390,15 @@ export const getDocumentFontSet = (): CanvasFontSet => {
   if (typeof document === "undefined" || !("fonts" in document)) {
     throw new Error("canvas font seam: document.fonts unavailable");
   }
-  return document.fonts as unknown as CanvasFontSet;
+  return document.fonts as CanvasFontSet;
 };
 
 export const getWorkerFontSet = (): CanvasFontSet => {
-  const fonts = (self as { fonts?: FontFaceSet }).fonts;
+  const fonts = "fonts" in self ? self.fonts : undefined;
   if (!fonts) {
     throw new Error("canvas font seam: worker fonts unavailable");
   }
-  return fonts as unknown as CanvasFontSet;
+  return fonts as CanvasFontSet;
 };
 
 const checkFontRequestSafe = (

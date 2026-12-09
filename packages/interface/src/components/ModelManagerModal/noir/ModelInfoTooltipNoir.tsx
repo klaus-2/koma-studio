@@ -74,7 +74,7 @@ export const ModelInfoTooltipNoir = ({ model }: { model: TranslationModel }) => 
                 e.preventDefault();
                 e.stopPropagation();
                 const openExternal = desktopBridge.desktop?.openExternal;
-                if (typeof openExternal === "function") await openExternal(model.docsUrl!);
+                if (typeof openExternal === "function") await openExternal(model.docsUrl ?? "");
                 else window.open(model.docsUrl, "_blank", "noopener,noreferrer");
               }}
               className="mt-3 inline-block font-mono text-[10px] uppercase tracking-wider text-azure underline decoration-azure/40 underline-offset-2 hover:decoration-azure"

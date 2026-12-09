@@ -1,3 +1,4 @@
+import { hasDirectoryPicker } from '@shared/fs-access';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { zipSync } from 'fflate';
 import { OPTIMIZER_PREVIEW_DEBOUNCE_MS } from './optimizerConstants';
@@ -72,11 +73,8 @@ type OptimizerDirectoryPicker = () => Promise<OptimizerDirectoryHandle>;
 
 const getDirectoryPicker = (): OptimizerDirectoryPicker | null => {
   if (typeof window === 'undefined') return null;
-  const picker = (window as unknown as { showDirectoryPicker?: unknown })
-    .showDirectoryPicker;
-  return typeof picker === 'function'
-    ? (picker as OptimizerDirectoryPicker)
-    : null;
+  if (!hasDirectoryPicker(window)) return null;
+  return window.showDirectoryPicker.bind(window) as OptimizerDirectoryPicker;
 };
 
 const canUseDirectoryPicker = (): boolean => getDirectoryPicker() !== null;

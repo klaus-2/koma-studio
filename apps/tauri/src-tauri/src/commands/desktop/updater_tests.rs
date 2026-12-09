@@ -36,10 +36,8 @@ fn initial_state_carries_safe_defaults() {
 }
 
 #[test]
-fn golden_fixture_pins_reducer_parity_with_the_electron_shell() {
-    let raw = include_str!(
-        "../../../../../../apps/electron/scripts/fixtures/updater-transitions.golden.json"
-    );
+fn golden_fixture_pins_reducer_parity() {
+    let raw = include_str!("fixtures/updater-transitions.golden.json");
     let golden: GoldenFixture = serde_json::from_str(raw).expect("parse golden fixture");
     assert!(
         !golden.scenarios.is_empty(),

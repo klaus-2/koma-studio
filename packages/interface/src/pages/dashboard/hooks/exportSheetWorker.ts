@@ -1,4 +1,5 @@
 /// <reference lib="webworker" />
+import { resolveWorkerMessageTarget } from '../../../utils/worker-message-target';
 
 import type { Row, SheetData } from 'write-excel-file/universal';
 
@@ -223,10 +224,7 @@ const parseImportRows = async (
 let messageTarget: {
   onmessage: ((event: MessageEvent<SheetWorkerRequest>) => void) | null;
   postMessage: (response: SheetWorkerResponse) => void;
-} = self as unknown as {
-  onmessage: ((event: MessageEvent<SheetWorkerRequest>) => void) | null;
-  postMessage: (response: SheetWorkerResponse) => void;
-};
+} = resolveWorkerMessageTarget<SheetWorkerRequest, SheetWorkerResponse>(self);
 
 async function handleWorkerMessage(request: SheetWorkerRequest): Promise<void> {
   try {
@@ -275,7 +273,7 @@ export const attachSheetWorkerScopeForTest = (
     postMessage: (response: SheetWorkerResponse) => void;
   } | null,
 ): void => {
-  messageTarget = scope ?? (self as unknown as typeof messageTarget);
+  messageTarget = scope ?? resolveWorkerMessageTarget<SheetWorkerRequest, SheetWorkerResponse>(self);
   messageTarget.onmessage = (event: MessageEvent<SheetWorkerRequest>): void => {
     void handleWorkerMessage(event.data);
   };

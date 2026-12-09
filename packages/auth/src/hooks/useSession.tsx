@@ -15,7 +15,7 @@ interface SessionState {
   stayActive: () => void;
 }
 
-const SESSION_ACTIVITY_EVENTS = [
+const SESSION_ACTIVITY_EVENTS: NonNullable<IIdleTimerProps["events"]> = [
   "mousemove",
   "keydown",
   "wheel",
@@ -72,7 +72,7 @@ export const useSession = ({
     promptBeforeIdle: warningMs,
     startOnMount: false,
     eventsThrottle: 200,
-    events: SESSION_ACTIVITY_EVENTS as unknown as IIdleTimerProps["events"],
+    events: SESSION_ACTIVITY_EVENTS,
     onPrompt: (_event, idleTimer) => {
       handlePrompt();
       syncRemainingTime(idleTimer?.getRemainingTime() ?? getRemainingTime());

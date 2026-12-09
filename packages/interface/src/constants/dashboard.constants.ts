@@ -1,3 +1,4 @@
+import type { LucideIcon } from "lucide-react";
 import {
   Eye,
   Eraser,
@@ -6,7 +7,6 @@ import {
   Replace,
   ScanText,
 } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
 import type { TranslationKey } from "../i18n/messages";
 
 import type {

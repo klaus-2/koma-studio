@@ -19,7 +19,13 @@ import { normalizeEmailLocale } from "../services/locale.js";
 import { tServer } from "../services/server-i18n.js";
 import { logger } from "../utils/logger.js";
 
-const plugins: any[] = [
+type BetterAuthOptions = Parameters<typeof betterAuth>[0];
+type BetterAuthPlugins = NonNullable<BetterAuthOptions["plugins"]>;
+
+const readUserLocale = (user: object): string | null =>
+  "locale" in user && typeof user.locale === "string" ? user.locale : null;
+
+const plugins: BetterAuthPlugins = [
   haveIBeenPwned({
     customPasswordCompromisedMessage: tServer("en", "auth.error.passwordCompromised"),
   }),
@@ -97,15 +103,12 @@ export const auth = betterAuth({
         });
       }
     },
-    sendResetPassword: async ({ user, url }: any) => {
+    sendResetPassword: async ({ user, url }) => {
       const sent = await sendPasswordResetEmail({
         email: user.email,
         resetUrl: url,
         userName: typeof user.name === "string" ? user.name : undefined,
-        locale:
-          typeof user.locale === "string"
-            ? normalizeEmailLocale(user.locale)
-            : null,
+        locale: normalizeEmailLocale(readUserLocale(user)),
       });
       if (!sent) {
         throw new Error(tServer("en", "auth.error.emailDeliveryUnavailable"));
@@ -115,15 +118,12 @@ export const auth = betterAuth({
   emailVerification: {
     sendOnSignUp: true,
     autoSignInAfterVerification: true,
-    sendVerificationEmail: async ({ user, url }: any) => {
+    sendVerificationEmail: async ({ user, url }) => {
       const sent = await sendVerificationEmail({
         email: user.email,
         verificationUrl: url,
         userName: typeof user.name === "string" ? user.name : undefined,
-        locale:
-          typeof user.locale === "string"
-            ? normalizeEmailLocale(user.locale)
-            : null,
+        locale: normalizeEmailLocale(readUserLocale(user)),
       });
       if (!sent) {
         throw new Error(tServer("en", "auth.error.emailDeliveryUnavailable"));

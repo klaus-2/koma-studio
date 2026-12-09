@@ -1,5 +1,6 @@
 import type express from "express";
 import type { Request, Response } from "express";
+import { requireAuthUser } from "../auth/require-user.js";
 
 import { authenticateBearerToken } from "../auth/middleware.js";
 import { asyncHandler } from "../http/async-handler.js";
@@ -93,6 +94,7 @@ export function registerModelReviewsRoutes(app: express.Express): void {
       requireNoActiveBan,
       requireVerifiedEmail,
       asyncHandler(async (req: Request, res: Response) => {
+        const authUser = requireAuthUser(req);
         try {
           const modelId = parseTrimmedQuery(req.params.modelId);
           if (!modelId) {
@@ -100,7 +102,7 @@ export function registerModelReviewsRoutes(app: express.Express): void {
           }
 
           const input = parseModelReviewInput(req.body);
-          const payload = await upsertModelReview(req.authUser!.sub, modelId, input);
+          const payload = await upsertModelReview(authUser.sub, modelId, input);
           return res.status(200).json(payload);
         } catch (error) {
           const message =
@@ -146,13 +148,14 @@ export function registerModelReviewsRoutes(app: express.Express): void {
       requireNoActiveBan,
       requireVerifiedEmail,
       asyncHandler(async (req: Request, res: Response) => {
+        const authUser = requireAuthUser(req);
         try {
           const modelId = parseTrimmedQuery(req.params.modelId);
           if (!modelId) {
             return res.status(400).json({ error: tServer(resolveLocaleFromHeaders(req.headers), "modelReviews.error.invalidModel") });
           }
 
-          const payload = await deleteModelReview(req.authUser!.sub, modelId);
+          const payload = await deleteModelReview(authUser.sub, modelId);
           return res.status(200).json(payload);
         } catch (error) {
           const message =

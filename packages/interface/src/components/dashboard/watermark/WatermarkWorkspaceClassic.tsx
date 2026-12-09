@@ -171,7 +171,7 @@ const WatermarkWorkspaceClassic = ({
   outputType: string;
   outputQuality: number;
   workspaceState?: WatermarkWorkspaceState;
-  restoreToken?: string;
+  restoreToken?: number | string;
   toolboxHostId?: string;
   processing: boolean;
   setProcessing: (processing: boolean) => void;
@@ -179,7 +179,7 @@ const WatermarkWorkspaceClassic = ({
   setProgress: (progress: number) => void;
   setStatusMessage: (message: string) => void;
   ensureVerifiedEmailOrNotify: () => boolean;
-  registerDownloads: (downloads: { fileName: string; blob: Blob; sourceImageId: string }[], tool: string) => void;
+  registerDownloads: (downloads: { fileName: string; blob: Blob; sourceImageId: string }[], tool: 'watermark') => void;
   recordProcessedPages: (count: number) => void;
   buildOutputName?: (originalName: string, draft: WatermarkDraft, outputType: string) => string;
   triggerBlobDownload: (blob: Blob, fileName: string) => void;
@@ -769,7 +769,7 @@ const WatermarkWorkspaceClassic = ({
     try {
       for (let i = 0; i < images.length; i++) {
         if (cancelBatchRef.current) throw new Error(t('common.cancelled'));
-        const img = images[i]!;
+        const img = images[i]; if (!img) break;
         const r = await runRender(await buildAsset(img));
         nr.push({
           sourceImageId: img.id,

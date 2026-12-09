@@ -1,4 +1,5 @@
 /// <reference lib="webworker" />
+import { resolveWorkerMessageTarget } from '../../../utils/worker-message-target';
 
 export type EncodeMimeType = 'image/png' | 'image/jpeg' | 'image/webp';
 
@@ -65,10 +66,7 @@ const encodePixels = async (
 let messageTarget: {
   onmessage: ((event: MessageEvent<ExportEncodeRequest>) => void) | null;
   postMessage: (response: ExportEncodeWorkerResponse) => void;
-} = self as unknown as {
-  onmessage: ((event: MessageEvent<ExportEncodeRequest>) => void) | null;
-  postMessage: (response: ExportEncodeWorkerResponse) => void;
-};
+} = resolveWorkerMessageTarget<ExportEncodeRequest, ExportEncodeWorkerResponse>(self);
 
 export const attachWorkerScopeForTest = (
   scope: {
@@ -76,7 +74,7 @@ export const attachWorkerScopeForTest = (
     postMessage: (response: ExportEncodeWorkerResponse) => void;
   } | null,
 ): void => {
-  messageTarget = scope ?? (self as unknown as typeof messageTarget);
+  messageTarget = scope ?? resolveWorkerMessageTarget<ExportEncodeRequest, ExportEncodeWorkerResponse>(self);
   messageTarget.onmessage = handleWorkerMessage;
 };
 

@@ -260,7 +260,7 @@ export const renderSettingsTypographerTab = ({
                 <button
                   type="button"
                   className="koma-preset-lang-group__collapse-btn"
-                  onClick={() => handleToggleFolderCollapse(folder.id!)}
+                  onClick={() => handleToggleFolderCollapse((folder.id ?? ""))}
                   aria-label={isCollapsed ? t("common.expand") : t("common.collapse")}
                 >
                   <ChevronDown size={12} className={`koma-collapse-icon${isCollapsed ? " koma-collapse-icon--rotated" : ""}`} />
@@ -276,11 +276,11 @@ export const renderSettingsTypographerTab = ({
                       autoFocus
                       onChange={(e) => setFolderRenameName(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") handleCommitFolderRename(folder.id!);
+                        if (e.key === "Enter") handleCommitFolderRename((folder.id ?? ""));
                         if (e.key === "Escape") { setFolderRenameId(null); setFolderRenameName(""); }
                       }}
                     />
-                    <button type="button" className="koma-btn koma-btn--primary koma-btn--xs" onClick={() => handleCommitFolderRename(folder.id!)}><Check size={10} /></button>
+                    <button type="button" className="koma-btn koma-btn--primary koma-btn--xs" onClick={() => handleCommitFolderRename((folder.id ?? ""))}><Check size={10} /></button>
                     <button type="button" className="koma-btn koma-btn--ghost koma-btn--xs" onClick={() => { setFolderRenameId(null); setFolderRenameName(""); }}><X size={10} /></button>
                   </div>
                 ) : (

@@ -866,7 +866,8 @@ const hydrateDesktopProfileKeys = async (
   return Promise.all(
     profiles.map(async (profile) => {
       try {
-        const payload = (await bridge.resolveKey!(userId, profile.id)) as { apiKey?: string } | null;
+        if (!bridge.resolveKey) return profile;
+        const payload = (await bridge.resolveKey(userId, profile.id)) as { apiKey?: string } | null;
         const apiKey = typeof payload?.apiKey === "string" ? sanitizeApiKeyText(payload.apiKey) : "";
         return apiKey ? { ...profile, apiKey } : profile;
       } catch {

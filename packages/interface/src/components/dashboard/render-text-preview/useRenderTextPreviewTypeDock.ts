@@ -204,10 +204,10 @@ export const useRenderTextPreviewTypeDock = ({
       if (hasInlineSelection || hasSavedSelection) {
         const selectionStart = hasInlineSelection
           ? inlineEditor.selectionStart
-          : saved!.start;
+          : saved?.start ?? 0;
         const selectionEnd = hasInlineSelection
           ? inlineEditor.selectionEnd
-          : saved!.end;
+          : saved?.end ?? 0;
 
         const selectionPatch = buildInlineSelectionStylePatch(
           selectedRegionStyle,

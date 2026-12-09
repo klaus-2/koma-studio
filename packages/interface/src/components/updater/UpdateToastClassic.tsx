@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useUpdater } from "../../hooks/useUpdater";
-import { useUpdaterSync } from "../../hooks/useUpdaterSync";
 import UpdateModalClassic from "./UpdateModalClassic";
 import type { UpdaterStatus } from "../../types";
 import { sendDiscordWebhookEvent } from "../../services/discordWebhook";
@@ -28,7 +27,6 @@ const setDismissedVersion = (version: string): void => {
 export const UpdateToastClassic = () => {
   const { t } = useI18n();
   const updater = useUpdater();
-  const sync = useUpdaterSync();
   const [modalOpen, setModalOpen] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(() => getDismissedVersion());
   const previousStatusRef = useRef<UpdaterStatus>(updater.status);
@@ -115,7 +113,7 @@ export const UpdateToastClassic = () => {
   }, [t, updater.channel, updater.newVersion, updater.status]);
 
   const shouldShowBanner =
-    toastContent !== null && (toastContent.downloaded || dismissed !== dismissedKey) && !sync.running;
+    toastContent !== null && (toastContent.downloaded || dismissed !== dismissedKey);
 
   return (
     <>

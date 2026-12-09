@@ -57,6 +57,7 @@ function StepCard({
 
 export function ComparePageTemplate({ page }: { page: ComparePage }) {
   const isHub = page.type === "hub";
+  const comparisonRows = Array.isArray(page.comparisonRows) ? page.comparisonRows : [];
   return (
     <>
       <Navbar />
@@ -123,18 +124,18 @@ export function ComparePageTemplate({ page }: { page: ComparePage }) {
                   ) : null}
                 </section>
 
-                {page.comparisonRows?.length ? (
+                {comparisonRows.length ? (
                   <section className="glass panel-cut overflow-hidden">
                     <div className="grid gap-4 border-b border-paper/10 bg-ink px-6 py-4 font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-[0.25em]">
                       <div className="text-paper/40">Comparison Point</div>
                       <div className="text-mint">KŌMA Studio</div>
                       <div className="text-paper/40">{page.competitorName}</div>
                     </div>
-                    {page.comparisonRows.map((row, i) => (
+                    {comparisonRows.map((row, i) => (
                       <div
                         key={row.label}
                         className={`grid gap-4 px-6 py-5 md:grid-cols-[1fr_1fr_1fr] ${i % 2 ? "bg-paper/[0.02]" : ""
-                          } ${i < page.comparisonRows!.length - 1 ? "border-b border-paper/8" : ""}`}
+                          } ${i < comparisonRows.length - 1 ? "border-b border-paper/8" : ""}`}
                       >
                         <div className="text-sm font-medium text-paper">{row.label}</div>
                         <div className="text-sm text-paper/65">{row.koma}</div>

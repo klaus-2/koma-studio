@@ -1,3 +1,4 @@
+import { hasDirectoryPicker } from '@shared/fs-access';
 import { loadImageFromSource } from '../../../utils/dashboard.utils';
 import {
   applyImageFiltersToContext,
@@ -16,8 +17,8 @@ type DirectoryPicker = (options?: { id?: string; mode?: 'read' | 'readwrite' }) 
 
 export const getDirectoryPicker = (): DirectoryPicker | null => {
   if (typeof window === 'undefined') return null;
-  const picker = (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker;
-  return typeof picker === 'function' ? picker as DirectoryPicker : null;
+  if (!hasDirectoryPicker(window)) return null;
+  return window.showDirectoryPicker.bind(window) as DirectoryPicker;
 };
 
 export const canUseDirectoryPicker = (): boolean => getDirectoryPicker() !== null;

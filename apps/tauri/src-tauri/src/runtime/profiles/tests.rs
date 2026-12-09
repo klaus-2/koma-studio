@@ -60,11 +60,8 @@ fn resolves_manifest_url_like_electron() {
 }
 
 #[test]
-fn golden_manifest_fixture_parses_for_both_shells() {
-    let raw = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../electron/scripts/fixtures/mini-backend-manifest-v2.golden.json"
-    ));
+fn golden_manifest_fixture_parses() {
+    let raw = include_str!("fixtures/mini-backend-manifest-v2.golden.json");
     let mut manifest: MiniBackendRuntimeArtifactManifest = serde_json::from_str(raw).unwrap();
     assert_eq!(manifest.schema_version, 2);
     let valid_sha512 = base64::engine::general_purpose::STANDARD.encode([0xab_u8; 64]);

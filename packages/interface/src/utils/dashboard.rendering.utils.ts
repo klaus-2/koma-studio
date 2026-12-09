@@ -71,7 +71,8 @@ export const buildMagicWandMaskDataUrl = (
   visited[seedIndex] = 1;
 
   while (stack.length > 0) {
-    const current = stack.pop()!;
+    const current = stack.pop();
+    if (!current) break;
     const offset = current * 4;
     const dr = (data[offset] ?? 0) - seedR;
     const dg = (data[offset + 1] ?? 0) - seedG;

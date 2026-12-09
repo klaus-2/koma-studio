@@ -1,3 +1,4 @@
+import type { AioTextRegion } from '../../types/dashboard.types';
 import { memo } from "react";
 import { useI18n } from "../../i18n";
 import { EMPTY_REGIONS } from "../../utils/dashboardRenderUtils";
@@ -14,7 +15,7 @@ interface TranslatorVisualStageItemProps {
   img: LoadedImage;
   index: number;
   translatorRunMetaByImage: Record<string, TranslatorVisualRunMeta | undefined>;
-  translatorDetectionsByImage: Record<string, any[]>;
+  translatorDetectionsByImage: Record<string, AioTextRegion[]>;
   translatorSelectedRegionByImage: Record<string, string | null>;
   resolvedActiveId: string | null;
   resolvedAioAreaSelectionShapeKind: "square" | "rounded";
@@ -26,7 +27,7 @@ interface TranslatorVisualStageItemProps {
   onSelectRegion: (imageId: string, regionId: string | null) => void;
   onRegionsChange: (
     imageId: string,
-    nextRegions: any[],
+    nextRegions: AioTextRegion[],
     selectedRegionIdOverride?: string | null,
   ) => void;
 }
@@ -77,7 +78,7 @@ export const TranslatorVisualStageItem = memo(function TranslatorVisualStageItem
     <TextDetectionPreview
       key={`${img.id}-translator-visual`}
       label={`#${index + 1} — ${img.file.name}`}
-      image={img as any}
+      image={img}
       previewSrc={getPreviewSrc(img)}
       viewMode={viewMode}
       active={resolvedActiveId === img.id}
@@ -85,7 +86,7 @@ export const TranslatorVisualStageItem = memo(function TranslatorVisualStageItem
       selectedRegionId={translatorSelectedRegionByImage[img.id] ?? null}
       onCardSelect={() => onSelect(img.id)}
       onSelectRegion={(regionId) => onSelectRegion(img.id, regionId ?? null)}
-      onRegionsChange={(nextRegions: any[], selectedRegionIdOverride?: string | null) =>
+      onRegionsChange={(nextRegions: AioTextRegion[], selectedRegionIdOverride?: string | null) =>
         onRegionsChange(img.id, nextRegions, selectedRegionIdOverride)
       }
       editable

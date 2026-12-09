@@ -237,7 +237,7 @@ const WatermarkWorkspaceNoir = ({
   outputType: string;
   outputQuality: number;
   workspaceState?: WatermarkWorkspaceState;
-  restoreToken?: string;
+  restoreToken?: number | string;
   toolboxHostId?: string;
   processing: boolean;
   setProcessing: (processing: boolean) => void;
@@ -248,7 +248,7 @@ const WatermarkWorkspaceNoir = ({
   ensureQuotaBeforeProcessing?: (count: number, toolName: string) => boolean;
   hasQuotaForCurrentBatch?: boolean;
   quotaLimitButtonTitle?: string;
-  registerDownloads: (downloads: { fileName: string; blob: Blob; sourceImageId: string }[], tool: string) => void;
+  registerDownloads: (downloads: { fileName: string; blob: Blob; sourceImageId: string }[], tool: 'watermark') => void;
   recordProcessedPages: (count: number) => void;
   buildOutputName?: (originalName: string, draft: WatermarkDraft, outputType: string) => string;
   triggerBlobDownload: (blob: Blob, fileName: string) => void;
@@ -790,7 +790,7 @@ const WatermarkWorkspaceNoir = ({
     try {
       for (let i = 0; i < images.length; i++) {
         if (cancelBatchRef.current) throw new Error(t('common.cancelled'));
-        const img = images[i]!;
+        const img = images[i]; if (!img) break;
         const r = await runRender(await buildAsset(img));
         nr.push({
           sourceImageId: img.id,
@@ -1235,7 +1235,7 @@ const WatermarkWorkspaceNoir = ({
   );
 };
 
-function EmptyStage({ icon: Icon, title, desc }: { icon: any; title: string; desc: string }) {
+function EmptyStage({ icon: Icon, title, desc }: { icon: typeof Upload; title: string; desc: string }) {
   return (
     <div className="halftone flex min-h-[420px] flex-1 items-center justify-center bg-ink/50 p-6">
       <div className="flex flex-col items-center gap-3 text-center">

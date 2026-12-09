@@ -385,7 +385,7 @@ const cloneTranslatorStateForHistory = (
     translatorProcessedBaseByImage: cloneStringMapForHistory(
       runtimeValue.translatorProcessedBaseByImage,
     ),
-  } as unknown as DashboardWorkspaceHistorySnapshot["translator"];
+  } as DashboardWorkspaceHistorySnapshot["translator"];
 };
 
 const toJsonClone = <T>(value: T): T => {
@@ -706,7 +706,7 @@ export const releaseWorkspaceHistorySnapshot = (
     releaseHistoryDataUrl(handle);
   });
 
-  Object.values(snapshot.translator.translatorProcessedBaseByImage as unknown as Record<string, HistoryDataUrlHandle>).forEach(
+  Object.values(snapshot.translator.translatorProcessedBaseByImage as Record<string, HistoryDataUrlHandle>).forEach(
     (handle) => {
       releaseHistoryDataUrl(handle);
     },

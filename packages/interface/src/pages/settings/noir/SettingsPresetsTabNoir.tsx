@@ -157,7 +157,7 @@ export const renderSettingsPresetsTabNoir = ({ t, aio, textFill, renderMode }: S
                   <Field label={t("dashboard.aio.customAi.name")}>
                     <input type="text" className={inputCls} placeholder={t("settings.aioPresets.namePlaceholder")}
                       value={aio.presetForm.name}
-                      onChange={(e) => aio.setPresetForm({ ...aio.presetForm!, name: e.target.value })} />
+                      onChange={(e) => aio.setPresetForm({ ...(aio.presetForm as NonNullable<typeof aio.presetForm>), name: e.target.value })} />
                   </Field>
                   <Field label={t("settings.aioPresets.sourceLanguage")}>
                     <select className={selectCls} value={aio.presetForm.sourceLanguage}
@@ -173,14 +173,14 @@ export const renderSettingsPresetsTabNoir = ({ t, aio, textFill, renderMode }: S
                   <Field label={t("dashboard.aio.presets.description")} optional>
                     <input type="text" className={inputCls} placeholder={t("settings.aioPresets.shortDescription")}
                       value={aio.presetForm.description}
-                      onChange={(e) => aio.setPresetForm({ ...aio.presetForm!, description: e.target.value })} />
+                      onChange={(e) => aio.setPresetForm({ ...(aio.presetForm as NonNullable<typeof aio.presetForm>), description: e.target.value })} />
                   </Field>
                 </div>
 
                 <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {AIO_STAGE_KEYS.map((k, i) => {
-                    const opts = aio.getSelectableStageCatalog(aio.presetForm!.sourceLanguage)[k];
-                    const val = opts.some((o: AioStageOption) => o.key === aio.presetForm!.stageModels[k]) ? aio.presetForm!.stageModels[k] : "";
+                    const opts = aio.getSelectableStageCatalog((aio.presetForm as NonNullable<typeof aio.presetForm>).sourceLanguage)[k];
+                    const val = opts.some((o: AioStageOption) => o.key === (aio.presetForm as NonNullable<typeof aio.presetForm>).stageModels[k]) ? (aio.presetForm as NonNullable<typeof aio.presetForm>).stageModels[k] : "";
                     return (
                       <div key={k} className="panel-cut-sm relative border border-paper/10 bg-ink/60 p-3">
                         <span aria-hidden className="text-outline pointer-events-none absolute right-2 top-1 select-none font-display text-2xl font-black">
@@ -189,8 +189,8 @@ export const renderSettingsPresetsTabNoir = ({ t, aio, textFill, renderMode }: S
                         <Field label={AIO_STAGE_LABELS[k]}>
                           <select className={selectCls} value={val} disabled={!opts.length}
                             onChange={(e) => aio.setPresetForm({
-                              ...aio.presetForm!,
-                              stageModels: { ...aio.presetForm!.stageModels, [k]: e.target.value },
+                              ...(aio.presetForm as NonNullable<typeof aio.presetForm>),
+                              stageModels: { ...(aio.presetForm as NonNullable<typeof aio.presetForm>).stageModels, [k]: e.target.value },
                             })}>
                             {!opts.length
                               ? <option value="">{t("aio.model.noneAvailable")}</option>
@@ -205,7 +205,7 @@ export const renderSettingsPresetsTabNoir = ({ t, aio, textFill, renderMode }: S
 
                 <label className="mt-4 flex items-center gap-3 font-mono text-[10px] uppercase tracking-wider text-paper/60">
                   <InkToggle checked={aio.presetForm.setAsActive}
-                    onChange={(v) => aio.setPresetForm({ ...aio.presetForm!, setAsActive: v })} />
+                    onChange={(v) => aio.setPresetForm({ ...(aio.presetForm as NonNullable<typeof aio.presetForm>), setAsActive: v })} />
                   {t("dashboard.aio.presets.setActiveFor")}{" "}
                   <strong className="text-gold">
                     {aio.languageLabelByCode.get(aio.presetForm.sourceLanguage) ?? aio.presetForm.sourceLanguage.toUpperCase()}

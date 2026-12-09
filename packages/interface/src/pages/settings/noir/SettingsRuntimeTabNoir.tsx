@@ -3,9 +3,7 @@ import type { Dispatch, SetStateAction } from "react";
 import { DownloadCloud, Radio, FileText } from "lucide-react";
 import RuntimeProfileSection from "../../../components/runtime/RuntimeProfileSection";
 import ReleaseNotesMarkdown from "../../../components/updater/ReleaseNotesMarkdown";
-import SyncPanel from "../../../components/updater/SyncPanel";
 import type { useI18n } from "../../../i18n";
-import { isSourceSyncVisible } from "../../../hooks/useUpdaterSync";
 import type { UseUpdaterApi } from "../../../hooks/useUpdater";
 import type {
   DesktopMiniBackendRuntimeArtifactOption, DesktopMiniBackendRuntimeState, UpdaterChannel,
@@ -104,12 +102,6 @@ export const renderSettingsRuntimeTabNoir = (a: SettingsRuntimeTabArgs): React.R
           <div className="mt-3"><Alert tone="error">{updater.error}</Alert></div>
         )}
 
-        {isSourceSyncVisible() && (
-          <div className="mt-4">
-            <p className="mb-1 font-mono text-[9px] uppercase tracking-[0.24em] text-paper/40">{t("update.sync.title")}</p>
-            <SyncPanel />
-          </div>
-        )}
       </Sec>
 
       {/* ═══ CHANNEL ═══ */}

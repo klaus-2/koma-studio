@@ -25,7 +25,7 @@ interface CleanerStageItemProps {
   img: LoadedImage;
   index: number;
   cleanerRunMetaByImage: Record<string, CleanerRunMeta | undefined>;
-  cleanerDetectionsByImage: Record<string, any[]>;
+  cleanerDetectionsByImage: Record<string, AioTextRegion[]>;
   cleanerSelectedRegionByImage: Record<string, string | null>;
   cleanerHealingBusyByImage: Record<string, boolean>;
   cleanerShowOverlays: boolean;
@@ -35,7 +35,7 @@ interface CleanerStageItemProps {
   resolvedAioAreaSelectionShapeKind: "square" | "rounded";
   renderDefaultStyle: RenderTextStyle;
   renderFontRefreshToken: number;
-  availableRenderFonts: any[];
+  availableRenderFonts: string[];
   isCompactViewport: boolean;
   manualImageBrushOpacity: number;
   manualImageBrushBlur: number;
@@ -45,7 +45,7 @@ interface CleanerStageItemProps {
   segmentEditTool: SegmentEditTool | undefined;
   segmentBrushSize: number;
   inlineEditorShortcutRequestKey: string | null;
-  textFillSwatches: any[];
+  textFillSwatches: string[];
   viewMode: "long_strip" | "paginated";
   onSelect: (id: string) => void;
   onSelectRegion: (imageId: string, regionId: string | null) => void;
@@ -110,7 +110,7 @@ export const CleanerStageItem = memo(function CleanerStageItem({
     <RenderTextPreview
       key={`${img.id}-cleaner`}
       label={`#${index + 1} — ${img.file.name}`}
-      image={img as any}
+      image={img}
       previewSrc={getPreviewSrc(img)}
       viewMode={viewMode}
       active={resolvedActiveId === img.id}

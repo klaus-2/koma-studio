@@ -1,3 +1,4 @@
+import type { RenderTextStyle } from '../../../utils/renderText';
 import { useCallback } from 'react';
 
 import { useI18n } from '../../../i18n';
@@ -244,7 +245,7 @@ export function useDashboardPsdDownload({
       await document.fonts.ready;
     }
 
-    const baseRenderRegions = regions.map((item) => applyRenderDefaultsToRegion(item, renderDefaultStyle as any, applyDetectedGradientToStyle, undefined, targetLanguage));
+    const baseRenderRegions = regions.map((item) => applyRenderDefaultsToRegion(item, renderDefaultStyle as RenderTextStyle, applyDetectedGradientToStyle, undefined, targetLanguage));
     const renderRegions = target === 'rendered'
       ? [
         ...baseRenderRegions,
@@ -252,14 +253,14 @@ export function useDashboardPsdDownload({
           baseRenderRegions,
           imgData.width,
           imgData.height,
-          renderDefaultStyle as any,
+          renderDefaultStyle as RenderTextStyle,
           translationNotesEnabled,
         ),
       ]
       : baseRenderRegions;
     await Promise.all(
       renderRegions.map(async (region) => {
-        const style = cloneRenderStyle(region.renderStyle ?? (renderDefaultStyle as any));
+        const style = cloneRenderStyle(region.renderStyle ?? (renderDefaultStyle as RenderTextStyle));
         await ensureCanvasFontLoaded(style, region.renderTextStyleRanges);
       }),
     );
@@ -270,7 +271,7 @@ export function useDashboardPsdDownload({
       renderRegions.map(async (region, index): Promise<PsdTextLayerEntry | null> => {
         const text = getRegionTextForOverlayTarget(region, target);
         if (!text) return null;
-        const style = cloneRenderStyle(region.renderStyle ?? (renderDefaultStyle as any));
+        const style = cloneRenderStyle(region.renderStyle ?? (renderDefaultStyle as RenderTextStyle));
         const [x1, y1, x2, y2] = region.bbox;
         const scaledBbox: [number, number, number, number] = [
           Math.round(x1 * scaleX),
@@ -428,10 +429,9 @@ export function useDashboardPsdDownload({
         setTypographerSessionSourceType(targetImage.id, sourceType);
         sourceBlobForExport = sourceFile;
       }
-      if (mode === "translator" && useTranslatorStore.getState().translatorProcessedBaseByImage[targetImage.id]) {
-        sourceBlobForExport = await dataUrlToBlob(
-          useTranslatorStore.getState().translatorProcessedBaseByImage[targetImage.id]!,
-        );
+      const processedBase = useTranslatorStore.getState().translatorProcessedBaseByImage[targetImage.id];
+      if (mode === "translator" && processedBase) {
+        sourceBlobForExport = await dataUrlToBlob(processedBase);
       }
       const sourceFileForExport = sourceBlobForExport instanceof File
         ? sourceBlobForExport
@@ -454,7 +454,7 @@ export function useDashboardPsdDownload({
           mode === 'translator'
             ? (useTranslatorStore.getState().translatorDetectionsByImage[targetImage.id] ?? [])
             : (useRegionEditorStore.getState().aioDetectionsByImage[targetImage.id] ?? [])
-        ).map((region) => applyRenderDefaultsToRegion(region, renderDefaultStyle as any, applyDetectedGradientToStyle, undefined, targetLanguage));
+        ).map((region) => applyRenderDefaultsToRegion(region, renderDefaultStyle as RenderTextStyle, applyDetectedGradientToStyle, undefined, targetLanguage));
         if (regions.length > 0) {
           const textLayerEntries: PsdTextLayerEntry[] = [];
           if (mode === 'aio' && downloadPsdIncludeRawTextLayer) {

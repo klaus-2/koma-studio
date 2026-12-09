@@ -6,7 +6,6 @@ import type {
   UpdaterListener,
   UpdaterStatusPayload,
 } from "./desktop-events";
-import type { UpdaterSyncLogListener } from "./updaterSync";
 import type {
   BloggerConfig,
   BloggerConnectionResult,
@@ -922,14 +921,6 @@ export interface IDesktopBridge {
     start(payload: DesktopWatchStartPayload): Promise<DesktopWatchStartResult>;
     stop(): Promise<void>;
   };
-}
-
-export interface IUpdaterSyncBridge {
-  start(): Promise<unknown>;
-  cancel(): Promise<unknown>;
-  rebuildAndRestart(): Promise<unknown>;
-  getStatus(): Promise<unknown>;
-  on(listener: UpdaterSyncLogListener): () => void;
 }
 
 export interface IUpdaterBridge {

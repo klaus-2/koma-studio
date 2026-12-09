@@ -458,7 +458,8 @@ export const drawRenderedTextInRegion = (
     let angle = ((style.circularStartAngle || -90) * Math.PI) / 180 - (totalArc / Math.max(1, radius)) / 2;
 
     for (let index = 0; index < glyphSegments.length; index += 1) {
-      const segment = glyphSegments[index]!;
+      const segment = glyphSegments[index];
+      if (!segment) continue;
       const glyphAngle = segment.measuredWidth / Math.max(1, radius);
       const charAngle = angle + glyphAngle / 2;
       const drawX = centerX + Math.cos(charAngle) * radius;
@@ -513,7 +514,8 @@ export const drawRenderedTextInRegion = (
         ? drawLeft + (layout.placements[columnIndex]?.x ?? 0)
         : drawLeft + (columnIndex * columnAdvance) + (columnAdvance / 2);
       for (let rowIndex = 0; rowIndex < glyphs.length; rowIndex += 1) {
-        const segment = glyphs[rowIndex]!;
+        const segment = glyphs[rowIndex];
+        if (!segment) continue;
         if (!segment.text) continue;
         const drawY = drawTop + (rowIndex * layout.lineHeight);
         drawStyledSegment(
@@ -568,7 +570,8 @@ export const drawRenderedTextInRegion = (
 
   if (hasStyledSegments && !canBatchHorizontalLines(layout, style)) {
     for (let index = 0; index < layout.placements.length; index += 1) {
-      const placement = layout.placements[index]!;
+      const placement = layout.placements[index];
+      if (!placement) continue;
       const lineY = drawTop + placement.y;
       const segments = placement.segments ?? [];
       let cursorX = localX1 + placement.x;
@@ -644,7 +647,8 @@ export const drawRenderedTextInRegion = (
         boxHeight,
       );
       for (let index = 0; index < layout.placements.length; index += 1) {
-        const placement = layout.placements[index]!;
+        const placement = layout.placements[index];
+        if (!placement) continue;
         const lineY = drawTop + placement.y + layer.offsetY;
         let drawX = localX1 + placement.x + layer.offsetX;
         if (style.alignment === "center") {
@@ -681,7 +685,8 @@ export const drawRenderedTextInRegion = (
   }
 
   for (let index = 0; index < layout.placements.length; index += 1) {
-    const placement = layout.placements[index]!;
+    const placement = layout.placements[index];
+    if (!placement) continue;
     const lineY = drawTop + placement.y;
     let drawX = localX1 + placement.x;
     if (style.alignment === "center") {

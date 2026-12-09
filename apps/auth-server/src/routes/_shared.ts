@@ -204,6 +204,14 @@ export const sendHttpErrorResponse = (
 
   const shape = readHttpErrorShape(error);
   const status = shape?.status ?? shape?.statusCode;
+  if (status === 401) {
+    res.status(401).json({
+      error: error instanceof Error && error.message ? error.message : "Authentication required.",
+      code: "AUTH_UNAUTHORIZED",
+    });
+    return;
+  }
+
   if (status === 413 || shape?.type === "entity.too.large") {
     res.status(413).json({
       error: "Request body too large.",

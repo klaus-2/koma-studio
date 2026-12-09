@@ -59,7 +59,8 @@ export const loadTypographySession = async (imageFingerprint: string): Promise<T
   const db = await openDatabase();
   if (!db) {
     const fallback = readFallbackStore();
-    return fallback[imageFingerprint] ? cloneSession(fallback[imageFingerprint]!) : null;
+    const session = fallback[imageFingerprint];
+  return session ? cloneSession(session) : null;
   }
 
   return new Promise((resolve) => {

@@ -4,10 +4,8 @@ import { KomaDialog } from "@koma/ui/components/dialog";
 import { useI18n } from "../../../i18n";
 import { btnGhost, btnPrimary } from "../../system/v2/kit";
 import { describeUpdaterAction } from "../update-action";
-import SyncPanelNoir from "./SyncPanelNoir";
 import { LazyReleaseNotesMarkdown } from "../LazyReleaseNotesMarkdown";
 import UpdaterDownloadProgress from "../UpdaterDownloadProgress";
-import { isSourceSyncVisible } from "../../../hooks/useUpdaterSync";
 import type { UseUpdaterApi } from "../../../hooks/useUpdater";
 
 interface UpdateModalProps {
@@ -170,8 +168,6 @@ export const UpdateModalNoir = ({
             </p>
           )}
         </div>
-
-        {isSourceSyncVisible() && <SyncPanelNoir />}
       </div>
 
       {/* Footer */}

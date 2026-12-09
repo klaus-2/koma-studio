@@ -45,7 +45,7 @@ interface DashboardModelManagersProps {
   setEnhanceModelManagerOpen: React.Dispatch<React.SetStateAction<boolean>>;
   enhanceModelId: string;
   setEnhanceModelId: React.Dispatch<React.SetStateAction<string>>;
-  importOnnxModelFromStorage: (model: any) => Promise<unknown>;
+  importOnnxModelFromStorage: (model: Parameters<typeof import('../../models/model-storage').importOnnxModelFromStorage>[0]) => Promise<unknown>;
   refreshModelState: () => Promise<unknown>;
 }
 

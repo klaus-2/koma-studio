@@ -1,3 +1,4 @@
+import { hasDirectoryPicker } from '@shared/fs-access';
 import {
   materializePageForProcessing,
   releasePage,
@@ -672,4 +673,4 @@ export const cropSegmentsFromCanvas = async (
 
 export const canUseDirectoryPicker = (): boolean =>
   typeof window !== 'undefined'
-  && typeof (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function';
+  && hasDirectoryPicker(window);

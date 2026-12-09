@@ -1,5 +1,6 @@
 import type express from "express";
 import type { Request, Response } from "express";
+import { requireAuthUser } from "../auth/require-user.js";
 
 import { authenticateBearerToken } from "../auth/middleware.js";
 import { asyncHandler } from "../http/async-handler.js";
@@ -45,7 +46,7 @@ import {
 
 export function registerFeedRoutes(app: express.Express): void {
     app.get("/api/feed/profile", authenticateBearerToken, requireNoActiveBan, asyncHandler(async (req: Request, res: Response) => {
-      const profile = await getFeedProfile(req.authUser!.sub);
+      const profile = await getFeedProfile(requireAuthUser(req).sub);
       return res.status(200).json(profile);
     }));
 
@@ -56,9 +57,10 @@ export function registerFeedRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       asyncHandler(async (req: Request, res: Response) => {
+        const authUser = requireAuthUser(req);
         try {
         const profile = await upsertFeedProfile(
-          req.authUser!.sub,
+          authUser.sub,
           req.body,
           resolveLocaleFromHeaders(req.headers),
         );
@@ -72,8 +74,9 @@ export function registerFeedRoutes(app: express.Express): void {
     );
 
     app.get("/api/feed/posts", authenticateBearerToken, requireNoActiveBan, asyncHandler(async (req: Request, res: Response) => {
+      const authUser = requireAuthUser(req);
       try {
-        const viewer = await ensureFeedViewerContext(req.authUser!.sub);
+        const viewer = await ensureFeedViewerContext(authUser.sub);
         const typeRaw = typeof req.query.type === "string" ? req.query.type.trim() : "all";
         const type = typeRaw === "recruitment" || typeRaw === "showcase" ? typeRaw : "all";
         const mine = req.query.mine === "true";
@@ -94,8 +97,9 @@ export function registerFeedRoutes(app: express.Express): void {
       requireNoActiveBan,
       requireVerifiedEmail,
       asyncHandler(async (req: Request, res: Response) => {
+        const authUser = requireAuthUser(req);
         try {
-          const viewer = await ensureFeedViewerContext(req.authUser!.sub);
+          const viewer = await ensureFeedViewerContext(authUser.sub);
           const post = await createFeedPost(viewer, req.body, {
             maxLinks: env.feedMaxLinksPerPost,
             maxMediaItems: env.feedMaxMediaItems,
@@ -118,8 +122,9 @@ export function registerFeedRoutes(app: express.Express): void {
       requireNoActiveBan,
       requireVerifiedEmail,
       asyncHandler(async (req: Request, res: Response) => {
+        const authUser = requireAuthUser(req);
         try {
-          const viewer = await ensureFeedViewerContext(req.authUser!.sub);
+          const viewer = await ensureFeedViewerContext(authUser.sub);
           const post = await updateFeedPost(viewer, req.body, {
             autoFlagScoreThreshold: env.feedAutoFlagScoreThreshold,
           });
@@ -140,8 +145,9 @@ export function registerFeedRoutes(app: express.Express): void {
       requireNoActiveBan,
       requireVerifiedEmail,
       asyncHandler(async (req: Request, res: Response) => {
+        const authUser = requireAuthUser(req);
         try {
-          const viewer = await ensureFeedViewerContext(req.authUser!.sub);
+          const viewer = await ensureFeedViewerContext(authUser.sub);
           const post = await updateFeedPost(viewer, {
             ...asObject(req.body),
             id: req.params.postId,
@@ -158,8 +164,9 @@ export function registerFeedRoutes(app: express.Express): void {
     );
 
     app.get("/api/feed/posts/:postId", authenticateBearerToken, requireNoActiveBan, asyncHandler(async (req: Request, res: Response) => {
+      const authUser = requireAuthUser(req);
       try {
-        const viewer = await ensureFeedViewerContext(req.authUser!.sub);
+        const viewer = await ensureFeedViewerContext(authUser.sub);
         const postId = req.params.postId ?? "";
         const post = await getFeedPostDetail(viewer, postId);
         return res.status(200).json(post);
@@ -178,8 +185,9 @@ export function registerFeedRoutes(app: express.Express): void {
       requireNoActiveBan,
       requireVerifiedEmail,
       asyncHandler(async (req: Request, res: Response) => {
+        const authUser = requireAuthUser(req);
         try {
-          const viewer = await ensureFeedViewerContext(req.authUser!.sub);
+          const viewer = await ensureFeedViewerContext(authUser.sub);
           const postId = req.params.postId ?? "";
           const application = await createFeedApplication(viewer, postId, req.body);
           const post = await getFeedPostDetail(viewer, postId);
@@ -212,7 +220,7 @@ export function registerFeedRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       asyncHandler(async (req: Request, res: Response) => {
-        const applications = await listSentFeedApplications(req.authUser!.sub);
+        const applications = await listSentFeedApplications(requireAuthUser(req).sub);
         return res.status(200).json({ applications });
       }),
     );
@@ -222,7 +230,7 @@ export function registerFeedRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       asyncHandler(async (req: Request, res: Response) => {
-        const viewer = await ensureFeedViewerContext(req.authUser!.sub);
+        const viewer = await ensureFeedViewerContext(requireAuthUser(req).sub);
         const applications = await listReceivedFeedApplications(viewer);
         return res.status(200).json({ applications });
       }),
@@ -235,8 +243,9 @@ export function registerFeedRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       asyncHandler(async (req: Request, res: Response) => {
+        const authUser = requireAuthUser(req);
         try {
-          const viewer = await ensureFeedViewerContext(req.authUser!.sub);
+          const viewer = await ensureFeedViewerContext(authUser.sub);
           const applicationId = req.params.applicationId ?? "";
           const application = await updateFeedApplication(viewer, applicationId, req.body);
           return res.status(200).json(application);
@@ -256,13 +265,14 @@ export function registerFeedRoutes(app: express.Express): void {
       requireNoActiveBan,
       requireVerifiedEmail,
       asyncHandler(async (req: Request, res: Response) => {
+        const authUser = requireAuthUser(req);
         try {
           const body = asObject(req.body);
           const postId = typeof body?.postId === "string" ? body.postId.trim() : "";
           if (!postId) {
             return res.status(400).json({ error: tServer(resolveLocaleFromHeaders(req.headers), "feed.error.postIdRequired") });
           }
-          const report = await createFeedReport(req.authUser!.sub, postId, body);
+          const report = await createFeedReport(authUser.sub, postId, body);
           if (env.feedModerationDiscordWebhookUrl) {
             const webhookResult = await sendDiscordWebhook(
               env.feedModerationDiscordWebhookUrl,
@@ -304,13 +314,14 @@ export function registerFeedRoutes(app: express.Express): void {
       requireNoActiveBan,
       requireModerationAccess,
       asyncHandler(async (req: Request, res: Response) => {
+        const authUser = requireAuthUser(req);
         try {
           const body = asObject(req.body);
           const reportId = typeof body?.id === "string" ? body.id.trim() : "";
           if (!reportId) {
             return res.status(400).json({ error: tServer(resolveLocaleFromHeaders(req.headers), "feed.error.reportIdRequired") });
           }
-          const report = await updateFeedReport(req.authUser!.sub, reportId, body);
+          const report = await updateFeedReport(authUser.sub, reportId, body);
           return res.status(200).json(report);
         } catch (error) {
           return res.status(400).json({
@@ -326,7 +337,7 @@ export function registerFeedRoutes(app: express.Express): void {
       requireNoActiveBan,
       requireModerationAccess,
       asyncHandler(async (req: Request, res: Response) => {
-        const viewer = await ensureFeedViewerContext(req.authUser!.sub);
+        const viewer = await ensureFeedViewerContext(requireAuthUser(req).sub);
         const typeRaw = typeof req.query.type === "string" ? req.query.type.trim() : "all";
         const type = typeRaw === "recruitment" || typeRaw === "showcase" ? typeRaw : "all";
         const posts = await listFeedPosts({ viewer, type, mine: false });
@@ -342,8 +353,9 @@ export function registerFeedRoutes(app: express.Express): void {
       requireNoActiveBan,
       requireModerationAccess,
       asyncHandler(async (req: Request, res: Response) => {
+        const authUser = requireAuthUser(req);
         try {
-          const viewer = await ensureFeedViewerContext(req.authUser!.sub);
+          const viewer = await ensureFeedViewerContext(authUser.sub);
           const post = await updateFeedPost(viewer, req.body, {
             autoFlagScoreThreshold: env.feedAutoFlagScoreThreshold,
           });
@@ -379,6 +391,7 @@ export function registerFeedRoutes(app: express.Express): void {
       requireNoActiveBan,
       requireBanManagementAccess,
       asyncHandler(async (req: Request, res: Response) => {
+        const authUser = requireAuthUser(req);
         try {
           const body = asObject(req.body);
           const targetUserId = typeof body?.targetUserId === "string" ? body.targetUserId.trim() : "";
@@ -404,7 +417,7 @@ export function registerFeedRoutes(app: express.Express): void {
               ];
           const activeBan = await createBanForUser({
             targetUserId,
-            actorUserId: req.authUser!.sub,
+            actorUserId: authUser.sub,
             scope,
             reason,
             evidence,

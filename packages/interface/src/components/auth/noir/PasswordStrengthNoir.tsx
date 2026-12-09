@@ -6,6 +6,9 @@ import {
   evaluatePasswordStrength,
 } from "../passwordStrengthModel";
 
+const FALLBACK_PASSWORD_LEVEL = PASSWORD_LEVELS[0];
+if (!FALLBACK_PASSWORD_LEVEL) throw new Error("password levels are unavailable");
+
 const LEVEL_COLORS = [
   "var(--noir-crimson)",
   "var(--noir-gold)",
@@ -22,7 +25,7 @@ export function PasswordStrengthNoir({ password }: { password: string }) {
   );
   if (!password) return null;
 
-  const cfgColor = LEVEL_COLORS[Math.max(level, 0)]!;
+  const cfgColor = LEVEL_COLORS[Math.max(level, 0)] ?? LEVEL_COLORS[0];
 
   return (
       <AnimatePresence>
@@ -47,7 +50,7 @@ export function PasswordStrengthNoir({ password }: { password: string }) {
           </div>
 
           <p className="mt-2 font-mono text-[10px] font-bold uppercase tracking-[0.22em]" style={{ color: cfgColor }}>
-            {t(PASSWORD_LEVELS[Math.max(level, 0)]!.labelKey)}
+            {t((PASSWORD_LEVELS[Math.max(level, 0)] ?? (FALLBACK_PASSWORD_LEVEL as NonNullable<typeof FALLBACK_PASSWORD_LEVEL>)).labelKey)}
           </p>
 
           <ul className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1.5">

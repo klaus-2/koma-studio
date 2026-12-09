@@ -35,7 +35,9 @@ export function useAioManualStageSkip({
       return;
     }
     const stageIndex = clamp(progress.currentIndex, 0, AIO_MANUAL_STAGE_ORDER.length - 1);
-    const stageLabel = getAioPipelineStageLabels(t)[AIO_MANUAL_STAGE_ORDER[stageIndex]!];
+    const stageKey = AIO_MANUAL_STAGE_ORDER[stageIndex];
+    if (!stageKey) return;
+    const stageLabel = getAioPipelineStageLabels(t)[stageKey];
     completeManualStageForImage(activeId, stageIndex, 'skipped');
     setStatusMessage(t('dashboard.aio.manualStageSkipped', { stage: stageLabel }));
   }, [activeId, completeManualStageForImage, setStatusMessage, t]);

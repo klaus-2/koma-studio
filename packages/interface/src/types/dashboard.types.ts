@@ -1,5 +1,5 @@
-import type { IDesktopFontEntry } from "../types";
 import type { LucideIcon } from "lucide-react";
+import type { IDesktopFontEntry } from "../types";
 import type { FreeProviderDraftValue } from "../models/freeAiProviderCatalog";
 import type { AioStageKey, AioStageSelection } from "./aioModelPresets";
 import type { DetectedRenderTextMode, RenderTextMode } from "../utils/renderModes";

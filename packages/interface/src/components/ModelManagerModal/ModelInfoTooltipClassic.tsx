@@ -96,7 +96,7 @@ export const ModelInfoTooltipClassic = ({ model }: ModelInfoTooltipProps) => {
                   e.stopPropagation();
                   const openExternal = desktopBridge.desktop?.openExternal;
                   if (typeof openExternal === 'function') {
-                    await openExternal(model.docsUrl!);
+                    await openExternal(model.docsUrl ?? "");
                   } else {
                     window.open(model.docsUrl, '_blank', 'noopener,noreferrer');
                   }

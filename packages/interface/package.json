@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Interface única KŌMA (base v2) — consumida pelos shells electron e tauri. Fase 3, waves 1+ preenchem este package.",
+  "description": "Interface única KŌMA (base v2) — consumida pelo shell tauri. Fase 3, waves 1+ preenchem este package.",
   "exports": {
     "./adapters/*": "./src/adapters/*.ts",
     "./lib/*": "./src/lib/*.ts",

@@ -3,13 +3,9 @@ import { runInThisContext } from "node:vm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_THEME_FAMILY, THEME_FAMILIES, isThemeFamilyId } from "@koma/ui/themes/registry";
-import electronThemeBootstrap from "../../../apps/electron/public/theme-bootstrap.js?raw";
 import tauriThemeBootstrap from "../../../apps/tauri/public/theme-bootstrap.js?raw";
 
-const THEME_BOOTSTRAP_SOURCES = {
-  electron: electronThemeBootstrap,
-  tauri: tauriThemeBootstrap,
-} as const;
+const THEME_BOOTSTRAP_SOURCE = tauriThemeBootstrap;
 
 // The vitest jsdom env has no storage backend (same as
 // useDashboardProcessingStats.test.ts) — Map-backed stub keeps the
@@ -134,20 +130,18 @@ describe("pre-paint theme bootstrap", () => {
     vi.resetModules();
   });
 
-  it.each(["electron", "tauri"] as const)(
-    "paints the store default before hydration in apps/%s",
-    async (shell) => {
-      const { useThemeStore } = await import("@koma/ui/stores/theme-store");
-      const source = THEME_BOOTSTRAP_SOURCES[shell];
-      const root = document.documentElement;
-      root.removeAttribute("data-theme");
-      root.removeAttribute("data-theme-family");
-      root.classList.remove("dark", "light");
+  it("paints the store default before hydration in apps/tauri", async () => {
+    const { useThemeStore } = await import("@koma/ui/stores/theme-store");
+    const root = document.documentElement;
+    root.removeAttribute("data-theme");
+    root.removeAttribute("data-theme-family");
+    root.classList.remove("dark", "light");
 
-      runInThisContext(source, { filename: `apps/${shell}/public/theme-bootstrap.js` });
+    runInThisContext(THEME_BOOTSTRAP_SOURCE, {
+      filename: "apps/tauri/public/theme-bootstrap.js",
+    });
 
-      expect(root.getAttribute("data-theme")).toBe(useThemeStore.getState().theme);
-      expect(root.getAttribute("data-theme-family")).toBe(useThemeStore.getState().family);
-    },
-  );
+    expect(root.getAttribute("data-theme")).toBe(useThemeStore.getState().theme);
+    expect(root.getAttribute("data-theme-family")).toBe(useThemeStore.getState().family);
+  });
 });

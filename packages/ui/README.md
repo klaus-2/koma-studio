@@ -1,6 +1,6 @@
 # @koma/ui
 
-Design system shared between `apps/electron` and `apps/tauri`. Consumed as
+Design system consumed by `apps/tauri`. Used as
 **raw TS/CSS source** (no build), same pattern as `@koma/types`.
 
 ## Contents

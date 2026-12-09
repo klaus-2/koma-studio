@@ -80,7 +80,7 @@ function useCompatValue<Value>(
 ): Value {
   return useInfoNavStore((state) =>
     selector(
-      state as unknown as GuideStoreCompat,
+      state as GuideStoreCompat,
     ),
   );
 }

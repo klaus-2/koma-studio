@@ -1,5 +1,6 @@
 import type express from "express";
 import type { Request, Response } from "express";
+import { requireAuthUser } from "../auth/require-user.js";
 
 import { authenticateBearerToken } from "../auth/middleware.js";
 import { asyncHandler } from "../http/async-handler.js";
@@ -68,10 +69,10 @@ export function registerAdminRoutes(app: express.Express): void {
       requireNoActiveBan,
       requireAdminPanelAccess,
       asyncHandler(async (req: Request, res: Response) => {
-        const viewer = await ensureFeedViewerContext(req.authUser!.sub);
+        const viewer = await ensureFeedViewerContext(requireAuthUser(req).sub);
         const [overview, authenticatedUser] = await Promise.all([
           getAdminOverview(),
-          getUserById(req.authUser!.sub),
+          getUserById(requireAuthUser(req).sub),
         ]);
 
         if (!authenticatedUser) {
@@ -129,8 +130,9 @@ export function registerAdminRoutes(app: express.Express): void {
       requireNoActiveBan,
       requireManageUsersAccess,
       asyncHandler(async (req: Request, res: Response) => {
+        const authUser = requireAuthUser(req);
         try {
-          const actor = await ensureFeedViewerContext(req.authUser!.sub);
+          const actor = await ensureFeedViewerContext(authUser.sub);
           const userId = typeof req.params.userId === "string" ? req.params.userId : "";
           const payload = await updateAdminUser(
             userId,
@@ -175,7 +177,7 @@ export function registerAdminRoutes(app: express.Express): void {
       requireNoActiveBan,
       requireAdminPanelAccess,
       asyncHandler(async (req: Request, res: Response) => {
-        const viewer = await ensureFeedViewerContext(req.authUser!.sub);
+        const viewer = await ensureFeedViewerContext(requireAuthUser(req).sub);
         const typeRaw = typeof req.query.type === "string" ? req.query.type.trim() : "all";
         const type = typeRaw === "recruitment" || typeRaw === "showcase" ? typeRaw : "all";
         const posts = await listFeedPosts({ viewer, type, mine: false });
@@ -191,8 +193,9 @@ export function registerAdminRoutes(app: express.Express): void {
       requireNoActiveBan,
       requireModerationAccess,
       asyncHandler(async (req: Request, res: Response) => {
+        const authUser = requireAuthUser(req);
         try {
-          const viewer = await ensureFeedViewerContext(req.authUser!.sub);
+          const viewer = await ensureFeedViewerContext(authUser.sub);
           const post = await updateFeedPost(
             viewer,
             {
@@ -231,9 +234,10 @@ export function registerAdminRoutes(app: express.Express): void {
       requireNoActiveBan,
       requireModerationAccess,
       asyncHandler(async (req: Request, res: Response) => {
+        const authUser = requireAuthUser(req);
         try {
           const reportId = typeof req.params.reportId === "string" ? req.params.reportId : "";
-          const report = await updateFeedReport(req.authUser!.sub, reportId, req.body);
+          const report = await updateFeedReport(authUser.sub, reportId, req.body);
           return res.status(200).json(report);
         } catch (error) {
           return res.status(400).json({
@@ -266,6 +270,7 @@ export function registerAdminRoutes(app: express.Express): void {
       requireNoActiveBan,
       requireBanManagementAccess,
       asyncHandler(async (req: Request, res: Response) => {
+        const authUser = requireAuthUser(req);
         try {
           const body = asObject(req.body);
           const targetUserId = typeof body?.targetUserId === "string" ? body.targetUserId.trim() : "";
@@ -292,7 +297,7 @@ export function registerAdminRoutes(app: express.Express): void {
               ];
           const activeBan = await createBanForUser({
             targetUserId,
-            actorUserId: req.authUser!.sub,
+            actorUserId: authUser.sub,
             scope,
             reason,
             evidence,

@@ -1,3 +1,4 @@
+import type { useRegionEditorStore } from '../../pages/dashboard/stores/region-editor-store';
 import { memo } from "react";
 import { useI18n } from "../../i18n";
 import { EMPTY_REGIONS, EMPTY_SELECTED_REGION_IDS } from "../../utils/dashboardRenderUtils";
@@ -10,20 +11,20 @@ interface TypesetterStageItemProps {
   index: number;
   getAioDownloadItemForImage: (imageId: string) => { previewUrl?: string } | undefined;
   getPreviewSrc: (img: LoadedImage) => string;
-  aioDetectionsByImage: Record<string, any[]>;
+  aioDetectionsByImage: Record<string, AioTextRegion[]>;
   aioSelectedRegionByImage: Record<string, string | null>;
   resolvedActiveId: string | null;
   subMode: SubMode;
   typographerSelectionTool: string;
   renderDefaultStyle: RenderTextStyle;
   renderFontRefreshToken: number;
-  availableRenderFonts: any[];
+  availableRenderFonts: string[];
   isCompactViewport: boolean;
   inlineEditorShortcutRequestKey: string | null;
-  textFillSwatches: any[];
+  textFillSwatches: string[];
   translationNotesEnabled: boolean;
   typographerMultiSelectedByImage: Record<string, string[]>;
-  typographyPresetList: any[];
+  typographyPresetList: ReturnType<typeof useRegionEditorStore.getState>["typographyPresetState"]["presets"];
   viewMode: "long_strip" | "paginated";
   onSelect: (id: string) => void;
   onSelectRegion: (imageId: string, regionId: string | null) => void;
@@ -31,7 +32,7 @@ interface TypesetterStageItemProps {
   onClearTypographerMultiSelect: (imageId: string) => void;
   onRegionsChange: (
     imageId: string,
-    nextRegions: any[],
+    nextRegions: AioTextRegion[],
     selectedRegionIdOverride?: string | null,
   ) => void;
   onRefineActiveShape: () => void;
@@ -80,7 +81,7 @@ export const TypesetterStageItem = memo(function TypesetterStageItem({
     <RenderTextPreview
       key={`${img.id}-typesetter`}
       label={`#${index + 1} — ${img.file.name}`}
-      image={img as any}
+      image={img}
       previewSrc={typesetterPreviewSrc}
       viewMode={viewMode}
       active={resolvedActiveId === img.id}

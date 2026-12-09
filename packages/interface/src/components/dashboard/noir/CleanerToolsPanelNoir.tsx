@@ -105,7 +105,7 @@ export default function CleanerToolsPanel(props: CleanerToolsPanelProps) {
   const isAutomaticAi = cleanerMode === 'automatic_ai';
   const isAiSfx = cleanerMode === 'ai_sfx';
 
-  const selectVal = (opts: any[], v: string) => (opts.some((o) => o.key === v) ? v : '');
+  const selectVal = (opts: Array<{ key: string }>, v: string) => (opts.some((o) => o.key === v) ? v : '');
 
   return (
     <div className="font-display text-paper">

@@ -1,3 +1,4 @@
+import type { LucideIcon } from "lucide-react";
 import React from 'react';
 import { m } from 'framer-motion';
 import { AlertTriangle, Copy, Download, Eraser, FolderOpen, Languages, Type } from 'lucide-react';
@@ -111,7 +112,7 @@ export default function TranslatorTextStage(props: TranslatorTextStageProps) {
 }
 
 function PanelHead({ icon: Icon, title, desc, tone, badge }: {
-  icon: any; title: string; desc: string; tone: 'crimson' | 'mint'; badge?: string;
+  icon: LucideIcon; title: string; desc: string; tone: 'crimson' | 'mint'; badge?: string;
 }) {
   const c = tone === 'mint' ? 'bg-mint/12 text-mint' : 'bg-crimson/12 text-crimson';
   return (

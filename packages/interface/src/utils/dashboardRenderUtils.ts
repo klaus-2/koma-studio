@@ -1,3 +1,4 @@
+import type { AioTextRegion } from '../types/dashboard.types';
 export const isAbortError = (error: unknown): boolean =>
   error instanceof DOMException
     ? error.name === 'AbortError'
@@ -26,7 +27,7 @@ export interface AioExecutionStatus {
   label: string;
 }
 
-export const EMPTY_REGIONS: any[] = [];
+export const EMPTY_REGIONS: AioTextRegion[] = [];
 export const EMPTY_SELECTED_REGION_IDS: string[] = [];
 
 export const resolveCurrentFreeProviderModel = (

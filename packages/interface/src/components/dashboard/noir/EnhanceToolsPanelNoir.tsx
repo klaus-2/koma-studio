@@ -449,7 +449,7 @@ export default function EnhanceToolsPanel({
                     onClick={() => {
                       if (desktopBridge.desktop?.openCommunityLink) {
                         void desktopBridge.desktop.openCommunityLink(
-                          selectedEnhanceModel.docsUrl!,
+                          selectedEnhanceModel.docsUrl ?? "",
                         );
                         return;
                       }

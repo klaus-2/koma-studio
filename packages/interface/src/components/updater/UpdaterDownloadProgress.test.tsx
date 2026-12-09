@@ -23,10 +23,6 @@ vi.mock("../../hooks/useUpdater", async (importOriginal) => {
   };
 });
 
-vi.mock("../../hooks/useUpdaterSync", () => ({
-  isSourceSyncVisible: () => false,
-}));
-
 const setProgress = (next: Partial<UpdaterProgress>): void => {
   progressState.percent = next.percent ?? 0;
   progressState.transferred = next.transferred ?? 0;

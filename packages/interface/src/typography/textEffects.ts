@@ -87,10 +87,9 @@ export const getNativeTextEffectPreset = (
   presetId: string | undefined | null,
 ): NativeTextEffectPreset => {
   const normalizedId = normalizeNativeTextEffectPresetId(presetId);
-  return (
-    NATIVE_TEXT_EFFECT_PRESETS.find((preset) => preset.id === normalizedId)
-    ?? NATIVE_TEXT_EFFECT_PRESETS[0]!
-  );
+  const fallback = NATIVE_TEXT_EFFECT_PRESETS[0];
+  if (!fallback) throw new Error("native text effect presets are unavailable");
+  return NATIVE_TEXT_EFFECT_PRESETS.find((preset) => preset.id === normalizedId) ?? fallback;
 };
 
 export const cloneShadowLayersList = (

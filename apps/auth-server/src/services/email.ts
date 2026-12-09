@@ -57,6 +57,12 @@ interface EmailLocaleMessages {
 
 const RESEND_API_URL = "https://api.resend.com/emails";
 
+const fallbackMessages = (): EmailLocaleMessages => {
+  const messages = MESSAGES[DEFAULT_EMAIL_LOCALE];
+  if (!messages) throw new Error("default email locale messages are unavailable");
+  return messages;
+};
+
 export const isEmailDeliveryEnabled = (): boolean =>
   Boolean(env.resendApiKey && env.resendFromEmail);
 
@@ -808,7 +814,7 @@ const MESSAGES: Partial<Record<EmailLocale, EmailLocaleMessages>> = {
 };
 
 const resolveMessages = (locale?: EmailLocale | null): EmailLocaleMessages =>
-  MESSAGES[locale ?? DEFAULT_EMAIL_LOCALE] ?? MESSAGES[DEFAULT_EMAIL_LOCALE]!;
+  MESSAGES[locale ?? DEFAULT_EMAIL_LOCALE] ?? fallbackMessages();
 
 export const sendVerificationEmail = async ({
   email,

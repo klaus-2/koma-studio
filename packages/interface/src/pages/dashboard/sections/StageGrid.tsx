@@ -477,7 +477,7 @@ function DashboardStageSection({
       convertRegionShapeById(
         imageId,
         regionId,
-        kind as unknown as Parameters<typeof convertRegionShapeById>[2],
+        kind as Parameters<typeof convertRegionShapeById>[2],
       ),
     [convertRegionShapeById],
   );

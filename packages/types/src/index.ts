@@ -1,6 +1,7 @@
 export * from "./blogger";
 export * from "./auth-disabled";
 export * from "./desktop-api";
+export * from "./fs-access";
 export * from "./desktopSession";
 export * from "./desktop-events";
 export * from "./desktopSessionRecovery";

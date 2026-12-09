@@ -5,7 +5,6 @@
 | Version | Supported |
 | --- | --- |
 | Tauri v2 desktop shell (currently 1.6.x) | ✅ Actively developed — fixes land here |
-| Electron shell (`apps/electron`, 1.3.1) | ❌ Legacy / sunset — unsupported |
 
 The current release is pre-release software. It has not been through a formal
 security audit. Treat it accordingly: don't run it against sensitive data or

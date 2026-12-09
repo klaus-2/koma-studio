@@ -287,7 +287,7 @@ export const EnhanceImageModelManagerModal = ({
                           <button
                             type="button"
                             className={styles.ghostButton}
-                            onClick={() => openModelDocs(entry.model.docsUrl!)}
+                            onClick={() => openModelDocs(entry.model.docsUrl ?? "")}
                           >
                             <ExternalLink size={14} /> {t("modelManager.actions.source")}
                           </button>
@@ -363,7 +363,7 @@ export const EnhanceImageModelManagerModal = ({
                           <button
                             type="button"
                             className={styles.ghostButton}
-                            onClick={() => openModelDocs(entry.model.docsUrl!)}
+                            onClick={() => openModelDocs(entry.model.docsUrl ?? "")}
                           >
                             <ExternalLink size={14} /> {t("modelManager.actions.source")}
                           </button>

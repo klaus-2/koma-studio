@@ -344,6 +344,9 @@ const requireArrayField = (
  * Validates the structural boundary of a persisted `WorkspaceDocumentV1`
  * before restore logic accesses nested arrays or maps.
  */
+const isWorkspaceDocumentV1Shape = (value: unknown): value is WorkspaceDocumentV1 =>
+  isRecord(value) && value.version === WORKSPACE_DOCUMENT_VERSION && typeof value.savedAt === "string";
+
 export const parseWorkspaceDocument = (value: unknown): WorkspaceDocumentV1 => {
   if (!isRecord(value)) {
     throw new WorkspaceDocumentValidationError(
@@ -377,5 +380,8 @@ export const parseWorkspaceDocument = (value: unknown): WorkspaceDocumentV1 => {
   requireRecordField(value, "utility", "document");
   requireRecordField(value, "llm", "document");
 
-  return value as unknown as WorkspaceDocumentV1;
+  if (!isWorkspaceDocumentV1Shape(value)) {
+    throw new WorkspaceDocumentValidationError("Invalid workspace document shape.");
+  }
+  return value;
 };

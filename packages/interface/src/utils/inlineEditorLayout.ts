@@ -114,7 +114,9 @@ export const resolveInlineEditorOffsetFromPoint = (
   textLength: number,
 ): number | null => {
   if (lines.length === 0) return null;
-  let target = lines[0]!;
+  const first = lines[0];
+  if (!first) return null;
+  let target: InlineEditorLineBox = first;
   let verticalDistance = Number.POSITIVE_INFINITY;
 
   for (const line of lines) {

@@ -1,7 +1,7 @@
+import type { TranslationKey } from '@/i18n/messages';
 import { Wand2 } from 'lucide-react';
 
 import { useI18n } from '@/i18n';
-import type { TranslationKey } from '@/i18n/messages';
 import type { AioAiExecutionMode } from '@/utils/imageEditModelConfig';
 import styles from './AioAiModeToggleCard.module.css';
 

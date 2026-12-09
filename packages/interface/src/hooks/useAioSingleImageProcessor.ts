@@ -46,7 +46,7 @@ interface UseAioSingleImageProcessorArgs {
   localApiUrl: string;
   minRegionSize: number;
   renderDefaultStyle: RenderTextStyle;
-  applyDetectedGradientToStyle: (...args: any[]) => any;
+  applyDetectedGradientToStyle: (region: AioTextRegion, style: RenderTextStyle) => RenderTextStyle;
   parseApiError: (response: Response) => Promise<string>;
   getAbortSignal: () => AbortSignal | null;
   onStageStart: (stageKey: AioPipelineSnapshotKey, image: LoadedImage, index: number) => void;

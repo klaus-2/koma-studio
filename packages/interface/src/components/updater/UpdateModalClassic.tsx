@@ -1,10 +1,8 @@
 import { useI18n } from "../../i18n";
 import { KomaDialog } from "@koma/ui/components/dialog";
 import { describeUpdaterAction } from "./update-action";
-import SyncPanelClassic from "./SyncPanelClassic";
 import { LazyReleaseNotesMarkdown } from "./LazyReleaseNotesMarkdown";
 import UpdaterDownloadProgress from "./UpdaterDownloadProgress";
-import { isSourceSyncVisible } from "../../hooks/useUpdaterSync";
 import type { UseUpdaterApi } from "../../hooks/useUpdater";
 
 interface UpdateModalProps {
@@ -155,8 +153,6 @@ export const UpdateModalClassic = ({
             )}
           </div>
         </div>
-
-        {isSourceSyncVisible() && <SyncPanelClassic />}
 
         {/* Actions */}
         <div className="koma-modal__actions">

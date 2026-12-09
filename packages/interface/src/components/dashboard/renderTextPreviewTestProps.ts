@@ -1,5 +1,5 @@
 import type { AioTextRegion } from '../../types/dashboard.types';
-import { DEFAULT_RENDER_STYLE } from '../../constants/dashboard.constants';
+import { DEFAULT_FILTERS, DEFAULT_RENDER_STYLE } from '../../constants/dashboard.constants';
 import type { LoadedImage } from '../../types/dashboard.types';
 import type { RenderTextPreviewInnerProps } from './RenderTextPreview';
 
@@ -7,14 +7,31 @@ type RenderTextPreviewProps = RenderTextPreviewInnerProps;
 
 const EMPTY_REGIONS: AioTextRegion[] = [];
 
-const buildImage = (): LoadedImage =>
-  ({
+const buildImage = (): LoadedImage => {
+  const file = new File([new Uint8Array([1])], 'page-01.png', {
+    type: 'image/png',
+    lastModified: 0,
+  });
+  return {
     id: 'img-1',
-    file: { name: 'page-01.png', type: 'image/png', size: 1, lastModified: 0 },
+    file: {
+      kind: 'direct',
+      name: file.name,
+      type: file.type,
+      size: file.size,
+      lastModified: file.lastModified,
+      resident: file,
+      toBlob: async () => file,
+      dimensions: async () => ({ width: 320, height: 420 }),
+      release: () => undefined,
+    },
     url: 'blob:test',
     width: 320,
     height: 420,
-  }) as unknown as LoadedImage;
+    rotation: 0,
+    filters: DEFAULT_FILTERS,
+  };
+};
 
 export const buildRenderTextPreviewProps = (
   overrides: Partial<RenderTextPreviewProps> = {},

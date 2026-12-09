@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from "express";
+import { requireAuthUser } from "../auth/require-user.js";
 
 import { safeTokenEquals, sha256Hex } from "../utils/crypto.js";
 import { readHeaderValue } from "../utils/http.js";
@@ -446,6 +447,7 @@ export function registerAuthRoutes(app: express.Express): void {
       authenticateBearerToken,
       requireNoActiveBan,
       asyncHandler(async (req: Request, res: Response, next: NextFunction) => {
+        const authUser = requireAuthUser(req);
         try {
           const requestLocale = detectRequestLocale(req);
           if (!isEmailDeliveryEnabled()) {
@@ -455,7 +457,7 @@ export function registerAuthRoutes(app: express.Express): void {
             });
           }
 
-          const userRow = await getUserById(req.authUser!.sub);
+          const userRow = await getUserById(authUser.sub);
           if (!userRow) {
             return res.status(404).json({ error: tServer(resolveLocaleFromHeaders(req.headers), "auth.error.userNotFound") });
           }
@@ -754,7 +756,7 @@ export function registerAuthRoutes(app: express.Express): void {
     );
 
     app.get("/api/auth/verify", authenticateBearerToken, requireNoActiveBan, asyncHandler(async (req: Request, res: Response) => {
-      const userRow = await getUserById(req.authUser!.sub);
+      const userRow = await getUserById(requireAuthUser(req).sub);
       if (!userRow) {
         return res.status(401).json({
           error: tServer(resolveLocaleFromHeaders(req.headers), "auth.error.invalidToken"),

@@ -395,7 +395,7 @@ const SPECIAL_MODES: ReadonlySet<string> = new Set([
   "watermark",
   "optimizer",
 ]);
-const EMPTY_SPECIAL_MODE_STAGE_PROPS = Object.freeze({});
+const EMPTY_SPECIAL_MODE_STAGE_PROPS: Readonly<{ mode?: undefined }> = Object.freeze({});
 
 export function useSpecialModeStageProps({
   stitchBatchPlans,

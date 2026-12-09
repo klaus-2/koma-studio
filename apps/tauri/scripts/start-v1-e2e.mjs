@@ -1,14 +1,12 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const v2Root = path.resolve(__dirname, "..");
-const repoRoot = path.resolve(v2Root, "..");
-const v1Root = process.env.KOMA_V1_ROOT
-  ? path.resolve(process.env.KOMA_V1_ROOT)
-  : path.join(repoRoot, "electron");
+const v1RootRaw = process.env.KOMA_V1_ROOT?.trim();
+if (!v1RootRaw) {
+  console.error("KOMA_V1_ROOT is required: set it to the legacy v1 checkout root for E2E smoke tests.");
+  process.exit(1);
+}
+const v1Root = path.resolve(v1RootRaw);
 const port = process.env.PLAYWRIGHT_V1_PORT ?? "5174";
 const mode = process.env.PLAYWRIGHT_V1_COMMAND ?? "preview";
 const args =

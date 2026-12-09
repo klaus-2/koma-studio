@@ -11,6 +11,9 @@ interface PasswordStrengthProps {
   password: string;
 }
 
+const FALLBACK_PASSWORD_LEVEL = PASSWORD_LEVELS[0];
+if (!FALLBACK_PASSWORD_LEVEL) throw new Error("password levels are unavailable");
+
 const LEVEL_STYLES = [
   {
     gradient: "linear-gradient(90deg,#f43f5e,rgba(244,63,94,0.35))",
@@ -50,11 +53,11 @@ export const PasswordStrengthClassic = ({ password }: PasswordStrengthProps) => 
           <div className="koma-strength__bars">
             {PASSWORD_LEVELS.map((seg, i) => (
               <div key={seg.labelKey} className="koma-strength__seg">
-                <m.div className="koma-strength__segFill" style={{ background: LEVEL_STYLES[i]!.gradient, width: '100%', originX: 0 }} initial={{ scaleX: 0 }} animate={{ scaleX: i <= level ? 1 : 0 }} transition={{ duration: 0.35, delay: i * 0.05 }} />
+                <m.div className="koma-strength__segFill" style={{ background: (LEVEL_STYLES[i] ?? LEVEL_STYLES[0]).gradient, width: '100%', originX: 0 }} initial={{ scaleX: 0 }} animate={{ scaleX: i <= level ? 1 : 0 }} transition={{ duration: 0.35, delay: i * 0.05 }} />
               </div>
             ))}
           </div>
-          {config && <p className={`koma-strength__label ${config.textCls}`}>{t(PASSWORD_LEVELS[level]!.labelKey)}</p>}
+          {config && <p className={`koma-strength__label ${config.textCls}`}>{t((PASSWORD_LEVELS[level] ?? (FALLBACK_PASSWORD_LEVEL as NonNullable<typeof FALLBACK_PASSWORD_LEVEL>)).labelKey)}</p>}
           <ul className="koma-strength__rules">
             {ruleResults.map(({ rule, ok }) => (
               <m.li key={rule.labelKey} className="koma-strength__rule" initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.18 }}>

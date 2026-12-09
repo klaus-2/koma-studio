@@ -4,7 +4,10 @@ import { useI18n } from '@/i18n';
 import { useThemeStore } from '@koma/ui/stores/theme-store';
 import { memoLoad } from '../../utils/lazyModule';
 import { useExportStore } from '../../pages/dashboard/stores/export-store';
-import { useCurrentUtilityWorkspaceStates } from '../../pages/dashboard/hooks/utility-workspaces';
+import {
+  useCurrentUtilityWorkspaceStates,
+  type useSpecialModeStageProps,
+} from '../../pages/dashboard/hooks/utility-workspaces';
 import { getModeLabels } from '../../constants/dashboard.constants';
 import type { ToolMode } from '../../types/dashboard.types';
 import { DashboardLazyFallback } from './DashboardLazyFallback';
@@ -26,11 +29,13 @@ export function preloadSpecialWorkspaces() {
   void loadChapterOptimizerWorkspace().catch(() => { });
 }
 
+type SpecialModeStageProps = ReturnType<typeof useSpecialModeStageProps>['specialModeStageProps'];
+
 const DashboardSpecialModeStage = ({
   props,
   stageMode,
 }: {
-  props: any;
+  props: SpecialModeStageProps;
   stageMode?: ToolMode;
 }) => {
   const { t } = useI18n();
@@ -60,6 +65,15 @@ const DashboardSpecialModeStage = ({
     return variants;
   }, [downloadItems, modeLabels]);
   const {
+    currentWatermarkWorkspaceState: watermarkWorkspaceState,
+    currentOptimizerWorkspaceState: optimizerWorkspaceState,
+  } = useCurrentUtilityWorkspaceStates();
+
+  if (props.mode === undefined) {
+    return null;
+  }
+
+  const {
     mode: immediateMode,
     translatorWorkspaceMode,
     images,
@@ -88,12 +102,8 @@ const DashboardSpecialModeStage = ({
     onWatermarkWorkspaceStateChange,
     onOptimizerWorkspaceStateChange,
   } = props;
-  const {
-    currentWatermarkWorkspaceState: watermarkWorkspaceState,
-    currentOptimizerWorkspaceState: optimizerWorkspaceState,
-  } = useCurrentUtilityWorkspaceStates();
 
-  const mode = (stageMode ?? immediateMode) as ToolMode;
+  const mode = stageMode ?? immediateMode;
 
   if (mode === 'translator' && translatorWorkspaceMode === 'visual' && images.length === 0) {
     return (
@@ -160,7 +170,7 @@ const DashboardSpecialModeStage = ({
           onWorkspaceStateChange={onWatermarkWorkspaceStateChange}
           images={images}
           processing={processing}
-          progress={props.progress ?? 0}
+          progress={0}
           outputType={outFormat}
           outputQuality={outQuality}
           ensureVerifiedEmailOrNotify={ensureVerifiedEmailOrNotify}

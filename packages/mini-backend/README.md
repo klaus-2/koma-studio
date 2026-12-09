@@ -2,8 +2,7 @@
 
 Local Python service that powers the AI pipeline (detection, OCR, inpainting,
 translation, model downloads). It is **a Python workspace, not a Bun workspace
-or a Node package** — it is consumed by both desktop shells (`apps/electron`
-and `apps/tauri`) as a sidecar process.
+or a Node package** — it is consumed by the `apps/tauri` desktop shell as a sidecar process.
 
 ## Stack
 

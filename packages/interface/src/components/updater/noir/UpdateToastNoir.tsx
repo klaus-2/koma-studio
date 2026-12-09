@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { m, AnimatePresence } from "framer-motion";
 import { DownloadCloud, X } from "lucide-react";
 import { useUpdater } from "../../../hooks/useUpdater";
-import { useUpdaterSync } from "../../../hooks/useUpdaterSync";
 import type { UpdaterStatus } from "../../../types";
 import { sendDiscordWebhookEvent } from "../../../services/discordWebhook";
 import UpdateModalNoir from "./UpdateModalNoir";
@@ -32,7 +31,6 @@ const setDismissedVersion = (version: string): void => {
 export const UpdateToastNoir = () => {
   const { t } = useI18n();
   const updater = useUpdater();
-  const sync = useUpdaterSync();
   const [modalOpen, setModalOpen] = useState(false);
   // Persisted by advertised version — survives recheck/restart.
   const [dismissed, setDismissed] = useState<string | null>(() => getDismissedVersion());
@@ -98,7 +96,7 @@ export const UpdateToastNoir = () => {
   }, [t, updater.channel, updater.newVersion, updater.status]);
 
   const shouldShowBanner =
-    toastContent !== null && (toastContent.downloaded || dismissed !== dismissedKey) && !sync.running;
+    toastContent !== null && (toastContent.downloaded || dismissed !== dismissedKey);
 
   const toneCls = { bar: "bg-crimson", icon: "border-crimson bg-crimson/10 text-crimson" };
 

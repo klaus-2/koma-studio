@@ -215,7 +215,7 @@ export const updatePreset = (
 
   const nextActiveByLanguage = { ...state.activePresetBySourceLanguage };
   Object.keys(nextActiveByLanguage).forEach((language) => {
-    if (nextActiveByLanguage[language] === normalizedPresetId && language !== updatedPreset!.sourceLanguage) {
+    if (nextActiveByLanguage[language] === normalizedPresetId && language !== updatedPreset?.sourceLanguage) {
       delete nextActiveByLanguage[language];
     }
   });

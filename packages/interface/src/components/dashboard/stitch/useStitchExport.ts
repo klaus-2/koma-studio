@@ -1,3 +1,4 @@
+import { hasDirectoryPicker } from '@shared/fs-access';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useI18n } from '../../../i18n';
@@ -306,8 +307,8 @@ export function useStitchExport(args: UseStitchExportArgs) {
     setRenderError(null);
 
     try {
-      const picker = (window as unknown as { showDirectoryPicker: (opts?: { id?: string; mode?: string }) => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker;
-      const directory = await picker({ id: 'koma-stitch-export', mode: 'readwrite' });
+      if (!hasDirectoryPicker(window)) return;
+      const directory = await window.showDirectoryPicker({ id: 'koma-stitch-export', mode: 'readwrite' });
 
       for (let batchIndex = 0; batchIndex < batchPlans.length; batchIndex += 1) {
         const batch = batchPlans[batchIndex];

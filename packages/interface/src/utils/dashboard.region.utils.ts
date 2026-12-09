@@ -248,8 +248,9 @@ export const areBoxArraysEqual = (
   if (!left || !right) return left === right;
   if (left.length !== right.length) return false;
   for (let i = 0; i < left.length; i++) {
-    const a = left[i]!;
-    const b = right[i]!;
+    const a = left[i];
+    const b = right[i];
+    if (!a || !b) return a === b;
     if (a[0] !== b[0] || a[1] !== b[1] || a[2] !== b[2] || a[3] !== b[3]) return false;
   }
   return true;
@@ -272,7 +273,7 @@ export const ensureRegionShape = (
   const width = Math.max(1, x2 - x1);
   const height = Math.max(1, y2 - y1);
   if (region.shape && (region.shape.source === "refined" || region.shape.source === "converted")) {
-    return cloneTypographyShape(region.shape)!;
+    return cloneTypographyShape(region.shape) ?? region.shape;
   }
   const detectedRenderMode = normalizeDetectedRenderMode(region.detectedRenderMode) ?? "text_bubble";
   const autoShapeKind: TypographyShapeKind =
@@ -585,8 +586,9 @@ const arePolygonPointsEqual = (
   if (!a || !b) return false;
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
-    const leftPoint = a[i]!;
-    const rightPoint = b[i]!;
+    const leftPoint = a[i];
+    const rightPoint = b[i];
+    if (!leftPoint || !rightPoint) return leftPoint === rightPoint;
     if (leftPoint[0] !== rightPoint[0] || leftPoint[1] !== rightPoint[1]) return false;
   }
   return true;
@@ -610,8 +612,9 @@ export const areAioRegionsEqual = (
 ): boolean => {
   if (left.length !== right.length) return false;
   for (let index = 0; index < left.length; index += 1) {
-    const a = left[index]!;
-    const b = right[index]!;
+    const a = left[index];
+    const b = right[index];
+    if (!a || !b) return a === b;
     if (a.id !== b.id) return false;
     if (a.source !== b.source) return false;
     if (a.score !== b.score) return false;

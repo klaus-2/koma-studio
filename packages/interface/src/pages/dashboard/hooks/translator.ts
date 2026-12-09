@@ -215,7 +215,8 @@ export function useTranslatorVisualActions({
 
       // ponytail: sequential by design — per-page pipeline: ordered per-page progress and a failure stops the batch
       for (let index = 0; index < images.length; index += 1) {
-        const imgData = images[index]!;
+        const imgData = images[index];
+    if (!imgData) continue;
         await setDiscordTranslating(imgData.file.name, srcLang, tgtLang);
         const stageRuntime = { localApiUrl } satisfies StageRuntime;
 

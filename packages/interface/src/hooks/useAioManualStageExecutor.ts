@@ -115,7 +115,7 @@ interface UseAioManualStageExecutorArgs {
   setProcessing: (value: boolean) => void;
   setProgress: (value: number) => void;
   setStatusMessage: (value: string) => void;
-  applyDetectedGradientToStyle: (...args: any[]) => any;
+  applyDetectedGradientToStyle: (region: AioTextRegion, style: RenderTextStyle) => RenderTextStyle;
   getAbortSignal: () => AbortSignal | null;
   onStageStart: (stageKey: AioPipelineSnapshotKey, image: LoadedImage, index: number) => void;
   setRuntimeExecutionNotice: (notice: RuntimeExecutionNotice | null) => void;
@@ -208,7 +208,8 @@ export function useAioManualStageExecutor({
       return;
     }
     const stageIndex = clamp(progress.currentIndex, 0, AIO_MANUAL_STAGE_ORDER.length - 1);
-    const stageKey = AIO_MANUAL_STAGE_ORDER[stageIndex]!;
+    const stageKey = AIO_MANUAL_STAGE_ORDER[stageIndex];
+    if (!stageKey) return;
     const stageLabel = getAioPipelineStageLabels(t)[stageKey];
     const stageRegionsFromSnapshot = (): StageRegions => ({
       detectText: getAioRegionsFromSnapshot('detectText', activeId),

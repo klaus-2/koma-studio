@@ -114,7 +114,7 @@ export default function TranslatorToolsPanel(props: TranslatorToolsPanelProps) {
 
   const { t } = useI18n();
   const isVisualSfxMode = translatorWorkspaceMode === 'visual' && translatorVisualProcessingMode === 'ai_sfx';
-  const selectVal = (opts: any[], v: string) => (opts.some((o) => o.key === v) ? v : '');
+  const selectVal = (opts: Array<{ key: string }>, v: string) => (opts.some((o) => o.key === v) ? v : '');
 
   return (
     <div className="font-display text-paper">
@@ -169,7 +169,7 @@ export default function TranslatorToolsPanel(props: TranslatorToolsPanelProps) {
 
         <TranslationModelControl
           selectedModelId={translationSelectedModelId} sourceLanguage={srcLang} targetLanguage={tgtLang}
-          entries={modelEntries as any} legacyOptions={availableTranslationStageOptions as any}
+          entries={modelEntries as Parameters<typeof TranslationModelControl>[0]["entries"]} legacyOptions={availableTranslationStageOptions as Parameters<typeof TranslationModelControl>[0]["legacyOptions"]}
           installedCount={installedCount} updatesCount={updatesCount} autoResolved={translationAutoResolved} onSelectModel={setTranslationModel}
           onOpenManager={openTranslationManager} selectedSummary={translationSelectedSummary} supportSummary={translationSupportSummary}
         />

@@ -33,7 +33,7 @@
          return recentGuides
            .map((id) => GUIDES.find((g) => g.id === id))
            .filter(Boolean)
-           .map((g) => g!);
+           .filter((g): g is NonNullable<typeof g> => Boolean(g));
        }
        const q = query.toLowerCase();
        return GUIDES.filter(

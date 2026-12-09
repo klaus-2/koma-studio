@@ -346,7 +346,8 @@ const collectDescendantFolderIds = (folderId: string, folders: TypographyStyleFo
   const result = new Set<string>([folderId]);
   const queue = [folderId];
   while (queue.length > 0) {
-    const current = queue.shift()!;
+    const current = queue.shift();
+    if (!current) break;
     for (const folder of folders) {
       if (folder.parentId === current) {
         result.add(folder.id);

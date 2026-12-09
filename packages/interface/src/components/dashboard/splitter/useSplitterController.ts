@@ -1,3 +1,4 @@
+import { hasDirectoryPicker } from '@shared/fs-access';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useI18n } from '../../../i18n';
 import {
@@ -353,7 +354,7 @@ export const useSplitterController = ({
     }
     updateImageState(activeImage.id, (state) => ({
       ...state,
-      analysis: addManualCut(analysis!, position, useSplitterStore.getState().recipe),
+      analysis: analysis ? addManualCut(analysis, position, useSplitterStore.getState().recipe) : undefined,
       status: 'ready',
       error: null,
     }));
@@ -471,12 +472,10 @@ export const useSplitterController = ({
     const currentImages = imagesRef.current;
     if (!directorySaveSupported || currentImages.length === 0) return;
     if (!ensureVerifiedEmailOrNotifyRef.current()) return;
-    const showDirectoryPicker = (window as unknown as {
-      showDirectoryPicker: (options: { id: string; mode: string }) => Promise<any>;
-    }).showDirectoryPicker;
-    let directory: any;
+    if (!hasDirectoryPicker(window)) return;
+    let directory: FileSystemDirectoryHandle;
     try {
-      directory = await showDirectoryPicker({ id: 'koma-splitter-export', mode: 'readwrite' });
+      directory = await window.showDirectoryPicker({ id: 'koma-splitter-export', mode: 'readwrite' });
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
         setStatusMessage(t('splitter.status.exportCancelled'));

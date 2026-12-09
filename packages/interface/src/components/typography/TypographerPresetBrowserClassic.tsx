@@ -62,7 +62,7 @@ function buildFolderTree(
   const roots: FolderNode[] = [];
   for (const node of folderMap.values()) {
     if (node.folder.parentId && folderMap.has(node.folder.parentId)) {
-      folderMap.get(node.folder.parentId)!.children.push(node);
+      folderMap.get(node.folder.parentId)?.children.push(node);
     } else {
       roots.push(node);
     }
@@ -74,7 +74,7 @@ function buildFolderTree(
   const rootPresets: TypographyStylePreset[] = [];
   for (const preset of presets) {
     if (preset.folderId && folderMap.has(preset.folderId)) {
-      folderMap.get(preset.folderId)!.presets.push(preset);
+      folderMap.get(preset.folderId)?.presets.push(preset);
     } else {
       rootPresets.push(preset);
     }

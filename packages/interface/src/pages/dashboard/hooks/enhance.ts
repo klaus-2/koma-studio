@@ -1,3 +1,5 @@
+import type { ProcessableMode } from '../../../types/dashboard.types';
+import { importOnnxModelFromStorage } from '../../../models/model-storage';
 import { useCallback, useEffect, useMemo } from 'react';
 
 import { useI18n } from '../../../i18n';
@@ -137,12 +139,12 @@ interface UseDashboardEnhanceActionsArgs {
   emitProcessStartWebhook: (processMode: string, pages: number, metrics?: WebhookMetrics) => void;
   emitProcessCompleteWebhook: (processMode: string, pages: number, metrics?: WebhookMetrics) => void;
   emitProcessErrorWebhook: (processMode: string, pages: number, error: unknown, metrics?: WebhookMetrics) => void;
-  registerDownloads: (items: Array<{ fileName: string; blob: Blob; sourceImageId: string }>, scope: any) => void;
+  registerDownloads: (items: Array<{ fileName: string; blob: Blob; sourceImageId: string }>, scope: ProcessableMode) => void;
   recordProcessedPages: (pages: number) => void;
   syncDiscordForTab: () => Promise<void>;
   discord: { setBatch: (fileCount: number, currentIndex: number, fileName?: string) => Promise<void> };
   effectiveBatchConcurrency: number;
-  importOnnxModelFromStorage: (model: any) => Promise<unknown>;
+  importOnnxModelFromStorage: (model: Parameters<typeof importOnnxModelFromStorage>[0]) => Promise<unknown>;
   refreshModelState: () => Promise<unknown>;
 }
 
@@ -177,7 +179,7 @@ export function useDashboardEnhanceActions({
     if (!selectedEnhanceModel) return;
     setEnhanceActionBusy(true);
     try {
-      await importOnnxModelFromStorage(selectedEnhanceModel);
+      await importOnnxModelFromStorage(selectedEnhanceModel as Parameters<typeof importOnnxModelFromStorage>[0]);
       await refreshModelState();
       setStatusMessage(`ONNX model imported into "${selectedEnhanceModel.name}".`);
     } catch (error) {

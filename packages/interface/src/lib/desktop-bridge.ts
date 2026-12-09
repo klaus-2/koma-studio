@@ -7,7 +7,6 @@
 import type {
   IDesktopBridge,
   IUpdaterBridge,
-  IUpdaterSyncBridge,
   RuntimeConfig,
 } from "@shared/desktop-api";
 import type {
@@ -17,8 +16,6 @@ import type {
 
 export interface DesktopBridgeProvider {
   desktop: IDesktopBridge | null;
-  /** Source-sync bridge (git pull pipeline). Electron-only; null elsewhere. */
-  updaterSync?: IUpdaterSyncBridge | null;
   updater?: IUpdaterBridge | null;
   isDesktopRuntime(): boolean;
   getRuntimeConfig(): RuntimeConfig;
@@ -56,9 +53,6 @@ export const getDesktopBridgeProvider = (): Partial<DesktopBridgeProvider> => {
 export const desktopBridge = {
   get desktop(): IDesktopBridge | null {
     return getDesktopBridgeProvider().desktop ?? null;
-  },
-  get updaterSync(): IUpdaterSyncBridge | null {
-    return getDesktopBridgeProvider().updaterSync ?? null;
   },
   get updater(): IUpdaterBridge | null {
     return getDesktopBridgeProvider().updater ?? null;

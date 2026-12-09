@@ -70,7 +70,7 @@ export default function EnhanceToolsPanelSection({
       setEnhanceScale={setEnhanceScale}
       enhanceProfile={enhanceProfile}
       setEnhanceProfile={(value) =>
-        setEnhanceProfile(value as unknown as Parameters<typeof setEnhanceProfile>[0])
+        setEnhanceProfile(value as Parameters<typeof setEnhanceProfile>[0])
       }
       enhanceOutputFormat={enhanceOutputFormat}
       setEnhanceOutputFormat={setEnhanceOutputFormat}

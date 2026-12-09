@@ -335,8 +335,8 @@ export default function TranslatorToolsPanelClassic({
           selectedModelId={translationSelectedModelId}
           sourceLanguage={srcLang}
           targetLanguage={tgtLang}
-          entries={modelEntries as any}
-          legacyOptions={availableTranslationStageOptions as any}
+          entries={modelEntries as Parameters<typeof TranslationModelControl>[0]["entries"]}
+          legacyOptions={availableTranslationStageOptions as Parameters<typeof TranslationModelControl>[0]["legacyOptions"]}
           installedCount={installedCount}
           updatesCount={updatesCount}
           autoResolved={translationAutoResolved}

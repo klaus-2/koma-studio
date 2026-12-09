@@ -16,8 +16,8 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const APPS = ["packages/interface"];
-const SHELLS = ["apps/electron", "apps/tauri"];
-const PKGS = ["apps/electron", "apps/tauri", "packages/auth/src", "packages/ui/src"];
+const SHELLS = ["apps/tauri"];
+const PKGS = ["apps/tauri", "packages/auth/src", "packages/ui/src"];
 const T_CALL = /\bt\(\s*(['"])((?:[^'"\\]|\\.)*)\1/g;
 const T_DYNAMIC = /\bt\(\s*[a-zA-Z_`]/g;
 
