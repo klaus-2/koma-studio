@@ -104,7 +104,7 @@ class PaddleDownloadTests(unittest.TestCase):
 
         def fake_download(url: str, target: Path, max_retries: int = 3, **kwargs: object) -> None:
             attempted.append(url)
-            if "modelscope" in url:
+            if "huggingface" in url:
                 raise OSError("connection reset")
             target.write_bytes(payload)
 

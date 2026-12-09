@@ -24,6 +24,8 @@ interface GithubReleaseJson {
 
 type ReleaseResponse = {
   ok: boolean;
+  status?: number;
+  headers?: { get: (name: string) => string | null };
   json: () => Promise<unknown>;
 };
 
@@ -63,7 +65,7 @@ Object.defineProperty(window, "localStorage", {
 });
 
 const getAppVersionMock = vi.fn<() => string | null>(() => null);
-const fetchReleaseMock = vi.fn<(url?: string) => Promise<ReleaseResponse>>();
+const fetchReleaseMock = vi.fn<(url?: string, options?: RequestInit) => Promise<ReleaseResponse>>();
 
 type BridgeStateMock = ReturnType<
   typeof vi.fn<() => Promise<UpdaterStatusPayload | null>>
@@ -143,7 +145,7 @@ vi.mock("../i18n", () => ({
 }));
 
 vi.mock("../utils/http", () => ({
-  fetchWithTimeoutAndRetry: (url: string) => fetchReleaseMock(url),
+  fetchWithTimeoutAndRetry: (url: string, options?: RequestInit) => fetchReleaseMock(url, options),
 }));
 
 vi.mock("@/lib/desktop-bridge", () => ({
@@ -779,6 +781,88 @@ describe("useUpdater", () => {
     expect(result.current.api.releaseNotes).toBe("Hot UI fix");
   });
 
+  it("waits for native bridge readiness before a focus check", async () => {
+    getAppVersionMock.mockReturnValue("1.4.0");
+    const bridge = createTestUpdaterBridge();
+    let resolveState: ((state: UpdaterStatusPayload | null) => void) | undefined;
+    bridge.getState.mockImplementation(
+      () => new Promise((resolve) => { resolveState = resolve; }),
+    );
+    const checkMock = vi.fn(async () => buildBridgeState({
+      status: "not-available",
+      currentVersion: "1.4.0",
+    }));
+    Object.assign(bridge, { check: checkMock });
+    updaterBridgeRef.current = bridge;
+
+    const view = renderUpdater();
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await Promise.resolve();
+    });
+    expect(fetchReleaseMock).not.toHaveBeenCalled();
+    expect(checkMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveState?.(buildBridgeState({ currentVersion: "1.4.0" }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await view.result.current.api.checkForUpdates();
+    });
+    expect(checkMock).toHaveBeenCalledWith({ channel: "stable" });
+    expect(fetchReleaseMock).not.toHaveBeenCalled();
+  });
+
+  it("persists GitHub rate limits and avoids repeat API requests", async () => {
+    getAppVersionMock.mockReturnValue("1.4.0");
+    fetchReleaseMock.mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      headers: { get: (name) => name === "Retry-After" ? "900" : null },
+      json: async () => ({}),
+    });
+    const view = renderUpdater();
+
+    await act(async () => {
+      await view.result.current.api.checkForUpdates();
+    });
+    expect(view.result.current.api.error).toContain("updater.rateLimited");
+    expect(storageMap.has("koma-studio.updater-rate-limit-until.v1")).toBe(true);
+
+    await act(async () => {
+      await view.result.current.api.checkForUpdates();
+    });
+    expect(fetchReleaseMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("revalidates cached releases with ETag and uses cached payload on 304", async () => {
+    getAppVersionMock.mockReturnValue("1.4.0");
+    fetchReleaseMock
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: { get: (name) => name === "ETag" ? 'W/"release-v1"' : null },
+        json: async () => buildListedRelease("v1.4.1"),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 304,
+        headers: { get: () => null },
+        json: async () => ({}),
+      });
+    const view = renderUpdater();
+
+    await act(async () => { await view.result.current.api.checkForUpdates(); });
+    await act(async () => { await view.result.current.api.checkForUpdates(); });
+
+    const secondOptions = fetchReleaseMock.mock.calls[1]?.[1];
+    expect(secondOptions?.headers).toMatchObject({ "If-None-Match": 'W/"release-v1"' });
+    expect(view.result.current.api.status).toBe("available");
+    expect(view.result.current.api.newVersion).toBe("1.4.1");
+  });
+
   it("prefers native bridge check and acks UI readiness without hitting GitHub API", async () => {
     getAppVersionMock.mockReturnValue("1.4.0");
     const bridge = createTestUpdaterBridge();
@@ -818,6 +902,18 @@ describe("useUpdater", () => {
     });
     expect(setAutoInstallMock).toHaveBeenCalledWith({ enabled: false });
     expect(view.result.current.api.autoInstallOnQuit).toBe(false);
+  });
+
+  it("keeps the focus cooldown after restoring a recent check timestamp", async () => {
+    getAppVersionMock.mockReturnValue("1.0.9");
+    storageMap.set("koma-studio.updater-last-check.v1", String(Date.now() - 60_000));
+    renderUpdater();
+
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    expect(fetchReleaseMock).not.toHaveBeenCalled();
   });
 
   it("enforces the 30-minute focus check cooldown", async () => {

@@ -77,9 +77,26 @@ struct CreateJobRequest<'a> {
     model_id: &'a str,
     source_language: Option<&'a str>,
     required_disk_bytes: u64,
-    download_url: &'a str,
-    checksum_sha256: &'a str,
-    expected_download_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    download_url: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    checksum_sha256: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_download_bytes: Option<u64>,
+}
+
+impl<'a> CreateJobRequest<'a> {
+    fn from_model(model: &'a DesktopModelDownloadPayload) -> Self {
+        let managed = model.install_strategy.as_deref() == Some("backend_managed");
+        Self {
+            model_id: &model.id,
+            source_language: model.source_language.as_deref(),
+            required_disk_bytes: model.required_disk_bytes,
+            download_url: (!managed).then_some(model.download_url.as_str()),
+            checksum_sha256: (!managed).then_some(model.checksum_sha256.as_str()),
+            expected_download_bytes: (!managed).then_some(model.expected_download_bytes),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -149,14 +166,7 @@ impl LocalModelBackend {
         let response = self
             .request(self.client.post(endpoint))
             .timeout(Duration::from_secs(20))
-            .json(&CreateJobRequest {
-                model_id: &model.id,
-                source_language: model.source_language.as_deref(),
-                required_disk_bytes: model.required_disk_bytes,
-                download_url: &model.download_url,
-                checksum_sha256: &model.checksum_sha256,
-                expected_download_bytes: model.expected_download_bytes,
-            })
+            .json(&CreateJobRequest::from_model(model))
             .send()
             .await
             .map_err(|error| AppError::network("Model job submission failed.", &error))?;
@@ -444,5 +454,34 @@ fn sanitize_message(value: &str) -> String {
         "The local model backend rejected the request.".to_string()
     } else {
         output
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn managed_create_job_omits_client_transfer_fields() {
+        let model = DesktopModelDownloadPayload {
+            id: "easyocr".to_string(),
+            name: "EasyOCR".to_string(),
+            version: "1".to_string(),
+            download_url: "https://example.invalid/model.bin".to_string(),
+            checksum_sha256: "0".repeat(64),
+            expected_download_bytes: 1,
+            required_disk_bytes: 1_024,
+            source_language: None,
+            install_strategy: Some("backend_managed".to_string()),
+            runtime_family: None,
+            backend_install_endpoint: None,
+        };
+        let value = serde_json::to_value(CreateJobRequest::from_model(&model))
+            .expect("request serializes");
+
+        assert_eq!(value["model_id"], "easyocr");
+        assert!(value.get("download_url").is_none());
+        assert!(value.get("checksum_sha256").is_none());
+        assert!(value.get("expected_download_bytes").is_none());
     }
 }

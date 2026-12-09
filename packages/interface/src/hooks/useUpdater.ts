@@ -29,6 +29,9 @@ const installFailureMessage = (error: unknown): string =>
 const CHANNEL_STORAGE_KEY = "updater-channel";
 const CHANNEL_STORAGE_EXPLICIT_KEY = "updater-channel-explicit";
 const LAST_CHECK_STORAGE_KEY = "koma-studio.updater-last-check.v1";
+const RATE_LIMIT_UNTIL_STORAGE_KEY = "koma-studio.updater-rate-limit-until.v1";
+const RELEASE_CACHE_STORAGE_KEY = "koma-studio.updater-cache.v1";
+const RELEASE_CACHE_TTL_MS = 30 * 60 * 1_000;
 const CHECK_DELAY_MS = 8_000;
 const PERIODIC_CHECK_MS = 4 * 60 * 60 * 1_000;
 const FOCUS_COOLDOWN_MS = 30 * 60 * 1_000;
@@ -300,34 +303,127 @@ const parseGithubReleaseJson = (
   return null;
 };
 
+class UpdaterRateLimitError extends Error {}
+
+interface CachedReleaseEntry {
+  etag: string | null;
+  fetchedAt: number;
+  payload: unknown;
+}
+
+const writeStorageJson = (key: string, value: unknown): void => {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota / privacy mode failures.
+  }
+};
+
+const isCachedReleaseEntry = (value: unknown): value is CachedReleaseEntry => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const fetchedAt = Reflect.get(value, "fetchedAt");
+  const etag = Reflect.get(value, "etag");
+  return typeof fetchedAt === "number" && (typeof etag === "string" || etag === null)
+    && "payload" in value;
+};
+
+const readRateLimitUntil = (): number => {
+  try {
+    const value = Number(localStorage.getItem(RATE_LIMIT_UNTIL_STORAGE_KEY) ?? 0);
+    return Number.isFinite(value) ? value : 0;
+  } catch {
+    return 0;
+  }
+};
+
+const readCachedReleases = (): Partial<Record<UpdaterChannel, CachedReleaseEntry>> => {
+  try {
+    const raw = localStorage.getItem(RELEASE_CACHE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const cached: Partial<Record<UpdaterChannel, CachedReleaseEntry>> = {};
+    for (const channel of ["stable", "beta"] as const) {
+      const entry = Reflect.get(parsed, channel);
+      if (isCachedReleaseEntry(entry)) cached[channel] = entry;
+    }
+    return cached;
+  } catch {
+    return {};
+  }
+};
+
+const readCachedRelease = (channel: UpdaterChannel): CachedReleaseEntry | null =>
+  readCachedReleases()[channel] ?? null;
+
+const writeCachedRelease = (channel: UpdaterChannel, entry: CachedReleaseEntry): void => {
+  const stored = readCachedReleases();
+  writeStorageJson(RELEASE_CACHE_STORAGE_KEY, { ...stored, [channel]: entry });
+};
+
+const rateLimitUntilFromResponse = (response: Response): number => {
+  const retryAfter = response.headers?.get?.("Retry-After");
+  const reset = response.headers?.get?.("X-RateLimit-Reset");
+  const now = Date.now();
+  if (retryAfter && Number.isFinite(Number(retryAfter))) {
+    return now + Number(retryAfter) * 1_000;
+  }
+  if (reset && Number.isFinite(Number(reset))) {
+    return Number(reset) * 1_000;
+  }
+  return now + 15 * 60 * 1_000;
+};
+
 const fetchGithubRelease = async (
   channel: UpdaterChannel,
+  options?: { background?: boolean },
 ): Promise<GithubReleasePayload | null> => {
-  const headers = {
+  const headers: Record<string, string> = {
     Accept: "application/vnd.github+json",
     "X-GitHub-Api-Version": "2022-11-28",
   };
-
-  if (channel === "stable") {
-    const response = await fetchWithTimeoutAndRetry(
-      `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`,
-      { headers },
-    );
-    if (!response.ok) {
-      throw new Error(`GitHub API respondeu ${response.status}.`);
+  const cached = readCachedRelease(channel);
+  if (Date.now() < readRateLimitUntil()) {
+    if (cached) {
+      return parseGithubReleaseJson(cached.payload, channel);
     }
-    return parseGithubReleaseJson(await response.json(), channel);
+    throw new UpdaterRateLimitError("rate-limited");
+  }
+  if (options?.background && cached && Date.now() - cached.fetchedAt < RELEASE_CACHE_TTL_MS) {
+    return parseGithubReleaseJson(cached.payload, channel);
+  }
+  if (cached?.etag) {
+    headers["If-None-Match"] = cached.etag;
   }
 
-  const response = await fetchWithTimeoutAndRetry(
-    `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases?per_page=20`,
-    { headers },
-  );
-  if (!response.ok) {
-    throw new Error(`GitHub API respondeu ${response.status}.`);
+  const url =
+    channel === "stable"
+      ? `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`
+      : `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases?per_page=20`;
+  const response = await fetchWithTimeoutAndRetry(url, { headers });
+  const responseStatus = response.status ?? (response.ok ? 200 : 0);
+
+  if (responseStatus === 304 && cached) {
+    writeCachedRelease(channel, { ...cached, fetchedAt: Date.now() });
+    return parseGithubReleaseJson(cached.payload, channel);
+  }
+  if (!response.ok && responseStatus !== 304) {
+    if (responseStatus === 403 || responseStatus === 429) {
+      writeStorageJson(RATE_LIMIT_UNTIL_STORAGE_KEY, rateLimitUntilFromResponse(response));
+      throw new UpdaterRateLimitError(`HTTP ${responseStatus}`);
+    }
+    throw new Error(`HTTP ${responseStatus}`);
   }
 
-  return parseGithubReleaseJson(await response.json(), channel);
+  const payload: unknown = await response.json();
+  writeCachedRelease(channel, {
+    etag: response.headers?.get?.("ETag") ?? null,
+    fetchedAt: Date.now(),
+    payload,
+  });
+  return parseGithubReleaseJson(payload, channel);
 };
 
 export interface UseUpdaterApi {
@@ -367,7 +463,7 @@ const useProvideUpdater = (): { api: UseUpdaterApi; progress: UpdaterProgress } 
   const [state, dispatch] = useReducer(updaterStateReducer, null, createInitialState);
   const releasePageUrlRef = useRef<string | null>(null);
   const githubBackoffAttemptsRef = useRef(0);
-  const lastCheckAttemptAtRef = useRef<number>(0);
+  const lastCheckAttemptAtRef = useRef<number>(readLastCheckTimestamp());
 
   const patchState = useCallback((patch: Partial<UpdaterState>) => {
     dispatch(patch);
@@ -389,10 +485,11 @@ const useProvideUpdater = (): { api: UseUpdaterApi; progress: UpdaterProgress } 
     currentVersionRef.current = state.currentVersion;
   }, [state.currentVersion]);
 
-  const { autoInstallSupported, updaterBridgeRef } = useInstallerUpdaterBridge({
-    patchState,
-    statusRef,
-  });
+  const { autoInstallSupported, updaterBridgeRef, bridgeReadyRef, nativeCheckAvailableRef } =
+    useInstallerUpdaterBridge({
+      patchState,
+      statusRef,
+    });
 
   const runGithubCheck = useCallback(async (
     channelOverride?: UpdaterChannel,
@@ -422,7 +519,6 @@ const useProvideUpdater = (): { api: UseUpdaterApi; progress: UpdaterProgress } 
     lastCheckAttemptAtRef.current = now;
     persistLastCheckTimestamp(now);
     const effectiveChannel = channelOverride ?? channelRef.current;
-    const nativeCheck = updaterBridgeRef.current?.check;
 
     if (!lifecycleActive) {
       patchState({
@@ -433,6 +529,9 @@ const useProvideUpdater = (): { api: UseUpdaterApi; progress: UpdaterProgress } 
         checkedAt: now,
       });
     }
+
+    await bridgeReadyRef.current;
+    const nativeCheck = updaterBridgeRef.current?.check ?? nativeCheckAvailableRef.current ?? undefined;
 
     if (nativeCheck) {
       try {
@@ -465,11 +564,11 @@ const useProvideUpdater = (): { api: UseUpdaterApi; progress: UpdaterProgress } 
         }
         return;
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Failed to check for updates.";
+        const message = error instanceof Error ? error.message : t("updater.checkFailed");
         if (!lifecycleActive) {
           patchState({
             status: "error",
-            error: `Failed to check for updates: ${message}`,
+            error: `${t("updater.checkFailed")}: ${message}`,
           });
         }
         return;
@@ -477,7 +576,9 @@ const useProvideUpdater = (): { api: UseUpdaterApi; progress: UpdaterProgress } 
     }
 
     try {
-      const release = await fetchGithubRelease(effectiveChannel);
+      const release = await fetchGithubRelease(effectiveChannel, {
+        background: options?.background === true,
+      });
       githubBackoffAttemptsRef.current = 0;
 
       if (!release) {
@@ -549,8 +650,7 @@ const useProvideUpdater = (): { api: UseUpdaterApi; progress: UpdaterProgress } 
         checkedAt: Date.now(),
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to check for updates.";
-      const rateLimited = message.includes("403") || message.includes("429");
+      const rateLimited = error instanceof UpdaterRateLimitError;
       githubBackoffAttemptsRef.current = rateLimited
         ? Math.min(githubBackoffAttemptsRef.current + 1, MAX_BACKOFF_ATTEMPTS)
         : 0;
@@ -561,10 +661,12 @@ const useProvideUpdater = (): { api: UseUpdaterApi; progress: UpdaterProgress } 
 
       patchState({
         status: "error",
-        error: `Failed to check for updates: ${message}`,
+        error: rateLimited
+          ? t("updater.rateLimited")
+          : `${t("updater.checkFailed")}: ${error instanceof Error ? error.message : t("updater.checkFailed")}`,
       });
     }
-  }, [patchState, updaterBridgeRef]);
+  }, [patchState, updaterBridgeRef, bridgeReadyRef, nativeCheckAvailableRef, t]);
 
   useEffect(() => {
     const storedChannel = localStorage.getItem(CHANNEL_STORAGE_KEY);

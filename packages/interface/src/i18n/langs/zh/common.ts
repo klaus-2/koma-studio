@@ -224,6 +224,8 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "translator.localOcrModelIncompatible": "所选本地 OCR 模型与翻译器当前的语言不兼容。",
   "translator.installCompatibleOcrModel": "运行可视化翻译器前请先安装兼容的 OCR 模型。",
   "translator.selectValidOcrModel": "请为可视化翻译器选择有效的 OCR 模型。",
+  "updater.rateLimited": "更新检查暂时受限。请稍后重试或打开 Releases。",
+  "updater.checkFailed": "检查更新失败",
   "updater.mandatoryUpdate": "此更新为强制更新。请下载并安装后继续。",
   "translatorVisual.noImages": "请至少加载一张图片以使用可视化翻译器。",
   "translatorVisual.running.aiSfx": "可视化翻译器 AI 音效字：正在检测、分类、识别、翻译和清理...",

@@ -354,5 +354,7 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "translatorVisual.noImages": "Chargez au moins une image pour utiliser le traducteur visuel.",
   "translatorVisual.running.aiSfx": "Traducteur visuel AI SFX : détection, classification, reconnaissance, traduction et nettoyage...",
   "translatorVisual.running.standard": "Traducteur visuel : détection, reconnaissance et traduction...",
+  "updater.rateLimited": "La vérification des mises à jour est temporairement limitée. Réessayez plus tard ou ouvrez les versions.",
+  "updater.checkFailed": "Échec de la vérification des mises à jour",
   "updater.mandatoryUpdate": "Cette mise à jour est obligatoire. Téléchargez-la et installez-la pour continuer.",
 };

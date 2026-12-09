@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 from core.download_jobs import ACTIVE_STATES, get_job_manager
 from core.models_store import is_valid_model_id
 from core.url_policy import DownloadUrlPolicyError, validate_download_url
-from routers.model_install import install_managed_model_sync
+from routers.model_install import install_managed_model_sync, is_backend_managed_model
 
 
 router = APIRouter(tags=["model-downloads"])
@@ -52,29 +52,32 @@ async def create_model_download(payload: ModelDownloadRequest) -> dict[str, Any]
     if not is_valid_model_id(model_id):
         raise HTTPException(status_code=400, detail="Invalid model_id.")
 
+    managed = is_backend_managed_model(model_id)
     checksum = (payload.checksum_sha256 or "").strip().lower()
-    if checksum and set(checksum) == {"0"}:
+    if not managed and checksum and set(checksum) == {"0"}:
         raise HTTPException(status_code=400, detail="Checksum placeholder is not allowed.")
-    if payload.download_url is not None:
+    if not managed and payload.download_url is not None:
         try:
             validate_download_url(str(payload.download_url))
         except DownloadUrlPolicyError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
-        declared_bytes = int(payload.expected_download_bytes or 0)
+        declared_bytes = 0 if managed else int(payload.expected_download_bytes or 0)
     except (TypeError, ValueError):
         declared_bytes = 0
 
-    extras = {
-        key: value
-        for key, value in {
-            "download_url": str(payload.download_url) if payload.download_url else None,
-            "checksum_sha256": checksum or None,
-            "expected_download_bytes": payload.expected_download_bytes,
-        }.items()
-        if value is not None
-    }
+    extras: dict[str, object] = {}
+    if not managed:
+        extras = {
+            key: value
+            for key, value in {
+                "download_url": str(payload.download_url) if payload.download_url else None,
+                "checksum_sha256": checksum or None,
+                "expected_download_bytes": payload.expected_download_bytes,
+            }.items()
+            if value is not None
+        }
 
     # The disk precheck must cover at least the declared transfer size, so a
     # caller cannot zero it out and then stream more than it declared.

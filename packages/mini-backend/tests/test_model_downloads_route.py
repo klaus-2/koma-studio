@@ -83,6 +83,76 @@ class ModelDownloadsRouteTests(unittest.TestCase):
         self.assertTrue(job.wait(timeout), f"job {job_id} did not finish in time")
         return job.snapshot()
 
+    def test_managed_model_classifier_matches_manifest_dispatch_ids(self) -> None:
+        from models.manifests import load_manifest
+        from routers.model_install import is_backend_managed_model
+
+        install = load_manifest().get("install", {})
+        managed_ids = [
+            model_id
+            for model_id, entry in install.items()
+            if isinstance(entry, dict) and entry.get("strategy") == "backend_managed"
+        ]
+        self.assertTrue(managed_ids)
+        self.assertEqual(
+            [model_id for model_id in managed_ids if not is_backend_managed_model(model_id)],
+            [],
+        )
+
+    def test_backend_managed_placeholder_checksum_starts_job(self) -> None:
+        response = self.client.post(
+            "/models/downloads",
+            json={
+                "model_id": "easyocr",
+                "download_url": "https://huggingface.co/bert-base-uncased/resolve/main/config.json",
+                "checksum_sha256": "0" * 64,
+                "expected_download_bytes": 1,
+            },
+        )
+        self.assertEqual(response.status_code, 202)
+        payload = response.json()
+        self.assertTrue(payload["created"])
+        self.assertEqual(self._wait_terminal(payload["jobId"])["state"], "ready")
+
+    def test_direct_download_placeholder_checksum_still_rejected(self) -> None:
+        response = self.client.post(
+            "/models/downloads",
+            json={
+                "model_id": "nonexistent_direct_model",
+                "download_url": "https://github.com/example/model/releases/download/v1/model.bin",
+                "checksum_sha256": "0" * 64,
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["detail"], "Checksum placeholder is not allowed.")
+
+    def test_direct_download_rejects_unapproved_url_and_managed_drops_client_extras(self) -> None:
+        blocked = self.client.post(
+            "/models/downloads",
+            json={
+                "model_id": "nonexistent_direct_model",
+                "download_url": "https://evil.example.com/payload.bin",
+                "checksum_sha256": "a" * 64,
+            },
+        )
+        self.assertEqual(blocked.status_code, 400)
+
+        captured: list[dict[str, object]] = []
+        self.manager.installer = lambda model_id, source_language, extras=None: (
+            captured.append(dict(extras or {})) or {"directory": f"/models/{model_id}"}
+        )
+        managed = self.client.post(
+            "/models/downloads",
+            json={
+                "model_id": "easyocr",
+                "download_url": "https://evil.example.com/smuggled.bin",
+                "checksum_sha256": "0" * 64,
+            },
+        )
+        self.assertEqual(managed.status_code, 202)
+        self.assertEqual(self._wait_terminal(managed.json()["jobId"])["state"], "ready")
+        self.assertEqual(captured, [{}])
+
     def test_create_and_poll_download_reaches_ready(self) -> None:
         response = self.client.post("/models/downloads", json={"model_id": "manga_ocr"})
         self.assertEqual(response.status_code, 202)

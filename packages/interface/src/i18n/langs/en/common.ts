@@ -246,6 +246,8 @@ export const commonMessages = {
   "translator.localOcrModelIncompatible": "The selected local OCR model is not compatible with the Translator's current language.",
   "translator.installCompatibleOcrModel": "Install a compatible OCR model before running the Visual Translator.",
   "translator.selectValidOcrModel": "Select a valid OCR model for the Visual Translator.",
+  "updater.rateLimited": "Update check temporarily rate-limited. Please try again later or open Releases.",
+  "updater.checkFailed": "Failed to check for updates",
   "updater.mandatoryUpdate": "This update is mandatory. Download and install it to continue.",
   "translatorVisual.noImages": "Load at least one image to use the Visual Translator.",
   "translatorVisual.running.aiSfx": "Visual Translator AI SFX: detecting, classifying, recognizing, translating, and cleaning...",

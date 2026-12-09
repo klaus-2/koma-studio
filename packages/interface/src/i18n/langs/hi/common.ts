@@ -224,6 +224,8 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "translator.localOcrModelIncompatible": "Model OCR lokal yang dipilih tidak kompatibel dengan bahasa Penerjemah saat ini.",
   "translator.installCompatibleOcrModel": "Instal model OCR yang kompatibel sebelum menjalankan Penerjemah Visual.",
   "translator.selectValidOcrModel": "Pilih model OCR yang valid untuk Penerjemah Visual.",
+  "updater.rateLimited": "अपडेट जाँच अस्थायी रूप से सीमित है। बाद में पुनः प्रयास करें या Releases खोलें।",
+  "updater.checkFailed": "अपडेट जाँच विफल रही",
   "updater.mandatoryUpdate": "Pembaruan ini wajib. Unduh dan instal untuk melanjutkan.",
   "translatorVisual.noImages": "Muat setidaknya satu gambar untuk menggunakan Penerjemah Visual.",
   "translatorVisual.running.aiSfx": "Penerjemah Visual AI SFX: mendeteksi, mengklasifikasi, mengenali, menerjemahkan, dan membersihkan...",

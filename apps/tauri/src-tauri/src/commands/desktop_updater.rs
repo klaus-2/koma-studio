@@ -45,7 +45,7 @@ pub async fn check_updater<R: Runtime>(
     store: State<'_, InstallerUpdaterStore>,
     channel: String,
 ) -> Result<updater::UpdaterState, UpdaterCommandError> {
-    if !updater::is_supported_runtime(cfg!(dev), is_updater_platform()) {
+    if !is_updater_platform() {
         return Err(UpdaterCommandError::Unsupported);
     }
     let channel =
@@ -88,6 +88,9 @@ pub fn set_updater_auto_install<R: Runtime>(
     store: State<'_, InstallerUpdaterStore>,
     enabled: bool,
 ) -> Option<updater::UpdaterState> {
+    if !updater::is_supported_runtime(cfg!(dev), is_updater_platform()) {
+        return updater::get_state_snapshot(&app, &store);
+    }
     updater::set_auto_install(&app, &store, enabled)
 }
 

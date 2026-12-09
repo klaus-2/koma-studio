@@ -7,12 +7,15 @@ import json
 import logging
 import random
 import time
+from collections import deque
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.client import HTTPException, HTTPResponse, IncompleteRead
 from pathlib import Path
+from threading import Event, Lock
 from typing import Literal, Protocol, cast
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, build_opener
 
 from core.url_policy import SafeRedirectHandler, validate_download_url
@@ -21,11 +24,20 @@ _HF_API_ROOT = "https://huggingface.co/api/models"
 _HF_RESOLVE_ROOT = "https://huggingface.co"
 _USER_AGENT = "koma-studio-mini-backend/1.0"
 _RETRYABLE_HTTP_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
-_CHUNK_SIZE = 1024 * 1024
+_CHUNK_SIZE = 64 * 1024
 _SOCKET_TIMEOUT_SECONDS = 60.0
-_MAX_BACKOFF_SECONDS = 4.0
+_MAX_BACKOFF_SECONDS = 15.0
 _MAX_RETRY_AFTER_SECONDS = 120.0
 _CANCEL_POLL_SECONDS = 0.25
+_STALL_MIN_BYTES_PER_SEC = 16 * 1024
+_STALL_WINDOW_SECONDS = 15.0
+_STALL_GRACE_SECONDS = 10.0
+_PARALLEL_THRESHOLD_BYTES = 16 * 1024 * 1024
+_PARALLEL_WORKERS = 4
+_PARALLEL_TEST_THRESHOLD_BYTES: int | None = None
+_MIRROR_CACHE_TTL_SECONDS = 900.0
+_mirror_latency_cache: dict[str, tuple[float, float | None]] = {}
+_mirror_latency_lock = Lock()
 
 _jitter = random.Random()  # noqa: S311
 
@@ -43,6 +55,10 @@ class HFResolveError(HFDownloadError):
 
 
 class NetworkDownloadError(HFDownloadError):
+    ...
+
+
+class DownloadStalledError(NetworkDownloadError):
     ...
 
 
@@ -109,11 +125,47 @@ def report_bridge_file(
 _SAFE_OPENER = build_opener(SafeRedirectHandler())
 
 
-def _open(request: Request) -> HTTPResponse:
+def _open(request: Request, *, timeout: float = _SOCKET_TIMEOUT_SECONDS) -> HTTPResponse:
     validate_download_url(request.full_url)
-    return cast(
-        HTTPResponse, _SAFE_OPENER.open(request, timeout=_SOCKET_TIMEOUT_SECONDS)  # noqa: S310
-    )
+    return cast(HTTPResponse, _SAFE_OPENER.open(request, timeout=timeout))
+
+
+def _mirror_probe(url: str, timeout: float) -> float | None:
+    host = urlsplit(url).hostname or url
+    now = time.monotonic()
+    with _mirror_latency_lock:
+        cached = _mirror_latency_cache.get(host)
+        if cached is not None and cached[0] > now:
+            return cached[1]
+    started = time.monotonic()
+    try:
+        with _open(
+            Request(url, headers={"User-Agent": _USER_AGENT, "Range": "bytes=0-0"}),
+            timeout=timeout,
+        ) as response:
+            if response.status not in {200, 206}:
+                return None
+            response.read(1)
+        latency = time.monotonic() - started
+    except (OSError, HTTPException):
+        latency = None
+    with _mirror_latency_lock:
+        _mirror_latency_cache[host] = (time.monotonic() + _MIRROR_CACHE_TTL_SECONDS, latency)
+    return latency
+
+
+def rank_mirrors_by_latency(
+    urls: Sequence[str], *, probe_timeout: float = 2.5
+) -> list[str]:
+    candidates = list(dict.fromkeys(urls))
+    if len(candidates) <= 1:
+        return candidates
+    with ThreadPoolExecutor(max_workers=min(4, len(candidates))) as executor:
+        futures = {executor.submit(_mirror_probe, url, probe_timeout): url for url in candidates}
+        latencies = {url: future.result() for future, url in ((f, futures[f]) for f in futures)}
+    if all(latency is None for latency in latencies.values()):
+        return candidates
+    return sorted(candidates, key=lambda url: (latencies[url] is None, latencies[url] or 0.0))
 
 
 def _normalize_sha(value: str | None) -> str | None:
@@ -337,6 +389,101 @@ def _open_fresh_stream(
     return response, total_size
 
 
+def _response_socket(response: HTTPResponse) -> object | None:
+    fp = getattr(response, "fp", None)
+    raw = getattr(fp, "raw", None)
+    return getattr(raw, "_sock", None)
+
+
+class _StallWatchdog:
+    __slots__ = ("_url", "_started", "_samples")
+
+    def __init__(self, url: str) -> None:
+        now = time.monotonic()
+        self._url = url
+        self._started = now
+        self._samples: deque[tuple[float, int]] = deque([(now, 0)])
+
+    def record(self, written: int) -> None:
+        now = time.monotonic()
+        self._samples.append((now, written))
+        self.check(written, now=now)
+
+    def check(self, written: int, *, now: float | None = None) -> None:
+        current = time.monotonic() if now is None else now
+        cutoff = current - _STALL_WINDOW_SECONDS
+        while len(self._samples) > 2 and self._samples[1][0] < cutoff:
+            self._samples.popleft()
+        elapsed = current - self._started
+        span = current - self._samples[0][0]
+        delta = written - self._samples[0][1]
+        if (
+            elapsed >= _STALL_GRACE_SECONDS
+            and span >= _STALL_WINDOW_SECONDS * 0.8
+            and delta / max(span, 0.001) < _STALL_MIN_BYTES_PER_SEC
+        ):
+            raise DownloadStalledError(
+                f"Download throughput fell below {_STALL_MIN_BYTES_PER_SEC} B/s: {self._url}"
+            )
+
+
+def _read_response_chunk(response: HTTPResponse, size: int) -> bytes:
+    read_once = getattr(response, "read1", None)
+    if callable(read_once):
+        chunk = read_once(size)
+        if isinstance(chunk, bytes):
+            return chunk
+        raise TypeError("HTTP response read1 returned a non-bytes value")
+    return response.read(size)
+
+
+def _read_chunk_interruptible(
+    response: HTTPResponse,
+    size: int,
+    *,
+    bridge: DownloadProgressBridge | None,
+    cancelled: Event | None,
+    watchdog: _StallWatchdog,
+    written: int,
+) -> bytes:
+    sock = _response_socket(response)
+    gettimeout = getattr(sock, "gettimeout", None)
+    settimeout = getattr(sock, "settimeout", None)
+    if not (callable(gettimeout) and callable(settimeout)):
+        if cancelled is not None and cancelled.is_set():
+            raise DownloadCancelled()
+        if bridge is not None:
+            bridge.raise_if_cancelled()
+        return _read_response_chunk(response, size)
+
+    prev_timeout = gettimeout()
+    idle_limit = prev_timeout if isinstance(prev_timeout, (int, float)) and prev_timeout > 0 else _SOCKET_TIMEOUT_SECONDS
+    poll_timeout = min(_CANCEL_POLL_SECONDS, idle_limit)
+    idle_started = time.monotonic()
+    settimeout(poll_timeout)
+    try:
+        while True:
+            if cancelled is not None and cancelled.is_set():
+                raise DownloadCancelled()
+            if bridge is not None:
+                bridge.raise_if_cancelled()
+            try:
+                return _read_response_chunk(response, size)
+            except TimeoutError:
+                if cancelled is not None and cancelled.is_set():
+                    raise DownloadCancelled()
+                if bridge is not None:
+                    bridge.raise_if_cancelled()
+                watchdog.check(written)
+                if time.monotonic() - idle_started >= idle_limit:
+                    raise
+    finally:
+        try:
+            settimeout(prev_timeout)
+        except OSError as exc:
+            logger.debug("Failed to restore socket timeout: %s", exc)
+
+
 def _download_once(
     url: str,
     temp_path: Path,
@@ -402,7 +549,15 @@ def _download_once(
             start = 0
         with temp_path.open("ab" if start == existing_bytes > 0 else "wb") as handle:
             written = 0
-            while chunk := response.read(_CHUNK_SIZE):
+            watchdog = _StallWatchdog(url)
+            while chunk := _read_chunk_interruptible(
+                response,
+                _CHUNK_SIZE,
+                bridge=bridge,
+                cancelled=None,
+                watchdog=watchdog,
+                written=written,
+            ):
                 if bridge is not None:
                     bridge.raise_if_cancelled()
                 if max_bytes is not None and start + written + len(chunk) > max_bytes:
@@ -413,6 +568,7 @@ def _download_once(
                 written += len(chunk)
                 if bridge is not None:
                     bridge.report_download(url, len(chunk))
+                watchdog.record(written)
         if total_size is not None and start + written < total_size:
             raise IncompleteRead(b"", total_size - start - written)
     finally:
@@ -426,9 +582,12 @@ def _download_with_resumes(
     max_retries: int,
     bridge: DownloadProgressBridge | None,
     max_bytes: int | None,
+    *,
+    report_existing: bool = True,
+    max_total_attempts: int | None = None,
 ) -> int | None:
     max_stalled_attempts = max(1, max_retries)
-    max_total_attempts = max(max_stalled_attempts, 50)
+    attempt_limit = max_total_attempts or max(max_stalled_attempts, 50)
     stalled_attempts = 0
     total_attempts = 0
     resume_reported = False
@@ -439,7 +598,7 @@ def _download_with_resumes(
         existing_bytes = temp_path.stat().st_size if temp_path.exists() else 0
         if bridge is not None:
             bridge.raise_if_cancelled()
-            if not resume_reported:
+            if report_existing and not resume_reported:
                 bridge.report_download(url, existing_bytes)
                 resume_reported = True
         try:
@@ -448,6 +607,14 @@ def _download_with_resumes(
             )
         except DownloadCancelled:
             raise
+        except DownloadStalledError as exc:
+            stalled_attempts += 1
+            if stalled_attempts >= max_stalled_attempts or total_attempts >= attempt_limit:
+                raise
+            delay = min(_MAX_BACKOFF_SECONDS, 0.5 * 2 ** (stalled_attempts - 1))
+            _sleep_cancellable(delay, bridge)
+            logger.warning("Download stalled; reconnecting in %.1fs: %s", delay, exc)
+            continue
         except (OSError, HTTPException) as exc:
             post_bytes = temp_path.stat().st_size if temp_path.exists() else 0
             if post_bytes > existing_bytes:
@@ -458,7 +625,7 @@ def _download_with_resumes(
             if (
                 retryable
                 and stalled_attempts < max_stalled_attempts
-                and total_attempts < max_total_attempts
+                and total_attempts < attempt_limit
             ):
                 delay = _retry_delay_seconds(exc, max(1, stalled_attempts))
                 logger.warning(
@@ -471,8 +638,6 @@ def _download_with_resumes(
                 )
                 _sleep_cancellable(delay, bridge)
                 continue
-            if not retryable:
-                temp_path.unlink(missing_ok=True)
             raise _translate_failure(exc, url) from exc
 
         if range_satisfied:
@@ -481,7 +646,7 @@ def _download_with_resumes(
             temp_path.unlink(missing_ok=True)
             if bridge is not None and existing_bytes > 0:
                 bridge.report_download(url, -existing_bytes)
-            if total_attempts >= max_total_attempts:
+            if total_attempts >= attempt_limit:
                 raise NetworkDownloadError(
                     f"Download failed after {total_attempts} Range attempts: {url}"
                 )
@@ -535,6 +700,301 @@ def _verify_downloaded_part(
             )
 
 
+def _range_total(content_range: str | None) -> int | None:
+    if not content_range or not content_range.startswith("bytes 0-0/"):
+        return None
+    total = content_range.rsplit("/", 1)[-1]
+    return int(total) if total.isdigit() else None
+
+
+def _write_parallel_meta(path: Path, payload: dict[str, object]) -> None:
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+    temporary.replace(path)
+
+
+def _download_range_slice(
+    urls: Sequence[str],
+    temp_path: Path,
+    start: int,
+    end: int,
+    total_size: int,
+    etag: str | None,
+    bridge: DownloadProgressBridge | None,
+    cancelled: Event,
+    used_urls: set[str],
+    used_lock: Lock,
+    reported_total: list[int],
+    reported_lock: Lock,
+) -> None:
+    failures: list[str] = []
+    expected_len = end - start + 1
+    for url in urls:
+        if cancelled.is_set():
+            raise DownloadCancelled()
+        headers = {"User-Agent": _USER_AGENT, "Range": f"bytes={start}-{end}"}
+        attempt_reported = 0
+        try:
+            with _open(Request(url, headers=headers)) as response:
+                content_range = response.headers.get("Content-Range", "")
+                if response.status != 206 or content_range != f"bytes {start}-{end}/{total_size}":
+                    raise NetworkDownloadError(f"Unexpected range response for {url}")
+                response_etag = response.headers.get("ETag")
+                same_host = urlsplit(url).hostname == urlsplit(urls[0]).hostname
+                if same_host and etag is not None and response_etag is not None and response_etag != etag:
+                    raise NetworkDownloadError(f"Mirror ETag differs for {url}")
+                received = 0
+                watchdog = _StallWatchdog(url)
+                with temp_path.open("r+b") as handle:
+                    handle.seek(start)
+                    while chunk := _read_chunk_interruptible(
+                        response,
+                        _CHUNK_SIZE,
+                        bridge=bridge,
+                        cancelled=cancelled,
+                        watchdog=watchdog,
+                        written=received,
+                    ):
+                        if cancelled.is_set():
+                            raise DownloadCancelled()
+                        if bridge is not None:
+                            bridge.raise_if_cancelled()
+                        if received + len(chunk) > expected_len:
+                            raise NetworkDownloadError(f"Range exceeded its declared size: {url}")
+                        handle.write(chunk)
+                        chunk_len = len(chunk)
+                        received += chunk_len
+                        attempt_reported += chunk_len
+                        with reported_lock:
+                            reported_total[0] += chunk_len
+                        if bridge is not None:
+                            bridge.report_download(url, chunk_len)
+                        watchdog.record(received)
+                if received != expected_len:
+                    raise NetworkDownloadError(f"Truncated range response: {url}")
+                with used_lock:
+                    used_urls.add(url)
+                return
+        except DownloadCancelled:
+            raise
+        except (OSError, HTTPException, NetworkDownloadError) as exc:
+            if attempt_reported > 0:
+                with reported_lock:
+                    reported_total[0] -= attempt_reported
+                if bridge is not None:
+                    bridge.report_download(url, -attempt_reported)
+            failures.append(f"{url}: {exc}")
+    raise NetworkDownloadError("All mirrors failed for range: " + " | ".join(failures))
+
+
+def _download_parallel_ranges(
+    urls: Sequence[str],
+    temp_path: Path,
+    *,
+    expected_size: int | None,
+    expected_sha256: str | None = None,
+    max_bytes: int | None,
+    bridge: DownloadProgressBridge | None,
+    reported_total: list[int] | None = None,
+) -> str | None:
+    meta_path = temp_path.with_suffix(temp_path.suffix + ".meta")
+    if temp_path.exists() and not meta_path.exists():
+        return None
+    probe_request = Request(
+        urls[0], headers={"User-Agent": _USER_AGENT, "Range": "bytes=0-0"}
+    )
+    try:
+        with _open(probe_request, timeout=2.5) as response:
+            total_size = _range_total(response.headers.get("Content-Range"))
+            if response.status != 206 or total_size is None:
+                return None
+            etag = response.headers.get("ETag")
+    except (OSError, HTTPException):
+        return None
+
+    threshold = _PARALLEL_TEST_THRESHOLD_BYTES or _PARALLEL_THRESHOLD_BYTES
+    if total_size < threshold or (expected_size is not None and total_size != expected_size):
+        return None
+    if max_bytes is not None and total_size > max_bytes:
+        raise DownloadSizeExceededError(
+            f"Download exceeded the declared size limit of {max_bytes} bytes: {urls[0]}"
+        )
+    if bridge is not None:
+        bridge.declare_total(total_size)
+
+    slice_urls: Sequence[str] = urls if expected_sha256 else [urls[0]]
+    ranges = [
+        (start, min(total_size - 1, start + (total_size + _PARALLEL_WORKERS - 1) // _PARALLEL_WORKERS - 1))
+        for start in range(0, total_size, (total_size + _PARALLEL_WORKERS - 1) // _PARALLEL_WORKERS)
+    ]
+    done = [False] * len(ranges)
+    if meta_path.exists():
+        try:
+            metadata = json.loads(meta_path.read_text(encoding="utf-8"))
+            raw_ranges = metadata.get("ranges") if isinstance(metadata, dict) else None
+            if (
+                isinstance(metadata, dict)
+                and metadata.get("total") == total_size
+                and metadata.get("etag") == etag
+                and isinstance(raw_ranges, list)
+                and len(raw_ranges) == len(ranges)
+                and all(
+                    isinstance(item, list)
+                    and len(item) == 3
+                    and item[0] == expected[0]
+                    and item[1] == expected[1]
+                    and isinstance(item[2], bool)
+                    for item, expected in zip(raw_ranges, ranges)
+                )
+                and temp_path.is_file()
+                and temp_path.stat().st_size == total_size
+            ):
+                done = [bool(item[2]) for item in raw_ranges]
+            else:
+                raise ValueError("parallel range metadata does not match probe")
+        except (OSError, ValueError, json.JSONDecodeError):
+            meta_path.unlink(missing_ok=True)
+            temp_path.unlink(missing_ok=True)
+    if not meta_path.exists():
+        with temp_path.open("wb") as handle:
+            handle.truncate(total_size)
+        _write_parallel_meta(
+            meta_path,
+            {"total": total_size, "etag": etag, "ranges": [[start, end, False] for start, end in ranges]},
+        )
+
+    reported = reported_total if reported_total is not None else [0]
+    reported_lock = Lock()
+    preexisting_done = sum(
+        end - start + 1 for (start, end), complete in zip(ranges, done) if complete
+    )
+    if preexisting_done > 0:
+        reported[0] += preexisting_done
+        if bridge is not None:
+            bridge.report_download(urls[0], preexisting_done)
+
+    used_urls: set[str] = set()
+    used_lock = Lock()
+    cancelled = Event()
+    meta_lock = Lock()
+
+    def run_slice(index: int, bounds: tuple[int, int]) -> None:
+        if done[index]:
+            return
+        _download_range_slice(
+            slice_urls,
+            temp_path,
+            bounds[0],
+            bounds[1],
+            total_size,
+            etag,
+            bridge,
+            cancelled,
+            used_urls,
+            used_lock,
+            reported,
+            reported_lock,
+        )
+        with meta_lock:
+            done[index] = True
+            _write_parallel_meta(
+                meta_path,
+                {"total": total_size, "etag": etag, "ranges": [[a, b, complete] for (a, b), complete in zip(ranges, done)]},
+            )
+
+    try:
+        with ThreadPoolExecutor(max_workers=_PARALLEL_WORKERS) as executor:
+            futures = [executor.submit(run_slice, index, bounds) for index, bounds in enumerate(ranges)]
+            for future in as_completed(futures):
+                future.result()
+    except DownloadCancelled:
+        cancelled.set()
+        raise
+    except (OSError, HTTPException, NetworkDownloadError):
+        cancelled.set()
+        raise
+    if not all(done):
+        return None
+    meta_path.unlink(missing_ok=True)
+    if not used_urls:
+        return urls[0]
+    return next((url for url in slice_urls if url in used_urls), None)
+
+
+def download_file_from_mirrors(
+    urls: Sequence[str],
+    target_path: Path,
+    *,
+    max_retries: int = 5,
+    expected_size: int | None = None,
+    expected_sha256: str | None = None,
+    max_bytes: int | None = None,
+    probe_mirrors: bool = True,
+) -> str:
+    candidates = rank_mirrors_by_latency(urls) if probe_mirrors else list(urls)
+    if not candidates:
+        raise HFDownloadError("No download mirrors were provided.")
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    threshold = _PARALLEL_TEST_THRESHOLD_BYTES or _PARALLEL_THRESHOLD_BYTES
+    if expected_size is not None and expected_size >= threshold:
+        temp_path = target_path.with_suffix(f"{target_path.suffix}.part")
+        bridge = _active_bridge()
+        parallel_reported = [0]
+        try:
+            selected = _download_parallel_ranges(
+                candidates,
+                temp_path,
+                expected_size=expected_size,
+                expected_sha256=expected_sha256,
+                max_bytes=max_bytes,
+                bridge=bridge,
+                reported_total=parallel_reported,
+            )
+            if selected is not None:
+                _verify_downloaded_part(
+                    temp_path, target_path.name, expected_size, expected_size,
+                    expected_sha256, bridge,
+                )
+                temp_path.replace(target_path)
+                return selected
+        except DownloadCancelled:
+            raise
+        except (ChecksumMismatchError, DownloadSizeExceededError, DiskWriteError):
+            if bridge is not None and parallel_reported[0] > 0:
+                bridge.report_download(candidates[0], -parallel_reported[0])
+            temp_path.unlink(missing_ok=True)
+            temp_path.with_suffix(temp_path.suffix + ".meta").unlink(missing_ok=True)
+            raise
+        except (HFDownloadError, OSError, HTTPException) as exc:
+            logger.warning("Parallel mirror download failed; retrying single-stream: %s", exc)
+            if bridge is not None and parallel_reported[0] > 0:
+                bridge.report_download(candidates[0], -parallel_reported[0])
+            temp_path.unlink(missing_ok=True)
+            temp_path.with_suffix(temp_path.suffix + ".meta").unlink(missing_ok=True)
+
+    failures: list[str] = []
+    existing_credited = False
+    per_mirror_retries = max(1, min(2, max_retries))
+    for url in candidates:
+        try:
+            download_file(
+                url,
+                target_path,
+                max_retries=per_mirror_retries,
+                expected_size=expected_size,
+                expected_sha256=expected_sha256,
+                max_bytes=max_bytes,
+                report_existing=not existing_credited,
+            )
+            return url
+        except (ChecksumMismatchError, DownloadSizeExceededError, DownloadCancelled, DiskWriteError):
+            raise
+        except (HFDownloadError, OSError, HTTPException) as exc:
+            failures.append(f"{url}: {exc}")
+            existing_credited = True
+    raise NetworkDownloadError("All download mirrors failed: " + " | ".join(failures))
+
+
 def download_file(
     url: str,
     target_path: Path,
@@ -542,6 +1002,8 @@ def download_file(
     expected_size: int | None = None,
     expected_sha256: str | None = None,
     max_bytes: int | None = None,
+    report_existing: bool = True,
+    max_total_attempts: int | None = None,
 ) -> None:
     temp_path = target_path.with_suffix(f"{target_path.suffix}.part")
     target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -553,8 +1015,40 @@ def download_file(
     while True:
         if bridge is not None:
             bridge.report_phase("downloading")
-        total_size = _download_with_resumes(
-            url, temp_path, max_retries, bridge, max_bytes
+        parallel_source: str | None = None
+        threshold = _PARALLEL_TEST_THRESHOLD_BYTES or _PARALLEL_THRESHOLD_BYTES
+        if expected_size is not None and expected_size >= threshold:
+            parallel_reported = [0]
+            try:
+                parallel_source = _download_parallel_ranges(
+                    [url],
+                    temp_path,
+                    expected_size=expected_size,
+                    expected_sha256=expected_sha256,
+                    max_bytes=max_bytes,
+                    bridge=bridge,
+                    reported_total=parallel_reported,
+                )
+            except DownloadCancelled:
+                raise
+            except (OSError, HTTPException, NetworkDownloadError) as exc:
+                logger.warning("Parallel range download failed; retrying single-stream: %s", exc)
+                if bridge is not None and parallel_reported[0] > 0:
+                    bridge.report_download(url, -parallel_reported[0])
+                temp_path.unlink(missing_ok=True)
+                temp_path.with_suffix(temp_path.suffix + ".meta").unlink(missing_ok=True)
+        total_size = (
+            temp_path.stat().st_size
+            if parallel_source is not None
+            else _download_with_resumes(
+                url,
+                temp_path,
+                max_retries,
+                bridge,
+                max_bytes,
+                report_existing=report_existing,
+                max_total_attempts=max_total_attempts,
+            )
         )
         try:
             _verify_downloaded_part(

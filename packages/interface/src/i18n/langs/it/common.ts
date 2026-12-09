@@ -360,5 +360,7 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "runtime.engineUpdate.updating": "Avvio aggiornamento...",
   "translatorRetranslate.regionRetranslated": "Regione ritradotta",
   "translatorVisual.noImages": "Carica almeno un'immagine per usare il Traduttore Visivo.",
+  "updater.rateLimited": "Il controllo degli aggiornamenti è temporaneamente limitato. Riprova più tardi o apri le release.",
+  "updater.checkFailed": "Controllo aggiornamenti non riuscito",
   "updater.mandatoryUpdate": "Questo aggiornamento è obbligatorio. Scaricalo e installalo per continuare.",
 };

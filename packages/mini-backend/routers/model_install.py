@@ -184,6 +184,40 @@ def _download_generic_model(model_id: str, extras: dict[str, Any]) -> dict[str, 
     return {"target": str(target_path), "sha256": actual, "downloaded": True}
 
 
+def is_backend_managed_model(model_id: str) -> bool:
+    normalized = (model_id or "").strip().lower()
+    if not normalized:
+        return False
+    managed = {
+        "easyocr", "pororo", "manga_ocr",
+        "paddleocr", "paddleocr_en_v5", "paddleocr_latin_v5", "paddleocr_ch_v5",
+        "aot", "lama_manga", "opencv_lama", "lama_fp32", "lama_large_onnx",
+        "lama_manga_int8", "migan_onnx",
+        "waifu2x_swin_unet_art_scan_2x", "waifu2x_swin_unet_art_scan_4x",
+        "waifu2x_swin_unet_art_2x", "real_cugan_se_2x", "clear_reality_v1_4x",
+        "anime_sharp_v4_2x", "scunet_denoise_1x",
+        "baka_content_cc", "ctd_text_seg", "comic_text_mask",
+        "koharu_text_sam_ts_l", "sam2_text",
+        "comic_text_detector", "font_rtdetr_v2", "yolo_bubble",
+        "koharu_layout_highres", "split_detector_cpu", "ysgyolo_obb",
+        "style_classifier_8head", "meiki_ocr", "paddleocr_vl_manga",
+        "got_ocr2", "qwen2_5_vl_3b", "mangalmm", "rolmocr", "glm_ocr_onnx",
+        "sugoi_v4_ja_en_ct2", "m2m100_1_2b_ct2", "vntl_llama3_8b_v2",
+        "lfm2_350m_enjp_mt", "sakura_galtransl_7b_v3_7",
+        "sakura_1_5b_qwen2_5_v1_0", "hunyuan_7b_mt_v1_0", "hy_mt3_1_8b",
+        "hy_mt3_7b", "hy_mt3_30b_a3b", "gemma4_e4b_mt", "gemma4_12b_mt",
+        "gemma4_26b_a4b_mt", "qwen3_8b_mt", "eurollm_9b_2512",
+        "translategemma_4b", "hunyuan_mt_chimera_7b", "galtransl_v4_4b",
+        "sakura_14b_qwen3", "opus-mt-ja-en", "opus-mt-zh-en", "nllb-200-3.3b",
+        "nllb-200-600m-int8", "nllb-200-1.3b", "nllb-200-1.3b-int8-ct2",
+        "pp_doclayout_v3", "paddleocr_vl_1_5", "paddleocr_vl_1_6",
+        "qwen3_vl_4b", "osd_script_router", "baberu_ocr_v1_2",
+        "hayai_ocr_v2_7", "ppocr_v6_manga", "ppocr_v6_medium",
+        "hunyuan_ocr_1_5_gguf", "manga_ocr_mobile", "manga_ocr_charspot",
+    }
+    return normalized in managed or normalized in LOCAL_IMAGE_EDIT_MODEL_IDS
+
+
 def _dispatch_managed_model(
     normalized_model_id: str,
     model_id: str,

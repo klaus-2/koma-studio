@@ -113,6 +113,18 @@ class DownloadJobUnitTests(unittest.TestCase):
             manager.installer = None
         self.assertEqual(errors, [])
 
+    def test_oserror_taxonomy_distinguishes_local_filesystem_from_transport(self) -> None:
+        self.assertEqual(
+            classify_error(PermissionError(13, "denied")), (DownloadErrorCode.UNKNOWN, None)
+        )
+        self.assertEqual(
+            classify_error(ConnectionResetError(104, "reset")), (DownloadErrorCode.NETWORK, None)
+        )
+        self.assertEqual(
+            classify_error(OSError(errno.ENOSPC, "No space left on device")),
+            (DownloadErrorCode.DISK_FULL, None),
+        )
+
     def test_snapshot_exposes_file_stats_and_eta_when_known(self) -> None:
         job = DownloadJob(model_id="bundle")
         bridge = JobProgressBridge(job)

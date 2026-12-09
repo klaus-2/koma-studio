@@ -224,6 +224,8 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "translator.localOcrModelIncompatible": "선택한 로컬 OCR 모델이 번역기의 현재 언어와 호환되지 않습니다.",
   "translator.installCompatibleOcrModel": "비주얼 번역기를 실행하기 전에 호환되는 OCR 모델을 설치하세요.",
   "translator.selectValidOcrModel": "비주얼 번역기에 유효한 OCR 모델을 선택하세요.",
+  "updater.rateLimited": "업데이트 확인이 일시적으로 제한되었습니다. 나중에 다시 시도하거나 Releases를 여세요.",
+  "updater.checkFailed": "업데이트 확인 실패",
   "updater.mandatoryUpdate": "이 업데이트는 필수입니다. 계속하려면 다운로드하고 설치하세요.",
   "translatorVisual.noImages": "비주얼 번역기를 사용하려면 하나 이상의 이미지를 로드하세요.",
   "translatorVisual.running.aiSfx": "비주얼 번역기 AI SFX: 감지, 분류, 인식, 번역, 클리닝 중...",

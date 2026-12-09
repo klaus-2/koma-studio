@@ -245,6 +245,8 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "translator.localOcrModelIncompatible": "O modelo OCR local selecionado não é compatível com o idioma atual do Tradutor.",
   "translator.installCompatibleOcrModel": "Instale um modelo OCR compatível antes de executar o Tradutor visual.",
   "translator.selectValidOcrModel": "Selecione um modelo válido de OCR para o Tradutor visual.",
+  "updater.rateLimited": "A verificação de atualizações está temporariamente limitada. Tente mais tarde ou abra os Releases.",
+  "updater.checkFailed": "Falha ao verificar atualizações",
   "updater.mandatoryUpdate": "Esta atualização é obrigatória. Baixe e instale para continuar.",
   "translatorVisual.noImages": "Carregue ao menos uma imagem para usar o Tradutor visual.",
   "translatorVisual.running.aiSfx": "Tradutor visual AI SFX: detectando, classificando, reconhecendo, traduzindo e limpando...",

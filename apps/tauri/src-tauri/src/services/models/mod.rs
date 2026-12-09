@@ -679,9 +679,9 @@ impl From<AppError> for DownloadTaskError {
             AppError::InvalidInput(_) | AppError::UnsupportedMediaType(_) => "invalid_input",
             AppError::Integrity(_) => CODE_CHECKSUM_MISMATCH,
             AppError::Cancelled(_) => CODE_CANCELLED,
-            AppError::Network(_) | AppError::Remote { .. } | AppError::RateLimited(_) => {
-                CODE_NETWORK
-            }
+            AppError::Remote { status: 400 | 422, .. } => "invalid_input",
+            AppError::Remote { status: 429, .. } | AppError::RateLimited(_) => CODE_RATE_LIMITED,
+            AppError::Network(_) | AppError::Remote { .. } => CODE_NETWORK,
             AppError::NotFound(_) => "job_lost",
             AppError::Io(_) => "filesystem",
             AppError::Conflict(message) if message.to_ascii_lowercase().contains("disk space") => {

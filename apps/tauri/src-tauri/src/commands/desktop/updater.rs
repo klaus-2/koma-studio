@@ -22,6 +22,8 @@ const PROGRESS_EVENT_MIN_INTERVAL_MS: u128 = 100;
 
 #[path = "updater_latch.rs"]
 mod latch;
+#[path = "updater_readonly.rs"]
+mod readonly;
 
 const BETA_UPDATER_FEED_URL: &str =
     "https://github.com/klaus-2/koma-studio/releases/download/beta/latest.json";
@@ -544,6 +546,10 @@ pub async fn run_check<R: tauri::Runtime>(
             );
             return Err(error);
         }
+    }
+
+    if cfg!(dev) {
+        return readonly::run_check_readonly(app, store, channel, &current_effective).await;
     }
 
     let checked: Result<Option<tauri_plugin_updater::Update>, String> =

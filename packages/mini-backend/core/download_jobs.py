@@ -12,6 +12,8 @@ import errno
 import logging
 import queue
 import shutil
+import socket
+import ssl
 import threading
 import time
 import uuid
@@ -21,6 +23,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from http.client import HTTPException
 from typing import NotRequired, TypedDict
+from urllib.error import URLError
 
 from core.hf_download import (
     ChecksumMismatchError,
@@ -143,13 +146,15 @@ def classify_error(exc: BaseException) -> tuple[DownloadErrorCode, int | None]:
     if isinstance(exc, NetworkDownloadError | HFResolveError | HTTPException):
         return DownloadErrorCode.NETWORK, None
     if isinstance(exc, OSError):
-        # Third-party installers raise raw OSErrors (URLError, socket errors...).
-        code = (
-            DownloadErrorCode.DISK_FULL
-            if exc.errno == errno.ENOSPC
-            else DownloadErrorCode.NETWORK
+        if exc.errno == errno.ENOSPC:
+            return DownloadErrorCode.DISK_FULL, None
+        transport_error = isinstance(
+            exc, URLError | ConnectionError | TimeoutError | socket.gaierror | ssl.SSLError
         )
-        return code, None
+        return (
+            DownloadErrorCode.NETWORK if transport_error else DownloadErrorCode.UNKNOWN,
+            None,
+        )
     return DownloadErrorCode.UNKNOWN, None
 
 

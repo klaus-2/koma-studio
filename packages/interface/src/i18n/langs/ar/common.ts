@@ -224,6 +224,8 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "translator.localOcrModelIncompatible": "نموذج OCR المحلي المحدد غير متوافق مع اللغة الحالية للمترجم.",
   "translator.installCompatibleOcrModel": "ثبّت نموذج OCR متوافق قبل تشغيل المترجم المرئي.",
   "translator.selectValidOcrModel": "حدد نموذج OCR صالحًا للمترجم المرئي.",
+  "updater.rateLimited": "تم تقييد فحص التحديثات مؤقتاً. حاول لاحقاً أو افتح الإصدارات.",
+  "updater.checkFailed": "تعذر فحص التحديثات",
   "updater.mandatoryUpdate": "هذا التحديث إلزامي. نزّله وثبّته للمتابعة.",
   "translatorVisual.noImages": "حمّل صورة واحدة على الأقل لاستخدام المترجم المرئي.",
   "translatorVisual.running.aiSfx": "المترجم المرئي AI SFX: اكتشاف وتصنيف وتعرف وترجمة وتنظيف...",

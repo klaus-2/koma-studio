@@ -224,6 +224,8 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "translator.localOcrModelIncompatible": "Выбранная локальная модель OCR несовместима с текущим языком переводчика.",
   "translator.installCompatibleOcrModel": "Установите совместимую модель OCR перед запуском визуального переводчика.",
   "translator.selectValidOcrModel": "Выберите допустимую модель OCR для визуального переводчика.",
+  "updater.rateLimited": "Проверка обновлений временно ограничена. Повторите попытку позже или откройте Releases.",
+  "updater.checkFailed": "Не удалось проверить обновления",
   "updater.mandatoryUpdate": "Это обновление обязательно. Скачайте и установите его для продолжения.",
   "translatorVisual.noImages": "Загрузите хотя бы одно изображение для использования визуального переводчика.",
   "translatorVisual.running.aiSfx": "Визуальный переводчик ИИ SFX: обнаружение, классификация, распознавание, перевод и очистка...",

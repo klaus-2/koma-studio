@@ -224,6 +224,8 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "translator.localOcrModelIncompatible": "選択したローカルOCRモデルはトランスレーターの現在の言語に対応していません。",
   "translator.installCompatibleOcrModel": "ビジュアルトランスレーターを実行する前に互換性のあるOCRモデルをインストールしてください。",
   "translator.selectValidOcrModel": "ビジュアルトランスレーター用の有効なOCRモデルを選択してください。",
+  "updater.rateLimited": "更新の確認が一時的に制限されました。後でもう一度試すか、Releases を開いてください。",
+  "updater.checkFailed": "更新の確認に失敗しました",
   "updater.mandatoryUpdate": "このアップデートは必須です。続行するにはダウンロードしてインストールしてください。",
   "translatorVisual.noImages": "ビジュアルトランスレーターを使用するには少なくとも1枚の画像を読み込んでください。",
   "translatorVisual.running.aiSfx": "ビジュアルトランスレーター AI SFX：検出、分類、認識、翻訳、クリーニング中...",

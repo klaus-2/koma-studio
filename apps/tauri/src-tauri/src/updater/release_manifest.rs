@@ -228,6 +228,55 @@ pub fn verify_minisign_file_and_sha256(
     Ok((signature.trusted_comment().to_string(), sha256_hex))
 }
 
+pub async fn fetch_latest_tag_from_redirect<R: Runtime>(
+    _app: &AppHandle<R>,
+) -> Result<Option<String>, String> {
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(10))
+        .user_agent(concat!("KOMA-Studio/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|error| error.to_string())?;
+    let response = client
+        .head("https://github.com/klaus-2/koma-studio/releases/latest")
+        .send()
+        .await
+        .map_err(|error| error.to_string())?;
+    if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+        return Ok(None);
+    }
+    let Some(location) = response.headers().get(reqwest::header::LOCATION) else {
+        return Ok(None);
+    };
+    let Ok(location) = location.to_str() else {
+        return Ok(None);
+    };
+    Ok(parse_latest_tag_location(location))
+}
+
+fn parse_latest_tag_location(location: &str) -> Option<String> {
+    let base = url::Url::parse("https://github.com/klaus-2/koma-studio/releases/latest").ok()?;
+    let parsed = base.join(location.trim()).ok()?;
+    if parsed.scheme() != "https" || parsed.host_str() != Some("github.com") {
+        return None;
+    }
+    let segments: Vec<&str> = parsed.path_segments()?.collect();
+    if segments.len() < 5
+        || segments[0] != "klaus-2"
+        || segments[1] != "koma-studio"
+        || segments[2] != "releases"
+        || segments[3] != "tag"
+    {
+        return None;
+    }
+    let raw_tag = segments[4];
+    let version = raw_tag.strip_prefix('v').or_else(|| raw_tag.strip_prefix('V'))?;
+    if Version::parse(version).is_err() {
+        return None;
+    }
+    Some(version.to_string())
+}
+
 pub fn verify_minisign_trusted_version(
     trusted_comment: &str,
     expected_version: &str,
@@ -361,6 +410,41 @@ mod tests {
             backend_overlay: None,
             native_deltas: HashMap::new(),
         }
+    }
+
+    #[test]
+    fn latest_redirect_parser_accepts_stable_and_beta_tags_only() {
+        assert_eq!(
+            parse_latest_tag_location("https://github.com/klaus-2/koma-studio/releases/tag/v1.6.0"),
+            Some("1.6.0".to_string())
+        );
+        assert_eq!(
+            parse_latest_tag_location("/klaus-2/koma-studio/releases/tag/v1.6.2"),
+            Some("1.6.2".to_string())
+        );
+        assert_eq!(
+            parse_latest_tag_location(
+                "https://github.com/klaus-2/koma-studio/releases/tag/v1.6.1-beta.1"
+            ),
+            Some("1.6.1-beta.1".to_string())
+        );
+        assert_eq!(
+            parse_latest_tag_location("https://github.com/klaus-2/koma-studio/releases/latest"),
+            None
+        );
+        assert_eq!(
+            parse_latest_tag_location("https://evil.example/klaus-2/koma-studio/releases/tag/v1.6.0"),
+            None
+        );
+        assert_eq!(
+            parse_latest_tag_location("http://github.com/klaus-2/koma-studio/releases/tag/v1.6.0"),
+            None
+        );
+        assert_eq!(
+            parse_latest_tag_location("https://github.com/klaus-2/koma-studio/releases/tag/not-a-tag"),
+            None
+        );
+        assert_eq!(parse_latest_tag_location(""), None);
     }
 
     #[test]

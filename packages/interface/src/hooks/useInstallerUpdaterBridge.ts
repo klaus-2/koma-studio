@@ -12,6 +12,8 @@ import type {
 export interface InstallerUpdaterBridgeHandle {
   autoInstallSupported: boolean;
   updaterBridgeRef: React.RefObject<IUpdaterBridge | null>;
+  bridgeReadyRef: React.RefObject<Promise<void>>;
+  nativeCheckAvailableRef: React.RefObject<IUpdaterBridge["check"] | null>;
 }
 
 interface UseInstallerUpdaterBridgeOptions {
@@ -25,6 +27,10 @@ export const useInstallerUpdaterBridge = (
   const { patchState, statusRef } = options;
   const [autoInstallSupported, setAutoInstallSupported] = useState(false);
   const updaterBridgeRef = useRef<IUpdaterBridge | null>(null);
+  const bridgeReadyRef = useRef<Promise<void>>(Promise.resolve());
+  const nativeCheckAvailableRef = useRef<IUpdaterBridge["check"] | null>(
+    desktopBridge.updater?.check ?? null,
+  );
 
   useEffect(() => {
     const bridge = desktopBridge.updater;
@@ -105,7 +111,11 @@ export const useInstallerUpdaterBridge = (
       }
     };
 
-    void bridge.getState().then((bridgeState) => {
+    updaterBridgeRef.current = bridge;
+    nativeCheckAvailableRef.current = bridge.check ?? null;
+    bridgeReadyRef.current = Promise.resolve()
+      .then(() => bridge.getState())
+      .then((bridgeState) => {
       if (cancelled || !bridgeState) {
         return;
       }
@@ -177,5 +187,5 @@ export const useInstallerUpdaterBridge = (
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return { autoInstallSupported, updaterBridgeRef };
+  return { autoInstallSupported, updaterBridgeRef, bridgeReadyRef, nativeCheckAvailableRef };
 };

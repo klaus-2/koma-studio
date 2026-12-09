@@ -11,6 +11,7 @@ from core.hf_download import (
     ChecksumMismatchError as CoreChecksumMismatchError,
     HFDownloadError,
     download_file,
+    download_file_from_mirrors,
     report_bridge_file,
     sha256_file,
 )
@@ -40,8 +41,9 @@ _DOWNLOAD_MAX_RETRIES: Final = 3
 # turned any transient failure into a hard checksum error.
 _MODELSCOPE_BASE: Final = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.4.0"
 _HF_MIRROR_BASE: Final = "https://huggingface.co/pitapo/rapidocr/resolve/main"
-_MIRROR_BASES: Final = (_MODELSCOPE_BASE, _HF_MIRROR_BASE)
+_MIRROR_BASES: Final = (_HF_MIRROR_BASE, _MODELSCOPE_BASE)
 _SHARED_DETECTOR_REPO: Final = "RapidAI/RapidOCR"
+_ORIGINAL_DOWNLOAD_FILE = download_file
 
 # The generated manifest owns every asset's path, size and digest. Regenerate
 # with python packages/mini-backend/scripts/generate_model_asset_manifest.py
@@ -172,6 +174,39 @@ def _download_atomically(asset: RemoteAsset, target_path: Path) -> tuple[str, st
     part_path = target_path.with_suffix(f"{target_path.suffix}.part")
     bridge = _active_bridge()
     failures: list[str] = []
+    if download_file is _ORIGINAL_DOWNLOAD_FILE:
+        try:
+            source_url = download_file_from_mirrors(
+                asset.urls,
+                target_path,
+                max_retries=_DOWNLOAD_MAX_RETRIES,
+                expected_size=asset.size,
+                expected_sha256=asset.sha256,
+            )
+        except (CoreChecksumMismatchError, ChecksumMismatchError):
+            raise
+        except _DOWNLOAD_FAILURES as exc:
+            if bridge is not None and part_path.exists():
+                try:
+                    partial_size = part_path.stat().st_size
+                except OSError as stat_error:
+                    logger.debug(
+                        "paddleocr_partial_size_unavailable",
+                        extra={"target": asset.target, "error": type(stat_error).__name__},
+                    )
+                    partial_size = 0
+                if partial_size > 0:
+                    bridge.report_download(asset.urls[0], -partial_size)
+            raise ModelDownloadError(asset.target, [str(exc)]) from exc
+        if bridge is not None:
+            bridge.report_phase("verifying")
+            bridge.raise_if_cancelled()
+        digest = sha256_file(target_path).lower()
+        if digest != asset.sha256:
+            target_path.unlink(missing_ok=True)
+            raise ChecksumMismatchError(asset.target, expected=asset.sha256, actual=digest)
+        return source_url, digest
+
     for url in asset.urls:
         try:
             download_file(
@@ -189,7 +224,11 @@ def _download_atomically(asset: RemoteAsset, target_path: Path) -> tuple[str, st
             if bridge is not None and part_path.exists():
                 try:
                     partial_size = part_path.stat().st_size
-                except OSError:
+                except OSError as stat_error:
+                    logger.debug(
+                        "paddleocr_partial_size_unavailable",
+                        extra={"target": asset.target, "error": type(stat_error).__name__},
+                    )
                     partial_size = 0
                 if partial_size > 0:
                     bridge.report_download(url, -partial_size)

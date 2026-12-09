@@ -633,6 +633,35 @@ fn storage_config_and_change_result_serialize_with_camel_case_fields() {
 }
 
 #[test]
+fn remote_validation_errors_are_not_reported_as_network_failures() {
+    use crate::error::AppError;
+    use crate::services::models::DownloadTaskError;
+
+    let invalid: DownloadTaskError = AppError::Remote {
+        status: 400,
+        message: "Checksum placeholder is not allowed.".to_string(),
+    }
+    .into();
+    assert_eq!(invalid.code, "invalid_input");
+    assert!(!invalid.should_retry());
+
+    let rate_limited: DownloadTaskError = AppError::Remote {
+        status: 429,
+        message: "slow down".to_string(),
+    }
+    .into();
+    assert_eq!(rate_limited.code, "rate_limited");
+
+    let network: DownloadTaskError = AppError::Remote {
+        status: 503,
+        message: "down".to_string(),
+    }
+    .into();
+    assert_eq!(network.code, "network");
+    assert!(network.should_retry());
+}
+
+#[test]
 fn model_id_rejects_dot_segments_and_accepts_shipped_ids() {
     for rejected in [".", "..", ".hidden", "foo..bar", "trailing."] {
         assert!(
