@@ -10,12 +10,11 @@ use uuid::Uuid;
 
 use crate::{
     error::{AppError, AppResult},
-    models::workspace::{WorkspaceAssetId, WorkspaceAutosaveClearResult},
+    models::workspace::WorkspaceAutosaveClearResult,
     services::workspace::{
         WORKSPACE_BACKUP_DIR_NAME, WORKSPACE_FILE_EXTENSION, atomic_replace,
         parse_backup_live_name, workspace_autosave_path,
     },
-    state::AuthorizedWorkspaceAsset,
 };
 
 const MAX_DISPLAY_FILE_NAME_BYTES: usize = 255;
@@ -237,58 +236,6 @@ fn restore_workspace_backup_inner(
 
 pub fn workspace_storage_dir<R: Runtime>(app: &AppHandle<R>) -> AppResult<PathBuf> {
     Ok(app.path().app_data_dir()?.join("workspace"))
-}
-
-fn prepare_selected_asset(path: PathBuf) -> AppResult<AuthorizedWorkspaceAsset> {
-    let source_path = fs::canonicalize(path)?;
-    let metadata = fs::metadata(&source_path)?;
-
-    if !metadata.is_file() {
-        return Err(AppError::invalid_path(
-            "Selected asset is not a regular file.",
-        ));
-    }
-
-    let file_name = source_path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| AppError::invalid_path("Asset file name is not valid UTF-8."))?;
-
-    let file_name = validate_display_file_name(file_name)?;
-
-    let inferred = infer::get_from_path(&source_path)
-        .map_err(|error| AppError::internal("Asset sniffing failed.", error))?
-        .map(|kind| kind.mime_type().to_string())
-        .unwrap_or_else(|| {
-            mime_guess::from_path(&source_path)
-                .first_or_octet_stream()
-                .to_string()
-        });
-
-    let id = WorkspaceAssetId(Uuid::new_v4().to_string());
-    let extension = source_path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .filter(|extension| {
-            !extension.is_empty()
-                && extension
-                    .chars()
-                    .all(|character| character.is_ascii_alphanumeric())
-        });
-
-    let archive_name = match extension {
-        Some(extension) => format!("{}.{}", id.0, extension.to_ascii_lowercase()),
-        None => id.0.clone(),
-    };
-
-    Ok(AuthorizedWorkspaceAsset {
-        id,
-        path: format!("assets/{archive_name}"),
-        file_name,
-        mime_type: inferred,
-        byte_length: metadata.len(),
-        source_path,
-    })
 }
 
 pub(crate) fn sanitized_export_file_name(value: &str) -> String {

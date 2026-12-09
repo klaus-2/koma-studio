@@ -1,21 +1,29 @@
 use std::{
-    collections::{HashMap, HashSet},
-    fs::{self, File, OpenOptions},
-    io::{BufWriter, Read, Write},
+    collections::HashSet,
+    fs::{self, File},
+    io::Read,
     path::{Component, Path, PathBuf},
 };
 
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
-use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
+use zip::{CompressionMethod, ZipArchive, write::SimpleFileOptions};
 
 use crate::{
     error::{AppError, AppResult},
-    models::workspace::{
-        WorkspaceAssetManifestEntry, WorkspaceBinaryAssetPayload, WorkspacePackageManifestV1,
-        WorkspacePackagePayload,
-    },
+    models::workspace::{WorkspaceAssetManifestEntry, WorkspacePackageManifestV1},
 };
+
+#[cfg(test)]
+use crate::models::workspace::{WorkspaceBinaryAssetPayload, WorkspacePackagePayload};
+#[cfg(test)]
+use std::{
+    collections::HashMap,
+    fs::OpenOptions,
+    io::{BufWriter, Write},
+};
+#[cfg(test)]
+use zip::ZipWriter;
 
 pub const WORKSPACE_FILE_EXTENSION: &str = "koma";
 pub const WORKSPACE_AUTOSAVE_FILE_BASENAME: &str = "autosave";
@@ -29,6 +37,7 @@ const MAX_COMPRESSION_RATIO: u64 = 500;
 pub const WORKSPACE_BACKUP_DIR_NAME: &str = "workspace-backups";
 const WORKSPACE_BACKUP_RETENTION: usize = 5;
 
+#[cfg(test)]
 #[derive(Debug)]
 pub struct LoadedWorkspace {
     pub manifest: WorkspacePackageManifestV1,
@@ -105,6 +114,7 @@ pub(crate) fn validate_manifest_entries(manifest: &WorkspacePackageManifestV1) -
     Ok(())
 }
 
+#[cfg(test)]
 fn validate_package(payload: &WorkspacePackagePayload) -> AppResult<()> {
     let manifest = &payload.manifest;
     if manifest.package_version != 1 || manifest.document_version != 1 {
@@ -355,6 +365,7 @@ pub enum PackageReplaceMode {
     AtomicNoBackup,
 }
 
+#[cfg(test)]
 const ZIP_IO_BUFFER_BYTES: usize = 256 * 1024;
 
 pub(crate) fn is_precompressed_mime(mime_type: &str) -> bool {
@@ -408,6 +419,7 @@ pub(crate) fn normalize_optional_sha256(value: Option<&str>) -> Option<String> {
     Some(trimmed.to_ascii_lowercase())
 }
 
+#[cfg(test)]
 pub fn write_workspace_package(
     file_path: &Path,
     payload: &WorkspacePackagePayload,
@@ -415,6 +427,7 @@ pub fn write_workspace_package(
     write_workspace_package_with_mode(file_path, payload, PackageReplaceMode::RotateBackups)
 }
 
+#[cfg(test)]
 pub fn write_workspace_package_with_mode(
     file_path: &Path,
     payload: &WorkspacePackagePayload,
@@ -629,6 +642,7 @@ pub(crate) fn check_asset_entry_limits(
     Ok(())
 }
 
+#[cfg(test)]
 pub fn read_workspace_package(file_path: &Path) -> AppResult<LoadedWorkspace> {
     let (mut archive, manifest) = open_workspace_archive(file_path)?;
 

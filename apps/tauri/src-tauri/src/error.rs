@@ -99,11 +99,6 @@ impl AppError {
         Self::InvalidPath(message.into())
     }
 
-    pub fn not_allowed(message: impl Into<String>) -> Self {
-        Self::NotAllowed(message.into())
-    }
-
-
     pub fn conflict(message: impl Into<String>) -> Self {
         Self::Conflict(message.into())
     }

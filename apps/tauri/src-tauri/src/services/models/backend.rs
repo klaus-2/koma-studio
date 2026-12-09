@@ -103,10 +103,12 @@ impl<'a> CreateJobRequest<'a> {
 #[serde(rename_all = "camelCase")]
 pub struct BackendSelfTestResponse {
     pub ok: bool,
-    pub model_id: String,
-    pub status: String,
-    #[serde(default)]
-    pub missing_files: Vec<String>,
+    #[serde(rename = "modelId")]
+    _model_id: String,
+    #[serde(rename = "status")]
+    _status: String,
+    #[serde(default, rename = "missingFiles")]
+    _missing_files: Vec<String>,
     #[serde(default)]
     pub failure_reason: Option<String>,
 }
@@ -460,6 +462,30 @@ fn sanitize_message(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn self_test_response_preserves_backend_field_validation() {
+        let valid = serde_json::json!({ "ok": true, "modelId": "easyocr", "status": "ready" });
+        let parsed = serde_json::from_value::<BackendSelfTestResponse>(valid.clone())
+            .expect("missingFiles can be omitted");
+        assert!(parsed.ok);
+
+        for field in ["modelId", "status"] {
+            let mut incomplete = valid.clone();
+            incomplete
+                .as_object_mut()
+                .expect("response object")
+                .remove(field);
+            assert!(
+                serde_json::from_value::<BackendSelfTestResponse>(incomplete).is_err(),
+                "{field} must be present"
+            );
+        }
+
+        let mut malformed = valid;
+        malformed["missingFiles"] = serde_json::json!(true);
+        assert!(serde_json::from_value::<BackendSelfTestResponse>(malformed).is_err());
+    }
 
     #[test]
     fn managed_create_job_omits_client_transfer_fields() {
