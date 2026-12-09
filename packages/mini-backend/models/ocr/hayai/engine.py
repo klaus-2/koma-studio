@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ from core.device import get_device_info, is_low_vram_gpu, release_gpu_memory, re
 from models.ocr.base_ocr import BaseOCR, OCRInputRegion, OCRTextResult
 from models.ocr.common import LazyRuntime, ModelFilesMissingError, RuntimeDependencyMissingError, build_result, missing_files
 from models.ocr.hayai.storage import HAYAI_FILES, HAYAI_MODEL_ID, resolve_hayai_model_dir
+from models.ocr.registry import get_ocr_cache_clearer
 
 
 class HayaiOcrEngine(BaseOCR):
@@ -18,13 +20,25 @@ class HayaiOcrEngine(BaseOCR):
     name = "Hayai OCR v2.7 Supernova"
     batch_size = 8
 
-    def __init__(self, *, model_dir: str | Path | None = None, use_gpu: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        model_dir: str | Path | None = None,
+        use_gpu: bool = True,
+        on_invalidate: Callable[[], None] | None = None,
+    ) -> None:
         resolved = Path(model_dir).expanduser().resolve() if model_dir is not None else resolve_hayai_model_dir()
         if resolved is None:
             raise RuntimeError("KOMA_MODELS_ROOT is not configured for hayai_ocr_v2_7.")
         self.model_dir = resolved
         self.use_gpu = use_gpu
+        self._on_invalidate = on_invalidate
         self._runtime: LazyRuntime[tuple[Any, Any, Any, str, Any, bool, int]] = LazyRuntime(self._load_runtime)
+
+    def _invalidate_peer_caches(self) -> Callable[[], None] | None:
+        if self._on_invalidate is not None:
+            return self._on_invalidate
+        return get_ocr_cache_clearer()
 
     def _load_runtime(self) -> tuple[Any, Any, Any, str, Any, bool, int]:
         try:
@@ -42,9 +56,8 @@ class HayaiOcrEngine(BaseOCR):
         use_cuda_graph = False
         effective_batch = self.batch_size
         if device == "cuda":
-            from models.ocr.factory import clear_ocr_cache  # noqa: PLC0415
-
-            release_onnx_gpu_memory(exclude=(clear_ocr_cache,))
+            clearer = self._invalidate_peer_caches()
+            release_onnx_gpu_memory(exclude=(clearer,) if clearer is not None else ())
             low_vram = is_low_vram_gpu(get_device_info())
             major = 7
             try:

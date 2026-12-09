@@ -4,6 +4,7 @@ import base64
 import ctypes
 import logging
 import os
+from collections.abc import Callable
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ from models.ocr.hunyuan_gguf.storage import (
     HUNYUAN_OCR_GGUF_MODEL_ID,
     resolve_hunyuan_ocr_gguf_model_dir,
 )
+from models.ocr.registry import get_ocr_cache_clearer
 from models.translation.llama_server import LLAMA_SERVER_URL_ENV, LlamaServerChatModel
 
 logger = logging.getLogger(__name__)
@@ -44,6 +46,7 @@ class _InProcessHunyuanMtmdRuntime:
         mmproj_path: Path,
         n_ctx: int = 2048,
         use_gpu: bool = True,
+        on_invalidate: Callable[[], None] | None = None,
     ) -> None:
         llama_mod = ensure_llama_cpp_ready(require_mtmd=True, prefer_gpu=use_gpu)
         import llama_cpp.llama_cpp as llama_c  # pyright: ignore[reportMissingImports]
@@ -56,9 +59,8 @@ class _InProcessHunyuanMtmdRuntime:
 
         n_gpu_layers = -1 if use_gpu else 0
         if n_gpu_layers != 0:
-            from models.ocr.factory import clear_ocr_cache  # noqa: PLC0415
-
-            release_onnx_gpu_memory(exclude=(clear_ocr_cache,))
+            clearer = on_invalidate if on_invalidate is not None else get_ocr_cache_clearer()
+            release_onnx_gpu_memory(exclude=(clearer,) if clearer is not None else ())
 
         try:
             self._llama = llama_mod.Llama(
@@ -212,7 +214,13 @@ class HunyuanGgufOcrEngine(BaseOCR):
     name = "HunyuanOCR 1.5 (GGUF)"
     batch_size = 8
 
-    def __init__(self, *, model_dir: str | Path | None = None, use_gpu: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        model_dir: str | Path | None = None,
+        use_gpu: bool = True,
+        on_invalidate: Callable[[], None] | None = None,
+    ) -> None:
         resolved = (
             Path(model_dir).expanduser().resolve()
             if model_dir is not None
@@ -222,6 +230,7 @@ class HunyuanGgufOcrEngine(BaseOCR):
             raise RuntimeError("KOMA_MODELS_ROOT is not configured for hunyuan_ocr_1_5_gguf.")
         self.model_dir = resolved
         self.use_gpu = use_gpu
+        self._on_invalidate = on_invalidate
         self._runtime: LazyRuntime[Any] = LazyRuntime(self._load_runtime)
 
     def _load_runtime(self) -> Any:
@@ -237,6 +246,7 @@ class HunyuanGgufOcrEngine(BaseOCR):
                 mmproj_path=self.model_dir / HUNYUAN_OCR_GGUF_FILES[1],
                 n_ctx=2048,
                 use_gpu=self.use_gpu,
+                on_invalidate=self._on_invalidate,
             )
         except Exception as exc:  # noqa: BLE001
             raise RuntimeDependencyMissingError(

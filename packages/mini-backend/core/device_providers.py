@@ -1,0 +1,525 @@
+"""Torch/ONNX provider detection, acceleration-profile resolution, and device payloads.
+
+Split out of ``core.device`` (facade) — import symbols from ``core.device``.
+Functions the test-suite monkeypatches on ``core.device`` are resolved
+through the facade at call time (never bound directly) so patches keep
+taking effect on the code paths below.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from functools import lru_cache
+import logging
+import os
+import platform
+import sys
+from types import ModuleType
+from typing import Any
+
+from core.device_vram import DeviceInfo, TorchRuntimeInfo, _read_total_memory_gb
+
+LOGGER = logging.getLogger("mini-backend")
+
+AccelerationProfile = str
+
+PROFILE_PROVIDER_ORDER: dict[AccelerationProfile, tuple[str, ...]] = {
+    "nvidia-tensorrt": (
+        "TensorrtExecutionProvider",
+        "CUDAExecutionProvider",
+        "CPUExecutionProvider",
+    ),
+    "nvidia-cuda": ("CUDAExecutionProvider", "CPUExecutionProvider"),
+    "nvidia-cuda-legacy": ("CUDAExecutionProvider", "CPUExecutionProvider"),
+    "amd-rocm": ("ROCMExecutionProvider", "CPUExecutionProvider"),
+    "apple-mps": ("CoreMLExecutionProvider", "CPUExecutionProvider"),
+    "intel-openvino": ("OpenVINOExecutionProvider", "CPUExecutionProvider"),
+    "windows-directml": (
+        "WebGPUExecutionProvider",
+        "DmlExecutionProvider",
+        "CPUExecutionProvider",
+    ),
+    "cpu": ("CPUExecutionProvider",),
+}
+VALID_ACCELERATION_PROFILES = {
+    "auto",
+    "cpu",
+    "nvidia-cuda",
+    "nvidia-cuda-legacy",
+    "nvidia-tensorrt",
+    "apple-mps",
+    "amd-rocm",
+    "intel-openvino",
+    "windows-directml",
+}
+
+
+def _facade() -> ModuleType:
+    """The ``core.device`` facade module (falls back to this module when imported standalone)."""
+    return sys.modules.get("core.device") or sys.modules[__name__]
+
+
+def _detect_torch_device() -> TorchRuntimeInfo:
+    try:
+        import torch  # type: ignore
+    except Exception:
+        return TorchRuntimeInfo(
+            backend="cpu", device_name="CPU", vram_gb=None, has_gpu=False
+        )
+
+    try:
+        if torch.cuda.is_available():
+            props: Any = torch.cuda.get_device_properties(0)
+            backend = "rocm" if getattr(torch.version, "hip", None) else "cuda"
+            return TorchRuntimeInfo(
+                backend=backend,
+                device_name=str(getattr(props, "name", "CUDA GPU")),
+                vram_gb=_read_total_memory_gb(getattr(props, "total_memory", 0.0)),
+                has_gpu=True,
+            )
+    except Exception:
+        return TorchRuntimeInfo(
+            backend="cuda", device_name="CUDA GPU", vram_gb=None, has_gpu=True
+        )
+
+    try:
+        mps_backend = getattr(getattr(torch, "backends", None), "mps", None)
+        if mps_backend and mps_backend.is_available():
+            return TorchRuntimeInfo(
+                backend="mps",
+                device_name="Apple Silicon GPU",
+                vram_gb=None,
+                has_gpu=True,
+            )
+    except Exception:
+        pass
+
+    return TorchRuntimeInfo(
+        backend="cpu", device_name="CPU", vram_gb=None, has_gpu=False
+    )
+
+
+def _coerce_torch_runtime_info(
+    value: TorchRuntimeInfo | tuple[bool, str, float | None],
+) -> TorchRuntimeInfo:
+    if isinstance(value, TorchRuntimeInfo):
+        return value
+    has_gpu, device_name, vram_gb = value
+    backend = "cuda" if has_gpu else "cpu"
+    return TorchRuntimeInfo(
+        backend=backend,
+        device_name=device_name,
+        vram_gb=vram_gb,
+        has_gpu=has_gpu,
+    )
+
+
+def _get_onnx_available_providers() -> tuple[str, ...]:
+    ort = _facade().ort
+    provider_getter = getattr(ort, "get_available_providers", None)
+    if callable(provider_getter):
+        return tuple(provider_getter())
+
+    capi = getattr(ort, "capi", None)
+    for state_name in ("_pybind_state", "onnxruntime_pybind11_state"):
+        state = getattr(capi, state_name, None)
+        provider_getter = getattr(state, "get_available_providers", None)
+        if callable(provider_getter):
+            return tuple(provider_getter())
+
+    LOGGER.warning(
+        "onnxruntime is missing provider discovery APIs; falling back to CPUExecutionProvider"
+    )
+    return ("CPUExecutionProvider",)
+
+
+@lru_cache(maxsize=1)
+def _detect_onnx_providers() -> tuple[tuple[str, ...], bool]:
+    facade = _facade()
+    facade._preload_onnx_runtime_gpu_dlls()
+    providers = _get_onnx_available_providers()
+
+    has_cuda_provider = "CUDAExecutionProvider" in providers
+    if not has_cuda_provider:
+        return providers, False
+
+    if facade.os.name == "nt":
+        provider_dll = (
+            facade.Path(facade.ort.__file__).resolve().parent
+            / "capi"
+            / "onnxruntime_providers_cuda.dll"
+        )
+        if not provider_dll.exists():
+            filtered = tuple(
+                provider
+                for provider in providers
+                if provider != "CUDAExecutionProvider"
+            )
+            return filtered, False
+
+        try:
+            facade.ctypes.WinDLL(str(provider_dll))
+        except OSError:
+            # Some Windows setups expose CUDAExecutionProvider correctly via
+            # onnxruntime even though loading the provider DLL directly with
+            # ctypes fails due to transitive dependency resolution rules.
+            # Trust ORT's provider list and let actual session creation fail
+            # later if the runtime is truly unusable.
+            return providers, True
+
+    return providers, True
+
+
+def _resolve_forced_profile() -> str:
+    raw_profile = (os.getenv("MINI_BACKEND_ACCELERATION_PROFILE") or "").strip().lower()
+    if raw_profile in VALID_ACCELERATION_PROFILES:
+        return raw_profile
+
+    legacy_device = (os.getenv("MINI_BACKEND_FORCE_DEVICE") or "").strip().lower()
+    if legacy_device == "cpu":
+        return "cpu"
+    if legacy_device in {"gpu", "cuda"}:
+        return "nvidia-cuda"
+    return "auto"
+
+
+def _resolve_auto_profile(
+    *,
+    system_name: str,
+    providers: tuple[str, ...],
+    has_cuda_provider: bool,
+    torch_info: TorchRuntimeInfo,
+) -> AccelerationProfile:
+    if "TensorrtExecutionProvider" in providers and (
+        has_cuda_provider or torch_info.backend == "cuda"
+    ):
+        return "nvidia-tensorrt"
+    if "OpenVINOExecutionProvider" in providers:
+        return "intel-openvino"
+    if torch_info.backend == "mps" or "CoreMLExecutionProvider" in providers:
+        return "apple-mps"
+    if torch_info.backend == "rocm" or "ROCMExecutionProvider" in providers:
+        return "amd-rocm"
+    if has_cuda_provider or torch_info.backend == "cuda":
+        return "nvidia-cuda"
+    if system_name == "Darwin" and platform.machine().lower().startswith("arm"):
+        return "apple-mps"
+    if "WebGPUExecutionProvider" in providers or "DmlExecutionProvider" in providers:
+        return "windows-directml"
+    return "cpu"
+
+
+def _resolve_requested_profile(
+    *,
+    system_name: str,
+    providers: tuple[str, ...],
+    has_cuda_provider: bool,
+    torch_info: TorchRuntimeInfo,
+) -> AccelerationProfile:
+    forced_profile = _resolve_forced_profile()
+    if forced_profile != "auto":
+        return forced_profile
+    return _resolve_auto_profile(
+        system_name=system_name,
+        providers=providers,
+        has_cuda_provider=has_cuda_provider,
+        torch_info=torch_info,
+    )
+
+
+def _resolve_provider_for_profile(
+    profile: AccelerationProfile,
+    providers: tuple[str, ...],
+) -> tuple[str, str | None]:
+    available_set = set(providers)
+    provider_order = PROFILE_PROVIDER_ORDER.get(profile, PROFILE_PROVIDER_ORDER["cpu"])
+    selected_provider = next(
+        (provider for provider in provider_order if provider in available_set), None
+    )
+    if selected_provider:
+        fallback_reason = None
+        if selected_provider == "CPUExecutionProvider" and profile != "cpu":
+            if profile == "nvidia-cuda":
+                fallback_reason = "onnx_cuda_provider_unavailable"
+            elif profile == "nvidia-cuda-legacy":
+                fallback_reason = "onnx_cuda_legacy_provider_unavailable"
+            elif profile == "nvidia-tensorrt":
+                fallback_reason = "onnx_tensorrt_provider_unavailable"
+            elif profile == "amd-rocm":
+                fallback_reason = "onnx_rocm_provider_unavailable"
+            elif profile == "apple-mps":
+                fallback_reason = "coreml_only_for_onnx"
+            elif profile == "intel-openvino":
+                fallback_reason = "openvino_provider_unavailable"
+            elif profile == "windows-directml":
+                fallback_reason = "onnx_directml_provider_unavailable"
+        return selected_provider, fallback_reason
+    return (
+        "CPUExecutionProvider",
+        "onnx_provider_unavailable" if profile != "cpu" else None,
+    )
+
+
+@lru_cache(maxsize=1)
+def get_device_info() -> DeviceInfo:
+    facade = _facade()
+    system_name = platform.system()
+    providers, has_cuda_provider = facade._detect_onnx_providers()
+    torch_info = _coerce_torch_runtime_info(facade._detect_torch_device())
+    requested_profile = _resolve_requested_profile(
+        system_name=system_name,
+        providers=providers,
+        has_cuda_provider=has_cuda_provider,
+        torch_info=torch_info,
+    )
+    system_ram_gb = facade._detect_system_ram_gb()
+
+    if requested_profile == "cpu":
+        return DeviceInfo(
+            name="CPU (forced)" if _resolve_forced_profile() == "cpu" else "CPU",
+            has_gpu=False,
+            onnx_provider="CPUExecutionProvider",
+            available_onnx_providers=providers,
+            vram_gb=None,
+            acceleration_profile="cpu",
+            fallback_reason=None,
+            system_ram_gb=system_ram_gb,
+        )
+
+    selected_provider, fallback_reason = _resolve_provider_for_profile(
+        requested_profile, providers
+    )
+
+    profile_name_map = {
+        "nvidia-tensorrt": torch_info.device_name
+        if torch_info.has_gpu
+        else "NVIDIA TensorRT",
+        "nvidia-cuda": torch_info.device_name if torch_info.has_gpu else "NVIDIA CUDA",
+        "nvidia-cuda-legacy": torch_info.device_name
+        if torch_info.has_gpu
+        else "NVIDIA Legacy (CUDA)",
+        "amd-rocm": torch_info.device_name if torch_info.has_gpu else "AMD ROCm",
+        "apple-mps": torch_info.device_name
+        if torch_info.has_gpu
+        else "Apple Silicon GPU",
+        "intel-openvino": torch_info.device_name
+        if torch_info.has_gpu
+        else "Intel OpenVINO",
+        "windows-directml": torch_info.device_name
+        if torch_info.has_gpu
+        else "Windows GPU (DirectML / WebGPU)",
+    }
+    profile_has_gpu = requested_profile != "cpu"
+    if requested_profile == "nvidia-cuda" and not (
+        has_cuda_provider or torch_info.backend == "cuda"
+    ):
+        profile_has_gpu = False
+    if requested_profile == "nvidia-cuda-legacy" and not (
+        has_cuda_provider or torch_info.backend == "cuda"
+    ):
+        profile_has_gpu = False
+    if requested_profile == "nvidia-tensorrt" and not (
+        "TensorrtExecutionProvider" in providers
+        or has_cuda_provider
+        or torch_info.backend == "cuda"
+    ):
+        profile_has_gpu = False
+    if requested_profile == "amd-rocm" and not (
+        "ROCMExecutionProvider" in providers or torch_info.backend == "rocm"
+    ):
+        profile_has_gpu = False
+    if requested_profile == "apple-mps" and not (
+        "CoreMLExecutionProvider" in providers or torch_info.backend == "mps"
+    ):
+        profile_has_gpu = False
+    if (
+        requested_profile == "intel-openvino"
+        and "OpenVINOExecutionProvider" not in providers
+    ):
+        profile_has_gpu = torch_info.has_gpu
+    if requested_profile == "windows-directml" and not (
+        "WebGPUExecutionProvider" in providers
+        or "DmlExecutionProvider" in providers
+        or torch_info.has_gpu
+    ):
+        profile_has_gpu = False
+
+    resolved_vram_gb = torch_info.vram_gb
+    if profile_has_gpu and resolved_vram_gb is None and requested_profile != "apple-mps":
+        resolved_vram_gb = facade._probe_fallback_vram_gb()
+
+    return DeviceInfo(
+        name=profile_name_map.get(requested_profile, torch_info.device_name),
+        has_gpu=profile_has_gpu,
+        onnx_provider=selected_provider,
+        available_onnx_providers=providers,
+        vram_gb=resolved_vram_gb,
+        acceleration_profile=requested_profile,
+        fallback_reason=fallback_reason,
+        system_ram_gb=system_ram_gb,
+    )
+
+
+_CUDA_LEGACY_PROVIDER_OPTIONS: dict[str, str] = {
+    "cudnn_conv_algo_search": "HEURISTIC",
+    "cudnn_conv_use_max_workspace": "0",
+    "arena_extend_strategy": "kSameAsRequested",
+}
+
+_LOW_VRAM_CUDA_PROVIDER_OPTIONS: dict[str, str] = {
+    "arena_extend_strategy": "kSameAsRequested",
+}
+
+
+def get_onnx_execution_providers(
+    device_info: DeviceInfo,
+) -> list[str | tuple[str, dict[str, str]]]:
+    facade = _facade()
+    available_set = set(device_info.available_onnx_providers)
+    is_legacy = device_info.acceleration_profile == "nvidia-cuda-legacy"
+    ordered: list[str | tuple[str, dict[str, str]]] = []
+    seen: set[str] = set()
+    for provider in PROFILE_PROVIDER_ORDER.get(
+        device_info.acceleration_profile, ("CPUExecutionProvider",)
+    ):
+        if provider == "CPUExecutionProvider":
+            if "CPUExecutionProvider" in available_set and provider not in seen:
+                ordered.append(provider)
+                seen.add(provider)
+            continue
+        if device_info.onnx_provider == "CPUExecutionProvider":
+            continue
+        if provider in available_set and provider not in seen:
+            if is_legacy and provider == "CUDAExecutionProvider":
+                ordered.append((provider, dict(_CUDA_LEGACY_PROVIDER_OPTIONS)))
+            elif provider == "CUDAExecutionProvider" and facade.is_low_vram_gpu(device_info):
+                ordered.append((provider, dict(_LOW_VRAM_CUDA_PROVIDER_OPTIONS)))
+            else:
+                ordered.append(provider)
+            seen.add(provider)
+
+    if "CPUExecutionProvider" in available_set and "CPUExecutionProvider" not in seen:
+        ordered.append("CPUExecutionProvider")
+    if not ordered:
+        ordered.append("CPUExecutionProvider")
+    return ordered
+
+
+type OnnxProviderSpec = str | tuple[str, dict[str, str]]
+
+
+def get_provider_specs(
+    device_info: DeviceInfo,
+) -> tuple[OnnxProviderSpec, ...]:
+    """Validated ORT session provider specs: names or (name, options) pairs.
+
+    `get_onnx_execution_providers` legitimately returns the tuple form for
+    profiles that require provider options (e.g. the CUDA-legacy cuDNN 8
+    heuristics); callers must not stringify it.
+    """
+    specs: list[OnnxProviderSpec] = []
+    for provider in get_onnx_execution_providers(device_info):
+        if isinstance(provider, str) and provider:
+            specs.append(provider)
+            continue
+        if (
+            isinstance(provider, tuple)
+            and len(provider) == 2
+            and isinstance(provider[0], str)
+            and provider[0]
+            and isinstance(provider[1], dict)
+            and all(
+                isinstance(key, str) and isinstance(value, str)
+                for key, value in provider[1].items()
+            )
+        ):
+            specs.append((provider[0], dict(provider[1])))
+            continue
+        raise TypeError(
+            "Expected ONNX provider names or (name, options) pairs"
+        )
+    if not specs:
+        raise ValueError("The selected device has no ONNX execution providers")
+    return tuple(specs)
+
+
+type FrozenOnnxProviderSpec = str | tuple[str, tuple[tuple[str, str], ...]]
+
+
+def freeze_provider_specs(
+    specs: Sequence[OnnxProviderSpec],
+) -> tuple[FrozenOnnxProviderSpec, ...]:
+    """Hashable canonical form of provider specs (for engine cache keys).
+
+    Options dicts are frozen as sorted (key, value) tuples so equal option
+    sets always produce equal keys regardless of dict insertion order.
+    """
+    frozen: list[FrozenOnnxProviderSpec] = []
+    for spec in specs:
+        if isinstance(spec, str):
+            frozen.append(spec)
+            continue
+        frozen.append((spec[0], tuple(sorted(spec[1].items()))))
+    return tuple(frozen)
+
+
+def accelerator_identity() -> str:
+    facade = _facade()
+    info = facade.get_device_info()
+    if not info.has_gpu:
+        return "cpu"
+    torch_info = _coerce_torch_runtime_info(facade._detect_torch_device())
+    return "|".join(
+        (info.acceleration_profile, torch_info.device_name, str(torch_info.vram_gb))
+    )
+
+
+def build_device_payload(
+    device_info: DeviceInfo,
+) -> dict[str, str | bool | float | None | list[str]]:
+    available_providers = list(device_info.available_onnx_providers)
+    payload: dict[str, str | bool | float | None | list[str]] = {
+        "name": device_info.name,
+        "has_gpu": device_info.has_gpu,
+        "provider": device_info.onnx_provider,
+        "available_providers": available_providers,
+        "vram_gb": device_info.vram_gb,
+        "profile": device_info.acceleration_profile,
+        "fallback_reason": device_info.fallback_reason,
+        "supported_model_families": list(device_info.supported_model_families),
+        "nvidia_cuda_available": "CUDAExecutionProvider" in available_providers,
+        "nvidia_tensorrt_available": "TensorrtExecutionProvider" in available_providers,
+        "intel_openvino_available": "OpenVINOExecutionProvider" in available_providers,
+        "amd_rocm_available": "ROCMExecutionProvider" in available_providers,
+        "windows_directml_available": "DmlExecutionProvider" in available_providers,
+        "webgpu_available": "WebGPUExecutionProvider" in available_providers,
+    }
+    system_ram_gb = getattr(device_info, "system_ram_gb", None)
+    if system_ram_gb is not None:
+        payload["system_ram_gb"] = system_ram_gb
+    ram_bandwidth_gbs = getattr(device_info, "ram_bandwidth_gbs", None)
+    if ram_bandwidth_gbs is not None:
+        payload["ram_bandwidth_gbs"] = ram_bandwidth_gbs
+    return payload
+
+
+def build_cpu_device_info(
+    device_info: DeviceInfo | None = None,
+    *,
+    fallback_reason: str | None = None,
+) -> DeviceInfo:
+    current = device_info or _facade().get_device_info()
+    available = current.available_onnx_providers
+    if "CPUExecutionProvider" not in available:
+        available = (*available, "CPUExecutionProvider")
+    return DeviceInfo(
+        name="CPU",
+        has_gpu=False,
+        onnx_provider="CPUExecutionProvider",
+        available_onnx_providers=available,
+        vram_gb=None,
+        acceleration_profile="cpu",
+        fallback_reason=fallback_reason,
+        supported_model_families=current.supported_model_families,
+        system_ram_gb=getattr(current, "system_ram_gb", None),
+    )

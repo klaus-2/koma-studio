@@ -136,7 +136,7 @@ def _merge_optional_yolo_bubbles(
     """Run installed ``yolo_bubble`` segmenter when available, preserving explicit boxes."""
     masks: list[np.ndarray | None] = [None] * len(existing_boxes)
     try:
-        from models.detection.factory import get_optional_bubble_segmenter
+        from models.detection.bubble.loader import get_optional_bubble_segmenter
 
         segmenter = get_optional_bubble_segmenter()
         if segmenter is None:

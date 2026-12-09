@@ -2,7 +2,7 @@ import asyncio
 import logging
 from urllib import parse
 
-from models.translation import http as http_mod
+import models.translation.http as http_mod
 from models.translation.base_translator import (
     BaseTranslator,
     TranslationRequest,

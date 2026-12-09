@@ -4,7 +4,7 @@ import inspect
 import logging
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 from PIL import Image
 
@@ -30,6 +30,14 @@ from models.ocr.common import (
 from schemas.image_edit import AioAiOptions, ImageEditModelConfig
 
 logger = logging.getLogger(__name__)
+
+_image_edit_cache_invalidate: Callable[[], None] | None = None
+
+
+def set_image_edit_cache_invalidate(invalidate: Callable[[], None]) -> None:
+    """Registered by the factory so engines never import it back."""
+    global _image_edit_cache_invalidate
+    _image_edit_cache_invalidate = invalidate
 
 _ALIGNMENT_PX = 16
 _LOW_VRAM_THRESHOLD_BYTES = 16 * 1024**3
@@ -599,7 +607,12 @@ def _load_diffusers_pipeline(
 
 class LocalImageEditEngine:
 
-    def __init__(self, model_id: str) -> None:
+    def __init__(
+        self,
+        model_id: str,
+        *,
+        on_invalidate: Callable[[], None] | None = None,
+    ) -> None:
         spec = get_local_image_edit_spec(model_id)
         if spec is None:
             raise ValueError(f"Unsupported local image-edit model: {model_id!r}")
@@ -608,6 +621,13 @@ class LocalImageEditEngine:
         self._clean_runtime: LazyRuntime[tuple[Any, Any, str]] = LazyRuntime(
             self._build_clean_runtime
         )
+        self._on_invalidate = on_invalidate
+
+    def _invalidate_peer_caches(self) -> None:
+        """Clear the owning cache when inference fails or is cancelled."""
+        callback = self._on_invalidate or _image_edit_cache_invalidate
+        if callback is not None:
+            callback()
 
     def _build_runtime(self) -> tuple[Any, Any, str]:
         model_dir = resolve_local_image_edit_model_dir(self.spec.key)
@@ -809,16 +829,12 @@ class LocalImageEditEngine:
             raise_if_cancelled()
         except ExecutionCancelledError:
             self.close()
-            from models.image_edit.factory import clear_image_edit_cache
-
-            clear_image_edit_cache()
+            self._invalidate_peer_caches()
             raise
         except Exception as exc:  # noqa: BLE001
             logger.exception("Local image-edit inference failed for %s", self.spec.key)
             self.close()
-            from models.image_edit.factory import clear_image_edit_cache
-
-            clear_image_edit_cache()
+            self._invalidate_peer_caches()
             if _is_oom_exception(exc):
                 raise GpuOutOfMemoryError(
                     f"Out of GPU memory during {self.spec.name} inference. Enable segmentation or "

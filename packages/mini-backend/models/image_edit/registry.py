@@ -55,6 +55,10 @@ class LocalImageEditModelSpec:
     use_case: str
     assets: tuple[HfAssetGroup, ...]
 
+    @property
+    def backend(self) -> str:
+        return "sdcpp" if self.pipeline_kind == "sdcpp_gguf" else "diffusers"
+
     def required_local_paths(self) -> tuple[str, ...]:
         paths: list[str] = []
         for group in self.assets:

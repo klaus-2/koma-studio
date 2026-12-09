@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from models.translation import http as http_mod
+import models.translation.http as http_mod
 from models.translation.errors import TranslatorConfigurationError
 from models.translation.json_types import JsonValue
 from models.translation.lang_codes import (

@@ -25,7 +25,9 @@ from models.translation.local_ctranslate2 import (
     NllbCt2LocalTranslator,
     SugoiLocalTranslator,
 )
-from models.translation.local_gguf import GGUFLocalTranslator
+from models.translation.local_gguf import (
+    GGUFLocalTranslator, set_translator_cache_invalidate,
+)
 from models.translation.gguf_manifests import (
     clear_gguf_manifest_cache,
     custom_gguf_ready,
@@ -347,7 +349,11 @@ def _claude(model_name: str) -> EngineBuilder:
 
 
 def _gguf(key: str) -> BaseTranslator:
-    return GGUFLocalTranslator(model_key=key, model_dir=resolve_local_translation_model_dir(key))
+    return GGUFLocalTranslator(
+        model_key=key,
+        model_dir=resolve_local_translation_model_dir(key),
+        on_invalidate=clear_translator_cache,
+    )
 
 
 def _opus(model_key: str) -> EngineBuilder:
@@ -501,6 +507,9 @@ def clear_translator_cache() -> None:
 
     _TRANSLATOR_CACHE.clear()
     shutdown_llama_server()
+
+
+set_translator_cache_invalidate(clear_translator_cache)
 
 
 register_idle_cache("translator", _TRANSLATOR_CACHE)

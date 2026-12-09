@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -19,11 +20,32 @@ from models.manifests import manifest_asset_is_valid, manifest_assets_by_path, m
 from models.onnx_utils import create_session_with_trt_fallback
 from models.ocr.base_ocr import BaseOCR, OCRInputRegion, OCRTextResult
 from models.ocr.common import ModelFilesMissingError, OcrEngineError, missing_files
+from models.ocr.registry import (
+    _default_model_candidates_for_language,
+    get_ocr_engine_resolver,
+)
 
 logger = logging.getLogger(__name__)
 
 OSD_ROUTER_MODEL_ID = "osd_script_router"
 _OSD_REPO = "ogkalu/image-script-identification"
+
+type ResolveEngine = Callable[[str, bool, str | None], tuple[str, BaseOCR]]
+
+
+def _fallback_candidates(language: str) -> list[str]:
+    return _default_model_candidates_for_language(language)
+
+
+def _default_resolve_engine(
+    language: str, has_gpu: bool, model_key: str | None
+) -> tuple[str, BaseOCR]:
+    resolver = get_ocr_engine_resolver()
+    if resolver is None:
+        raise RuntimeError(
+            "OCR engine resolver is not registered. Import models.ocr.factory or inject resolve_engine."
+        )
+    return resolver(language, has_gpu, model_key)
 
 
 def _osd_files() -> tuple[str, ...]:
@@ -233,6 +255,7 @@ class OsdScriptRouterOcrEngine(BaseOCR):
         *,
         model_dir: str | Path | None = None,
         use_gpu: bool = True,
+        resolve_engine: ResolveEngine | None = None,
     ) -> None:
         resolved = Path(model_dir).expanduser().resolve() if model_dir is not None else resolve_model_dir(OSD_ROUTER_MODEL_ID)
         if resolved is None:
@@ -240,6 +263,7 @@ class OsdScriptRouterOcrEngine(BaseOCR):
         self.model_dir = resolved
         self.use_gpu = use_gpu
         self._router: OsdScriptRouter | None = None
+        self._resolve_engine = resolve_engine or _default_resolve_engine
 
     def _get_router(self) -> OsdScriptRouter:
         if self._router is None:
@@ -255,8 +279,6 @@ class OsdScriptRouterOcrEngine(BaseOCR):
         bbox: tuple[int, int, int, int],
         page_size: tuple[int, int],
     ) -> str:
-        from models.ocr import factory as ocr_factory  # noqa: PLC0415
-
         candidate = recommend_ocr_model_for_region(
             detected_language=detected_language,
             bbox=bbox,
@@ -264,19 +286,14 @@ class OsdScriptRouterOcrEngine(BaseOCR):
             has_gpu=self.use_gpu,
             low_vram=is_low_vram_gpu(get_device_info()),
         )
-        if candidate != self.key:
-            meta = ocr_factory.OCR_MODELS.get(candidate)
-            if meta is not None and ocr_factory._model_is_implemented(candidate, {**meta, "_runtime_language": detected_language}):
-                return candidate
-        for fallback in ocr_factory._default_model_candidates_for_language(detected_language):
-            if fallback == self.key:
-                continue
-            meta = ocr_factory.OCR_MODELS.get(fallback)
-            if meta is not None and ocr_factory._model_is_implemented(fallback, {**meta, "_runtime_language": detected_language}):
-                return fallback
-        raise RuntimeError(
-            f"No installed target OCR model available for detected script '{detected_language}'."
-        )
+        if candidate == self.key:
+            candidate = None
+        selected, _engine = self._resolve_engine(detected_language, self.use_gpu, candidate)
+        if not selected:
+            raise RuntimeError(
+                f"No installed target OCR model available for detected script '{detected_language}'."
+            )
+        return selected
 
     def _recognize(
         self,
@@ -285,8 +302,6 @@ class OsdScriptRouterOcrEngine(BaseOCR):
         language: str = "ja",
     ) -> list[OCRTextResult]:
         _ = language
-        from models.ocr import factory as ocr_factory  # noqa: PLC0415
-
         router = self._get_router()
         rgb = image.convert("RGB")
         results: list[OCRTextResult | None] = [None] * len(regions)
@@ -308,20 +323,12 @@ class OsdScriptRouterOcrEngine(BaseOCR):
             last_error: Exception | None = None
             candidates = [target_key] + [
                 fb
-                for fb in ocr_factory._default_model_candidates_for_language(detected_lang)
+                for fb in _fallback_candidates(detected_lang)
                 if fb != self.key and fb != target_key
             ]
             for candidate_key in candidates:
-                if candidate_key != target_key:
-                    meta = ocr_factory.OCR_MODELS.get(candidate_key)
-                    if meta is None or not ocr_factory._model_is_implemented(
-                        candidate_key, {**meta, "_runtime_language": detected_lang}
-                    ):
-                        continue
                 try:
-                    engine = ocr_factory.get_ocr_engine(
-                        detected_lang, has_gpu=self.use_gpu, model_key=candidate_key
-                    )
+                    _selected, engine = self._resolve_engine(detected_lang, self.use_gpu, candidate_key)
                     group_results = engine._recognize(rgb, group_regions, language=detected_lang)
                     break
                 except (ModelFilesMissingError, OcrEngineError) as exc:

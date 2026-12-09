@@ -24,6 +24,8 @@ from models.translation.errors import LocalModelError
 
 logger = logging.getLogger(__name__)
 
+LLAMA_SERVER_BIN_ENV = "KOMA_LLAMA_SERVER_BIN"
+
 _GITHUB_RELEASES_DOWNLOAD_BASE = "https://github.com/ggml-org/llama.cpp/releases/download"
 _FALLBACK_RELEASE_TAG = LLAMA_CPP_RELEASE_TAG
 _PROVISION_LOCK = threading.Lock()
@@ -63,6 +65,28 @@ def _direct_release_candidates(tag: str, *, prefer_gpu: bool) -> list[dict[str, 
 
 def _binary_filename() -> str:
     return "llama-server.exe" if sys.platform == "win32" else "llama-server"
+
+
+def resolve_llama_server_binary() -> Path | None:
+    explicit = os.getenv(LLAMA_SERVER_BIN_ENV, "").strip()
+    if explicit:
+        candidate = Path(explicit).expanduser()
+        if candidate.is_file():
+            return candidate.resolve()
+        return None
+
+    on_path = shutil.which("llama-server")
+    if on_path:
+        path_obj = Path(on_path)
+        if path_obj.is_file():
+            return path_obj.resolve()
+
+    backend_root = Path(__file__).resolve().parents[2]
+    local_candidate = backend_root / "bin" / _binary_filename()
+    if local_candidate.is_file():
+        return local_candidate.resolve()
+
+    return resolve_managed_llama_server_binary()
 
 
 def managed_llama_server_dir() -> Path:
@@ -164,10 +188,20 @@ def _download_and_extract(asset: dict[str, Any], target_dir: Path) -> Path:
     return installed
 
 
-def ensure_llama_server_binary(*, allow_download: bool = True) -> Path:
-    from models.translation.llama_server import resolve_llama_server_binary
+_DEFAULT_RESOLVE_LLAMA_SERVER_BINARY = resolve_llama_server_binary
 
-    existing = resolve_llama_server_binary()
+
+def _resolve_current_llama_server_binary() -> Path | None:
+    llama_mod = sys.modules.get("models.translation.llama_server")
+    if llama_mod is not None:
+        patched = getattr(llama_mod, "resolve_llama_server_binary", None)
+        if callable(patched) and patched is not _DEFAULT_RESOLVE_LLAMA_SERVER_BINARY:
+            return patched()
+    return resolve_llama_server_binary()
+
+
+def ensure_llama_server_binary(*, allow_download: bool = True) -> Path:
+    existing = _resolve_current_llama_server_binary()
     if existing is not None:
         return existing
 
@@ -178,7 +212,7 @@ def ensure_llama_server_binary(*, allow_download: bool = True) -> Path:
         )
 
     with _PROVISION_LOCK:
-        existing = resolve_llama_server_binary()
+        existing = _resolve_current_llama_server_binary()
         if existing is not None:
             return existing
 

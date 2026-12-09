@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import atexit
 import logging
-import os
-import shutil
 import socket
 import subprocess
 import sys
@@ -18,12 +16,15 @@ import httpx
 from core.cancellation import raise_if_cancelled
 from models.translation.errors import LocalModelError
 from models.translation.json_types import JsonValue
+from models.translation.llama_server_provision import (
+    LLAMA_SERVER_BIN_ENV as LLAMA_SERVER_BIN_ENV,
+    resolve_llama_server_binary as resolve_llama_server_binary,
+)
 
 logger = logging.getLogger(__name__)
 
 GGUF_BACKEND_ENV = "KOMA_GGUF_BACKEND"
 LLAMA_SERVER_URL_ENV = "KOMA_LLAMA_SERVER_URL"
-LLAMA_SERVER_BIN_ENV = "KOMA_LLAMA_SERVER_BIN"
 
 _DEFAULT_STARTUP_TIMEOUT_SECONDS = 60.0
 _DEFAULT_REQUEST_TIMEOUT_SECONDS = 120.0
@@ -32,34 +33,6 @@ _STDERR_TAIL_BYTES = 4096
 
 _REGISTRY_LOCK = threading.Lock()
 _ACTIVE_SERVERS: set[LlamaServerChatModel] = set()
-
-
-def _binary_filename() -> str:
-    return "llama-server.exe" if sys.platform == "win32" else "llama-server"
-
-
-def resolve_llama_server_binary() -> Path | None:
-    explicit = os.getenv(LLAMA_SERVER_BIN_ENV, "").strip()
-    if explicit:
-        candidate = Path(explicit).expanduser()
-        if candidate.is_file():
-            return candidate.resolve()
-        return None
-
-    on_path = shutil.which("llama-server")
-    if on_path:
-        path_obj = Path(on_path)
-        if path_obj.is_file():
-            return path_obj.resolve()
-
-    backend_root = Path(__file__).resolve().parents[2]
-    local_candidate = backend_root / "bin" / _binary_filename()
-    if local_candidate.is_file():
-        return local_candidate.resolve()
-
-    from models.translation.llama_server_provision import resolve_managed_llama_server_binary
-
-    return resolve_managed_llama_server_binary()
 
 
 def _reserve_loopback_port() -> int:

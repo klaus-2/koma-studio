@@ -7,7 +7,9 @@ from core.device import register_gpu_cache_releaser
 from core.engine_idle import register_idle_cache
 from core.models_store import model_is_installed
 from models.engine_cache import LruEngineCache
-from models.image_edit.engine import LocalImageEditEngine
+from models.image_edit.engine import (
+    LocalImageEditEngine, set_image_edit_cache_invalidate,
+)
 from models.image_edit.registry import (
     LOCAL_IMAGE_EDIT_SPECS,
     LocalImageEditCompatibility,
@@ -45,6 +47,9 @@ def clear_image_edit_cache() -> None:
     _ENGINE_CACHE.clear()
 
 
+set_image_edit_cache_invalidate(clear_image_edit_cache)
+
+
 def get_local_image_edit_cache_size() -> int:
     return len(_ENGINE_CACHE)
 
@@ -53,7 +58,10 @@ def get_local_image_edit_engine(model_key: str) -> LocalImageEditEngine:
     model_id = extract_local_image_edit_model_id(model_key)
     if model_id is None:
         raise ValueError(f"Unsupported local image-edit model: {model_key!r}")
-    return _ENGINE_CACHE.get_or_build(model_id, lambda: LocalImageEditEngine(model_id))
+    return _ENGINE_CACHE.get_or_build(
+        model_id,
+        lambda: LocalImageEditEngine(model_id, on_invalidate=clear_image_edit_cache),
+    )
 
 
 def list_local_image_edit_models(*, has_gpu: bool) -> list[LocalImageEditOption]:

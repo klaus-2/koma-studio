@@ -6,6 +6,7 @@ import inspect
 import logging
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol, cast
 
@@ -36,6 +37,15 @@ from models.translation.llama_server_provision import ensure_llama_server_binary
 from models.translation.local_base import LocalTranslatorBase
 
 logger = logging.getLogger(__name__)
+
+_translator_cache_invalidate: Callable[[], None] | None = None
+
+
+def set_translator_cache_invalidate(invalidate: Callable[[], None]) -> None:
+    """Registered by the factory so engines never import it back."""
+    global _translator_cache_invalidate
+    _translator_cache_invalidate = invalidate
+
 
 _JA = frozenset({"ja"})
 _EN = frozenset({"en"})
@@ -287,7 +297,13 @@ def _run_chat_completion_cancellable(
 
 
 class GGUFLocalTranslator(LocalTranslatorBase):
-    def __init__(self, model_key: str, model_dir: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        model_key: str,
+        model_dir: str | Path | None = None,
+        *,
+        on_invalidate: Callable[[], None] | None = None,
+    ) -> None:
         config = GGUF_MODEL_CONFIGS.get(model_key) or load_custom_gguf_configs().get(
             model_key
         )
@@ -298,6 +314,15 @@ class GGUFLocalTranslator(LocalTranslatorBase):
         self.name = config.name or model_key.replace("_", " ").title()
         self._config = config
         self._llm: _ChatModel | None = None
+        self._on_invalidate = on_invalidate
+
+    def _invalidate_peer_caches(self) -> Callable[[], None]:
+        """Own-cache clearer to exclude from ONNX GPU eviction."""
+        if self._on_invalidate is not None:
+            return self._on_invalidate
+        if _translator_cache_invalidate is not None:
+            return _translator_cache_invalidate
+        return lambda: None
 
     def _validate_language_pair(self, request: TranslationRequest) -> None:
         source = request.source_language.lower()
@@ -323,9 +348,7 @@ class GGUFLocalTranslator(LocalTranslatorBase):
         def _create(n_gpu_layers: int) -> _ChatModel:
             raise_if_cancelled()
             if n_gpu_layers != 0:
-                from models.translation.factory import clear_translator_cache  # noqa: PLC0415
-
-                release_onnx_gpu_memory(exclude=(clear_translator_cache,))
+                release_onnx_gpu_memory(exclude=(self._invalidate_peer_caches(),))
             if n_threads is not None:
                 return cast(
                     _ChatModel,
@@ -372,9 +395,7 @@ class GGUFLocalTranslator(LocalTranslatorBase):
             if candidate.is_file():
                 mmproj_path = candidate
         if self._config.n_gpu_layers != 0:
-            from models.translation.factory import clear_translator_cache  # noqa: PLC0415
-
-            release_onnx_gpu_memory(exclude=(clear_translator_cache,))
+            release_onnx_gpu_memory(exclude=(self._invalidate_peer_caches(),))
         try:
             return LlamaServerChatModel(
                 binary_path=binary_path,

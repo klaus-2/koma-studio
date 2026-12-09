@@ -1,6 +1,6 @@
 import logging
 
-from models.translation import http as http_mod
+import models.translation.http as http_mod
 from models.translation.base_translator import (
     EMPTY_PAYLOAD,
     BaseTranslator,
