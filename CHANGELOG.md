@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-09
+
+This native release repairs startup crashes on recent NVIDIA GPUs, adds a CUDA 13 engine for Blackwell and newer cards, restores broken model downloads, removes the GitHub API rate-limit failure from update checks, and hardens workspace staging and local API security.
+
+### Added
+
+- **Native CUDA 13 engine for modern GPUs.** The new `runtime-engine-v1-1.1.0` Layer-1 engine ships PyTorch `2.14.1+cu130` and ONNX Runtime `1.32.0`, adding native support for Blackwell (`sm_120`) and newer NVIDIA GPUs. Older engines remain installed until the user accepts the update, including Maxwell, Pascal and Volta through the CUDA 11.8 legacy profile.
+  ([`701cffa9`](https://github.com/klaus-2/koma-studio/commit/701cffa9))
+- **One-click recovery from GPU incompatibilities.** Severe runtime fallbacks now offer an engine update or, on Windows, a DirectML switch instead of silently using CPU. Driver and GPU capability checks run before inference and report an actionable reason when an update is needed.
+  ([`2df2943f`](https://github.com/klaus-2/koma-studio/commit/2df2943f))
+
+### Changed
+
+- **Faster and more honest dashboard rendering.** Dashboard data URLs use managed blob URLs, action slices stay stable across renders, twin controllers are shared, and thumbnails and exports use bounded parallel work and pre-compressed archives.
+  ([`b831c5ab`](https://github.com/klaus-2/koma-studio/commit/b831c5ab), [`330b82eb`](https://github.com/klaus-2/koma-studio/commit/330b82eb), [`46679ff5`](https://github.com/klaus-2/koma-studio/commit/46679ff5), [`9cbe45ab`](https://github.com/klaus-2/koma-studio/commit/9cbe45ab))
+- **Unified model install manifest and clearer progress.** Managed models now share one install manifest with startup reconciliation and self-test, and incomplete downloads expose Resume and Remove actions instead of leaving opaque cards.
+  ([`bfe75615`](https://github.com/klaus-2/koma-studio/commit/bfe75615), [`395932ef`](https://github.com/klaus-2/koma-studio/commit/395932ef))
+
+### Fixed
+
+- **Startup no longer crashes on NVIDIA cuDNN mixups.** The CUDA runtime now uses one authoritative cuDNN DLL family, validates GPU architecture inside an isolated subprocess probe, and switches safely to CPU when the GPU runtime cannot run. Native aborts no longer restart the backend five times before recovery.
+  ([`2df2943f`](https://github.com/klaus-2/koma-studio/commit/2df2943f))
+- **EasyOCR and other backend-managed models download again.** Requests carrying the legacy zero checksum now start a managed download, while direct-download models keep strict checksum validation. Transfers use smaller read chunks, a stall watchdog with `Range` resume, mirror latency ranking, and bounded parallel ranges for large files. The update checker no longer relies on anonymous GitHub API requests that return `403`.
+  ([`c5138426`](https://github.com/klaus-2/koma-studio/commit/c5138426))
+- **Cached staged workspace assets are validated before reuse.** A staged workspace backed by modified or truncated assets is rejected instead of silently opening with damaged content.
+  ([`7899dea5`](https://github.com/klaus-2/koma-studio/commit/7899dea5))
+- **Local API, OTA staging and release artifacts are harder to abuse.** Session IDs are bound to real desktop operations, JWT revocation is enforced, unauthenticated local API access is restricted to non-production builds, archives are size-bounded and digest-verified, and workflow shell arguments are no longer interpolated into expressions.
+  ([`767727d0`](https://github.com/klaus-2/koma-studio/commit/767727d0), [`f9533152`](https://github.com/klaus-2/koma-studio/commit/f9533152), [`09e95f6e`](https://github.com/klaus-2/koma-studio/commit/09e95f6e))
+- **UI and pipeline races no longer stall batch runs.** Worker pool, SSE, AIO re-entrancy, download cancellation and hydration races were repaired, textless pages and cancellation now propagate cleanly, and GPU memory is released only after active inference leases exit.
+  ([`a2a611d0`](https://github.com/klaus-2/koma-studio/commit/a2a611d0), [`914087dc`](https://github.com/klaus-2/koma-studio/commit/914087dc), [`8fea45a1`](https://github.com/klaus-2/koma-studio/commit/8fea45a1))
+
+### Removed
+
+- **Dead Electron-era workspace code.** Obsolete workspace writers, response types and updater bridge remnants were removed after the staged workspace path became authoritative.
+  ([`84207cfc`](https://github.com/klaus-2/koma-studio/commit/84207cfc), [`3aab1647`](https://github.com/klaus-2/koma-studio/commit/3aab1647))
+
 ## [1.6.0] - 2026-12-06
 
 This native release (65 commits since `v1.5.2`) delivers live per-stage AIO batch canvas overlays, hardened in-process GGUF/OCR/translation/layout runtimes on low-VRAM GPUs, major startup and post-batch UI performance gains, full 14-locale i18n completion with RTL logical properties, and Tauri v2 workspace/updater improvements.
