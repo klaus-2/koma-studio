@@ -72,10 +72,15 @@ profile = sys.argv[1]
 ort = importlib.import_module("onnxruntime")
 providers = set(ort.get_available_providers())
 if not callable(ort.InferenceSession):
+    print("probe failed: onnxruntime.InferenceSession is not callable", file=sys.stderr)
     raise SystemExit(10)
 
 if profile == "windows-directml":
     if not ({"WebGPUExecutionProvider", "DmlExecutionProvider"} & providers):
+        print(
+            f"probe failed for {profile}: missing DirectML/WebGPU provider; available={sorted(providers)}",
+            file=sys.stderr,
+        )
         raise SystemExit(11)
 else:
     apple_expected = (
@@ -94,20 +99,26 @@ else:
     }.get(profile)
 
     if expected is not None and expected not in providers:
+        print(
+            f"probe failed for {profile}: expected {expected}; available={sorted(providers)}",
+            file=sys.stderr,
+        )
         raise SystemExit(11)
 
 if sys.platform == "win32" and profile.startswith("nvidia-"):
     from pathlib import Path
     root = Path(ort.__file__).resolve().parent.parent
     torch_lib = None
+    torch_error = None
     try:
         import torch
         torch_lib = Path(torch.__file__).resolve().parent / "lib"
         if profile == "nvidia-cuda":
             print("TORCH_CUDA_VERSION=" + str(torch.version.cuda))
             print("TORCH_CUDA_ARCH_LIST=" + ",".join(torch.cuda.get_arch_list()))
-    except Exception:
+    except Exception as exc:
         torch_lib = None
+        torch_error = f"{type(exc).__name__}: {exc}"
 
     patterns = ["onnxruntime/capi/onnxruntime_providers_cuda.dll"]
     nvidia_patterns = [
@@ -131,12 +142,19 @@ if sys.platform == "win32" and profile.startswith("nvidia-"):
             "cudnn_heuristic64_*.dll",
         ])
 
-    missing = not any(root.glob(patterns[0]))
-    missing = missing or any(
-        not any(root.glob(pattern)) and not (torch_lib is not None and any(torch_lib.glob(torch_pattern)))
-        for pattern, torch_pattern in zip(nvidia_patterns, torch_patterns)
-    )
+    missing = []
+    if not any(root.glob(patterns[0])):
+        missing.append(patterns[0])
+    for pattern, torch_pattern in zip(nvidia_patterns, torch_patterns):
+        if not any(root.glob(pattern)) and not (
+            torch_lib is not None and any(torch_lib.glob(torch_pattern))
+        ):
+            missing.append(f"{pattern} | torch/lib/{torch_pattern}")
     if missing:
+        details = ", ".join(missing)
+        if torch_error is not None:
+            details = f"{details}; torch_import_error={torch_error}"
+        print(f"probe missing DLLs for {profile}: {details}", file=sys.stderr)
         raise SystemExit(12)
 """
 
@@ -876,6 +894,17 @@ async def provision(
                     install_result,
                 )
 
+            if selected in NVIDIA_PROFILES:
+                torch_exit = await _ensure_torch_cuda(
+                    uv_argv=uv_head,
+                    interpreter_argv=interpreter_argv,
+                    target_python=resolved_target_python,
+                    settings=settings,
+                    profile=selected,
+                )
+                if torch_exit != EXIT_OK:
+                    return torch_exit
+
             if variants or onnx_pinned:
                 probe_result = await _command(
                     _probe_child(
@@ -948,15 +977,16 @@ async def provision(
                             "probe-repaired", repaired_result, hazard
                         )
 
-            torch_exit = await _ensure_torch_cuda(
-                uv_argv=uv_head,
-                interpreter_argv=interpreter_argv,
-                target_python=resolved_target_python,
-                settings=settings,
-                profile=selected,
-            )
-            if torch_exit != EXIT_OK:
-                return torch_exit
+            if selected not in NVIDIA_PROFILES:
+                torch_exit = await _ensure_torch_cuda(
+                    uv_argv=uv_head,
+                    interpreter_argv=interpreter_argv,
+                    target_python=resolved_target_python,
+                    settings=settings,
+                    profile=selected,
+                )
+                if torch_exit != EXIT_OK:
+                    return torch_exit
 
             check_result = await _retry_command(
                 [

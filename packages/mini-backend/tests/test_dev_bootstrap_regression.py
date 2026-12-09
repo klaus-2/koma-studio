@@ -761,3 +761,46 @@ async def test_provisioning_removes_the_off_family_cuda_wheels_only(
     assert "nvidia-cublas-cu11" not in uninstall_call, (
         "the cu11 wheels are the profile's own family and must never be removed"
     )
+
+
+async def test_nvidia_cuda_installs_torch_before_probe(
+    caplog: pytest.LogCaptureFixture,
+    fake_child_scripts: tuple[Path, Path],
+    fresh_mini_venv: tuple[Path, Path],
+    tmp_path: Path,
+) -> None:
+    caplog.set_level(logging.INFO)
+    uv_script, interpreter_script = fake_child_scripts
+    environment_root, target_python = fresh_mini_venv
+
+    code = await provision(
+        MINI_BACKEND_DIR,
+        _profile_mapping(),
+        Settings(profile="nvidia-cuda"),
+        environment_root=environment_root,
+        target_python=target_python,
+        installed_distributions=lambda: set(),
+        uv_argv=[
+            sys.executable,
+            str(uv_script),
+            "--mode",
+            "succeed",
+            "--lock",
+            LOCK_WITH_TORCH,
+            "--",
+        ],
+        interpreter_argv=[
+            sys.executable,
+            str(interpreter_script),
+            "--mode",
+            "succeed",
+        ],
+    )
+
+    assert code == EXIT_OK
+    stages = [
+        payload.get("stage")
+        for payload in _event_payloads(caplog.records, "dependencies.command")
+    ]
+    assert "torch-cuda-query" in stages and "probe" in stages, stages
+    assert stages.index("torch-cuda-query") < stages.index("probe"), stages

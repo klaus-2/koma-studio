@@ -88,7 +88,7 @@ export const computeEngineInputHash = (profile, miniBackendDir = MINI_BACKEND_DI
     .slice(0, 16);
 };
 
-export const pruneEngineBloat = (engineRoot) => {
+export const pruneEngineBloat = (engineRoot, { platform = process.platform } = {}) => {
   let removedBytes = 0;
   let removedFiles = 0;
 
@@ -107,7 +107,7 @@ export const pruneEngineBloat = (engineRoot) => {
     }
   };
 
-  const sitePackages = process.platform === "win32"
+  const sitePackages = platform === "win32"
     ? path.join(engineRoot, "Lib", "site-packages")
     : path.join(engineRoot, "lib", "python3.12", "site-packages");
 
@@ -152,7 +152,7 @@ export const pruneEngineBloat = (engineRoot) => {
         const relPosix = path.relative(sitePackages, abs).replaceAll("\\", "/");
         if (
           (relPosix.startsWith("nvidia/") || relPosix.startsWith("triton/")) &&
-          (entry.name === "include" || entry.name === "lib")
+          (entry.name === "include" || (platform === "win32" && entry.name === "lib"))
         ) {
           removeTree(abs);
           continue;

@@ -98,9 +98,7 @@ test("createVerifiedZstdDelta compresses small patches and skips oversized ones"
 test("pruneEngineBloat strips static libs, pip/setuptools, and test folders", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "koma-prune-"));
   try {
-    const sp = process.platform === "win32"
-      ? path.join(root, "Lib", "site-packages")
-      : path.join(root, "lib", "python3.12", "site-packages");
+    const sp = path.join(root, "Lib", "site-packages");
     fs.mkdirSync(path.join(sp, "nvidia", "nvjitlink", "lib", "x64"), { recursive: true });
     fs.writeFileSync(path.join(sp, "nvidia", "nvjitlink", "lib", "x64", "nvJitLink_static.lib"), "lib");
     fs.mkdirSync(path.join(sp, "torch", "test"), { recursive: true });
@@ -110,10 +108,33 @@ test("pruneEngineBloat strips static libs, pip/setuptools, and test folders", ()
     fs.mkdirSync(path.join(sp, "fastapi"), { recursive: true });
     fs.writeFileSync(path.join(sp, "fastapi", "__init__.py"), "keep");
 
-    const { removedFiles } = pruneEngineBloat(root);
+    const { removedFiles } = pruneEngineBloat(root, { platform: "win32" });
     assert.equal(removedFiles, 3);
     assert.equal(fs.existsSync(path.join(sp, "fastapi", "__init__.py")), true);
     assert.equal(fs.existsSync(path.join(sp, "nvidia", "nvjitlink", "lib")), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("pruneEngineBloat preserves Linux nvidia shared objects while pruning headers and static archives", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "koma-prune-linux-"));
+  try {
+    const sp = path.join(root, "lib", "python3.12", "site-packages");
+    fs.mkdirSync(path.join(sp, "nvidia", "cu13", "lib"), { recursive: true });
+    fs.mkdirSync(path.join(sp, "nvidia", "cu13", "include"), { recursive: true });
+    fs.mkdirSync(path.join(sp, "nvidia", "cudnn", "lib"), { recursive: true });
+    fs.writeFileSync(path.join(sp, "nvidia", "cu13", "lib", "libcudart.so.13"), "so");
+    fs.writeFileSync(path.join(sp, "nvidia", "cu13", "lib", "libcudart_static.a"), "a");
+    fs.writeFileSync(path.join(sp, "nvidia", "cu13", "include", "cuda_runtime.h"), "h");
+    fs.writeFileSync(path.join(sp, "nvidia", "cudnn", "lib", "libcudnn.so.9"), "so");
+
+    const { removedFiles } = pruneEngineBloat(root, { platform: "linux" });
+    assert.equal(removedFiles, 2);
+    assert.equal(fs.existsSync(path.join(sp, "nvidia", "cu13", "lib", "libcudart.so.13")), true);
+    assert.equal(fs.existsSync(path.join(sp, "nvidia", "cudnn", "lib", "libcudnn.so.9")), true);
+    assert.equal(fs.existsSync(path.join(sp, "nvidia", "cu13", "lib", "libcudart_static.a")), false);
+    assert.equal(fs.existsSync(path.join(sp, "nvidia", "cu13", "include")), false);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

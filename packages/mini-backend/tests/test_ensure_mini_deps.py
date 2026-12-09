@@ -142,6 +142,66 @@ def test_probe_accepts_single_source_torch_lib_and_logs_arch_list() -> None:
     assert 'assert "sm_120" in arch_list' in dependencies.TORCH_BUILD_SMOKE
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows DLL probe diagnostics")
+def test_probe_reports_missing_dlls_and_accepts_torch_lib_layout(tmp_path: Path) -> None:
+    import subprocess
+    from mini_backend_tools import dependencies
+
+    site = tmp_path / "site"
+    ort_dir = site / "onnxruntime"
+    (ort_dir / "capi").mkdir(parents=True)
+    (ort_dir / "__init__.py").write_text(
+        "class InferenceSession: pass\n"
+        "def get_available_providers(): return ['CUDAExecutionProvider', 'CPUExecutionProvider']\n",
+        encoding="utf-8",
+    )
+    (ort_dir / "capi" / "onnxruntime_providers_cuda.dll").write_bytes(b"dll")
+
+    env = {"PYTHONPATH": str(site)}
+    missing_proc = subprocess.run(
+        [sys.executable, "-S", "-c", dependencies._PROBE, "nvidia-cuda"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert missing_proc.returncode == 12
+    assert "probe missing DLLs for nvidia-cuda:" in missing_proc.stderr
+    assert "torch_import_error=" in missing_proc.stderr
+
+    torch_dir = site / "torch"
+    torch_lib = torch_dir / "lib"
+    torch_lib.mkdir(parents=True)
+    (torch_dir / "__init__.py").write_text(
+        "class version:\n"
+        "    cuda = '13.0'\n"
+        "class cuda:\n"
+        "    @staticmethod\n"
+        "    def get_arch_list(): return ['sm_80', 'sm_120']\n",
+        encoding="utf-8",
+    )
+    for dll in (
+        "cudart64_13.dll",
+        "cublas64_13.dll",
+        "cublasLt64_13.dll",
+        "cudnn64_9.dll",
+        "cudnn_engines_precompiled64_9.dll",
+        "cudnn_engines_runtime_compiled64_9.dll",
+        "cudnn_graph64_9.dll",
+        "cudnn_heuristic64_9.dll",
+    ):
+        (torch_lib / dll).write_bytes(b"dll")
+
+    ok_proc = subprocess.run(
+        [sys.executable, "-S", "-c", dependencies._PROBE, "nvidia-cuda"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert ok_proc.returncode == 0, ok_proc.stderr
+    assert "TORCH_CUDA_VERSION=13.0" in ok_proc.stdout
+    assert "TORCH_CUDA_ARCH_LIST=sm_80,sm_120" in ok_proc.stdout
+
+
 def test_nvidia_requirements_drop_duplicate_cudnn_wheels() -> None:
     text = (MINI_BACKEND_DIR / "requirements-windows-nvidia.txt").read_text(encoding="utf-8")
     assert "onnxruntime-gpu==1.32.0" in text
