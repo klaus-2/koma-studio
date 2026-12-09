@@ -39,7 +39,6 @@ pub struct AuthorizedWorkspaceAsset {
 struct StoredAuthorization {
     asset: AuthorizedWorkspaceAsset,
     expires_at: Instant,
-    last_used: Instant,
 }
 
 #[derive(Debug, Default)]
@@ -91,7 +90,6 @@ impl WorkspaceAssetStore {
                 StoredAuthorization {
                     asset: asset.clone(),
                     expires_at: now + AUTHORIZATION_TTL,
-                    last_used: now,
                 },
             );
             inner.order.push_back(token.clone());

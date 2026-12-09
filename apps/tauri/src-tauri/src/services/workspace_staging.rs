@@ -267,7 +267,24 @@ pub fn read_staged_workspace_package(
         });
 
         let (path, sha256) = if let Some((target, expected_sha)) = cached_sha {
-            (target, expected_sha)
+            let matched = {
+                let source = archive.by_name(&entry.path)?;
+                check_asset_entry_limits(
+                    source.is_file(),
+                    source.size(),
+                    source.compressed_size(),
+                    entry,
+                )?;
+                let limited = source.take(entry.byte_length.saturating_add(1));
+                verify_reader_sha256(limited, entry.byte_length, &expected_sha)?
+            };
+            if matched {
+                (target, expected_sha)
+            } else {
+                let source = archive.by_name(&entry.path)?;
+                let limited = source.take(entry.byte_length.saturating_add(1));
+                stage_reader(staging_dir, limited, entry.byte_length)?
+            }
         } else {
             let source = archive.by_name(&entry.path)?;
             check_asset_entry_limits(
@@ -725,5 +742,109 @@ mod tests {
         assert!(!old_tmp.exists());
         assert!(!old_bin.exists());
         assert!(active_bin.exists());
+    }
+
+    fn write_raw_koma_zip(
+        package_path: &Path,
+        manifest: &WorkspacePackageManifestV1,
+        zip_asset: Option<(&str, &[u8])>,
+    ) {
+        let file = File::create(package_path).unwrap();
+        let mut writer = ZipWriter::new(file);
+        writer
+            .start_file(MANIFEST_PATH, zip_manifest_options())
+            .unwrap();
+        writer
+            .write_all(&serde_json::to_vec(manifest).unwrap())
+            .unwrap();
+        if let Some((asset_path, bytes)) = zip_asset {
+            writer
+                .start_file(asset_path, zip_options_for_mime("image/png"))
+                .unwrap();
+            writer.write_all(bytes).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+
+    #[test]
+    fn cache_hit_with_divergent_zip_bytes_loads_actual_package_content_and_sha() {
+        let temp = tempfile::tempdir().unwrap();
+        let staging = temp.path().join("staging");
+        let package = temp.path().join("divergent.koma");
+
+        let cached_bytes = b"orig-img";
+        let actual_bytes = b"new!-img";
+        let (cached_path, cached_sha) = stage_raw_bytes(&staging, cached_bytes).unwrap();
+        let actual_sha = hex::encode(Sha256::digest(actual_bytes));
+        assert_ne!(cached_sha, actual_sha);
+
+        let mut declared = manifest(cached_bytes.len() as u64);
+        declared.assets[0].sha256 = Some(cached_sha.clone());
+        write_raw_koma_zip(&package, &declared, Some(("assets/page.png", actual_bytes)));
+
+        let loaded = read_staged_workspace_package(&package, &staging).unwrap();
+        assert_eq!(loaded.assets.len(), 1);
+        assert_eq!(loaded.assets[0].sha256, actual_sha);
+        assert_ne!(loaded.assets[0].path, cached_path);
+        assert_eq!(fs::read(&loaded.assets[0].path).unwrap(), actual_bytes);
+        assert_eq!(fs::read(&cached_path).unwrap(), cached_bytes);
+    }
+
+    #[test]
+    fn cache_hit_still_enforces_zip_entry_limits_and_presence() {
+        let temp = tempfile::tempdir().unwrap();
+        let staging = temp.path().join("staging");
+        let bad_size_pkg = temp.path().join("bad-size.koma");
+        let missing_entry_pkg = temp.path().join("missing-entry.koma");
+
+        let cached_bytes = b"orig-img";
+        let (_, cached_sha) = stage_raw_bytes(&staging, cached_bytes).unwrap();
+
+        let mut declared = manifest(cached_bytes.len() as u64);
+        declared.assets[0].sha256 = Some(cached_sha);
+
+        write_raw_koma_zip(
+            &bad_size_pkg,
+            &declared,
+            Some(("assets/page.png", b"wrong-size!!")),
+        );
+        let size_err = read_staged_workspace_package(&bad_size_pkg, &staging).unwrap_err();
+        assert!(matches!(size_err, AppError::Archive(_)));
+
+        write_raw_koma_zip(&missing_entry_pkg, &declared, None);
+        assert!(read_staged_workspace_package(&missing_entry_pkg, &staging).is_err());
+    }
+
+    #[test]
+    fn valid_cache_hit_reuses_staged_file_and_package_without_sha_still_loads() {
+        let temp = tempfile::tempdir().unwrap();
+        let staging = temp.path().join("staging");
+        let valid_pkg = temp.path().join("valid.koma");
+        let unhashed_pkg = temp.path().join("unhashed.koma");
+
+        let bytes = b"same-img";
+        let (cached_path, expected_sha) = stage_raw_bytes(&staging, bytes).unwrap();
+
+        let mut with_sha = manifest(bytes.len() as u64);
+        with_sha.assets[0].sha256 = Some(expected_sha.clone());
+        write_raw_koma_zip(&valid_pkg, &with_sha, Some(("assets/page.png", bytes)));
+
+        let hit = read_staged_workspace_package(&valid_pkg, &staging).unwrap();
+        assert_eq!(hit.assets[0].path, cached_path);
+        assert_eq!(hit.assets[0].sha256, expected_sha);
+        assert_eq!(fs::read(&hit.assets[0].path).unwrap(), bytes);
+        assert_eq!(fs::read_dir(&staging).unwrap().count(), 1);
+
+        let without_sha = manifest(bytes.len() as u64);
+        write_raw_koma_zip(
+            &unhashed_pkg,
+            &without_sha,
+            Some(("assets/page.png", bytes)),
+        );
+
+        let loaded = read_staged_workspace_package(&unhashed_pkg, &staging).unwrap();
+        assert_eq!(loaded.assets[0].path, cached_path);
+        assert_eq!(loaded.assets[0].sha256, expected_sha);
+        assert_eq!(fs::read(&loaded.assets[0].path).unwrap(), bytes);
     }
 }

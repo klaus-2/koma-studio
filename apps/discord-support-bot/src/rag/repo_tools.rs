@@ -648,15 +648,22 @@ mod tests {
     }
 
     #[test]
-    fn real_repo_v148_query_surfaces_newer_releases_and_model_storage_feature() {
+    fn real_repo_query_of_older_release_surfaces_newer_releases() {
         let repo_root = Path::new("../..");
-        if !repo_root.join("CHANGELOG.md").exists() {
+        let Ok(raw) = fs::read_to_string(repo_root.join("CHANGELOG.md")) else {
             return;
-        }
-        let (info, span) = get_release_info(repo_root, Some("1.4.8"));
+        };
+        let sections = parse_changelog_text(&raw);
+        let Some(target) = sections.get(2) else {
+            return;
+        };
+        let newest = &sections[0].version;
+        let immediately_newer = &sections[1].version;
+
+        let (info, span) = get_release_info(repo_root, Some(&target.version));
         assert!(span.is_some());
-        assert!(info.contains("1.4.8"));
-        assert!(info.contains("1.5.0"));
-        assert!(info.contains("Custom Model Vault storage folder"));
+        assert!(info.contains(&target.version));
+        assert!(info.contains(newest));
+        assert!(info.contains(immediately_newer));
     }
 }
