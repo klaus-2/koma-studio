@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.7.0] - 2026-12-09
+## [1.7.1] - 2026-12-09
 
 This native release repairs startup crashes on recent NVIDIA GPUs, adds a CUDA 13 engine for Blackwell and newer cards, restores broken model downloads, removes the GitHub API rate-limit failure from update checks, and hardens workspace staging and local API security.
 
@@ -35,6 +35,8 @@ This native release repairs startup crashes on recent NVIDIA GPUs, adds a CUDA 1
   ([`7899dea5`](https://github.com/klaus-2/koma-studio/commit/7899dea5))
 - **Local API, OTA staging and release artifacts are harder to abuse.** Session IDs are bound to real desktop operations, JWT revocation is enforced, unauthenticated local API access is restricted to non-production builds, archives are size-bounded and digest-verified, and workflow shell arguments are no longer interpolated into expressions.
   ([`767727d0`](https://github.com/klaus-2/koma-studio/commit/767727d0), [`f9533152`](https://github.com/klaus-2/koma-studio/commit/f9533152), [`09e95f6e`](https://github.com/klaus-2/koma-studio/commit/09e95f6e))
+- **CUDA engine installs complete on Windows and Linux.** The engine build no longer removes the Linux CUDA shared libraries needed by PyTorch, and NVIDIA profiles install CUDA torch before probing the runtime. Provisioning failures now report the missing provider or DLL on stderr instead of failing with an empty diagnostic.
+  ([`f7eddf19`](https://github.com/klaus-2/koma-studio/commit/f7eddf19))
 - **UI and pipeline races no longer stall batch runs.** Worker pool, SSE, AIO re-entrancy, download cancellation and hydration races were repaired, textless pages and cancellation now propagate cleanly, and GPU memory is released only after active inference leases exit.
   ([`a2a611d0`](https://github.com/klaus-2/koma-studio/commit/a2a611d0), [`914087dc`](https://github.com/klaus-2/koma-studio/commit/914087dc), [`8fea45a1`](https://github.com/klaus-2/koma-studio/commit/8fea45a1))
 
