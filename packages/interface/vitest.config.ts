@@ -12,6 +12,7 @@ import path from "node:path";
  */
 export const DOM_TS_TESTS: readonly string[] = [
   "src/app-router.test.ts",
+  "src/components/dashboard/segmentBrushCommit.test.ts",
   "src/components/dashboard/text-detection-preview/TextDetectionPreview.textState.test.ts",
   "src/components/dashboard/useSidebarThumbnailHydration.test.ts",
   "src/components/usePageTransitionPhase.test.ts",
@@ -76,6 +77,7 @@ export const DOM_TS_TESTS: readonly string[] = [
   "src/utils/imagePerformance.test.ts",
   "src/utils/interactionGate.test.ts",
   "src/utils/koma-media-url.test.ts",
+  "src/utils/managedBlobUrl.test.ts",
   "src/utils/miniBackendThreadSettings.test.ts",
   "src/utils/renderSizeDefaults.test.ts",
   "src/utils/runWhenIdle.test.ts",

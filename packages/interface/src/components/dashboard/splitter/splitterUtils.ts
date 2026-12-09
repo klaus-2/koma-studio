@@ -674,3 +674,51 @@ export const cropSegmentsFromCanvas = async (
 export const canUseDirectoryPicker = (): boolean =>
   typeof window !== 'undefined'
   && hasDirectoryPicker(window);
+
+export interface SplitterSegmentThumb {
+  readonly id: string;
+  readonly src: string;
+  readonly aspectRatio: number;
+}
+
+export const revokeSegmentThumbs = (thumbs: ReadonlyArray<SplitterSegmentThumb>): void => {
+  for (const thumb of thumbs) {
+    if (thumb.src.startsWith('blob:')) URL.revokeObjectURL(thumb.src);
+  }
+};
+
+export const generateSegmentThumbs = async (
+  canvas: HTMLCanvasElement,
+  segments: SplitterSegmentPreview[],
+  axis: 'vertical' | 'horizontal',
+  maxThumbs = 12,
+): Promise<SplitterSegmentThumb[]> => {
+  const thumbs: SplitterSegmentThumb[] = [];
+  const sliced = segments.slice(0, maxThumbs);
+  for (const segment of sliced) {
+    const thumbCanvas = document.createElement('canvas');
+    try {
+      if (axis === 'vertical') {
+        const h = Math.max(1, segment.end - segment.start);
+        thumbCanvas.width = canvas.width;
+        thumbCanvas.height = h;
+        const ctx = thumbCanvas.getContext('2d');
+        if (ctx) ctx.drawImage(canvas, 0, segment.start, canvas.width, h, 0, 0, canvas.width, h);
+        const src = await canvasToPreviewBlobUrl(thumbCanvas);
+        thumbs.push({ id: segment.id, src: src ?? '', aspectRatio: canvas.width / h });
+      } else {
+        const w = Math.max(1, segment.end - segment.start);
+        thumbCanvas.width = w;
+        thumbCanvas.height = canvas.height;
+        const ctx = thumbCanvas.getContext('2d');
+        if (ctx) ctx.drawImage(canvas, segment.start, 0, w, canvas.height, 0, 0, w, canvas.height);
+        const src = await canvasToPreviewBlobUrl(thumbCanvas);
+        thumbs.push({ id: segment.id, src: src ?? '', aspectRatio: w / canvas.height });
+      }
+    } finally {
+      thumbCanvas.width = 0;
+      thumbCanvas.height = 0;
+    }
+  }
+  return thumbs;
+};

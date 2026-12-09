@@ -1,3 +1,4 @@
+import { releaseManagedBlobUrl, retainManagedBlobUrl } from '../utils/managedBlobUrl';
 import type {
   AioDownloadEntry,
   AioManualImageProgress,
@@ -143,6 +144,7 @@ const retainHistoryDataUrl = (
     historyAssetPool.delete(assetId);
     historyAssetPool.set(assetId, existing);
   } else {
+    retainManagedBlobUrl(dataUrl);
     historyAssetPool.set(assetId, {
       kind: "data-url",
       value: dataUrl,
@@ -167,6 +169,7 @@ const resolveHistoryDataUrl = (
       "The image history asset is no longer available for restoration.",
     );
   }
+  retainManagedBlobUrl(entry.value);
   return entry.value;
 };
 
@@ -182,6 +185,7 @@ const releaseHistoryDataUrl = (
   if (entry.refCount <= 0) {
     historyAssetPool.delete(handle.assetId);
     historyDataUrlAssetIds.delete(entry.value);
+    releaseManagedBlobUrl(entry.value);
   }
 };
 

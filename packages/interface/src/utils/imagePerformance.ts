@@ -1,3 +1,4 @@
+import { getManagedBlob } from './managedBlobUrl';
 const THUMBNAIL_MAX_DIMENSION = 800;
 const THUMBNAIL_QUALITY = 0.6;
 const THUMBNAIL_CONCURRENCY = 2;
@@ -35,6 +36,8 @@ export const decodeToImageBitmap = async (
 };
 
 export const dataUrlToBlob = async (dataUrl: string): Promise<Blob> => {
+  const managed = getManagedBlob(dataUrl);
+  if (managed) return managed;
   const response = await fetch(dataUrl);
   if (!response.ok) {
     throw new Error("IMAGE_DECODE_FAILED");

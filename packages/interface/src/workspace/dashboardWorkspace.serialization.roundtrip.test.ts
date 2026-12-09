@@ -22,6 +22,7 @@ import {
 } from '../../../../packages/types/src/workspace';
 import type { TypographySession } from '../typography/types';
 import { createDirectPageFile, type PageFile } from '../utils/page-source';
+import { dataUrlToBlob } from '../utils/dashboard.utils';
 
 if (typeof URL.createObjectURL !== 'function') {
   let mockObjectUrlCounter = 0;
@@ -376,6 +377,17 @@ const roundTrip = async (): Promise<{
   return { payload, restored };
 };
 
+
+const expectedDataUrlBytes = (dataUrl: string): number[] =>
+  Array.from(atob(dataUrl.slice(dataUrl.indexOf(',') + 1)), (char) => char.charCodeAt(0));
+
+const expectUrlBytes = async (url: string | null | undefined, expectedDataUrl: string): Promise<void> => {
+  expect(url).toBeTruthy();
+  const blob = await dataUrlToBlob(url ?? '');
+  const bytes = await readBlobBytes(blob);
+  expect(bytes).toEqual(expectedDataUrlBytes(expectedDataUrl));
+};
+
 describe('workspace document round trip', () => {
   it('captures all 10 asset-bearing fields into distinct collected assets', async () => {
     const { payload } = await roundTrip();
@@ -517,12 +529,11 @@ describe('workspace document round trip', () => {
   it('round-trips manual image edits including the segment brush', async () => {
     const { restored } = await roundTrip();
 
-    expect(restored.aio.manualImageEditsByImage['img-1']).toEqual({
-      paintLayerDataUrl: DATA_URL_PNG_HEADER,
-      baseImageDataUrl: DATA_URL_TEXT,
-      wandMaskDataUrl: null,
-      segmentBrushDataUrl: DATA_URL_SEGMENT_BRUSH,
-    });
+    const edit = restored.aio.manualImageEditsByImage['img-1'];
+    expect(edit?.wandMaskDataUrl).toBeNull();
+    await expectUrlBytes(edit?.paintLayerDataUrl, DATA_URL_PNG_HEADER);
+    await expectUrlBytes(edit?.baseImageDataUrl, DATA_URL_TEXT);
+    await expectUrlBytes(edit?.segmentBrushDataUrl, DATA_URL_SEGMENT_BRUSH);
   });
 
   it('round-trips cleaner state and processed bases as data urls', async () => {
@@ -546,9 +557,9 @@ describe('workspace document round trip', () => {
         sourceLanguage: 'ja',
       },
     });
-    expect(cleaner.processedBaseByImage['img-1']).toBe(DATA_URL_PNG_HEADER);
+    await expectUrlBytes(cleaner.processedBaseByImage['img-1'], DATA_URL_PNG_HEADER);
     const edit = requireValue(cleaner.manualImageEditsByImage['img-1'], 'cleaner edit');
-    expect(edit.paintLayerDataUrl).toBe(DATA_URL_TEXT);
+    await expectUrlBytes(edit.paintLayerDataUrl, DATA_URL_TEXT);
     expect(edit.baseImageDataUrl).toBeNull();
     expect(edit.wandMaskDataUrl).toBeNull();
     expect(edit.segmentBrushDataUrl).toBeNull();
@@ -569,7 +580,7 @@ describe('workspace document round trip', () => {
     expect(translator.translatorDetectionsByImage).toEqual({});
     expect(translator.translatorSelectedRegionByImage).toEqual({});
     expect(translator.translatorRunMetaByImage).toEqual({});
-    expect(translator.translatorProcessedBaseByImage['img-1']).toBe(DATA_URL_TEXT);
+    await expectUrlBytes(translator.translatorProcessedBaseByImage['img-1'], DATA_URL_TEXT);
   });
 
   it('round-trips typesetter sessions and enhance settings', async () => {
@@ -782,6 +793,6 @@ describe('workspace document round trip', () => {
     };
     const restored = await restoreWorkspaceDocument(legacyPayload);
     expect(restored.aio.manualImageEditsByImage['img-1']?.segmentBrushDataUrl).toBeNull();
-    expect(restored.aio.manualImageEditsByImage['img-1']?.paintLayerDataUrl).toBe(DATA_URL_PNG_HEADER);
+    await expectUrlBytes(restored.aio.manualImageEditsByImage['img-1']?.paintLayerDataUrl, DATA_URL_PNG_HEADER);
   });
 });

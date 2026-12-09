@@ -1,3 +1,4 @@
+import { canvasToManagedBlobUrl } from './managedBlobUrl';
 import {
   DEFAULT_RENDER_STYLE,
   MAGIC_WAND_MAX_PIXELS,
@@ -40,12 +41,12 @@ export const maskCanvasHasVisibleContent = (canvas: HTMLCanvasElement): boolean 
   return false;
 };
 
-export const buildMagicWandMaskDataUrl = (
+export const buildMagicWandMaskDataUrl = async (
   imageData: ImageData,
   startX: number,
   startY: number,
   tolerance: number,
-): string | null => {
+): Promise<string | null> => {
   const { width, height, data } = imageData;
   if (width <= 0 || height <= 0) return null;
   const totalPixels = width * height;
@@ -187,7 +188,12 @@ export const buildMagicWandMaskDataUrl = (
     out.data[offset + 3] = stripe ? 138 : 116;
   }
   ctx.putImageData(out, 0, 0);
-  return canvas.toDataURL("image/png");
+  try {
+    return await canvasToManagedBlobUrl(canvas);
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 };
 
 export const canvasToBlob = (

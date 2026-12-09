@@ -1,3 +1,4 @@
+import { getManagedBlob, getManagedBlobFingerprint } from '../utils/managedBlobUrl';
 import type { WorkspacePackagePayload } from "../../../../packages/types/src/workspace";
 import type { AioManualImageEditState, LoadedImage } from "../types/dashboard.types";
 import type { ArchiveChapter, ArchiveEntryMeta } from "../utils/archive-chapter-reader";
@@ -40,6 +41,11 @@ export type WireLoadedImage = Omit<LoadedImage, 'file'> & {
 };
 
 export type WireDataUrl =
+  | {
+      readonly kind: 'blob';
+      readonly blob: Blob;
+      readonly fingerprint: DataUrlFingerprint;
+    }
   | {
       readonly kind: 'bytes';
       readonly mimeType: string;
@@ -93,6 +99,15 @@ const encodeWireDataUrl = (
   transfers: Transferable[],
   mode: 'bytes' | 'fingerprint',
 ): WireDataUrl => {
+  const managedBlob = getManagedBlob(value);
+  const managedFingerprint = getManagedBlobFingerprint(value);
+  if (managedBlob && managedFingerprint) {
+    const fingerprint = fingerprintDataUrl(managedFingerprint);
+    if (mode === 'fingerprint') {
+      return { kind: 'fingerprint', fingerprint };
+    }
+    return { kind: 'blob', blob: managedBlob, fingerprint };
+  }
   if (!value.startsWith('data:')) {
     return { kind: 'raw', value };
   }

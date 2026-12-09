@@ -1,3 +1,7 @@
+import {
+  registerManagedBlobUrl,
+  releaseManagedBlobUrls,
+} from '../../../utils/managedBlobUrl';
 /**
  * Translator domain — entry point. Hosts the visual batch run (detect →
  * [sfx classify] → ocr → translate → [sfx clean]) and re-exports the
@@ -13,7 +17,6 @@ import {
   withSfxTranslationSettings,
 } from '../../../utils/customLlm';
 import {
-  blobToDataUrl,
   cloneAioRegions,
   cloneRenderStyle,
   resolveSelectedRegionForRegions,
@@ -378,7 +381,7 @@ export function useTranslatorVisualActions({
             if (!cleanBlob.type.startsWith('image/')) {
               throw new Error(t('translatorVisual.invalidSfxResponse', { fileName: imgData.file.name }));
             }
-            processedBaseDataUrl = await blobToDataUrl(cleanBlob);
+            processedBaseDataUrl = registerManagedBlobUrl(cleanBlob);
           }
 
           processedPagesCount += 1;
@@ -421,7 +424,10 @@ export function useTranslatorVisualActions({
       setTranslatorDetectionsByImage(nextDetections);
       setTranslatorSelectedRegionByImage(nextSelections);
       setTranslatorRunMetaByImage(nextMeta);
-      setTranslatorProcessedBaseByImage(nextProcessedBase);
+      setTranslatorProcessedBaseByImage((prev) => {
+        releaseManagedBlobUrls(Object.values(prev));
+        return nextProcessedBase;
+      });
       setLastActionScope('translator');
 
       if (processedPagesCount > 0) {

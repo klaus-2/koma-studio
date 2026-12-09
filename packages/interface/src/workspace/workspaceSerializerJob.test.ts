@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { zipSync } from 'fflate';
+import { dataUrlToBlob } from '../utils/dashboard.utils';
 
 import type { WorkspaceDocumentV1, WorkspacePackagePayload } from "../../../../packages/types/src/workspace";
 import type { ImageFilters, LoadedImage } from '../types/dashboard.types';
@@ -191,6 +192,22 @@ const driveWorkerEntry = async (
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   return captured;
+};
+
+
+const blobBytes = (blob: Blob): Promise<number[]> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(Array.from(new Uint8Array(reader.result as ArrayBuffer)));
+    reader.onerror = () => reject(reader.error ?? new Error('blob read failed'));
+    reader.readAsArrayBuffer(blob);
+  });
+
+const expectUrlBytes = async (url: string | null | undefined, expected: string): Promise<void> => {
+  expect(url).toBeTruthy();
+  expect(await blobBytes(await dataUrlToBlob(url ?? ''))).toEqual(
+    await blobBytes(await dataUrlToBlob(expected)),
+  );
 };
 
 describe('workspaceSerializerJob (bridge with fake worker)', () => {
@@ -672,11 +689,13 @@ describe('workspaceSerializerWorker (real module, same-thread driver)', () => {
       throw new Error('worker did not serialize');
     }
     const restored = await restoreWorkspaceDocument(first.response.payload);
-    expect(restored.aio.manualImageEditsByImage['serialize-direct-1']?.segmentBrushDataUrl).toBe(
-      state.aio.manualImageEditsByImage['serialize-direct-1']?.segmentBrushDataUrl,
+    await expectUrlBytes(
+      restored.aio.manualImageEditsByImage['serialize-direct-1']?.segmentBrushDataUrl,
+      state.aio.manualImageEditsByImage['serialize-direct-1']?.segmentBrushDataUrl ?? '',
     );
-    expect(restored.cleaner.manualImageEditsByImage['serialize-direct-1']?.segmentBrushDataUrl).toBe(
-      state.cleaner.manualImageEditsByImage['serialize-direct-1']?.segmentBrushDataUrl,
+    await expectUrlBytes(
+      restored.cleaner.manualImageEditsByImage['serialize-direct-1']?.segmentBrushDataUrl,
+      state.cleaner.manualImageEditsByImage['serialize-direct-1']?.segmentBrushDataUrl ?? '',
     );
   });
 

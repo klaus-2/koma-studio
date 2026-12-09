@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isManagedBlobUrl,
+  registerManagedBlobUrl,
+  releaseManagedBlobUrl,
+} from '../utils/managedBlobUrl';
+import {
   captureWorkspaceHistorySnapshot,
   historyAssetPoolSize,
   releaseWorkspaceHistorySnapshot,
@@ -594,5 +599,30 @@ describe('workspace history round trip', () => {
     } finally {
       releaseWorkspaceHistorySnapshot(snapshot);
     }
+  });
+
+  it('balances managed blob URL refCounts across shared snapshots, restore, and release', async () => {
+    const managedUrl = registerManagedBlobUrl(new Blob(['managed-layer'], { type: 'image/png' }));
+    const state = buildCaptureState();
+    const aioEdit = requireValue(state.aio.manualImageEditsByImage['img-1'], 'aio edit');
+    aioEdit.paintLayerDataUrl = managedUrl;
+
+    const snap1 = captureWorkspaceHistorySnapshot(state);
+    const snap2 = captureWorkspaceHistorySnapshot(state);
+
+    // Live store drops its reference; history pool still keeps the URL alive.
+    releaseManagedBlobUrl(managedUrl);
+    expect(isManagedBlobUrl(managedUrl)).toBe(true);
+
+    // Restoring grants a new live reference; releasing both snapshots must not revoke it.
+    const restored = await restoreWorkspaceHistorySnapshot(snap1);
+    expect(restored.aio.manualImageEditsByImage['img-1']?.paintLayerDataUrl).toBe(managedUrl);
+    releaseWorkspaceHistorySnapshot(snap1);
+    releaseWorkspaceHistorySnapshot(snap2);
+    expect(isManagedBlobUrl(managedUrl)).toBe(true);
+
+    // Once the restored live store drops its reference, the URL is revoked cleanly.
+    releaseManagedBlobUrl(managedUrl);
+    expect(isManagedBlobUrl(managedUrl)).toBe(false);
   });
 });

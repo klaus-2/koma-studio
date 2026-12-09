@@ -1,5 +1,6 @@
 import type { DashboardWorkspaceCaptureState } from "./dashboardWorkspace.types";
 import { isPageFile } from "../utils/page-source";
+import { getManagedBlobFingerprint } from '../utils/managedBlobUrl';
 
 const FNV_PRIME_32 = 0x01000193;
 const FULL_HASH_THRESHOLD = 8192;
@@ -66,8 +67,10 @@ const signatureReplacer = (_key: string, value: unknown): unknown => {
       digest: value.digest,
     };
   }
-  if (typeof value === "string" && value.startsWith("data:")) {
-    return fingerprintDataUrl(value);
+  if (typeof value === "string") {
+    const managedFingerprint = getManagedBlobFingerprint(value);
+    if (managedFingerprint) return fingerprintDataUrl(managedFingerprint);
+    if (value.startsWith("data:")) return fingerprintDataUrl(value);
   }
   if (typeof value === "function") {
     return undefined;

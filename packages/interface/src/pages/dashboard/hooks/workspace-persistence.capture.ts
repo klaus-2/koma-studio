@@ -36,6 +36,13 @@ import { revokeLoadedImageUrls } from '../../../utils/imagePerformance';
 import { resolveUtilityWorkspaceSnapshots } from './utility-workspaces';
 import { useImageCollectionStore } from '../stores/image-collection-store';
 import { useExportStore } from '../stores/export-store';
+import { useManualToolsStore } from '../stores/manual-tools-store';
+import { useCleanerStore } from '../stores/cleaner-store';
+import { useTranslatorStore } from '../stores/translator-store';
+import {
+  releaseManagedBlobUrls,
+  releaseManualEditBlobUrls,
+} from '../../../utils/managedBlobUrl';
 
 interface UseWorkspaceCaptureStateArgs {
   authUser: AuthUser | null;
@@ -54,6 +61,17 @@ export function useWorkspaceCaptureState({
     ).currentWatermarkWorkspaceState.results.forEach((item) => {
       URL.revokeObjectURL(item.previewUrl);
     });
+    Object.values(
+      useManualToolsStore.getState().aioManualImageEditsByImage,
+    ).forEach(releaseManualEditBlobUrls);
+    const cleanerState = useCleanerStore.getState();
+    Object.values(cleanerState.cleanerManualImageEditsByImage).forEach(
+      releaseManualEditBlobUrls,
+    );
+    releaseManagedBlobUrls(Object.values(cleanerState.cleanerProcessedBaseByImage));
+    releaseManagedBlobUrls(
+      Object.values(useTranslatorStore.getState().translatorProcessedBaseByImage),
+    );
   }, []);
 
   const buildCurrentWorkspaceCaptureState = useCallback(

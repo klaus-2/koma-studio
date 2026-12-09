@@ -1,3 +1,8 @@
+import {
+  registerManagedBlobUrl,
+  releaseManagedBlobUrl,
+  retainManagedBlobUrl,
+} from '../../../utils/managedBlobUrl';
 /**
  * Cleaner region/manual editing — cleaner detections & selection maps, the
  * paint/base/wand manual edit state with editable canvas composers, the
@@ -12,7 +17,6 @@ import { EMPTY_AIO_MANUAL_EDIT_STATE } from '../../../constants/dashboard.consta
 import { EMPTY_REGIONS } from '../../../utils/dashboardRenderUtils';
 import { fetchWithTimeoutAndRetry } from '../../../utils/http';
 import {
-  blobToDataUrl,
   buildMagicWandMaskDataUrl,
   canvasToBlob,
   cloneAioRegionsCoW,
@@ -146,8 +150,23 @@ export function useCleanerManualEdits({
           !nextValue.paintLayerDataUrl &&
           !nextValue.baseImageDataUrl &&
           !nextValue.wandMaskDataUrl;
+        const releaseReplaced = (): void => {
+          if (current.paintLayerDataUrl !== nextValue.paintLayerDataUrl) {
+            releaseManagedBlobUrl(current.paintLayerDataUrl);
+          }
+          if (current.baseImageDataUrl !== nextValue.baseImageDataUrl) {
+            releaseManagedBlobUrl(current.baseImageDataUrl);
+          }
+          if (current.wandMaskDataUrl !== nextValue.wandMaskDataUrl) {
+            releaseManagedBlobUrl(current.wandMaskDataUrl);
+          }
+          if (current.segmentBrushDataUrl !== nextValue.segmentBrushDataUrl) {
+            releaseManagedBlobUrl(current.segmentBrushDataUrl);
+          }
+        };
         if (shouldDelete) {
           if (!prev[imageId]) return prev;
+          releaseReplaced();
           const { [imageId]: _removed, ...rest } = prev;
           return rest;
         }
@@ -158,6 +177,7 @@ export function useCleanerManualEdits({
         ) {
           return prev;
         }
+        releaseReplaced();
         return { ...prev, [imageId]: nextValue };
       });
     },
@@ -319,7 +339,7 @@ export function useCleanerWandHealing({
         const scaleY = canvas.height / Math.max(1, imgData.height);
         const seedX = pointX * scaleX;
         const seedY = pointY * scaleY;
-        const nextMaskDataUrl = buildMagicWandMaskDataUrl(
+        const nextMaskDataUrl = await buildMagicWandMaskDataUrl(
           ctx.getImageData(0, 0, canvas.width, canvas.height),
           seedX,
           seedY,
@@ -409,12 +429,18 @@ export function useCleanerWandHealing({
           );
         }
 
-        const nextBaseDataUrl = await blobToDataUrl(outputBlob);
+        const nextBaseDataUrl = registerManagedBlobUrl(outputBlob);
+        retainManagedBlobUrl(nextBaseDataUrl);
         const previewUrl = URL.createObjectURL(outputBlob);
-        setCleanerProcessedBaseByImage((prev) => ({
-          ...prev,
-          [imageId]: nextBaseDataUrl,
-        }));
+        setCleanerProcessedBaseByImage((prev) => {
+          if (prev[imageId] && prev[imageId] !== nextBaseDataUrl) {
+            releaseManagedBlobUrl(prev[imageId]);
+          }
+          return {
+            ...prev,
+            [imageId]: nextBaseDataUrl,
+          };
+        });
         patchCleanerManualImageEditState(imageId, {
           baseImageDataUrl: nextBaseDataUrl,
           wandMaskDataUrl: null,

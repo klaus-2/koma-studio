@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
+import { getManagedBlob } from './managedBlobUrl';
 
 import {
   CONTAINER_UPLOAD_EXTENSIONS,
@@ -211,6 +212,13 @@ export const blobToDataUrl = (blob: Blob): Promise<string> =>
 
 
 export const dataUrlToBlob = async (dataUrl: string): Promise<Blob> => {
+  const managed = getManagedBlob(dataUrl);
+  if (managed) return managed;
+  if (dataUrl.startsWith("blob:")) {
+    const response = await fetch(dataUrl);
+    if (!response.ok) throw new Error("Invalid blob URL for blob conversion.");
+    return response.blob();
+  }
   if (!dataUrl.startsWith("data:")) {
     throw new Error("Invalid data URL for blob conversion.");
   }

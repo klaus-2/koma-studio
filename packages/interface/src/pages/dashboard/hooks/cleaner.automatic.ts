@@ -1,3 +1,8 @@
+import {
+  registerManagedBlobUrl,
+  releaseManagedBlobUrls,
+  releaseManualEditBlobUrls,
+} from '../../../utils/managedBlobUrl';
 import { getAioStageLabels } from '../../../constants/dashboard.constants';
 import {
   ensureStageModelReadiness,
@@ -9,7 +14,6 @@ import {
   stageTransportNoticeDetail,
 } from '../../../aio-stages';
 import {
-  blobToDataUrl,
   buildAioSelectionMapFromDetections,
   cloneAioRegions,
   cloneRenderStyle,
@@ -121,7 +125,10 @@ export async function runAutomaticCleanerWorkflow(
     }
     const customCleanerPayload = cleanerAiReadiness.customPayload;
 
-    setCleanerManualImageEditsByImage({});
+    setCleanerManualImageEditsByImage((prev) => {
+      Object.values(prev).forEach(releaseManualEditBlobUrls);
+      return {};
+    });
     setCleanerHealingBusyByImage({});
     setProcessing(true);
     setProgress(0);
@@ -296,7 +303,7 @@ export async function runAutomaticCleanerWorkflow(
                 imgData.file.name,
               ),
               blob,
-              baseImageDataUrl: await blobToDataUrl(blob),
+              baseImageDataUrl: registerManagedBlobUrl(blob),
               regions: cloneAioRegions(outputRegions, cloneRenderStyle),
               detectCount: outputRegions.length,
               candidateCount,
@@ -358,7 +365,10 @@ export async function runAutomaticCleanerWorkflow(
 
       setCleanerDetectionsByImage(nextDetections);
       setCleanerSelectedRegionByImage(nextSelections);
-      setCleanerProcessedBaseByImage(nextBaseByImage);
+      setCleanerProcessedBaseByImage((prev) => {
+        releaseManagedBlobUrls(Object.values(prev));
+        return nextBaseByImage;
+      });
       setCleanerRunMetaByImage(nextMeta);
 
       emitProcessCompleteWebhook(isAiSfxMode ? 'AI SFX Cleaner' : 'Automatic AI Clean', images.length, {

@@ -3,48 +3,14 @@ import { AlertTriangle, Eye, EyeOff, Layers3, Lock, Plus, RefreshCcw, Scissors, 
 import {
   buildProcessedCanvasForImage,
   canvasToPreviewBlobUrl,
+  generateSegmentThumbs,
+  revokeSegmentThumbs,
+  type SplitterSegmentThumb,
 } from '../splitter/splitterUtils';
 import { useSplitterControllerContext } from '../splitter/SplitterControllerContext';
-import type { SplitterSegmentPreview } from '../splitter/types';
 import { useI18n } from '../../../i18n';
 import { useRafWheelZoom } from '../../../hooks/useRafWheelZoom';
 import { WsPanel, StatCard, ToolBtn, InfoNote } from '../../noir-panels/NoirPrimitives';
-
-interface SegmentThumb {
-  id: string;
-  src: string;
-  aspectRatio: number;
-}
-
-/* ── Stable segment thumb generator (avoids rebuilding canvas per render) ── */
-const generateSegmentThumbs = async (
-  canvas: HTMLCanvasElement,
-  segments: SplitterSegmentPreview[],
-  axis: 'vertical' | 'horizontal',
-  maxThumbs = 12,
-): Promise<SegmentThumb[]> => {
-  const thumbs: SegmentThumb[] = [];
-  const sliced = segments.slice(0, maxThumbs);
-  for (const segment of sliced) {
-    const thumbCanvas = document.createElement('canvas');
-    if (axis === 'vertical') {
-      const h = Math.max(1, segment.end - segment.start);
-      thumbCanvas.width = canvas.width;
-      thumbCanvas.height = h;
-      const ctx = thumbCanvas.getContext('2d');
-      if (ctx) ctx.drawImage(canvas, 0, segment.start, canvas.width, h, 0, 0, canvas.width, h);
-      thumbs.push({ id: segment.id, src: thumbCanvas.toDataURL('image/png'), aspectRatio: canvas.width / h });
-    } else {
-      const w = Math.max(1, segment.end - segment.start);
-      thumbCanvas.width = w;
-      thumbCanvas.height = canvas.height;
-      const ctx = thumbCanvas.getContext('2d');
-      if (ctx) ctx.drawImage(canvas, segment.start, 0, w, canvas.height, 0, 0, w, canvas.height);
-      thumbs.push({ id: segment.id, src: thumbCanvas.toDataURL('image/png'), aspectRatio: w / canvas.height });
-    }
-  }
-  return thumbs;
-};
 
 export const SplitterWorkspaceNoir = () => {
   const controller = useSplitterControllerContext();
@@ -62,7 +28,12 @@ export const SplitterWorkspaceNoir = () => {
 
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
   const [previewSize, setPreviewSize] = useState<{ width: number; height: number } | null>(null);
-  const [segmentThumbs, setSegmentThumbs] = useState<SegmentThumb[]>([]);
+  const [segmentThumbs, setSegmentThumbs] = useState<SplitterSegmentThumb[]>([]);
+  const segmentThumbsRef = useRef<SplitterSegmentThumb[]>([]);
+  useEffect(() => {
+    segmentThumbsRef.current = segmentThumbs;
+  }, [segmentThumbs]);
+  useEffect(() => () => revokeSegmentThumbs(segmentThumbsRef.current), []);
   const [zoom, setZoom] = useState(1);
   const [showOverlay, setShowOverlay] = useState(true);
   const [selectedSegmentId, setSelectedSegmentId] = useState<string | null>(null);
@@ -144,7 +115,10 @@ export const SplitterWorkspaceNoir = () => {
 
   useEffect(() => {
     if (!segmentsDigest) {
-      setSegmentThumbs([]);
+      setSegmentThumbs((prev) => {
+        revokeSegmentThumbs(prev);
+        return [];
+      });
       return;
     }
 
@@ -163,14 +137,21 @@ export const SplitterWorkspaceNoir = () => {
         processedCanvasRef.current = canvas;
       }
       const thumbs = await generateSegmentThumbs(canvas, analysis.segments, ctrl.activeRecipe.axis);
-      if (!cancelled) setSegmentThumbs(thumbs);
+      if (cancelled) {
+        revokeSegmentThumbs(thumbs);
+        return;
+      }
+      setSegmentThumbs((prev) => {
+        revokeSegmentThumbs(prev);
+        return thumbs;
+      });
     }, 120);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [segmentsDigest]);
 
   /* ── Auto-analyze on first load ──
@@ -189,7 +170,7 @@ export const SplitterWorkspaceNoir = () => {
       void ctrl.analyzeActiveImage(false).catch(() => { });
     }
     // Only fire when the active image identity changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [activeImageIdForEffect]);
 
   /* ── Cut line drag handling ──

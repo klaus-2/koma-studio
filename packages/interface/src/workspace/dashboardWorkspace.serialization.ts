@@ -1,3 +1,4 @@
+import { getManagedBlob, registerManagedBlobUrl } from '../utils/managedBlobUrl';
 import type {
   WorkspaceAioDownloadEntryDocument,
   WorkspaceAioPipelineSnapshotDocument,
@@ -33,7 +34,7 @@ import {
   forceRenderSizesInPlace,
   shouldMigrateWorkspaceRenderSizes,
 } from "../utils/renderSizeDefaults";
-import { blobToDataUrl, dataUrlToBlob } from "../utils/dashboard.utils";
+import { dataUrlToBlob } from "../utils/dashboard.utils";
 import { getCachedThumbnailUrl } from "../utils/imagePerformance";
 import { createDirectPageFile } from "../utils/page-source";
 import { stitchWorkspaceCodec } from "../components/dashboard/stitch/workspaceCodec";
@@ -54,11 +55,12 @@ export interface WorkspaceDataUrlBytes {
   readonly bytes: Uint8Array<ArrayBuffer>;
 }
 
-export type WorkspaceDataUrlInput = string | WorkspaceDataUrlBytes;
+export type WorkspaceDataUrlInput = string | WorkspaceDataUrlBytes | Blob;
 
 const isDataUrlBytes = (
   value: WorkspaceDataUrlInput,
-): value is WorkspaceDataUrlBytes => typeof value !== "string";
+): value is WorkspaceDataUrlBytes =>
+  typeof value !== "string" && !(value instanceof Blob);
 
 const buildWorkspaceDownloadLookupKey = (
   sourceImageId: string,
@@ -223,6 +225,9 @@ class WorkspaceAssetCollector {
     dataUrl: WorkspaceDataUrlInput | null | undefined,
   ): Promise<{ assetId: string } | null> {
     if (!dataUrl) return null;
+    if (dataUrl instanceof Blob) {
+      return this.addBlob(namespace, fileName, dataUrl);
+    }
     if (isDataUrlBytes(dataUrl)) {
       const { bytes } = dataUrl;
       const buffer =
@@ -235,7 +240,7 @@ class WorkspaceAssetCollector {
         toBuffer: async () => buffer,
       });
     }
-    const blob = await dataUrlToBlob(dataUrl);
+    const blob = getManagedBlob(dataUrl) ?? (await dataUrlToBlob(dataUrl));
     return this.addBlob(namespace, fileName, blob);
   }
 
@@ -637,10 +642,10 @@ const toBlobFromAsset = (
   return new Blob([buffer], { type: asset.mimeType });
 };
 
-const toDataUrlFromAsset = async (
+const toDataUrlFromAsset = (
   assetMap: Map<string, WorkspaceBinaryAssetPayload>,
   assetId: string,
-): Promise<string> => blobToDataUrl(toBlobFromAsset(assetMap, assetId));
+): string => registerManagedBlobUrl(toBlobFromAsset(assetMap, assetId));
 
 const restoreLoadedImage = (
   assetMap: Map<string, WorkspaceBinaryAssetPayload>,

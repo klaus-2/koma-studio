@@ -57,7 +57,8 @@ const rehydratePageFile = (file: WirePageFile): PageFile => {
   return { ...page, lastModified: file.lastModified };
 };
 
-const wireDataUrlToAsset = (wire: WireDataUrl): WorkspaceDataUrlBytes | string => {
+const wireDataUrlToAsset = (wire: WireDataUrl): WorkspaceDataUrlBytes | string | Blob => {
+  if (wire.kind === 'blob') return wire.blob;
   if (wire.kind === 'bytes') {
     return { kind: 'bytes', mimeType: wire.mimeType, bytes: wire.bytes };
   }
@@ -66,14 +67,14 @@ const wireDataUrlToAsset = (wire: WireDataUrl): WorkspaceDataUrlBytes | string =
 };
 
 const wireDataUrlToSignature = (wire: WireDataUrl): DataUrlFingerprint | string => {
-  if (wire.kind === 'bytes' || wire.kind === 'fingerprint') return wire.fingerprint;
+  if (wire.kind === 'bytes' || wire.kind === 'fingerprint' || wire.kind === 'blob') return wire.fingerprint;
   return wire.value;
 };
 
 const toAssetDataUrlMap = (
   map: Record<string, WireDataUrl>,
-): Record<string, WorkspaceDataUrlBytes | string> => {
-  const out: Record<string, WorkspaceDataUrlBytes | string> = {};
+): Record<string, WorkspaceDataUrlBytes | string | Blob> => {
+  const out: Record<string, WorkspaceDataUrlBytes | string | Blob> = {};
   for (const [key, value] of Object.entries(map)) {
     out[key] = wireDataUrlToAsset(value);
   }
@@ -91,10 +92,10 @@ const toSignatureDataUrlMap = (
 };
 
 interface ResolvedManualImageEdit {
-  readonly paintLayerDataUrl: WorkspaceDataUrlBytes | string | null;
-  readonly baseImageDataUrl: WorkspaceDataUrlBytes | string | null;
-  readonly wandMaskDataUrl: WorkspaceDataUrlBytes | string | null;
-  readonly segmentBrushDataUrl: WorkspaceDataUrlBytes | string | null;
+  readonly paintLayerDataUrl: WorkspaceDataUrlBytes | string | Blob | null;
+  readonly baseImageDataUrl: WorkspaceDataUrlBytes | string | Blob | null;
+  readonly wandMaskDataUrl: WorkspaceDataUrlBytes | string | Blob | null;
+  readonly segmentBrushDataUrl: WorkspaceDataUrlBytes | string | Blob | null;
 }
 
 interface SignatureManualImageEdit {

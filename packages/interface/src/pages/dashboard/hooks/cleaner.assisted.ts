@@ -1,3 +1,8 @@
+import {
+  registerManagedBlobUrl,
+  releaseManagedBlobUrls,
+  releaseManualEditBlobUrls,
+} from '../../../utils/managedBlobUrl';
 import { useLlmProvidersStore } from '../stores/llm-providers-store';
 import { getAioStageLabels } from '../../../constants/dashboard.constants';
 import {
@@ -14,7 +19,6 @@ import {
   type StageRegions,
 } from '../../../aio-stages';
 import {
-  blobToDataUrl,
   buildAioSelectionMapFromDetections,
   cloneAioRegions,
   cloneRenderStyle,
@@ -83,8 +87,8 @@ export async function runAssistedCleanerWorkflow(ctx: CleanerRunContext): Promis
     t,
   } = ctx;
 
-  let selectedDetectorKey = detectSelectionKey;
-  let selectedOcrKey = ocrSelectionKey;
+  const selectedDetectorKey = detectSelectionKey;
+  const selectedOcrKey = ocrSelectionKey;
   const selectedSegmentKey = segmentSelectionKey;
   const selectedCleanKey = cleanSelectionKey;
   const readinessSink = { setStatusMessage, openModelManagerForStage };
@@ -141,7 +145,10 @@ export async function runAssistedCleanerWorkflow(ctx: CleanerRunContext): Promis
     return;
   }
 
-  setCleanerManualImageEditsByImage({});
+  setCleanerManualImageEditsByImage((prev) => {
+    Object.values(prev).forEach(releaseManualEditBlobUrls);
+    return {};
+  });
   setCleanerHealingBusyByImage({});
   setProcessing(true);
   setProgress(0);
@@ -291,7 +298,7 @@ export async function runAssistedCleanerWorkflow(ctx: CleanerRunContext): Promis
             imageId: imgData.id,
             fileName: session.buildCleanDownloadName('koma-studio-cleaner-clean', imgData.file.name),
             blob,
-            baseImageDataUrl: await blobToDataUrl(blob),
+            baseImageDataUrl: registerManagedBlobUrl(blob),
             regions: cloneAioRegions(segmentDetections, cloneRenderStyle),
             detectCount: detectDetections.length,
             ocrCount: enrichedDetections.filter((region) => (region.recognizedText ?? '').trim().length > 0).length,
@@ -349,7 +356,10 @@ export async function runAssistedCleanerWorkflow(ctx: CleanerRunContext): Promis
 
     setCleanerDetectionsByImage(nextDetections);
     setCleanerSelectedRegionByImage(nextSelections);
-    setCleanerProcessedBaseByImage(nextBaseByImage);
+    setCleanerProcessedBaseByImage((prev) => {
+      releaseManagedBlobUrls(Object.values(prev));
+      return nextBaseByImage;
+    });
     setCleanerRunMetaByImage(nextMeta);
 
     if (processedPagesCount > 0) {

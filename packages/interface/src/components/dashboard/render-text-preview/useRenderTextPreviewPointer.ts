@@ -1,3 +1,4 @@
+import { commitSegmentBrush } from '../segmentBrushCommit';
 // Pointer interaction handlers for RenderTextPreview: region drag/resize/
 // rotate/draw, manual paint + healing brush strokes, segment brush painting,
 // magic wand targeting and the delegated overlay handlers.
@@ -913,20 +914,13 @@ export const useRenderTextPreviewPointer = ({
       if (interaction.kind === 'segment_paint') {
         const canvas = segBrushCanvasRef.current;
         if (canvas && canvas.width > 0 && canvas.height > 0) {
-          segBrushDataUrlRef.current = canvas.toDataURL();
-          // Scale to image dimensions for persistence
-          const offscreen = document.createElement('canvas');
-          offscreen.width = image.width;
-          offscreen.height = image.height;
-          const offCtx = offscreen.getContext('2d');
-          if (offCtx) {
-            offCtx.drawImage(canvas, 0, 0, image.width, image.height);
-            const imageScaleUrl = offscreen.toDataURL();
-            onSegmentBrushChange?.(imageScaleUrl);
-          }
-          // Free GPU texture memory immediately.
-          offscreen.width = 0;
-          offscreen.height = 0;
+          void commitSegmentBrush({
+            canvas,
+            targetWidth: image.width,
+            targetHeight: image.height,
+            onLocalUrl: (url) => { segBrushDataUrlRef.current = url; },
+            onCommit: (url) => onSegmentBrushChange?.(url),
+          });
         }
         segBrushLastRef.current = null;
         setInteraction(null);

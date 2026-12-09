@@ -1,3 +1,7 @@
+import {
+  registerManagedBlobUrl,
+  releaseManagedBlobUrl,
+} from '../../../utils/managedBlobUrl';
 import { useCallback, useMemo, useEffect } from 'react';
 
 import { useI18n } from '../../../i18n';
@@ -10,7 +14,6 @@ import type {
   ManualImageEditTool,
 } from '../../../types/dashboard.types';
 import {
-  blobToDataUrl,
   buildMagicWandMaskDataUrl,
   canvasToBlob,
   dataUrlToBlob,
@@ -70,8 +73,23 @@ export function useAioManualEdits({
           !nextValue.baseImageDataUrl &&
           !nextValue.wandMaskDataUrl &&
           !nextValue.segmentBrushDataUrl;
+        const releaseReplaced = (): void => {
+          if (current.paintLayerDataUrl !== nextValue.paintLayerDataUrl) {
+            releaseManagedBlobUrl(current.paintLayerDataUrl);
+          }
+          if (current.baseImageDataUrl !== nextValue.baseImageDataUrl) {
+            releaseManagedBlobUrl(current.baseImageDataUrl);
+          }
+          if (current.wandMaskDataUrl !== nextValue.wandMaskDataUrl) {
+            releaseManagedBlobUrl(current.wandMaskDataUrl);
+          }
+          if (current.segmentBrushDataUrl !== nextValue.segmentBrushDataUrl) {
+            releaseManagedBlobUrl(current.segmentBrushDataUrl);
+          }
+        };
         if (shouldDelete) {
           if (!prev[imageId]) return prev;
+          releaseReplaced();
           const { [imageId]: _removed, ...rest } = prev;
           return rest;
         }
@@ -83,6 +101,7 @@ export function useAioManualEdits({
         ) {
           return prev;
         }
+        releaseReplaced();
         return { ...prev, [imageId]: nextValue };
       });
     },
@@ -235,7 +254,7 @@ export function useAioWandHealing({
         const scaleY = canvas.height / Math.max(1, imgData.height);
         const seedX = pointX * scaleX;
         const seedY = pointY * scaleY;
-        const nextMaskDataUrl = buildMagicWandMaskDataUrl(
+        const nextMaskDataUrl = await buildMagicWandMaskDataUrl(
           ctx.getImageData(0, 0, canvas.width, canvas.height),
           seedX,
           seedY,
@@ -320,7 +339,7 @@ export function useAioWandHealing({
         if (!outputBlob.type.startsWith('image/')) {
           throw new Error(t('dashboard.status.healingInvalidResponse'));
         }
-        const nextBaseDataUrl = await blobToDataUrl(outputBlob);
+        const nextBaseDataUrl = registerManagedBlobUrl(outputBlob);
         patchAioManualImageEditState(imageId, {
           baseImageDataUrl: nextBaseDataUrl,
           wandMaskDataUrl: null,

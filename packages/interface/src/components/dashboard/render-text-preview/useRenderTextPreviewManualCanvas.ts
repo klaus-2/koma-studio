@@ -1,3 +1,4 @@
+import { canvasToManagedBlobUrl, releaseManagedBlobUrl } from '../../../utils/managedBlobUrl';
 // Manual canvas pipeline for RenderTextPreview: paint layer, healing mask,
 // segment brush strokes and the magic-wand mask overlay animation.
 // Moved verbatim from RenderTextPreview.tsx (T07 split); hook order preserved.
@@ -200,15 +201,24 @@ export const useRenderTextPreviewManualCanvas = ({
     void paintSegBrush(ctx, savedUrl, () => segBrushPaintSeqRef.current === seq);
   }, []);
 
+  const paintLayerCommitSeqRef = useRef(0);
+
   const commitPaintLayer = useCallback(() => {
     const paintCanvas = paintCanvasRef.current;
     if (!paintCanvas) return;
+    const sequence = ++paintLayerCommitSeqRef.current;
     const hasContent = maskCanvasHasVisibleContent(paintCanvas);
     if (!hasContent) {
       onManualPaintLayerChange(null);
       return;
     }
-    onManualPaintLayerChange(paintCanvas.toDataURL('image/png'));
+    void canvasToManagedBlobUrl(paintCanvas).then((url) => {
+      if (paintLayerCommitSeqRef.current !== sequence) {
+        releaseManagedBlobUrl(url);
+        return;
+      }
+      onManualPaintLayerChange(url);
+    });
   }, [onManualPaintLayerChange]);
 
   const clearHealingMaskCanvas = useCallback(() => {
@@ -226,10 +236,12 @@ export const useRenderTextPreviewManualCanvas = ({
       clearHealingMaskCanvas();
       return;
     }
-    const maskDataUrl = maskCanvas.toDataURL('image/png');
-    void onManualHealingMaskCommit(maskDataUrl).finally(() => {
-      clearHealingMaskCanvas();
-    });
+    void canvasToManagedBlobUrl(maskCanvas).then((url) =>
+      onManualHealingMaskCommit(url).finally(() => {
+        releaseManagedBlobUrl(url);
+        clearHealingMaskCanvas();
+      }),
+    );
   }, [clearHealingMaskCanvas, onManualHealingMaskCommit]);
 
   const stopWandMaskAnimation = useCallback(() => {
