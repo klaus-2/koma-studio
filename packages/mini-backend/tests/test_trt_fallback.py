@@ -141,3 +141,125 @@ def test_working_trt_session_never_retries(
     assert session is sentinel
     assert calls == [[_TRT, _CUDA]]
     assert _warning_records(caplog) == []
+
+
+def test_silent_trt_loss_with_active_cuda_is_distinguishable_from_cpu_fallback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class ScriptedSession:
+        def __init__(self, active: list[str]) -> None:
+            self._active = active
+
+        def get_providers(self) -> list[str]:
+            return list(self._active)
+
+    cuda_active = ScriptedSession([_CUDA, "CPUExecutionProvider"])
+    cpu_only = ScriptedSession(["CPUExecutionProvider"])
+
+    with caplog.at_level(logging.INFO, logger=_ONNX_UTILS_LOGGER):
+        onnx_utils.create_session_with_trt_fallback(
+            "model.onnx",
+            [_TRT, _CUDA, "CPUExecutionProvider"],
+            session_factory=lambda *_args, **_kwargs: cuda_active,
+        )
+        onnx_utils.create_session_with_trt_fallback(
+            "model.onnx",
+            [_TRT, _CUDA, "CPUExecutionProvider"],
+            session_factory=lambda *_args, **_kwargs: cpu_only,
+        )
+
+    degraded_report = onnx_utils.inspect_session_providers(
+        [_TRT, _CUDA, "CPUExecutionProvider"], cuda_active
+    )
+    fallback_report = onnx_utils.inspect_session_providers(
+        [_TRT, _CUDA, "CPUExecutionProvider"], cpu_only
+    )
+    assert degraded_report is not None
+    assert fallback_report is not None
+    assert degraded_report.status is onnx_utils.SessionProviderStatus.DEGRADED_GPU
+    assert degraded_report.unavailable_providers == (_TRT,)
+    assert fallback_report.status is onnx_utils.SessionProviderStatus.FALLBACK_TO_CPU
+    assert fallback_report.unavailable_providers == (_TRT, _CUDA)
+
+    warnings = [
+        record
+        for record in caplog.records
+        if record.getMessage() == "onnx.session_provider_unavailable"
+    ]
+    assert len(warnings) == 2
+    assert getattr(warnings[0], "provider_status") == "degraded_gpu"
+    assert getattr(warnings[1], "provider_status") == "fallback_to_cpu"
+
+
+def test_trt_exception_retry_to_cuda_logs_degraded_gpu_against_original_request(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class ScriptedSession:
+        def __init__(self, active: list[str]) -> None:
+            self._active = active
+
+        def get_providers(self) -> list[str]:
+            return list(self._active)
+
+    calls: list[list[str]] = []
+    cuda_session = ScriptedSession([_CUDA, "CPUExecutionProvider"])
+    _install_scripted_session_factory(
+        monkeypatch,
+        [RuntimeError("TensorRT EP failed"), cuda_session],
+        calls,
+    )
+
+    with caplog.at_level(logging.INFO, logger=_ONNX_UTILS_LOGGER):
+        created = onnx_utils.create_session_with_trt_fallback(
+            "model.onnx",
+            [_TRT, _CUDA, "CPUExecutionProvider"],
+        )
+
+    assert created is cuda_session
+    assert calls == [
+        [_TRT, _CUDA, "CPUExecutionProvider"],
+        [_CUDA, "CPUExecutionProvider"],
+    ]
+    created_records = [
+        record for record in caplog.records if record.getMessage() == "onnx.session_created"
+    ]
+    assert len(created_records) == 1
+    assert getattr(created_records[0], "provider_status") == "degraded_gpu"
+    assert getattr(created_records[0], "requested_providers") == [
+        _TRT,
+        _CUDA,
+        "CPUExecutionProvider",
+    ]
+    assert getattr(created_records[0], "active_providers") == [
+        _CUDA,
+        "CPUExecutionProvider",
+    ]
+    unavailable_records = [
+        record
+        for record in caplog.records
+        if record.getMessage() == "onnx.session_provider_unavailable"
+    ]
+    assert len(unavailable_records) == 1
+    assert getattr(unavailable_records[0], "unavailable_providers") == [_TRT]
+
+
+def test_cpu_only_model_stays_matched_without_warnings(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class CpuSession:
+        def get_providers(self) -> list[str]:
+            return ["CPUExecutionProvider"]
+
+    session = CpuSession()
+    with caplog.at_level(logging.INFO, logger=_ONNX_UTILS_LOGGER):
+        onnx_utils.create_session_with_trt_fallback(
+            "model.onnx",
+            ["CPUExecutionProvider"],
+            session_factory=lambda *_args, **_kwargs: session,
+        )
+
+    report = onnx_utils.inspect_session_providers(["CPUExecutionProvider"], session)
+    assert report is not None
+    assert report.status is onnx_utils.SessionProviderStatus.MATCHED
+    assert _warning_records(caplog) == []

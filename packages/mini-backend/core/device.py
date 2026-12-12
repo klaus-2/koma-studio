@@ -104,6 +104,11 @@ from core.device_vram import (  # noqa: E402
 )
 from core.device_providers import (  # noqa: E402
     _CUDA_LEGACY_PROVIDER_OPTIONS,
+    CPU_PROVIDER,
+    DIRECTML_PROVIDER,
+    OPENVINO_PROVIDER,
+    WEBGPU_PROVIDER,
+    is_webgpu_provider,
     _detect_onnx_providers,
     _detect_torch_device,
     _get_onnx_available_providers,
@@ -123,6 +128,9 @@ from core.device_providers import (  # noqa: E402
     get_device_info,
     get_onnx_execution_providers,
     get_provider_specs,
+    prepare_onnx_session_options,
+    probe_openvino_targets,
+    resolve_openvino_device_type,
     OnnxProviderSpec,
     FrozenOnnxProviderSpec,
     PROFILE_PROVIDER_ORDER,
@@ -144,6 +152,7 @@ _CONSERVATIVE_LOW_VRAM_WARNED = False
 def reset_device_runtime_cache() -> None:
     _detect_onnx_providers.cache_clear()
     get_device_info.cache_clear()
+    probe_openvino_targets.cache_clear()
 
 
 __all__ = [name for name in globals() if not name.startswith("__")]

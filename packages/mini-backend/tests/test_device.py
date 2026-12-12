@@ -221,6 +221,11 @@ class DeviceInfoTests(unittest.TestCase):
         "_detect_onnx_providers",
         return_value=(("OpenVINOExecutionProvider", "CPUExecutionProvider"), False),
     )
+    @patch.object(
+        device_module,
+        "probe_openvino_targets",
+        return_value=("CPU", "GPU"),
+    )
     def test_openvino_profile_is_selected_for_intel_runtime(
         self, *_mocks: object
     ) -> None:
@@ -229,9 +234,10 @@ class DeviceInfoTests(unittest.TestCase):
         self.assertTrue(info.has_gpu)
         self.assertEqual(info.acceleration_profile, "intel-openvino")
         self.assertEqual(info.onnx_provider, "OpenVINOExecutionProvider")
+        self.assertEqual(info.device_identity, "openvino:GPU")
         self.assertEqual(
             device_module.get_onnx_execution_providers(info),
-            ["OpenVINOExecutionProvider", "CPUExecutionProvider"],
+            [("OpenVINOExecutionProvider", {"device_type": "GPU"}), "CPUExecutionProvider"],
         )
 
     @patch.object(device_module, "_probe_fallback_vram_gb", return_value=8.0)
@@ -248,7 +254,7 @@ class DeviceInfoTests(unittest.TestCase):
     @patch.object(
         device_module,
         "_detect_onnx_providers",
-        return_value=(("WebGPUExecutionProvider", "DmlExecutionProvider", "CPUExecutionProvider"), False),
+        return_value=(("WebGpuExecutionProvider", "DmlExecutionProvider", "CPUExecutionProvider"), False),
     )
     def test_windows_directml_profile_prefers_directml_with_discrete_adapter(self, *_mocks: object) -> None:
         info = device_module.get_device_info()
@@ -260,7 +266,7 @@ class DeviceInfoTests(unittest.TestCase):
             device_module.get_onnx_execution_providers(info),
             [
                 ("DmlExecutionProvider", {"device_id": "1"}),
-                "WebGPUExecutionProvider",
+                "WebGpuExecutionProvider",
                 "CPUExecutionProvider",
             ],
         )
@@ -445,6 +451,7 @@ class DeviceProfileIsolationTests(unittest.TestCase):
                 patch.object(device_module, "_detect_onnx_providers", return_value=((provider,), False)),
                 patch.object(device_module, "_probe_fallback_vram_gb") as fallback,
                 patch.object(device_module, "_probe_dxgi_vram_bytes", return_value=None),
+                patch.object(device_module, "probe_openvino_targets", return_value=("CPU", "GPU")),
                 patch.dict(sys.modules, {"torch": None}),
             ):
                 device_module.reset_device_runtime_cache()
@@ -1111,6 +1118,11 @@ class BoundAdapterRound2Tests(unittest.TestCase):
                         "_detect_onnx_providers",
                         return_value=((provider, "CPUExecutionProvider"), False),
                     ),
+                    patch.object(
+                        device_module,
+                        "probe_openvino_targets",
+                        return_value=("CPU", "GPU"),
+                    ),
                 ):
                     os.environ.pop("MINI_BACKEND_ACCELERATION_PROFILE", None)
                     os.environ.pop("MINI_BACKEND_FORCE_DEVICE", None)
@@ -1120,7 +1132,10 @@ class BoundAdapterRound2Tests(unittest.TestCase):
                 self.assertEqual(info.acceleration_profile, expected_profile)
                 self.assertIsNone(info.vram_gb)
                 self.assertIsNone(info.ordinal)
-                self.assertIsNone(info.device_identity)
+                expected_identity = (
+                    "openvino:GPU" if provider == "OpenVINOExecutionProvider" else None
+                )
+                self.assertEqual(info.device_identity, expected_identity)
                 self.assertNotEqual(info.name, "RTX 4090")
                 self.assertEqual(info.name, expected_name)
                 self.assertNotIn(("CUDAExecutionProvider", {"device_id": "0"}), providers)
@@ -1704,6 +1719,282 @@ class BoundAdapterRound2Tests(unittest.TestCase):
         with patch.object(device_module, "get_free_vram_bytes") as probe:
             self.assertFalse(device_module.should_evict_gpu_caches(info))
         probe.assert_not_called()
+
+
+class OpenVinoAndDirectMlParityTests(unittest.TestCase):
+    def setUp(self) -> None:
+        env = patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("MINI_BACKEND_ACCELERATION_PROFILE", None)
+        os.environ.pop("MINI_BACKEND_FORCE_DEVICE", None)
+        device_module.reset_device_runtime_cache()
+        self.addCleanup(device_module.reset_device_runtime_cache)
+
+    def test_openvino_cpu_only_reports_cpu_with_explicit_fallback(self) -> None:
+        os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = "intel-openvino"
+        with (
+            patch.object(device_module, "_detect_torch_device", return_value=(False, "CPU", None)),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("OpenVINOExecutionProvider", "CPUExecutionProvider"), False),
+            ),
+            patch.object(device_module, "probe_openvino_targets", return_value=("CPU",)),
+        ):
+            info = device_module.get_device_info()
+
+        self.assertFalse(info.has_gpu)
+        self.assertEqual(info.name, "CPU")
+        self.assertEqual(info.onnx_provider, "CPUExecutionProvider")
+        self.assertEqual(info.fallback_reason, "openvino_gpu_unavailable")
+        self.assertEqual(device_module.get_onnx_execution_providers(info), ["CPUExecutionProvider"])
+
+    def test_openvino_auto_profile_skips_cpu_only_wheel(self) -> None:
+        with (
+            patch.object(device_module, "_detect_torch_device", return_value=(False, "CPU", None)),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("OpenVINOExecutionProvider", "CPUExecutionProvider"), False),
+            ),
+            patch.object(device_module, "probe_openvino_targets", return_value=("CPU",)),
+        ):
+            info = device_module.get_device_info()
+
+        self.assertFalse(info.has_gpu)
+        self.assertEqual(info.acceleration_profile, "cpu")
+        self.assertEqual(info.onnx_provider, "CPUExecutionProvider")
+
+    def test_openvino_single_gpu_passes_device_type(self) -> None:
+        os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = "intel-openvino"
+        with (
+            patch.object(device_module, "_detect_torch_device", return_value=(False, "CPU", None)),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("OpenVINOExecutionProvider", "CPUExecutionProvider"), False),
+            ),
+            patch.object(device_module, "probe_openvino_targets", return_value=("CPU", "GPU")),
+        ):
+            info = device_module.get_device_info()
+            providers = device_module.get_onnx_execution_providers(info)
+
+        self.assertTrue(info.has_gpu)
+        self.assertEqual(info.onnx_provider, "OpenVINOExecutionProvider")
+        self.assertEqual(info.device_identity, "openvino:GPU")
+        self.assertIsNone(info.fallback_reason)
+        self.assertEqual(
+            providers,
+            [("OpenVINOExecutionProvider", {"device_type": "GPU"}), "CPUExecutionProvider"],
+        )
+
+    def test_openvino_multiple_gpus_picks_wheel_target_without_using_dxgi_index(self) -> None:
+        os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = "intel-openvino"
+        with (
+            patch.object(device_module, "_detect_torch_device", return_value=(False, "CPU", None)),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("OpenVINOExecutionProvider", "CPUExecutionProvider"), False),
+            ),
+            patch.object(
+                device_module,
+                "_probe_dxgi_adapters",
+                return_value=(
+                    device_module.DxgiAdapterInfo(2, "Intel Arc A770", "LUID-2", 16 * 1024**3, 0),
+                ),
+            ),
+            patch.object(
+                device_module,
+                "probe_openvino_targets",
+                return_value=("CPU", "GPU.1", "GPU.0"),
+            ),
+        ):
+            info = device_module.get_device_info()
+            providers = device_module.get_onnx_execution_providers(info)
+
+        self.assertTrue(info.has_gpu)
+        self.assertEqual(info.device_identity, "openvino:GPU.0")
+        self.assertEqual(
+            providers,
+            [("OpenVINOExecutionProvider", {"device_type": "GPU.0"}), "CPUExecutionProvider"],
+        )
+
+    def test_openvino_missing_provider_does_not_leak_unrelated_cuda_torch(self) -> None:
+        os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = "intel-openvino"
+        with (
+            patch.object(
+                device_module,
+                "_detect_torch_device",
+                return_value=device_module.TorchRuntimeInfo("cuda", "RTX 4090", 24.0, True, 0, "GPU-0"),
+            ),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("CPUExecutionProvider",), False),
+            ),
+        ):
+            info = device_module.get_device_info()
+
+        self.assertFalse(info.has_gpu)
+        self.assertEqual(info.onnx_provider, "CPUExecutionProvider")
+        self.assertEqual(info.fallback_reason, "openvino_provider_unavailable")
+
+    def test_openvino_absent_plugin_does_not_claim_gpu(self) -> None:
+        os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = "intel-openvino"
+        with (
+            patch.object(device_module, "_detect_torch_device", return_value=(False, "CPU", None)),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("OpenVINOExecutionProvider", "CPUExecutionProvider"), False),
+            ),
+            patch.object(device_module, "probe_openvino_targets", return_value=None),
+        ):
+            info = device_module.get_device_info()
+            providers = device_module.get_onnx_execution_providers(info)
+
+        self.assertFalse(info.has_gpu)
+        self.assertEqual(info.name, "CPU")
+        self.assertIsNone(info.device_identity)
+        self.assertEqual(info.onnx_provider, "CPUExecutionProvider")
+        self.assertEqual(info.fallback_reason, "openvino_runtime_unavailable")
+        self.assertEqual(providers, ["CPUExecutionProvider"])
+
+    def test_openvino_auto_profile_skips_absent_plugin(self) -> None:
+        with (
+            patch.object(device_module, "_detect_torch_device", return_value=(False, "CPU", None)),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("OpenVINOExecutionProvider", "CPUExecutionProvider"), False),
+            ),
+            patch.object(device_module, "probe_openvino_targets", return_value=None),
+        ):
+            info = device_module.get_device_info()
+
+        self.assertFalse(info.has_gpu)
+        self.assertEqual(info.acceleration_profile, "cpu")
+        self.assertEqual(info.onnx_provider, "CPUExecutionProvider")
+
+    def test_openvino_options_use_consolidated_device_info_without_reprobing(self) -> None:
+        os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = "intel-openvino"
+        with (
+            patch.object(device_module, "_detect_torch_device", return_value=(False, "CPU", None)),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("OpenVINOExecutionProvider", "CPUExecutionProvider"), False),
+            ),
+            patch.object(
+                device_module,
+                "probe_openvino_targets",
+                return_value=("CPU", "GPU.1"),
+            ),
+        ):
+            saved_info = device_module.get_device_info()
+
+        self.assertEqual(saved_info.device_identity, "openvino:GPU.1")
+        device_module.reset_device_runtime_cache()
+        with patch.object(
+            device_module,
+            "probe_openvino_targets",
+            side_effect=AssertionError("must not re-probe OpenVINO targets"),
+        ):
+            providers = device_module.get_onnx_execution_providers(saved_info)
+
+        self.assertEqual(
+            providers,
+            [("OpenVINOExecutionProvider", {"device_type": "GPU.1"}), "CPUExecutionProvider"],
+        )
+
+    def test_webgpu_alternative_is_distinct_from_directml_and_does_not_leak_dxgi(self) -> None:
+        os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = "windows-directml"
+        dxgi_adapters = (
+            device_module.DxgiAdapterInfo(1, "NVIDIA GeForce RTX 4060", "LUID-1", 8 * 1024**3, 0),
+        )
+        with (
+            patch.object(device_module, "_detect_torch_device", return_value=(False, "CPU", None)),
+            patch.object(device_module, "_probe_dxgi_adapters", return_value=dxgi_adapters) as dxgi_probe,
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=((device_module.WEBGPU_PROVIDER, "CPUExecutionProvider"), False),
+            ),
+        ):
+            info = device_module.get_device_info()
+            providers = device_module.get_onnx_execution_providers(info)
+            payload = device_module.build_device_payload(info)
+
+        dxgi_probe.assert_not_called()
+        self.assertEqual(device_module.WEBGPU_PROVIDER, "WebGpuExecutionProvider")
+        self.assertTrue(info.has_gpu)
+        self.assertEqual(info.onnx_provider, "WebGpuExecutionProvider")
+        self.assertEqual(info.name, "Windows GPU (WebGPU)")
+        self.assertIsNone(info.device_identity)
+        self.assertIsNone(info.dxgi_index)
+        self.assertIsNone(info.luid)
+        self.assertIsNone(info.vram_gb)
+        self.assertEqual(info.fallback_reason, "onnx_directml_fallback_to_webgpu")
+        self.assertEqual(providers, ["WebGpuExecutionProvider", "CPUExecutionProvider"])
+        self.assertTrue(payload["webgpu_available"])
+
+    def test_webgpu_auto_profile_uses_runtime_provider_spelling(self) -> None:
+        with (
+            patch.object(device_module, "_detect_torch_device", return_value=(False, "CPU", None)),
+            patch.object(device_module, "_probe_dxgi_adapters", return_value=()) as dxgi_probe,
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("WebGpuExecutionProvider", "CPUExecutionProvider"), False),
+            ),
+        ):
+            info = device_module.get_device_info()
+
+        dxgi_probe.assert_not_called()
+        self.assertTrue(info.has_gpu)
+        self.assertEqual(info.acceleration_profile, "windows-directml")
+        self.assertEqual(info.onnx_provider, "WebGpuExecutionProvider")
+
+    def test_coreml_is_independent_of_torch_mps(self) -> None:
+        os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = "apple-mps"
+        with (
+            patch.object(device_module, "_detect_torch_device", return_value=(False, "CPU", None)),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("CoreMLExecutionProvider", "CPUExecutionProvider"), False),
+            ),
+        ):
+            coreml_only = device_module.get_device_info()
+            coreml_providers = device_module.get_onnx_execution_providers(coreml_only)
+
+        self.assertTrue(coreml_only.has_gpu)
+        self.assertEqual(coreml_only.onnx_provider, "CoreMLExecutionProvider")
+        self.assertIsNone(coreml_only.fallback_reason)
+        self.assertEqual(coreml_providers, ["CoreMLExecutionProvider", "CPUExecutionProvider"])
+
+        device_module.reset_device_runtime_cache()
+        with (
+            patch.object(
+                device_module,
+                "_detect_torch_device",
+                return_value=device_module.TorchRuntimeInfo("mps", "Apple Silicon GPU", None, True),
+            ),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("CPUExecutionProvider",), False),
+            ),
+        ):
+            mps_only = device_module.get_device_info()
+            mps_providers = device_module.get_onnx_execution_providers(mps_only)
+
+        self.assertTrue(mps_only.has_gpu)
+        self.assertEqual(mps_only.onnx_provider, "CPUExecutionProvider")
+        self.assertEqual(mps_only.fallback_reason, "coreml_only_for_onnx")
+        self.assertEqual(mps_providers, ["CPUExecutionProvider"])
 
 
 if __name__ == "__main__":

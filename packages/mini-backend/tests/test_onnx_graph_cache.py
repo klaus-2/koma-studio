@@ -206,7 +206,14 @@ def test_apply_graph_cache_assigns_tmp_path_for_cpu_only(
 def test_apply_graph_cache_gate_blocks_unmeasured_providers(tmp_path: Path) -> None:
     model_path = _model_file(tmp_path)
 
-    for providers in ([_TRT, _CUDA, _CPU], [_TRT, _CPU], ["ROCMExecutionProvider"], []):
+    for providers in (
+        [_TRT, _CUDA, _CPU],
+        [_TRT, _CPU],
+        ["DmlExecutionProvider", _CPU],
+        [("DmlExecutionProvider", {"device_id": "1"}), _CPU],
+        ["ROCMExecutionProvider"],
+        [],
+    ):
         options = onnx_utils.build_default_session_options()
         onnx_graph_cache.apply_graph_cache(model_path, providers, options)
         assert options.optimized_model_filepath == ""

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from functools import lru_cache
+import importlib
 from importlib.util import find_spec
 import logging
 import os
@@ -33,6 +34,144 @@ LOGGER = logging.getLogger("mini-backend")
 
 AccelerationProfile = str
 
+CPU_PROVIDER = "CPUExecutionProvider"
+DIRECTML_PROVIDER = "DmlExecutionProvider"
+WEBGPU_PROVIDER = "WebGpuExecutionProvider"
+OPENVINO_PROVIDER = "OpenVINOExecutionProvider"
+_OPENVINO_GPU_PREFIX = "GPU"
+_OPENVINO_CPU_DEVICE = "CPU"
+
+
+def is_webgpu_provider(provider: str) -> bool:
+    """Return True when ``provider`` matches the runtime's WebGPU EP name."""
+    return provider == WEBGPU_PROVIDER
+
+
+def _is_openvino_gpu_target(target: str | None) -> bool:
+    return bool(
+        target is not None
+        and (
+            target == _OPENVINO_GPU_PREFIX
+            or target.startswith(f"{_OPENVINO_GPU_PREFIX}.")
+        )
+    )
+
+
+def _openvino_target_from_device_info(device_info: DeviceInfo) -> str | None:
+    """Extract the confirmed OpenVINO GPU target consolidated on ``device_info``."""
+    identity = getattr(device_info, "device_identity", None)
+    if not isinstance(identity, str) or not identity.startswith("openvino:"):
+        return None
+    target = identity.removeprefix("openvino:").strip()
+    return target if _is_openvino_gpu_target(target) else None
+
+
+def _provider_name(spec: OnnxProviderSpec) -> str:
+    return spec if isinstance(spec, str) else spec[0]
+
+
+def _ort_sequential_execution_mode() -> object:
+    """``ORT_SEQUENTIAL`` resolved through the facade that owns onnxruntime.
+
+    ``core.device`` imports onnxruntime only after the NVIDIA DLL preload,
+    so importing it here would bypass that ordering.
+    """
+    execution_mode = getattr(getattr(_facade(), "ort", None), "ExecutionMode", None)
+    sequential = getattr(execution_mode, "ORT_SEQUENTIAL", None)
+    if sequential is None:
+        raise RuntimeError(
+            "onnxruntime is unavailable; the DirectML session contract "
+            "cannot be applied"
+        )
+    return sequential
+
+
+def prepare_onnx_session_options(
+    session_options: object,
+    providers: Sequence[OnnxProviderSpec],
+) -> None:
+    """Apply the provider contracts of ``providers`` to ``session_options``.
+
+    The caller's options are mutated in place, so custom settings that do
+    not conflict with the contract survive. DirectML requires sequential
+    execution, no memory pattern and no compiled-graph cache.
+    """
+    if DIRECTML_PROVIDER not in {_provider_name(spec) for spec in providers}:
+        return
+    setattr(session_options, "enable_mem_pattern", False)
+    setattr(session_options, "execution_mode", _ort_sequential_execution_mode())
+    if getattr(session_options, "optimized_model_filepath", ""):
+        LOGGER.warning(
+            "onnx.graph_cache.disabled_for_provider",
+            extra={"provider": DIRECTML_PROVIDER},
+        )
+        setattr(session_options, "optimized_model_filepath", "")
+
+
+@lru_cache(maxsize=1)
+def probe_openvino_targets() -> tuple[str, ...] | None:
+    """Inference devices exposed by the installed OpenVINO wheel.
+
+    ``None`` means the OpenVINO runtime could not be queried at all; a
+    queried wheel always lists CPU, so an empty tuple is not an answer.
+    """
+    try:
+        module = importlib.import_module("openvino")
+    except ImportError:
+        LOGGER.info("device.openvino_runtime_unavailable")
+        return None
+    except Exception as exc:  # noqa: BLE001 - the plugin may fail to load
+        LOGGER.warning("device.openvino_import_failed: %s", type(exc).__name__)
+        return None
+    core_factory = getattr(module, "Core", None)
+    if not callable(core_factory):
+        return None
+    try:
+        core = core_factory()
+        devices = getattr(core, "available_devices", ())
+    except Exception as exc:  # noqa: BLE001 - enumeration is best effort
+        LOGGER.warning("device.openvino_enumeration_failed: %s", type(exc).__name__)
+        return None
+    if not isinstance(devices, (list, tuple)):
+        return None
+    return tuple(
+        device.strip()
+        for device in devices
+        if isinstance(device, str) and device.strip()
+    )
+
+
+def _openvino_gpu_target(targets: Sequence[str]) -> str | None:
+    """The GPU target of the wheel, or ``None`` when it exposes no GPU."""
+    gpu_targets = [target for target in targets if _is_openvino_gpu_target(target)]
+    if not gpu_targets:
+        return None
+    if _OPENVINO_GPU_PREFIX in gpu_targets:
+        return _OPENVINO_GPU_PREFIX
+
+    def _ordinal(target: str) -> int:
+        suffix = target.split(".", 1)[1]
+        return int(suffix) if suffix.isdigit() else 0
+
+    return min(gpu_targets, key=lambda target: (_ordinal(target), target))
+
+
+def resolve_openvino_device_type() -> str | None:
+    """``device_type`` for the OpenVINO execution provider.
+
+    The OpenVINO wheel owns the GPU numbering, so the DXGI adapter index is
+    never translated into ``GPU.N``. ``None`` means the plugin could not be
+    queried, so callers must not claim a confirmed OpenVINO GPU.
+    """
+    targets = _facade().probe_openvino_targets()
+    if targets is None:
+        return None
+    gpu_target = _openvino_gpu_target(targets)
+    if gpu_target is not None:
+        return gpu_target
+    return _OPENVINO_CPU_DEVICE
+
+
 PROFILE_PROVIDER_ORDER: dict[AccelerationProfile, tuple[str, ...]] = {
     "nvidia-tensorrt": (
         "TensorrtExecutionProvider",
@@ -45,9 +184,9 @@ PROFILE_PROVIDER_ORDER: dict[AccelerationProfile, tuple[str, ...]] = {
     "apple-mps": ("CoreMLExecutionProvider", "CPUExecutionProvider"),
     "intel-openvino": ("OpenVINOExecutionProvider", "CPUExecutionProvider"),
     "windows-directml": (
-        "DmlExecutionProvider",
-        "WebGPUExecutionProvider",
-        "CPUExecutionProvider",
+        DIRECTML_PROVIDER,
+        WEBGPU_PROVIDER,
+        CPU_PROVIDER,
     ),
     "cpu": ("CPUExecutionProvider",),
 }
@@ -456,8 +595,9 @@ def _resolve_auto_profile(
         has_cuda_provider or torch_info.backend == "cuda"
     ):
         return "nvidia-tensorrt"
-    if "OpenVINOExecutionProvider" in providers:
-        return "intel-openvino"
+    if OPENVINO_PROVIDER in providers:
+        if _is_openvino_gpu_target(resolve_openvino_device_type()):
+            return "intel-openvino"
     if torch_info.backend == "mps" or "CoreMLExecutionProvider" in providers:
         return "apple-mps"
     if torch_info.backend == "rocm" or "ROCMExecutionProvider" in providers:
@@ -466,7 +606,7 @@ def _resolve_auto_profile(
         return "nvidia-cuda"
     if system_name == "Darwin" and platform.machine().lower().startswith("arm"):
         return "apple-mps"
-    if "WebGPUExecutionProvider" in providers or "DmlExecutionProvider" in providers:
+    if any(is_webgpu_provider(p) for p in providers) or DIRECTML_PROVIDER in providers:
         return "windows-directml"
     return "cpu"
 
@@ -500,7 +640,9 @@ def _resolve_provider_for_profile(
     )
     if selected_provider:
         fallback_reason = None
-        if selected_provider == "CPUExecutionProvider" and profile != "cpu":
+        if is_webgpu_provider(selected_provider) and profile == "windows-directml":
+            fallback_reason = "onnx_directml_fallback_to_webgpu"
+        elif selected_provider == "CPUExecutionProvider" and profile != "cpu":
             if profile == "nvidia-cuda":
                 fallback_reason = "onnx_cuda_provider_unavailable"
             elif profile == "nvidia-cuda-legacy":
@@ -578,7 +720,15 @@ def get_device_info() -> DeviceInfo:
         "amd-rocm": torch_name if torch_name else "AMD ROCm",
         "apple-mps": torch_name if torch_name else "Apple Silicon GPU",
         "intel-openvino": torch_name if torch_name else "Intel OpenVINO",
-        "windows-directml": torch_name if torch_name else "Windows GPU (DirectML / WebGPU)",
+        "windows-directml": (
+            torch_name
+            if torch_name
+            else (
+                "Windows GPU (WebGPU)"
+                if is_webgpu_provider(selected_provider)
+                else "Windows GPU (DirectML)"
+            )
+        ),
     }
     profile_has_gpu = requested_profile != "cpu"
     if requested_profile == "nvidia-cuda" and not (
@@ -603,14 +753,24 @@ def get_device_info() -> DeviceInfo:
         "CoreMLExecutionProvider" in providers or torch_info.backend == "mps"
     ):
         profile_has_gpu = False
-    if (
-        requested_profile == "intel-openvino"
-        and "OpenVINOExecutionProvider" not in providers
-    ):
-        profile_has_gpu = torch_info.has_gpu
+    openvino_target: str | None = None
+    if requested_profile == "intel-openvino":
+        if OPENVINO_PROVIDER not in providers:
+            profile_has_gpu = False
+        else:
+            openvino_target = resolve_openvino_device_type()
+            if not _is_openvino_gpu_target(openvino_target):
+                profile_has_gpu = False
+                selected_provider = CPU_PROVIDER
+                fallback_reason = (
+                    "openvino_gpu_unavailable"
+                    if openvino_target == _OPENVINO_CPU_DEVICE
+                    else "openvino_runtime_unavailable"
+                )
+                profile_name_map["intel-openvino"] = "CPU"
     if requested_profile == "windows-directml" and not (
-        "WebGPUExecutionProvider" in providers
-        or "DmlExecutionProvider" in providers
+        any(is_webgpu_provider(p) for p in providers)
+        or DIRECTML_PROVIDER in providers
     ):
         profile_has_gpu = False
 
@@ -625,11 +785,21 @@ def get_device_info() -> DeviceInfo:
         if backend_matches_profile and requested_profile != "windows-directml"
         else None
     )
+    if (
+        requested_profile == "intel-openvino"
+        and profile_has_gpu
+        and _is_openvino_gpu_target(openvino_target)
+    ):
+        adapter_identity = f"openvino:{openvino_target}"
     dxgi_index: int | None = None
     dxgi_luid: str | None = None
     best_dxgi: DxgiAdapterInfo | None = None
     dxgi_providers = False
-    if requested_profile == "windows-directml":
+    if (
+        requested_profile == "windows-directml"
+        and profile_has_gpu
+        and selected_provider == DIRECTML_PROVIDER
+    ):
         dxgi_providers = True
         best_dxgi = max(
             facade._probe_dxgi_adapters(),
@@ -745,6 +915,13 @@ def get_onnx_execution_providers(
                     ordered.append(provider)
                 else:
                     ordered.append((provider, {"device_id": str(adapter_index)}))
+            elif provider == OPENVINO_PROVIDER:
+                if not device_info.has_gpu:
+                    continue
+                openvino_device = _openvino_target_from_device_info(device_info)
+                if openvino_device is None:
+                    continue
+                ordered.append((provider, {"device_type": openvino_device}))
             else:
                 ordered.append(provider)
             seen.add(provider)
@@ -847,8 +1024,8 @@ def build_device_payload(
         "nvidia_tensorrt_available": "TensorrtExecutionProvider" in available_providers,
         "intel_openvino_available": "OpenVINOExecutionProvider" in available_providers,
         "amd_rocm_available": "ROCMExecutionProvider" in available_providers,
-        "windows_directml_available": "DmlExecutionProvider" in available_providers,
-        "webgpu_available": "WebGPUExecutionProvider" in available_providers,
+        "windows_directml_available": DIRECTML_PROVIDER in available_providers,
+        "webgpu_available": any(is_webgpu_provider(p) for p in available_providers),
     }
     system_ram_gb = getattr(device_info, "system_ram_gb", None)
     if system_ram_gb is not None:

@@ -170,6 +170,7 @@ def run_gpu_probe_worker(profile: str) -> int:
         from core.device import (
             get_device_info,
             get_onnx_execution_providers,
+            prepare_onnx_session_options,
             reset_device_runtime_cache,
         )
 
@@ -239,9 +240,16 @@ def run_gpu_probe_worker(profile: str) -> int:
             != "CPUExecutionProvider"
             for provider in providers
         )
+        if profile == "intel-openvino" and not requested_gpu:
+            print(device_info.fallback_reason or "openvino_gpu_unavailable", file=sys.stderr)
+            return 1
         expected_gpu = profile not in PROFILES_WITHOUT_GPU_PROBE and profile != "cpu"
+        session_options = ort.SessionOptions()
+        prepare_onnx_session_options(session_options, providers)
         session = ort.InferenceSession(
-            build_minimal_conv2d_onnx(), providers=providers
+            build_minimal_conv2d_onnx(),
+            sess_options=session_options,
+            providers=providers,
         )
         active_providers = session.get_providers()
         if (requested_gpu or expected_gpu) and all(

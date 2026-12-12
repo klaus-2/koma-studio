@@ -18,7 +18,11 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Protocol, cast
 
-from core.device import OnnxProviderSpec
+from core.device import (
+    DIRECTML_PROVIDER,
+    OnnxProviderSpec,
+    prepare_onnx_session_options,
+)
 from core.threads import (
     INTER_OP_THREADS_ENV,
     INTRA_OP_THREADS_ENV,
@@ -49,12 +53,89 @@ _LIVE_ONNX_SESSIONS: weakref.WeakSet[ort.InferenceSession] = weakref.WeakSet()
 _LIVE_ONNX_SESSIONS_LOCK = threading.Lock()
 
 
-def _track_onnx_session(session: ort.InferenceSession) -> None:
+def _session_provider_order(session: object) -> tuple[str, ...]:
+    """Provider names the session actually registered, preserving ORT order."""
+    get_providers = getattr(session, "get_providers", None)
+    if not callable(get_providers):
+        return ()
+    raw_active = get_providers()
+    if not isinstance(raw_active, (list, tuple)):
+        return ()
+    return tuple(str(name) for name in raw_active)
+
+
+def _session_provider_names(session: object) -> set[str]:
+    """Provider names the session actually registered."""
+    return set(_session_provider_order(session))
+
+
+class _SerializedRunSession:
+    """Thin proxy that serializes ``run`` when a session forbids patching ``run`` in place."""
+
+    __slots__ = ("_session", "_koma_run_lock", "__weakref__")
+
+    def __init__(self, session: object, lock: threading.Lock) -> None:
+        self._session = session
+        self._koma_run_lock = lock
+
+    def run(self, *args: object, **kwargs: object) -> Sequence[object]:
+        run_fn = cast(Callable[..., Sequence[object]], getattr(self._session, "run"))
+        with self._koma_run_lock:
+            return run_fn(*args, **kwargs)
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._session, name)
+
+
+def _install_run_exclusion(session: object) -> object:
+    """Serialize ``run`` on a session whose provider allows one call at a time.
+
+    DirectML accepts a single Run per session; the guard belongs to the
+    session, so unrelated sessions keep running concurrently. Installation
+    is atomic: ``run`` is replaced before ``_koma_run_lock`` is published,
+    and if the session rejects attribute mutation we roll back any partial
+    write and return a ``_SerializedRunSession`` adapter instead of handing
+    out an unprotected session.
+    """
+    if isinstance(session, _SerializedRunSession):
+        return session
+    if getattr(session, "_koma_run_lock", None) is not None:
+        return session
+    original_run = getattr(session, "run", None)
+    if not callable(original_run):
+        return session
+    lock = threading.Lock()
+    run = cast(Callable[..., Sequence[object]], original_run)
+
+    def serialized_run(*args: object, **kwargs: object) -> Sequence[object]:
+        with lock:
+            return run(*args, **kwargs)
+
+    try:
+        setattr(session, "run", serialized_run)
+    except (AttributeError, TypeError):
+        return _SerializedRunSession(session, lock)
+
+    try:
+        setattr(session, "_koma_run_lock", lock)
+    except (AttributeError, TypeError):
+        # A writable slot may hold the only copy of run. Restore it before wrapping.
+        setattr(session, "run", original_run)
+        return _SerializedRunSession(session, lock)
+
+    return session
+
+
+def _track_onnx_session(session: ort.InferenceSession) -> ort.InferenceSession:
+    tracked: object = session
+    if DIRECTML_PROVIDER in _session_provider_names(session):
+        tracked = _install_run_exclusion(session)
     try:
         with _LIVE_ONNX_SESSIONS_LOCK:
-            _LIVE_ONNX_SESSIONS.add(session)
+            _LIVE_ONNX_SESSIONS.add(cast(ort.InferenceSession, tracked))
     except TypeError:
         pass
+    return cast(ort.InferenceSession, tracked)
 
 
 def count_live_onnx_sessions() -> int:
@@ -366,18 +447,59 @@ def build_default_session_options() -> ort.SessionOptions:
 _CPU_PROVIDER = "CPUExecutionProvider"
 
 
-def _unavailable_providers(
-    requested: Sequence[OnnxProviderSpec], session: object
-) -> list[str] | None:
+class SessionProviderStatus(StrEnum):
+    """Distinguishable outcomes of requested vs active ONNX execution providers."""
+
+    MATCHED = "matched"
+    DEGRADED_GPU = "degraded_gpu"
+    FALLBACK_TO_CPU = "fallback_to_cpu"
+
+
+@dataclass(frozen=True, slots=True)
+class SessionProviderReport:
+    status: SessionProviderStatus
+    requested_providers: tuple[str, ...]
+    active_providers: tuple[str, ...]
+    unavailable_providers: tuple[str, ...]
+
+
+def inspect_session_providers(
+    requested: Sequence[OnnxProviderSpec],
+    session: object,
+) -> SessionProviderReport | None:
+    """Classify whether requested EPs stayed active, degraded to another GPU EP, or fell back to CPU."""
     get_providers = getattr(session, "get_providers", None)
     if not callable(get_providers):
         return None
-    active = {str(name) for name in get_providers()}
-    return [
-        name
-        for name in (_provider_name(spec) for spec in requested)
-        if name != _CPU_PROVIDER and name not in active
-    ]
+    requested_names = tuple(_provider_name(spec) for spec in requested)
+    active_names = _session_provider_order(session)
+    active_set = set(active_names)
+    unavailable = tuple(
+        name for name in requested_names if name != _CPU_PROVIDER and name not in active_set
+    )
+    requested_gpu = any(name != _CPU_PROVIDER for name in requested_names)
+    active_gpu = any(name != _CPU_PROVIDER for name in active_names)
+    if not unavailable:
+        status = SessionProviderStatus.MATCHED
+    elif requested_gpu and not active_gpu:
+        status = SessionProviderStatus.FALLBACK_TO_CPU
+    else:
+        status = SessionProviderStatus.DEGRADED_GPU
+    return SessionProviderReport(
+        status=status,
+        requested_providers=requested_names,
+        active_providers=active_names,
+        unavailable_providers=unavailable,
+    )
+
+
+def _unavailable_providers(
+    requested: Sequence[OnnxProviderSpec], session: object
+) -> list[str] | None:
+    report = inspect_session_providers(requested, session)
+    if report is None:
+        return None
+    return list(report.unavailable_providers)
 
 
 def _settle_graph_cache(
@@ -399,21 +521,24 @@ def _log_session_created(
     requested: Sequence[OnnxProviderSpec],
     session: object,
 ) -> None:
-    missing = _unavailable_providers(requested, session)
-    if missing is None:
+    report = inspect_session_providers(requested, session)
+    if report is None:
         return
-    get_providers = getattr(session, "get_providers")
     payload = {
         "model_path": model_path,
         "graph_cache_hit": load_path != model_path,
-        "requested_providers": [_provider_name(spec) for spec in requested],
-        "active_providers": [str(name) for name in get_providers()],
+        "requested_providers": list(report.requested_providers),
+        "active_providers": list(report.active_providers),
+        "provider_status": report.status.value,
     }
     logger.info("onnx.session_created", extra=payload)
-    if missing:
+    if report.unavailable_providers:
         logger.warning(
             "onnx.session_provider_unavailable",
-            extra={**payload, "unavailable_providers": missing},
+            extra={
+                **payload,
+                "unavailable_providers": list(report.unavailable_providers),
+            },
         )
 
 
@@ -453,12 +578,9 @@ def create_session_with_trt_fallback(
     if sess_options is None and _is_cpu_only_providers(providers):
         resolved_options.enable_cpu_mem_arena = False
         resolved_options.enable_mem_pattern = False
-    uses_directml = "DmlExecutionProvider" in {
-        _provider_name(spec) for spec in providers
-    }
-    if sess_options is None and uses_directml:
-        resolved_options.enable_mem_pattern = False
-        resolved_options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    provider_names = {_provider_name(spec) for spec in providers}
+    uses_directml = DIRECTML_PROVIDER in provider_names
+    prepare_onnx_session_options(resolved_options, providers)
     model_file = Path(model_path)
     if sess_options is None and not uses_directml:
         apply_graph_cache(model_file, providers, resolved_options)
@@ -477,7 +599,7 @@ def create_session_with_trt_fallback(
             providers=list(providers),
         )
         _settle_graph_cache(graph_cache_file, providers, session)
-        _track_onnx_session(session)
+        session = _track_onnx_session(session)
         _log_session_created(model_path, load_path, providers, session)
         return session
     except Exception as exc:
@@ -500,7 +622,7 @@ def create_session_with_trt_fallback(
                     sess_options=resolved_options,
                     providers=list(providers),
                 )
-                _track_onnx_session(session)
+                session = _track_onnx_session(session)
                 _log_session_created(model_path, model_path, providers, session)
                 return session
             except Exception as retry_exc:
@@ -527,8 +649,8 @@ def create_session_with_trt_fallback(
                 sess_options=resolved_options,
                 providers=degraded,
             )
-            _track_onnx_session(session)
-            _log_session_created(model_path, model_path, degraded, session)
+            session = _track_onnx_session(session)
+            _log_session_created(model_path, model_path, providers, session)
             return session
         except Exception as retry_exc:
             raise exc from retry_exc

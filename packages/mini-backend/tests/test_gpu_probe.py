@@ -168,7 +168,13 @@ class GpuProbeTests(unittest.TestCase):
         seen_providers: list[object] = []
 
         class FakeSession:
-            def __init__(self, _model: object, providers: object) -> None:
+            def __init__(
+                self,
+                _model: object,
+                providers: object,
+                sess_options: object | None = None,
+            ) -> None:
+                del sess_options
                 seen_providers.append(providers)
 
             def get_providers(self) -> list[str]:
@@ -227,7 +233,13 @@ class GpuProbeTests(unittest.TestCase):
         seen_providers: list[object] = []
 
         class FakeSession:
-            def __init__(self, _model: object, providers: object) -> None:
+            def __init__(
+                self,
+                _model: object,
+                providers: object,
+                sess_options: object | None = None,
+            ) -> None:
+                del sess_options
                 seen_providers.append(providers)
 
             def get_providers(self) -> list[str]:
@@ -335,8 +347,13 @@ class GpuProbeTests(unittest.TestCase):
 
     def test_worker_restores_profile_env_on_success_and_error(self) -> None:
         class FakeSession:
-            def __init__(self, _model: object, providers: object) -> None:
-                pass
+            def __init__(
+                self,
+                _model: object,
+                providers: object,
+                sess_options: object | None = None,
+            ) -> None:
+                del providers, sess_options
 
             def get_providers(self) -> list[str]:
                 return ["CUDAExecutionProvider", "CPUExecutionProvider"]
@@ -381,7 +398,12 @@ class GpuProbeTests(unittest.TestCase):
                     )
                     session_ctor = FakeSession
                     if fail_session:
-                        def failing_ctor(_model: object, providers: object) -> None:
+                        def failing_ctor(
+                            _model: object,
+                            providers: object,
+                            sess_options: object | None = None,
+                        ) -> None:
+                            del providers, sess_options
                             raise OSError("session failed")
 
                         session_ctor = failing_ctor
@@ -630,6 +652,27 @@ class GpuProbeTests(unittest.TestCase):
 
         self.assertTrue(result.ok)
         run_mock.assert_not_called()
+
+    def test_openvino_worker_rejects_absent_plugin_without_confirmed_gpu(self) -> None:
+        import core.device as device
+
+        with (
+            patch.object(device, "_detect_torch_device", return_value=(False, "CPU", None)),
+            patch.object(
+                device,
+                "_detect_onnx_providers",
+                return_value=(("OpenVINOExecutionProvider", "CPUExecutionProvider"), False),
+            ),
+            patch.object(device, "probe_openvino_targets", return_value=None),
+            patch("onnxruntime.InferenceSession") as construct,
+        ):
+            construct.return_value.get_providers.return_value = [
+                "OpenVINOExecutionProvider", "CPUExecutionProvider"
+            ]
+            code = gpu_probe.run_gpu_probe_worker("intel-openvino")
+
+        self.assertEqual(code, 1)
+        construct.assert_not_called()
 
     def test_fallback_reason_env_is_read_for_cpu_device_info(self) -> None:
         import core.device as device
