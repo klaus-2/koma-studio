@@ -19,6 +19,8 @@ import sys
 import sysconfig
 from types import ModuleType
 
+from core.device_providers import _NON_NVIDIA_PROFILES, _resolve_forced_profile
+
 LOGGER = logging.getLogger("mini-backend")
 
 _CUDNN9_PRELOAD_ORDER: tuple[str, ...] = (
@@ -69,10 +71,6 @@ _TORCH_LIB_CRITICAL_FILES: tuple[str, ...] = (
     "torch/lib/cudnn_engines_runtime_compiled64_*.dll",
     "torch/lib/cudnn_graph64_*.dll",
     "torch/lib/cudnn_heuristic64_*.dll",
-)
-
-_NON_NVIDIA_PROFILES: frozenset[str] = frozenset(
-    {"cpu", "apple-mps", "intel-openvino", "amd-rocm", "windows-directml"}
 )
 
 
@@ -175,7 +173,7 @@ def _preload_nvidia_dlls() -> None:
     if facade.os.name != "nt":
         return
 
-    profile = (facade.os.getenv("MINI_BACKEND_ACCELERATION_PROFILE") or "").strip().lower()
+    profile = _resolve_forced_profile()
     if profile in _NON_NVIDIA_PROFILES:
         return
 
@@ -217,7 +215,7 @@ def _preload_nvidia_dlls() -> None:
         try:
             facade.os.add_dll_directory(dir_str)
         except OSError:
-            pass
+            LOGGER.debug("NVIDIA preload directory registration failed", exc_info=True)
         if dir_str not in facade.os.environ.get("PATH", ""):
             facade.os.environ["PATH"] = dir_str + facade.os.pathsep + facade.os.environ.get("PATH", "")
 
@@ -244,7 +242,7 @@ def _preload_nvidia_dlls() -> None:
             try:
                 facade.ctypes.WinDLL(str(dll))
             except OSError:
-                pass
+                LOGGER.debug("NVIDIA preload failed for %s", dll.name, exc_info=True)
 
 
 # ---------------------------------------------------------------------------
@@ -484,12 +482,13 @@ def repair_profile_dlls(profile: str | None = None) -> bool:
 
 def _add_nvidia_dll_directories() -> None:
     facade = _facade()
-    if facade.os.name != "nt":
+    if facade.os.name != "nt" or _resolve_forced_profile() in _NON_NVIDIA_PROFILES:
         return
 
     try:
         site_packages = Path(facade.ort.__file__).resolve().parent.parent
     except Exception:
+        LOGGER.debug("Cannot resolve ORT DLL directory", exc_info=True)
         return
 
     nvidia_root = site_packages / "nvidia"
@@ -512,23 +511,25 @@ def _add_nvidia_dll_directories() -> None:
         try:
             facade.os.add_dll_directory(dir_str)
         except OSError:
-            pass
+            LOGGER.debug("NVIDIA DLL directory registration failed", exc_info=True)
         if dir_str not in facade.os.environ.get("PATH", ""):
             facade.os.environ["PATH"] = dir_str + facade.os.pathsep + facade.os.environ.get("PATH", "")
 
 
 def _preload_onnx_runtime_gpu_dlls() -> None:
+    profile = _resolve_forced_profile()
+    if profile in _NON_NVIDIA_PROFILES:
+        return
     facade = _facade()
     preload = getattr(facade.ort, "preload_dlls", None)
     if not callable(preload):
         return
 
     try:
-        import torch  # type: ignore  # noqa: F401
+        import torch  # noqa: F401
     except Exception:
-        pass
+        LOGGER.debug("Torch preload unavailable", exc_info=True)
 
-    profile = (facade.os.getenv("MINI_BACKEND_ACCELERATION_PROFILE") or "").strip().lower()
     site_packages = Path(sys.prefix) / "Lib" / "site-packages"
     use_default_first = (
         facade.os.name == "nt"
@@ -541,12 +542,13 @@ def _preload_onnx_runtime_gpu_dlls() -> None:
             preload(cuda=True, cudnn=True, msvc=True)
             return
         except Exception:
-            pass
+            LOGGER.debug("Default ORT preload failed", exc_info=True)
 
     try:
         preload(directory="")
     except Exception:
+        LOGGER.debug("ORT site-packages preload failed", exc_info=True)
         try:
             preload()
         except Exception:
-            return
+            LOGGER.debug("ORT preload failed", exc_info=True)

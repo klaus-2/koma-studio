@@ -98,9 +98,8 @@ def release_gpu_memory(*, force: bool = False) -> None:
 
     Calls gc.collect() to free Python-level cyclic references, then
     torch.cuda.empty_cache() + ipc_collect() to return unused cached VRAM
-    back to the CUDA allocator pool.  Safe to call unconditionally — if
-    torch is not installed or CUDA is unavailable, errors are silently
-    suppressed.
+    back to an already initialized CUDA or HIP allocator, even after a
+    transition to CPU. Never import Torch or initialize a device for cleanup.
     """
     if not force:
         with _gpu_lease_lock:
@@ -111,15 +110,12 @@ def release_gpu_memory(*, force: bool = False) -> None:
         facade.gc.collect()
     else:
         facade.gc.collect(0)
+    cuda = getattr(sys.modules.get("torch"), "cuda", None)
     try:
-        import torch  # noqa: PLC0415 - optional heavy dependency
-    except (ImportError, OSError):
-        return
-    try:
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if cuda is not None and cuda.is_initialized():
+            cuda.empty_cache()
             if force:
-                torch.cuda.ipc_collect()
+                cuda.ipc_collect()
     except RuntimeError:
         LOGGER.debug("torch CUDA cache release failed", exc_info=True)
 

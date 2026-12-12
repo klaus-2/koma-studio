@@ -7,7 +7,7 @@ import tempfile
 import sys
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 MINI_BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -231,6 +231,7 @@ class DeviceInfoTests(unittest.TestCase):
             ["OpenVINOExecutionProvider", "CPUExecutionProvider"],
         )
 
+    @patch.object(device_module, "_probe_fallback_vram_gb", return_value=8.0)
     @patch.object(device_module, "_probe_dxgi_best_adapter", return_value=(1, 8 * 1024**3))
     @patch.object(device_module, "_detect_torch_device", return_value=(False, "AMD Radeon", None))
     @patch.object(
@@ -301,6 +302,7 @@ class DeviceInfoTests(unittest.TestCase):
         self.assertEqual(providers, ("CUDAExecutionProvider", "CPUExecutionProvider"))
         self.assertTrue(has_cuda)
 
+    @patch.object(device_module, "_preload_onnx_runtime_gpu_dlls")
     @patch.object(
         device_module.ort, "__file__", "C:\\fake\\onnxruntime\\__init__.py", create=True
     )
@@ -325,12 +327,170 @@ class DeviceInfoTests(unittest.TestCase):
         self.assertEqual(providers, ("CUDAExecutionProvider", "CPUExecutionProvider"))
         self.assertTrue(has_cuda)
 
+    @patch.dict(sys.modules, {"torch": SimpleNamespace()})
     @patch.object(device_module.ort, "preload_dlls", create=True)
     def test_preload_onnx_runtime_gpu_dlls_prefers_nvidia_site_packages(
         self, preload_mock: object
     ) -> None:
         device_module._preload_onnx_runtime_gpu_dlls()
         preload_mock.assert_any_call(directory="")
+
+
+class DeviceProfileIsolationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        env = patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("MINI_BACKEND_ACCELERATION_PROFILE", None)
+        os.environ.pop("MINI_BACKEND_FORCE_DEVICE", None)
+        device_module.reset_device_runtime_cache()
+        self.addCleanup(device_module.reset_device_runtime_cache)
+
+    def test_non_nvidia_profiles_report_installed_cuda_without_loading_it(self) -> None:
+        providers = ("CUDAExecutionProvider", "CPUExecutionProvider")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            site = Path(tmp_dir) / "Lib" / "site-packages"
+            runtime_dll = site / "nvidia/cuda_runtime/bin/cudart64_12.dll"
+            provider_dll = site / "onnxruntime/capi/onnxruntime_providers_cuda.dll"
+            for dll in (runtime_dll, provider_dll):
+                dll.parent.mkdir(parents=True)
+                dll.touch()
+            for profile in (
+                "cpu", "windows-directml", "intel-openvino", "amd-rocm", "apple-mps",
+                None, "nvidia-cuda",
+            ):
+                env = (
+                    {"MINI_BACKEND_ACCELERATION_PROFILE": profile}
+                    if profile else {"MINI_BACKEND_FORCE_DEVICE": "cpu"}
+                )
+                fake_os = SimpleNamespace(
+                    name="nt", environ={}, getenv=os.getenv, pathsep=";", add_dll_directory=Mock()
+                )
+                fake_ort = SimpleNamespace(
+                    __file__=str(site / "onnxruntime" / "__init__.py"),
+                    preload_dlls=Mock(),
+                    get_available_providers=Mock(return_value=providers),
+                )
+                with (
+                    self.subTest(env=env),
+                    patch.dict(os.environ, env),
+                    patch.dict(sys.modules, {"torch": SimpleNamespace()}),
+                    patch.object(sys, "prefix", tmp_dir),
+                    patch.object(device_module, "os", fake_os),
+                    patch.object(device_module, "ort", fake_ort),
+                    patch.object(ctypes, "WinDLL", create=True) as load,
+                ):
+                    device_module.reset_device_runtime_cache()
+                    device_module._preload_nvidia_dlls()
+                    device_module._add_nvidia_dll_directories()
+                    detected = device_module._detect_onnx_providers()
+                    fake_ort.get_available_providers.assert_called_once_with()
+                    if profile == "nvidia-cuda":
+                        load.assert_any_call(str(runtime_dll))
+                        load.assert_any_call(str(provider_dll.resolve()))
+                        fake_ort.preload_dlls.assert_called_once_with(directory="")
+                        fake_os.add_dll_directory.assert_any_call(str(runtime_dll.parent))
+                        self.assertEqual(detected, (providers, True))
+                        continue
+                    load.assert_not_called()
+                    fake_ort.preload_dlls.assert_not_called()
+                    fake_os.add_dll_directory.assert_not_called()
+                    self.assertNotIn("PATH", fake_os.environ)
+                    self.assertEqual(detected, (providers, False))
+
+    def test_forced_cpu_skips_torch_probe_and_preserves_provider_inventory(self) -> None:
+        providers = ("CUDAExecutionProvider", "CPUExecutionProvider")
+        for key in ("MINI_BACKEND_ACCELERATION_PROFILE", "MINI_BACKEND_FORCE_DEVICE"):
+            with (
+                self.subTest(key=key),
+                patch.dict(os.environ, {key: "cpu"}),
+                patch.object(device_module, "_detect_onnx_providers", return_value=(providers, False)),
+                patch.object(device_module, "_detect_torch_device") as detect,
+            ):
+                device_module.reset_device_runtime_cache()
+                info = device_module.get_device_info()
+                detect.assert_not_called()
+                self.assertFalse(info.has_gpu)
+                self.assertEqual(info.available_onnx_providers, providers)
+                self.assertEqual(device_module.get_onnx_execution_providers(info), ["CPUExecutionProvider"])
+
+    def test_non_nvidia_providers_avoid_cuda_memory_fallback(self) -> None:
+        for profile, provider in (
+            ("windows-directml", "DmlExecutionProvider"),
+            ("intel-openvino", "OpenVINOExecutionProvider"),
+            ("amd-rocm", "ROCMExecutionProvider"),
+            ("apple-mps", "CoreMLExecutionProvider"),
+        ):
+            with (
+                self.subTest(profile=profile),
+                patch.dict(os.environ, {"MINI_BACKEND_ACCELERATION_PROFILE": profile}),
+                patch.object(device_module, "_detect_onnx_providers", return_value=((provider,), False)),
+                patch.object(device_module, "_probe_fallback_vram_gb") as fallback,
+                patch.object(device_module, "_probe_dxgi_vram_bytes", return_value=None),
+                patch.dict(sys.modules, {"torch": None}),
+            ):
+                device_module.reset_device_runtime_cache()
+                self.assertEqual(device_module.get_device_info().onnx_provider, provider)
+                fallback.assert_not_called()
+
+    def test_rocm_skips_cuda_wheel_before_import(self) -> None:
+        os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = "amd-rocm"
+        with (
+            tempfile.TemporaryDirectory() as tmp_dir,
+            patch("platform.system", return_value="Linux"),
+            patch.object(sys, "path", [tmp_dir, *sys.path]),
+            patch.dict(sys.modules),
+        ):
+            sys.modules.pop("torch", None)
+            package = Path(tmp_dir) / "torch"
+            (package / "lib").mkdir(parents=True)
+            (package / "lib/libtorch_cuda.so").touch()
+            (package / "__init__.py").touch()
+            self.assertFalse(device_module._detect_torch_device().has_gpu)
+            self.assertIsNone(sys.modules.get("torch"))
+
+    def test_mps_and_hip_only_probe_the_matching_backend(self) -> None:
+        cuda = Mock()
+        cuda.is_available.return_value = True
+        cuda.get_device_properties.return_value = SimpleNamespace(name="AMD", total_memory=4 * 1024**3)
+        torch = SimpleNamespace(
+            version=SimpleNamespace(hip=None), cuda=cuda,
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: True)),
+        )
+        with patch.dict(sys.modules, {"torch": torch}), patch("platform.system") as system:
+            system.return_value = "Darwin"
+            os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = "apple-mps"
+            self.assertEqual(device_module._detect_torch_device().backend, "mps")
+            system.return_value = "Linux"
+            os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = "amd-rocm"
+            self.assertFalse(device_module._detect_torch_device().has_gpu)
+            cuda.is_available.assert_not_called()
+            torch.version.hip = "6.2"
+            self.assertEqual(device_module._detect_torch_device().backend, "rocm")
+            cuda.get_device_properties.assert_called_once_with(0)
+
+    def test_property_error_does_not_confirm_cuda(self) -> None:
+        cuda = Mock()
+        cuda.is_available.return_value = True
+        cuda.get_device_properties.side_effect = RuntimeError("device unavailable")
+        torch = SimpleNamespace(cuda=cuda, version=SimpleNamespace(hip=None))
+        with patch.dict(sys.modules, {"torch": torch}):
+            self.assertFalse(device_module._detect_torch_device().has_gpu)
+            cuda.get_device_properties.assert_called_once_with(0)
+
+    def test_cpu_transition_releases_only_initialized_cuda(self) -> None:
+        os.environ["MINI_BACKEND_FORCE_DEVICE"] = "cpu"
+        cuda = Mock()
+        with patch.dict(sys.modules, {"torch": SimpleNamespace(cuda=cuda)}):
+            cuda.is_initialized.return_value = False
+            device_module.release_gpu_memory(force=True)
+            cuda.empty_cache.assert_not_called()
+            cuda.ipc_collect.assert_not_called()
+            cuda.is_initialized.return_value = True
+            device_module.release_gpu_memory(force=True)
+            cuda.empty_cache.assert_called_once_with()
+            cuda.ipc_collect.assert_called_once_with()
+            cuda.is_available.assert_not_called()
 
 
 class SystemRamPayloadTests(unittest.TestCase):
@@ -677,7 +837,7 @@ class GpuMemoryLeaseTests(unittest.TestCase):
     @staticmethod
     def _make_fake_torch() -> SimpleNamespace:
         cuda = SimpleNamespace(
-            is_available=lambda: True,
+            is_initialized=lambda: True,
             empty_cache=lambda: None,
             ipc_collect=lambda: None,
         )
@@ -713,7 +873,7 @@ class GpuMemoryLeaseTests(unittest.TestCase):
         ipc_calls: list[int] = []
         fake_torch = SimpleNamespace(
             cuda=SimpleNamespace(
-                is_available=lambda: True,
+                is_initialized=lambda: True,
                 empty_cache=lambda: empty_calls.append(1),
                 ipc_collect=lambda: ipc_calls.append(1),
             )
