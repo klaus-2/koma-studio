@@ -63,9 +63,9 @@ class TracemallocStats(TypedDict):
 
 
 class GpuStats(TypedDict):
-    allocated_mb: float
-    reserved_mb: float
-    total_mb: float
+    allocated_mb: float | None
+    reserved_mb: float | None
+    total_mb: float | None
     free_mb: float | None
     device_used_mb: float | None
 
@@ -98,22 +98,49 @@ def _facade_importlib() -> importlib.ModuleType:
 def _collect_gpu_stats() -> GpuStats | None:
     if _facade_importlib().util.find_spec("torch") is None:
         return None
+    from core.device import get_device_info
+
+    device_info = get_device_info()
+    if not device_info.acceleration_profile.startswith("nvidia-"):
+        return None
+    ordinal = getattr(device_info, "ordinal", None)
+    if ordinal is None:
+        return None
     import torch
 
-    if not torch.cuda.is_available():
-        return None
-    free_mb: float | None = None
-    device_used_mb: float | None = None
     try:
-        free_bytes, total_bytes = torch.cuda.mem_get_info(0)
-        free_mb = round(free_bytes / MIB, 1)
-        device_used_mb = round((total_bytes - free_bytes) / MIB, 1)
+        available = torch.cuda.is_available()
     except Exception as exc:
-        logger.debug("gpu free-memory probe failed: %s", type(exc).__name__)
+        logger.debug("gpu availability probe failed: %s", type(exc).__name__)
+        return None
+    if not available:
+        return None
+
+    def probe_mb(name: str, reader: Callable[[int], float]) -> float | None:
+        try:
+            return round(reader(ordinal) / MIB, 1)
+        except Exception as exc:
+            logger.debug("gpu %s probe failed: %s", name, type(exc).__name__)
+            return None
+
+    def probe_memory() -> tuple[float | None, float | None]:
+        try:
+            free_bytes, total_bytes = torch.cuda.mem_get_info(ordinal)
+        except Exception as exc:
+            logger.debug("gpu free-memory probe failed: %s", type(exc).__name__)
+            return None, None
+        return (
+            round(free_bytes / MIB, 1),
+            round((total_bytes - free_bytes) / MIB, 1),
+        )
+
+    free_mb, device_used_mb = probe_memory()
     return GpuStats(
-        allocated_mb=round(torch.cuda.memory_allocated(0) / MIB, 1),
-        reserved_mb=round(torch.cuda.memory_reserved(0) / MIB, 1),
-        total_mb=round(torch.cuda.get_device_properties(0).total_memory / MIB, 1),
+        allocated_mb=probe_mb("allocated", torch.cuda.memory_allocated),
+        reserved_mb=probe_mb("reserved", torch.cuda.memory_reserved),
+        total_mb=probe_mb(
+            "total", lambda device: torch.cuda.get_device_properties(device).total_memory
+        ),
         free_mb=free_mb,
         device_used_mb=device_used_mb,
     )

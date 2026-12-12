@@ -21,8 +21,10 @@ from typing import Any
 
 from core.device_vram import (
     DeviceInfo,
+    DxgiAdapterInfo,
+    TorchCandidateSelection,
     TorchRuntimeInfo,
-    _probe_dxgi_best_adapter,
+    _probe_nvml_driver_version,
     _read_total_memory_gb,
     should_use_exact_cuda_arena,
 )
@@ -72,9 +74,160 @@ def _facade() -> ModuleType:
     return sys.modules.get("core.device") or sys.modules[__name__]
 
 
-def _detect_torch_device() -> TorchRuntimeInfo:
+def _torch_device_count(torch_module: Any) -> int:
+    if torch_module is None:
+        return 0
+    cuda = getattr(torch_module, "cuda", None)
+    getter = getattr(cuda, "device_count", None)
+    if not callable(getter):
+        LOGGER.warning("device.torch_device_count_unavailable")
+        return 0
+    try:
+        count = int(getter())
+    except Exception as exc:
+        LOGGER.warning("device.torch_device_count_failed: %s", type(exc).__name__)
+        return 0
+    return max(count, 0)
+
+
+def _resolve_cuda_device_indices(torch_module: Any) -> tuple[int, ...]:
+    """Torch already reports process-local ordinals after visibility filtering."""
+    return tuple(range(_torch_device_count(torch_module)))
+
+
+def _torch_candidate_from_properties(
+    *,
+    backend: str,
+    ordinal: int,
+    props: Any,
+    is_hip: bool,
+    hip_version: Any,
+) -> TorchRuntimeInfo:
+    device_identity: str | None = None
+    for attr in ("uuid", "pci_bus_id"):
+        raw_identity = getattr(props, attr, None)
+        if raw_identity is None:
+            continue
+        text = str(raw_identity).strip()
+        if text:
+            device_identity = text
+            break
+    if is_hip and device_identity is None and hip_version is not None and str(hip_version).strip():
+        device_identity = f"hip:{ordinal}:{str(hip_version).strip()}"
+    return TorchRuntimeInfo(
+        backend=backend,
+        device_name=str(getattr(props, "name", "CUDA GPU")),
+        vram_gb=_read_total_memory_gb(getattr(props, "total_memory", 0.0)),
+        has_gpu=True,
+        ordinal=ordinal,
+        device_identity=device_identity,
+    )
+
+
+def _enumerate_torch_candidates(
+    torch_module: Any, *, is_hip: bool
+) -> TorchCandidateSelection:
+    """Single enumeration: every readable property becomes a full candidate."""
+    if not is_hip and getattr(_torch_version_module(torch_module), "cuda", None):
+        driver_version = _facade()._probe_nvml_driver_version()
+        supported, required = is_nvidia_driver_supported_for_torch(torch_module, driver_version)
+        if not supported:
+            return TorchCandidateSelection(
+                winner=None,
+                driver_unsupported=True,
+                diagnostic_reason_code="nvidia_driver_too_old",
+                diagnostic_driver_required=required,
+            )
+    if not torch_module.cuda.is_available():
+        return TorchCandidateSelection(winner=None)
+    ordinals = _resolve_cuda_device_indices(torch_module)
+    if not ordinals:
+        return TorchCandidateSelection(winner=None)
+    backend = "rocm" if is_hip else "cuda"
+    hip_version = getattr(_torch_version_module(torch_module), "hip", None)
+    candidates: list[TorchRuntimeInfo] = []
+    properties_failed = 0
+    unsupported_capability: str | None = None
+    for ordinal in ordinals:
+        try:
+            props = torch_module.cuda.get_device_properties(ordinal)
+        except Exception as exc:
+            properties_failed += 1
+            LOGGER.warning(
+                "device.torch_properties_failed",
+                extra={"ordinal": ordinal, "error": type(exc).__name__},
+            )
+            continue
+        if not is_hip:
+            supported, capability = _facade().is_torch_cuda_arch_supported(torch_module, ordinal)
+            if not supported:
+                unsupported_capability = capability or unsupported_capability
+                continue
+        candidates.append(
+            _torch_candidate_from_properties(
+                backend=backend,
+                ordinal=ordinal,
+                props=props,
+                is_hip=is_hip,
+                hip_version=hip_version,
+            )
+        )
+    if candidates:
+        candidates.sort(
+            key=lambda c: (-(c.vram_gb if c.vram_gb is not None else -1.0), c.ordinal if c.ordinal is not None else 0)
+        )
+        return TorchCandidateSelection(winner=candidates[0])
+    reason = "no_eligible_device"
+    if properties_failed == len(ordinals):
+        reason = "cuda_properties_unreadable"
+    elif unsupported_capability is not None:
+        reason = "cuda_arch_unsupported"
+    return TorchCandidateSelection(
+        winner=None,
+        properties_unreadable=reason == "cuda_properties_unreadable",
+        architecture_unsupported_capability=unsupported_capability,
+        diagnostic_reason_code=reason,
+        diagnostic_capability=unsupported_capability,
+    )
+
+
+def _select_torch_ordinal(torch_module: Any, *, is_hip: bool) -> int | None:
+    winner = _enumerate_torch_candidates(torch_module, is_hip=is_hip).winner
+    return winner.ordinal if winner is not None else None
+
+
+def _torch_version_module(torch_module: Any) -> Any:
+    """Return the version namespace without leaking Pyright's module attribute guess."""
+    return getattr(torch_module, "version", None)
+
+
+def _select_torch_cuda_ordinal(torch_module: Any) -> int | None:
+    return _select_torch_ordinal(torch_module, is_hip=False)
+
+
+def _cuda_device_identity(torch_module: Any, ordinal: int | None) -> str | None:
+    if ordinal is None:
+        return None
+    getter = getattr(getattr(torch_module, "cuda", None), "get_device_properties", None)
+    if not callable(getter):
+        return None
+    try:
+        props = getter(ordinal)
+    except Exception as exc:
+        LOGGER.debug("device.cuda_identity_failed: %s", type(exc).__name__)
+        return None
+    for attr in ("uuid", "pci_bus_id"):
+        value = getattr(props, attr, None)
+        if value is not None:
+            text = str(value).strip()
+            if text:
+                return text
+    return None
+
+
+def _detect_torch_device() -> TorchCandidateSelection:
     profile = _resolve_forced_profile()
-    cpu = TorchRuntimeInfo(backend="cpu", device_name="CPU", vram_gb=None, has_gpu=False)
+    cpu = TorchCandidateSelection(winner=None)
     if profile in {"cpu", "intel-openvino", "windows-directml"}:
         return cpu
     if profile == "apple-mps" and platform.system() != "Darwin":
@@ -96,25 +249,22 @@ def _detect_torch_device() -> TorchRuntimeInfo:
         return cpu
 
     try:
-        is_hip = bool(getattr(torch.version, "hip", None))
+        is_hip = bool(getattr(_torch_version_module(torch), "hip", None))
         matches_backend = profile == "amd-rocm" if is_hip else profile.startswith("nvidia-")
         if profile == "auto" or matches_backend:
-            if torch.cuda.is_available():
-                props = torch.cuda.get_device_properties(0)
-                return TorchRuntimeInfo(
-                    backend="rocm" if is_hip else "cuda",
-                    device_name=str(getattr(props, "name", "CUDA GPU")),
-                    vram_gb=_read_total_memory_gb(getattr(props, "total_memory", 0.0)),
-                    has_gpu=True,
-                )
+            selection = _enumerate_torch_candidates(torch, is_hip=is_hip)
+            if selection.winner is not None or selection.diagnostic_reason_code is not None:
+                return selection
         if profile in {"auto", "apple-mps"}:
             mps_backend = getattr(getattr(torch, "backends", None), "mps", None)
             if mps_backend and mps_backend.is_available():
-                return TorchRuntimeInfo(
-                    backend="mps",
-                    device_name="Apple Silicon GPU",
-                    vram_gb=None,
-                    has_gpu=True,
+                return TorchCandidateSelection(
+                    winner=TorchRuntimeInfo(
+                        backend="mps",
+                        device_name="Apple Silicon GPU",
+                        vram_gb=None,
+                        has_gpu=True,
+                    )
                 )
     except Exception:
         LOGGER.debug("Torch device probe failed", exc_info=True)
@@ -133,9 +283,11 @@ def _parse_compute_capability_token(token: str) -> tuple[int, int] | None:
     return numeric // 10, numeric % 10
 
 
-def is_torch_cuda_arch_supported(torch_module: Any) -> tuple[bool, str | None]:
+def is_torch_cuda_arch_supported(
+    torch_module: Any, ordinal: int | None = None
+) -> tuple[bool, str | None]:
     try:
-        major, minor = torch_module.cuda.get_device_capability(0)
+        major, minor = torch_module.cuda.get_device_capability(ordinal or 0)
     except Exception:
         return True, None
 
@@ -163,6 +315,12 @@ def is_torch_cuda_arch_supported(torch_module: Any) -> tuple[bool, str | None]:
     return False, capability
 
 
+def is_torch_cuda_arch_supported_at(
+    torch_module: Any, ordinal: int | None = None
+) -> tuple[bool, str | None]:
+    return _facade().is_torch_cuda_arch_supported(torch_module, ordinal)
+
+
 def is_nvidia_driver_supported_for_torch(
     torch_module: Any, driver_version: tuple[int, int] | None
 ) -> tuple[bool, int | None]:
@@ -183,8 +341,12 @@ def is_nvidia_driver_supported_for_torch(
 
 
 def _coerce_torch_runtime_info(
-    value: TorchRuntimeInfo | tuple[bool, str, float | None],
+    value: TorchRuntimeInfo | TorchCandidateSelection | tuple[bool, str, float | None],
 ) -> TorchRuntimeInfo:
+    if isinstance(value, TorchCandidateSelection):
+        if value.winner is not None:
+            return value.winner
+        return TorchRuntimeInfo(backend="cpu", device_name="CPU", vram_gb=None, has_gpu=False)
     if isinstance(value, TorchRuntimeInfo):
         return value
     has_gpu, device_name, vram_gb = value
@@ -194,6 +356,7 @@ def _coerce_torch_runtime_info(
         device_name=device_name,
         vram_gb=vram_gb,
         has_gpu=has_gpu,
+        ordinal=0 if has_gpu else None,
     )
 
 
@@ -266,6 +429,20 @@ def _resolve_forced_profile() -> str:
     if legacy_device in {"gpu", "cuda"}:
         return "nvidia-cuda"
     return "auto"
+
+
+def _torch_backend_matches_profile(
+    torch_info: TorchRuntimeInfo, profile: AccelerationProfile
+) -> bool:
+    if not torch_info.has_gpu:
+        return False
+    if profile in {"nvidia-cuda", "nvidia-tensorrt", "nvidia-cuda-legacy"}:
+        return torch_info.backend == "cuda"
+    if profile == "amd-rocm":
+        return torch_info.backend == "rocm"
+    if profile == "apple-mps":
+        return torch_info.backend == "mps"
+    return False
 
 
 def _resolve_auto_profile(
@@ -351,11 +528,19 @@ def get_device_info() -> DeviceInfo:
     system_name = platform.system()
     providers, has_cuda_provider = facade._detect_onnx_providers()
     forced_profile = _resolve_forced_profile()
-    torch_info = (
+    raw_torch_info = (
         TorchRuntimeInfo(backend="cpu", device_name="CPU", vram_gb=None, has_gpu=False)
         if forced_profile == "cpu"
-        else _coerce_torch_runtime_info(facade._detect_torch_device())
+        else facade._detect_torch_device()
     )
+    torch_info = _coerce_torch_runtime_info(raw_torch_info)
+    selection_reason_code: str | None = None
+    selection_driver_required: int | None = None
+    selection_compute_capability: str | None = None
+    if isinstance(raw_torch_info, TorchCandidateSelection):
+        selection_reason_code = raw_torch_info.diagnostic_reason_code
+        selection_driver_required = raw_torch_info.diagnostic_driver_required
+        selection_compute_capability = raw_torch_info.diagnostic_capability
     requested_profile = _resolve_requested_profile(
         system_name=system_name,
         providers=providers,
@@ -375,30 +560,25 @@ def get_device_info() -> DeviceInfo:
             acceleration_profile="cpu",
             fallback_reason=fallback_reason,
             system_ram_gb=system_ram_gb,
+            selection_reason_code=selection_reason_code,
+            selection_driver_required=selection_driver_required,
+            selection_compute_capability=selection_compute_capability,
         )
 
     selected_provider, fallback_reason = _resolve_provider_for_profile(
         requested_profile, providers
     )
 
+    backend_matches_profile = _torch_backend_matches_profile(torch_info, requested_profile)
+    torch_name = torch_info.device_name if backend_matches_profile else None
     profile_name_map = {
-        "nvidia-tensorrt": torch_info.device_name
-        if torch_info.has_gpu
-        else "NVIDIA TensorRT",
-        "nvidia-cuda": torch_info.device_name if torch_info.has_gpu else "NVIDIA CUDA",
-        "nvidia-cuda-legacy": torch_info.device_name
-        if torch_info.has_gpu
-        else "NVIDIA Legacy (CUDA)",
-        "amd-rocm": torch_info.device_name if torch_info.has_gpu else "AMD ROCm",
-        "apple-mps": torch_info.device_name
-        if torch_info.has_gpu
-        else "Apple Silicon GPU",
-        "intel-openvino": torch_info.device_name
-        if torch_info.has_gpu
-        else "Intel OpenVINO",
-        "windows-directml": torch_info.device_name
-        if torch_info.has_gpu
-        else "Windows GPU (DirectML / WebGPU)",
+        "nvidia-tensorrt": torch_name if torch_name else "NVIDIA TensorRT",
+        "nvidia-cuda": torch_name if torch_name else "NVIDIA CUDA",
+        "nvidia-cuda-legacy": torch_name if torch_name else "NVIDIA Legacy (CUDA)",
+        "amd-rocm": torch_name if torch_name else "AMD ROCm",
+        "apple-mps": torch_name if torch_name else "Apple Silicon GPU",
+        "intel-openvino": torch_name if torch_name else "Intel OpenVINO",
+        "windows-directml": torch_name if torch_name else "Windows GPU (DirectML / WebGPU)",
     }
     profile_has_gpu = requested_profile != "cpu"
     if requested_profile == "nvidia-cuda" and not (
@@ -431,16 +611,50 @@ def get_device_info() -> DeviceInfo:
     if requested_profile == "windows-directml" and not (
         "WebGPUExecutionProvider" in providers
         or "DmlExecutionProvider" in providers
-        or torch_info.has_gpu
     ):
         profile_has_gpu = False
 
-    resolved_vram_gb = torch_info.vram_gb
+    resolved_vram_gb = torch_info.vram_gb if backend_matches_profile else None
+    adapter_ordinal = (
+        torch_info.ordinal
+        if backend_matches_profile and requested_profile != "windows-directml"
+        else None
+    )
+    adapter_identity = (
+        torch_info.device_identity
+        if backend_matches_profile and requested_profile != "windows-directml"
+        else None
+    )
+    dxgi_index: int | None = None
+    dxgi_luid: str | None = None
+    best_dxgi: DxgiAdapterInfo | None = None
+    dxgi_providers = False
+    if requested_profile == "windows-directml":
+        dxgi_providers = True
+        best_dxgi = max(
+            facade._probe_dxgi_adapters(),
+            key=lambda adapter: (
+                adapter.dedicated_bytes > 0,
+                adapter.dedicated_bytes,
+                -adapter.index,
+            ),
+            default=None,
+        )
+        if best_dxgi is not None:
+            if best_dxgi.name:
+                profile_name_map[requested_profile] = best_dxgi.name
+            adapter_identity = best_dxgi.luid or None
+            dxgi_index = best_dxgi.index
+            dxgi_luid = best_dxgi.luid or None
     if profile_has_gpu and resolved_vram_gb is None and requested_profile != "apple-mps":
-        if forced_profile not in _NON_NVIDIA_PROFILES:
-            resolved_vram_gb = facade._probe_fallback_vram_gb()
-        elif forced_profile in {"windows-directml", "intel-openvino"}:
-            resolved_vram_gb = _read_total_memory_gb(facade._probe_dxgi_vram_bytes())
+        if dxgi_providers:
+            resolved_vram_gb = (
+                _read_total_memory_gb(best_dxgi.dedicated_bytes)
+                if best_dxgi is not None
+                else None
+            )
+        elif backend_matches_profile and requested_profile.startswith("nvidia-"):
+            resolved_vram_gb = facade._probe_fallback_vram_gb(torch_info)
 
     return DeviceInfo(
         name=profile_name_map.get(requested_profile, torch_info.device_name),
@@ -448,9 +662,16 @@ def get_device_info() -> DeviceInfo:
         onnx_provider=selected_provider,
         available_onnx_providers=providers,
         vram_gb=resolved_vram_gb,
+        ordinal=adapter_ordinal,
+        device_identity=adapter_identity,
+        dxgi_index=dxgi_index,
+        luid=dxgi_luid,
         acceleration_profile=requested_profile,
         fallback_reason=fallback_reason,
         system_ram_gb=system_ram_gb,
+        selection_reason_code=selection_reason_code,
+        selection_driver_required=selection_driver_required,
+        selection_compute_capability=selection_compute_capability,
     )
 
 
@@ -463,6 +684,17 @@ _CUDA_LEGACY_PROVIDER_OPTIONS: dict[str, str] = {
 _LOW_VRAM_CUDA_PROVIDER_OPTIONS: dict[str, str] = {
     "arena_extend_strategy": "kSameAsRequested",
 }
+
+
+def _provider_options_for_cuda(
+    device_info: DeviceInfo, base_options: dict[str, str] | None = None
+) -> dict[str, str] | None:
+    options = dict(base_options or {})
+    profile = getattr(device_info, "acceleration_profile", "")
+    ordinal = getattr(device_info, "ordinal", None)
+    if isinstance(profile, str) and profile.startswith("nvidia-") and ordinal is not None:
+        options["device_id"] = str(ordinal)
+    return options or None
 
 
 def get_onnx_execution_providers(
@@ -484,18 +716,35 @@ def get_onnx_execution_providers(
         if device_info.onnx_provider == "CPUExecutionProvider":
             continue
         if provider in available_set and provider not in seen:
-            if is_legacy and provider == "CUDAExecutionProvider":
-                ordered.append((provider, dict(_CUDA_LEGACY_PROVIDER_OPTIONS)))
-            elif provider == "CUDAExecutionProvider" and (
-                facade.is_low_vram_gpu(device_info) or should_use_exact_cuda_arena(device_info)
+            backend_matches = device_info.has_gpu
+            if backend_matches and provider in {
+                "CUDAExecutionProvider",
+                "TensorrtExecutionProvider",
+            } and device_info.acceleration_profile.startswith("nvidia-"):
+                if is_legacy and provider == "CUDAExecutionProvider":
+                    base_options = _CUDA_LEGACY_PROVIDER_OPTIONS
+                elif provider == "CUDAExecutionProvider" and (
+                    facade.is_low_vram_gpu(device_info)
+                    or should_use_exact_cuda_arena(device_info)
+                ):
+                    base_options = _LOW_VRAM_CUDA_PROVIDER_OPTIONS
+                else:
+                    base_options = None
+                options = _provider_options_for_cuda(device_info, base_options)
+                ordered.append(provider if options is None else (provider, options))
+            elif (
+                device_info.has_gpu
+                and provider == "ROCMExecutionProvider"
+                and device_info.acceleration_profile == "amd-rocm"
+                and device_info.ordinal is not None
             ):
-                ordered.append((provider, dict(_LOW_VRAM_CUDA_PROVIDER_OPTIONS)))
+                ordered.append((provider, {"device_id": str(device_info.ordinal)}))
             elif provider == "DmlExecutionProvider":
-                best_adapter = facade._probe_dxgi_best_adapter()
-                if best_adapter is None:
+                adapter_index = getattr(device_info, "dxgi_index", None) if device_info.acceleration_profile == "windows-directml" else None
+                if adapter_index is None:
                     ordered.append(provider)
                 else:
-                    ordered.append((provider, {"device_id": str(best_adapter[0])}))
+                    ordered.append((provider, {"device_id": str(adapter_index)}))
             else:
                 ordered.append(provider)
             seen.add(provider)
@@ -570,9 +819,14 @@ def accelerator_identity() -> str:
     info = facade.get_device_info()
     if not info.has_gpu:
         return "cpu"
-    torch_info = _coerce_torch_runtime_info(facade._detect_torch_device())
+    device_key = getattr(info, "device_identity", None) or info.name
+    ordinal_value = getattr(info, "ordinal", None)
+    dxgi_value = getattr(info, "dxgi_index", None)
+    ordinal = "none" if ordinal_value is None else str(ordinal_value)
+    dxgi = "none" if dxgi_value is None else str(dxgi_value)
+    resolved_vram = "none" if info.vram_gb is None else str(info.vram_gb)
     return "|".join(
-        (info.acceleration_profile, torch_info.device_name, str(torch_info.vram_gb))
+        (info.acceleration_profile, device_key, ordinal, dxgi, resolved_vram)
     )
 
 

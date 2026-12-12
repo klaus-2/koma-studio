@@ -27,6 +27,19 @@ class TorchRuntimeInfo:
     device_name: str
     vram_gb: float | None
     has_gpu: bool
+    ordinal: int | None = None
+    device_identity: str | None = None
+
+
+@dataclass(frozen=True)
+class TorchCandidateSelection:
+    winner: TorchRuntimeInfo | None
+    properties_unreadable: bool = False
+    architecture_unsupported_capability: str | None = None
+    driver_unsupported: bool = False
+    diagnostic_reason_code: str | None = None
+    diagnostic_driver_required: int | None = None
+    diagnostic_capability: str | None = None
 
 
 SUPPORTED_MODEL_FAMILIES = ("ocr", "detection", "enhance", "inpainting", "translation")
@@ -39,8 +52,15 @@ class DeviceInfo:
     onnx_provider: str
     available_onnx_providers: tuple[str, ...]
     vram_gb: float | None
+    ordinal: int | None = None
+    device_identity: str | None = None
+    dxgi_index: int | None = None
+    luid: str | None = None
     acceleration_profile: str = "cpu"
     fallback_reason: str | None = None
+    selection_reason_code: str | None = None
+    selection_driver_required: int | None = None
+    selection_compute_capability: str | None = None
     supported_model_families: tuple[str, ...] = SUPPORTED_MODEL_FAMILIES
     system_ram_gb: float | None = None
     ram_bandwidth_gbs: float | None = None
@@ -77,27 +97,84 @@ class _NvmlMemory(ctypes.Structure):
     ]
 
 
-def _probe_nvml_vram_info() -> tuple[int, int] | None:
+def _nvml_identifier_key(identity: str) -> str:
+    """Match Torch's bare UUID with NVML's ``GPU-`` prefixed UUID."""
+    text = identity.strip()
+    if text[:4].upper() == "GPU-":
+        text = text[4:]
+    return text.lower()
+
+
+def _nvml_device_identity(nvml: ctypes.CDLL, handle: ctypes.c_void_p) -> str | None:
+    """Read UUID first; NVML index is never treated as a device identity."""
+    getter = getattr(nvml, "nvmlDeviceGetUUID", None)
+    if getter is None:
+        return None
+    try:
+        getter.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint]
+        getter.restype = ctypes.c_int
+        buffer = ctypes.create_string_buffer(128)
+        if getter(handle, buffer, ctypes.c_uint(len(buffer))) != 0:
+            return None
+        raw = buffer.value.decode("utf-8", errors="replace").strip()
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug("nvml uuid probe failed: %s", type(exc).__name__)
+        return None
+    return raw or None
+
+
+def _probe_nvml_device(
+    ordinal: int | None = None,
+    expected_identity: str | None = None,
+    *,
+    require_identity: bool = False,
+) -> tuple[str | None, int, int] | None:
     lib_name = "nvml.dll" if os.name == "nt" else "libnvidia-ml.so.1"
     try:
         nvml = ctypes.CDLL(lib_name)
     except OSError:
+        return None
+    handle_getter = getattr(nvml, "nvmlDeviceGetHandleByIndex_v2", None)
+    memory_getter = getattr(nvml, "nvmlDeviceGetMemoryInfo", None)
+    if not callable(handle_getter) or not callable(memory_getter):
         return None
     initialized = False
     try:
         if nvml.nvmlInit_v2() != 0:
             return None
         initialized = True
+        if ordinal is None:
+            return None
         handle = ctypes.c_void_p()
-        if nvml.nvmlDeviceGetHandleByIndex_v2(0, ctypes.byref(handle)) != 0:
+        if handle_getter(ordinal, ctypes.byref(handle)) != 0:
+            return None
+        identity = _nvml_device_identity(nvml, handle)
+        identity_key = _nvml_identifier_key(identity) if identity is not None else None
+        expected_key = (
+            _nvml_identifier_key(expected_identity)
+            if expected_identity is not None
+            else None
+        )
+        if identity_key is None and (require_identity or expected_identity is not None):
+            LOGGER.warning(
+                "device.nvml_identity_unavailable",
+                extra={"ordinal": ordinal, "expected": expected_identity},
+            )
+            return None
+        if expected_key is not None and identity_key != expected_key:
+            LOGGER.warning(
+                "device.nvml_identity_mismatch",
+                extra={"ordinal": ordinal, "expected": expected_identity},
+            )
             return None
         mem = _NvmlMemory()
-        if nvml.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(mem)) != 0:
+        if memory_getter(handle, ctypes.byref(mem)) != 0:
             return None
         if mem.total <= 0:
             return None
-        return int(mem.total), int(mem.free)
-    except Exception:  # noqa: BLE001
+        return identity, int(mem.total), int(mem.free)
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug("nvml probe failed: %s", type(exc).__name__)
         return None
     finally:
         if initialized:
@@ -105,6 +182,80 @@ def _probe_nvml_vram_info() -> tuple[int, int] | None:
                 nvml.nvmlShutdown()
             except Exception:  # noqa: BLE001
                 pass
+
+
+def _probe_nvml_vram_info(
+    ordinal: int | None = None, device_identity: str | None = None
+) -> tuple[int, int] | None:
+    """Compatibility wrapper; reads memory only for a correlated adapter."""
+    if ordinal is None or device_identity is None:
+        LOGGER.debug("device.nvml_correlation_unavailable")
+        return None
+    return _probe_nvml_correlated_vram(ordinal, device_identity)
+
+
+def _probe_nvml_correlated_vram(
+    ordinal: int | None, device_identity: str | None
+) -> tuple[int, int] | None:
+    """Only return NVML memory when its UUID matches the selected adapter."""
+    if ordinal is None or device_identity is None:
+        LOGGER.debug("device.nvml_correlation_unavailable")
+        return None
+    device = _probe_nvml_device(ordinal, expected_identity=device_identity)
+    if device is None:
+        return None
+    nvml_identity, total_bytes, free_bytes = device
+    if nvml_identity is None or _nvml_identifier_key(nvml_identity) != _nvml_identifier_key(device_identity):
+        LOGGER.warning(
+            "device.nvml_identity_mismatch",
+            extra={"ordinal": ordinal, "expected": device_identity},
+        )
+        return None
+    return total_bytes, free_bytes
+
+
+def _nvml_indexes_for_identity(preferred: tuple[int, ...]) -> tuple[int, ...]:
+    """Keep preferred ordinals first, then probe every NVML index once."""
+    indexes = [ordinal for ordinal in preferred if ordinal >= 0]
+    lib_name = "nvml.dll" if os.name == "nt" else "libnvidia-ml.so.1"
+    try:
+        nvml = ctypes.CDLL(lib_name)
+        count_getter = getattr(nvml, "nvmlDeviceGetCount_v2", None)
+        if not callable(count_getter):
+            count_getter = getattr(nvml, "nvmlDeviceGetCount", None)
+        if callable(count_getter) and callable(getattr(nvml, "nvmlInit_v2", None)):
+            if nvml.nvmlInit_v2() == 0:
+                try:
+                    count_value = ctypes.c_uint()
+                    if count_getter(ctypes.byref(count_value)) == 0:
+                        indexes.extend(range(int(count_value.value)))
+                finally:
+                    try:
+                        nvml.nvmlShutdown()
+                    except Exception:  # noqa: BLE001
+                        pass
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug("device.nvml_enumeration_failed: %s", type(exc).__name__)
+    return tuple(dict.fromkeys(indexes))
+
+
+def _probe_nvml_vram_for_identity(
+    device_identity: str | None, ordinals: tuple[int, ...]
+) -> tuple[int, int] | None:
+    """Resolve a UUID across candidate NVML indices before reading memory."""
+    if device_identity is None:
+        LOGGER.debug("device.nvml_identity_required")
+        return None
+    for ordinal in _nvml_indexes_for_identity(ordinals):
+        device = _probe_nvml_device(ordinal, expected_identity=device_identity)
+        if device is None:
+            continue
+        _, total_bytes, free_bytes = device
+        return total_bytes, free_bytes
+    LOGGER.warning(
+        "device.nvml_identity_not_found", extra={"ordinals": len(ordinals)}
+    )
+    return None
 
 
 def _probe_nvml_driver_version() -> tuple[int, int] | None:
@@ -174,14 +325,30 @@ def _com_vtable_fn(obj_ptr: ctypes.c_void_p, index: int, restype: Any, *argtypes
     return proto(vtable[index])
 
 
-def _probe_dxgi_best_adapter() -> tuple[int, int] | None:
-    """Return (adapter index, dedicated VRAM bytes) for the best non-software adapter."""
+@dataclass(frozen=True)
+class DxgiAdapterInfo:
+    index: int
+    name: str
+    luid: str
+    dedicated_bytes: int
+    shared_bytes: int
+
+
+def _dxgi_luid(desc: _DxgiAdapterDesc1) -> str:
+    low = int(desc.AdapterLuid.LowPart) & 0xFFFFFFFF
+    high = int(desc.AdapterLuid.HighPart) & 0xFFFFFFFF
+    return f"{low:08X}-{high:08X}"
+
+
+def _probe_dxgi_adapters() -> tuple[DxgiAdapterInfo, ...]:
+    """Enumerate physical DXGI adapters preserving index, name and LUID."""
     if os.name != "nt":
-        return None
+        return ()
     try:
         dxgi = ctypes.WinDLL("dxgi.dll")
-    except OSError:
-        return None
+    except OSError as exc:
+        LOGGER.warning("device.dxgi_load_failed: %s", type(exc).__name__)
+        return ()
     iid_factory1 = _Guid(
         0x770AAE78,
         0xF26F,
@@ -194,10 +361,10 @@ def _probe_dxgi_best_adapter() -> tuple[int, int] | None:
         create_fn.argtypes = [ctypes.POINTER(_Guid), ctypes.POINTER(ctypes.c_void_p)]
         create_fn.restype = ctypes.c_long
         if create_fn(ctypes.byref(iid_factory1), ctypes.byref(factory_ptr)) != 0 or not factory_ptr:
-            return None
+            LOGGER.warning("device.dxgi_factory_failed")
+            return ()
         enum_adapters1 = _com_vtable_fn(factory_ptr, 12, ctypes.c_long, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p))
-        best_vram = 0
-        best_index = 0
+        adapters: list[DxgiAdapterInfo] = []
         idx = 0
         while True:
             adapter_ptr = ctypes.c_void_p()
@@ -209,17 +376,23 @@ def _probe_dxgi_best_adapter() -> tuple[int, int] | None:
             try:
                 get_desc1 = _com_vtable_fn(adapter_ptr, 10, ctypes.c_long, ctypes.POINTER(_DxgiAdapterDesc1))
                 desc = _DxgiAdapterDesc1()
-                if get_desc1(adapter_ptr, ctypes.byref(desc)) == 0:
-                    # Skip software/WARP adapters (DXGI_ADAPTER_FLAG_SOFTWARE = 2).
-                    if (desc.Flags & 2) == 0 and int(desc.DedicatedVideoMemory) > best_vram:
-                        best_vram = int(desc.DedicatedVideoMemory)
-                        best_index = adapter_index
+                if get_desc1(adapter_ptr, ctypes.byref(desc)) == 0 and (desc.Flags & 2) == 0:
+                    adapters.append(
+                        DxgiAdapterInfo(
+                            index=adapter_index,
+                            name=str(desc.Description).strip(),
+                            luid=_dxgi_luid(desc),
+                            dedicated_bytes=int(desc.DedicatedVideoMemory),
+                            shared_bytes=int(desc.SharedSystemMemory),
+                        )
+                    )
             finally:
                 release_adapter = _com_vtable_fn(adapter_ptr, 2, ctypes.c_ulong)
                 release_adapter(adapter_ptr)
-        return (best_index, best_vram) if best_vram > 0 else None
-    except Exception:  # noqa: BLE001
-        return None
+        return tuple(adapters)
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("device.dxgi_enumeration_failed: %s", type(exc).__name__)
+        return ()
     finally:
         if factory_ptr:
             try:
@@ -229,34 +402,56 @@ def _probe_dxgi_best_adapter() -> tuple[int, int] | None:
                 pass
 
 
+def _probe_dxgi_best_adapter() -> tuple[int, int] | None:
+    """Compatibility wrapper used by existing monkeypatched call sites."""
+    adapters = _probe_dxgi_adapters()
+    if not adapters:
+        return None
+    best = max(
+        adapters,
+        key=lambda adapter: (
+            adapter.dedicated_bytes > 0,
+            adapter.dedicated_bytes,
+            -adapter.index,
+        ),
+    )
+    return (best.index, best.dedicated_bytes) if best.dedicated_bytes > 0 else None
+
+
 def _probe_dxgi_vram_bytes() -> int | None:
     best = _probe_dxgi_best_adapter()
     return best[1] if best is not None else None
 
 
-def _probe_fallback_vram_gb() -> float | None:
+def _probe_fallback_vram_gb(torch_info: TorchRuntimeInfo | None = None) -> float | None:
+    torch = sys.modules.get("torch") if torch_info is not None else None
     try:
-        import torch  # type: ignore
-
-        if torch.cuda.is_available():
-            _, total_bytes = torch.cuda.mem_get_info(0)
-            vram = _read_total_memory_gb(total_bytes)
-            if vram is not None:
-                return vram
-    except Exception:  # noqa: BLE001
-        pass
-
-    nvml_info = _probe_nvml_vram_info()
-    if nvml_info is not None:
-        vram = _read_total_memory_gb(nvml_info[0])
-        if vram is not None:
-            return vram
-
-    dxgi_bytes = _probe_dxgi_vram_bytes()
-    if dxgi_bytes is not None:
-        return _read_total_memory_gb(dxgi_bytes)
-
-    return None
+        if torch is not None and torch.cuda.is_available():
+            ordinal = torch_info.ordinal if torch_info is not None else None
+            if ordinal is None:
+                LOGGER.debug("device.vram_probe_ordinal_unavailable")
+            else:
+                try:
+                    _, total_bytes = torch.cuda.mem_get_info(ordinal)
+                    vram = _read_total_memory_gb(total_bytes)
+                    if vram is not None:
+                        return vram
+                except Exception as exc:  # noqa: BLE001
+                    LOGGER.warning(
+                        "device.vram_probe_failed",
+                        extra={"ordinal": ordinal, "error": type(exc).__name__},
+                    )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning(
+            "device.cuda_probe_failed",
+            extra={"error": type(exc).__name__},
+        )
+    device_identity = torch_info.device_identity if torch_info is not None else None
+    ordinal = torch_info.ordinal if torch_info is not None else None
+    nvml_info = _probe_nvml_vram_for_identity(
+        device_identity, (ordinal,) if ordinal is not None else ()
+    )
+    return _read_total_memory_gb(nvml_info[0]) if nvml_info is not None else None
 
 
 LOW_VRAM_THRESHOLD_GB: Final[float] = 6.0
@@ -294,17 +489,28 @@ def is_low_vram_gpu(device_info: DeviceInfo) -> bool:
     return True
 
 
-def get_free_vram_bytes() -> int | None:
-    try:
-        import torch  # type: ignore
-
-        if torch.cuda.is_available():
-            free_bytes, _ = torch.cuda.mem_get_info(0)
-            return int(free_bytes)
-    except Exception:  # noqa: BLE001
-        pass
-    nvml_info = _probe_nvml_vram_info()
-    return nvml_info[1] if nvml_info is not None else None
+def get_free_vram_bytes(torch_info: TorchRuntimeInfo | None = None) -> int | None:
+    if torch_info is not None:
+        ordinal = torch_info.ordinal
+        torch = sys.modules.get("torch")
+        try:
+            if (
+                torch is not None
+                and ordinal is not None
+                and torch.cuda.is_available()
+            ):
+                free_bytes, _ = torch.cuda.mem_get_info(ordinal)
+                return int(free_bytes)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning(
+                "device.free_vram_probe_failed",
+                extra={"ordinal": ordinal, "error": type(exc).__name__},
+            )
+        nvml_info = _probe_nvml_vram_for_identity(
+            torch_info.device_identity, (ordinal,) if ordinal is not None else ()
+        )
+        return nvml_info[1] if nvml_info is not None else None
+    return None
 
 
 def should_evict_gpu_caches(
@@ -314,7 +520,28 @@ def should_evict_gpu_caches(
         return False
     if is_low_vram_gpu(device_info):
         return True
-    free_bytes = get_free_vram_bytes()
+    if device_info.acceleration_profile not in {
+        "nvidia-cuda",
+        "nvidia-tensorrt",
+        "nvidia-cuda-legacy",
+    }:
+        return False
+    torch_info = TorchRuntimeInfo(
+        backend="cuda",
+        device_name=device_info.name,
+        vram_gb=device_info.vram_gb,
+        has_gpu=True,
+        ordinal=device_info.ordinal,
+        device_identity=device_info.device_identity,
+    )
+    free_bytes = None
+    try:
+        free_bytes = _facade().get_free_vram_bytes(torch_info)
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning(
+            "device.free_vram_decision_failed",
+            extra={"error": type(exc).__name__},
+        )
     if free_bytes is not None and free_bytes < estimated_peak_mb * 1024 * 1024:
         return True
     return False

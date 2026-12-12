@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 import json
 import os
@@ -13,6 +13,7 @@ from typing import Final
 GPU_PROBE_TIMEOUT_SECONDS: Final = 25.0
 EXIT_CUDA_ARCH_UNSUPPORTED: Final = 42
 EXIT_NVIDIA_DRIVER_TOO_OLD: Final = 43
+EXIT_CUDA_PROPERTIES_UNREADABLE: Final = 44
 PROFILES_WITHOUT_GPU_PROBE: Final = frozenset({"cpu", "apple-mps"})
 _MINI_BACKEND_DIR: Final = Path(__file__).resolve().parents[1]
 CUDA_PROFILES: Final = frozenset({"nvidia-cuda", "nvidia-cuda-legacy", "nvidia-tensorrt"})
@@ -86,16 +87,23 @@ def build_minimal_conv2d_onnx() -> bytes:
 
 
 def _run_torch_cuda_probe() -> int | None:
+    """Direct-entry helper kept for existing call sites.
+
+    The worker path no longer uses this selection: it consumes the
+    consolidated ``DeviceInfo`` decision (see ``run_gpu_probe_worker``).
+    When called directly without an ordinal, every candidate property is
+    probed once; a total property failure is a controlled error.
+    """
     try:
         import torch
     except ImportError:
         return None
 
-    from core.device_vram import _probe_nvml_driver_version
     from core.device_providers import (
+        _enumerate_torch_candidates,
         is_nvidia_driver_supported_for_torch,
-        is_torch_cuda_arch_supported,
     )
+    from core.device_vram import _probe_nvml_driver_version
 
     driver_version = _probe_nvml_driver_version()
     supported_driver, required_driver = is_nvidia_driver_supported_for_torch(
@@ -115,53 +123,144 @@ def _run_torch_cuda_probe() -> int | None:
         )
         return EXIT_NVIDIA_DRIVER_TOO_OLD
 
-    if not torch.cuda.is_available():
-        return None
-
-    supported, capability = is_torch_cuda_arch_supported(torch)
-    if not supported:
+    selection = _enumerate_torch_candidates(torch, is_hip=False)
+    if selection.properties_unreadable:
+        print(
+            json.dumps(
+                {
+                    "reason_code": "cuda_properties_unreadable_to_cpu",
+                    "detail": "CUDA device properties could not be read for any candidate",
+                }
+            )
+        )
+        return EXIT_CUDA_PROPERTIES_UNREADABLE
+    if selection.driver_unsupported:
+        print(
+            json.dumps(
+                {
+                    "reason_code": "nvidia_driver_too_old_to_cpu",
+                    "detail": "NVIDIA driver is older than required for this Torch build",
+                }
+            )
+        )
+        return EXIT_NVIDIA_DRIVER_TOO_OLD
+    if selection.architecture_unsupported_capability is not None:
         print(
             json.dumps(
                 {
                     "reason_code": "cuda_arch_unsupported_to_cpu",
-                    "compute_capability": capability,
-                    "detail": f"CUDA capability {capability} has no compatible cubin or PTX",
+                    "compute_capability": selection.architecture_unsupported_capability,
+                    "detail": f"CUDA capability {selection.architecture_unsupported_capability} has no compatible cubin or PTX",
                 }
             )
         )
         return EXIT_CUDA_ARCH_UNSUPPORTED
-
-    _ = (torch.zeros((1, 1, 4, 4), device="cuda") + 1).sum().item()
+    winner = selection.winner
+    if winner is None or winner.ordinal is None:
+        return None
+    _ = (torch.zeros((1, 1, 4, 4), device=f"cuda:{winner.ordinal}") + 1).sum().item()
     return None
 
 
 def run_gpu_probe_worker(profile: str) -> int:
+    previous_profile = os.environ.get("MINI_BACKEND_ACCELERATION_PROFILE")
     os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = profile
-    from core.device import get_device_info, get_onnx_execution_providers
-    import numpy as np
-    import onnxruntime as ort
-
-    early_exit: int | None = None
-    if profile in CUDA_PROFILES:
-        early_exit = _run_torch_cuda_probe()
-    if early_exit is not None:
-        return early_exit
-
-    providers = get_onnx_execution_providers(get_device_info())
-    requested_gpu = any(
-        (provider[0] if isinstance(provider, tuple) else provider) != "CPUExecutionProvider"
-        for provider in providers
-    )
-    session = ort.InferenceSession(build_minimal_conv2d_onnx(), providers=providers)
-    active_providers = session.get_providers()
-    if requested_gpu and all(provider == "CPUExecutionProvider" for provider in active_providers):
-        print(
-            f"GPU execution provider failed to initialize for profile '{profile}'",
-            file=sys.stderr,
+    reset_cache: Callable[[], None] | None = None
+    try:
+        from core.device import (
+            get_device_info,
+            get_onnx_execution_providers,
+            reset_device_runtime_cache,
         )
-        return 1
-    session.run(None, {"X": np.zeros((1, 1, 4, 4), dtype=np.float32)})
-    return 0
+
+        reset_cache = reset_device_runtime_cache
+        reset_cache()
+        import numpy as np
+        import onnxruntime as ort
+
+        device_info = get_device_info()
+        providers = get_onnx_execution_providers(device_info)
+
+        if profile in CUDA_PROFILES:
+            if not device_info.has_gpu or device_info.ordinal is None:
+                reason_code = getattr(device_info, "selection_reason_code", None)
+                if reason_code == "nvidia_driver_too_old":
+                    print(
+                        json.dumps(
+                            {
+                                "reason_code": "nvidia_driver_too_old_to_cpu",
+                                "detail": "NVIDIA driver is older than required for this Torch build",
+                                "required_driver": getattr(device_info, "selection_driver_required", None),
+                            }
+                        )
+                    )
+                    return EXIT_NVIDIA_DRIVER_TOO_OLD
+                if reason_code == "cuda_arch_unsupported":
+                    capability = getattr(device_info, "selection_compute_capability", None)
+                    print(
+                        json.dumps(
+                            {
+                                "reason_code": "cuda_arch_unsupported_to_cpu",
+                                "compute_capability": capability,
+                                "detail": f"CUDA capability {capability} has no compatible cubin or PTX",
+                            }
+                        )
+                    )
+                    return EXIT_CUDA_ARCH_UNSUPPORTED
+                if reason_code == "cuda_properties_unreadable":
+                    print(
+                        json.dumps(
+                            {
+                                "reason_code": "cuda_properties_unreadable_to_cpu",
+                                "detail": "CUDA device properties could not be read for any candidate",
+                            }
+                        )
+                    )
+                    return EXIT_CUDA_PROPERTIES_UNREADABLE
+                print(
+                    f"GPU probe profile '{profile}' resolved without a CUDA device",
+                    file=sys.stderr,
+                )
+                return 1
+            try:
+                import torch
+            except ImportError:
+                print(
+                    f"GPU probe profile '{profile}' requires Torch",
+                    file=sys.stderr,
+                )
+                return 1
+            _ = (
+                torch.zeros((1, 1, 4, 4), device=f"cuda:{device_info.ordinal}") + 1
+            ).sum().item()
+
+        requested_gpu = any(
+            (provider[0] if isinstance(provider, tuple) else provider)
+            != "CPUExecutionProvider"
+            for provider in providers
+        )
+        expected_gpu = profile not in PROFILES_WITHOUT_GPU_PROBE and profile != "cpu"
+        session = ort.InferenceSession(
+            build_minimal_conv2d_onnx(), providers=providers
+        )
+        active_providers = session.get_providers()
+        if (requested_gpu or expected_gpu) and all(
+            provider == "CPUExecutionProvider" for provider in active_providers
+        ):
+            print(
+                f"GPU execution provider failed to initialize for profile '{profile}'",
+                file=sys.stderr,
+            )
+            return 1
+        session.run(None, {"X": np.zeros((1, 1, 4, 4), dtype=np.float32)})
+        return 0
+    finally:
+        if previous_profile is None:
+            os.environ.pop("MINI_BACKEND_ACCELERATION_PROFILE", None)
+        else:
+            os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = previous_profile
+        if reset_cache is not None:
+            reset_cache()
 
 
 def _redacted_tail(value: str, limit: int = 1200) -> str:
@@ -227,7 +326,9 @@ def probe_gpu_runtime(
     detail = _redacted_tail(completed.stderr.strip() or completed.stdout.strip())
     capability: str | None = None
     reason_code = "gpu_runtime_probe_failed_to_cpu"
-    if completed.returncode in (EXIT_CUDA_ARCH_UNSUPPORTED, EXIT_NVIDIA_DRIVER_TOO_OLD):
+    if completed.returncode in (
+        EXIT_CUDA_ARCH_UNSUPPORTED, EXIT_NVIDIA_DRIVER_TOO_OLD, EXIT_CUDA_PROPERTIES_UNREADABLE
+    ):
         try:
             payload = json.loads(completed.stdout.strip().splitlines()[-1])
         except (IndexError, ValueError):

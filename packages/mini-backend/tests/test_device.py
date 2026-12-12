@@ -134,7 +134,7 @@ class DeviceInfoTests(unittest.TestCase):
         self.assertEqual(
             providers,
             [
-                ("CUDAExecutionProvider", {"arena_extend_strategy": "kSameAsRequested"}),
+                ("CUDAExecutionProvider", {"arena_extend_strategy": "kSameAsRequested", "device_id": "0"}),
                 "CPUExecutionProvider",
             ],
         )
@@ -176,7 +176,10 @@ class DeviceInfoTests(unittest.TestCase):
         self.assertFalse(device_module.is_low_vram_gpu(info))
         self.assertEqual(
             device_module.get_onnx_execution_providers(info),
-            ["CUDAExecutionProvider", "CPUExecutionProvider"],
+            [
+                ("CUDAExecutionProvider", {"device_id": "0"}),
+                "CPUExecutionProvider",
+            ],
         )
 
     @patch.object(
@@ -204,8 +207,8 @@ class DeviceInfoTests(unittest.TestCase):
         self.assertEqual(
             device_module.get_onnx_execution_providers(info),
             [
-                "TensorrtExecutionProvider",
-                "CUDAExecutionProvider",
+                ("TensorrtExecutionProvider", {"device_id": "0"}),
+                ("CUDAExecutionProvider", {"device_id": "0"}),
                 "CPUExecutionProvider",
             ],
         )
@@ -232,6 +235,14 @@ class DeviceInfoTests(unittest.TestCase):
         )
 
     @patch.object(device_module, "_probe_fallback_vram_gb", return_value=8.0)
+    @patch.object(
+        device_module,
+        "_probe_dxgi_adapters",
+        return_value=(
+            device_module.DxgiAdapterInfo(0, "NVIDIA GeForce GTX 1050 Ti", "LUID-0", 2 * 1024**3, 0),
+            device_module.DxgiAdapterInfo(1, "AMD Radeon RX", "LUID-1", 8 * 1024**3, 0),
+        ),
+    )
     @patch.object(device_module, "_probe_dxgi_best_adapter", return_value=(1, 8 * 1024**3))
     @patch.object(device_module, "_detect_torch_device", return_value=(False, "AMD Radeon", None))
     @patch.object(
@@ -334,6 +345,13 @@ class DeviceInfoTests(unittest.TestCase):
     ) -> None:
         device_module._preload_onnx_runtime_gpu_dlls()
         preload_mock.assert_any_call(directory="")
+
+
+def _winner(selection: object) -> object:
+    winner = getattr(selection, "winner", selection)
+    if winner is not None:
+        return winner
+    return SimpleNamespace(has_gpu=False, backend="cpu", device_name="CPU", vram_gb=None)
 
 
 class DeviceProfileIsolationTests(unittest.TestCase):
@@ -446,12 +464,13 @@ class DeviceProfileIsolationTests(unittest.TestCase):
             (package / "lib").mkdir(parents=True)
             (package / "lib/libtorch_cuda.so").touch()
             (package / "__init__.py").touch()
-            self.assertFalse(device_module._detect_torch_device().has_gpu)
+            self.assertFalse(_winner(device_module._detect_torch_device()).has_gpu)
             self.assertIsNone(sys.modules.get("torch"))
 
     def test_mps_and_hip_only_probe_the_matching_backend(self) -> None:
         cuda = Mock()
         cuda.is_available.return_value = True
+        cuda.device_count.return_value = 1
         cuda.get_device_properties.return_value = SimpleNamespace(name="AMD", total_memory=4 * 1024**3)
         torch = SimpleNamespace(
             version=SimpleNamespace(hip=None), cuda=cuda,
@@ -460,23 +479,24 @@ class DeviceProfileIsolationTests(unittest.TestCase):
         with patch.dict(sys.modules, {"torch": torch}), patch("platform.system") as system:
             system.return_value = "Darwin"
             os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = "apple-mps"
-            self.assertEqual(device_module._detect_torch_device().backend, "mps")
+            self.assertEqual(_winner(device_module._detect_torch_device()).backend, "mps")
             system.return_value = "Linux"
             os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = "amd-rocm"
-            self.assertFalse(device_module._detect_torch_device().has_gpu)
+            self.assertFalse(_winner(device_module._detect_torch_device()).has_gpu)
             cuda.is_available.assert_not_called()
             torch.version.hip = "6.2"
-            self.assertEqual(device_module._detect_torch_device().backend, "rocm")
+            self.assertEqual(_winner(device_module._detect_torch_device()).backend, "rocm")
             cuda.get_device_properties.assert_called_once_with(0)
 
     def test_property_error_does_not_confirm_cuda(self) -> None:
         cuda = Mock()
         cuda.is_available.return_value = True
+        cuda.device_count.return_value = 1
         cuda.get_device_properties.side_effect = RuntimeError("device unavailable")
         torch = SimpleNamespace(cuda=cuda, version=SimpleNamespace(hip=None))
         with patch.dict(sys.modules, {"torch": torch}):
-            self.assertFalse(device_module._detect_torch_device().has_gpu)
-            cuda.get_device_properties.assert_called_once_with(0)
+            self.assertFalse(_winner(device_module._detect_torch_device()).has_gpu)
+            self.assertGreaterEqual(cuda.get_device_properties.call_count, 1)
 
     def test_cpu_transition_releases_only_initialized_cuda(self) -> None:
         os.environ["MINI_BACKEND_FORCE_DEVICE"] = "cpu"
@@ -828,6 +848,13 @@ class GpuMemoryLeaseTests(unittest.TestCase):
     def setUp(self) -> None:
         while device_module.active_gpu_memory_leases() > 0:
             device_module.release_gpu_memory_lease()
+        self._env_patcher = patch.dict(os.environ)
+        self._env_patcher.start()
+        self.addCleanup(self._env_patcher.stop)
+        os.environ.pop("MINI_BACKEND_ACCELERATION_PROFILE", None)
+        os.environ.pop("MINI_BACKEND_FORCE_DEVICE", None)
+        device_module.reset_device_runtime_cache()
+        self.addCleanup(device_module.reset_device_runtime_cache)
         self._torch_patcher = patch.dict(
             sys.modules, {"torch": self._make_fake_torch()}
         )
@@ -978,6 +1005,13 @@ class GpuMemoryLeaseTests(unittest.TestCase):
                 return_value=(("DmlExecutionProvider", "CPUExecutionProvider"), False),
             ),
             patch.object(device_module, "_probe_fallback_vram_gb", return_value=8.0),
+            patch.object(
+                device_module,
+                "_probe_dxgi_adapters",
+                return_value=(
+                    device_module.DxgiAdapterInfo(0, "Intel Arc", "LUID-0", 8 * 1024**3, 0),
+                ),
+            ),
         ):
             device_module.reset_device_runtime_cache()
             try:
@@ -986,6 +1020,690 @@ class GpuMemoryLeaseTests(unittest.TestCase):
                 self.assertFalse(device_module.is_low_vram_gpu(info))
             finally:
                 device_module.reset_device_runtime_cache()
+
+
+class BoundAdapterRound2Tests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._previous_profile = os.environ.get("MINI_BACKEND_ACCELERATION_PROFILE")
+        self._previous_visible = os.environ.get("CUDA_VISIBLE_DEVICES")
+        self._previous_force = os.environ.get("KOMA_FORCE_SIMPLE_PROVIDERS")
+        device_module.reset_device_runtime_cache()
+
+    def tearDown(self) -> None:
+        if self._previous_profile is None:
+            os.environ.pop("MINI_BACKEND_ACCELERATION_PROFILE", None)
+        else:
+            os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = self._previous_profile
+        if self._previous_visible is None:
+            os.environ.pop("CUDA_VISIBLE_DEVICES", None)
+        else:
+            os.environ["CUDA_VISIBLE_DEVICES"] = self._previous_visible
+        if self._previous_force is None:
+            os.environ.pop("KOMA_FORCE_SIMPLE_PROVIDERS", None)
+        else:
+            os.environ["KOMA_FORCE_SIMPLE_PROVIDERS"] = self._previous_force
+        device_module.reset_device_runtime_cache()
+
+    @staticmethod
+    def _fake_torch(
+        devices: tuple[tuple[int, str, float, str, tuple[int, int]], ...],
+        *,
+        hip: bool = False,
+        device_count: int | None = None,
+    ) -> SimpleNamespace:
+        properties = {
+            ordinal: SimpleNamespace(
+                name=name, total_memory=memory, uuid=identity
+            )
+            for ordinal, name, memory, identity, _capability in devices
+        }
+        capabilities = {
+            ordinal: capability
+            for ordinal, _name, _memory, _identity, capability in devices
+        }
+        count = len(devices) if device_count is None else device_count
+        return SimpleNamespace(
+            version=SimpleNamespace(cuda=None if hip else "12.8", hip="6.2" if hip else None),
+            cuda=SimpleNamespace(
+                is_available=lambda: True,
+                device_count=lambda: count,
+                get_device_properties=lambda ordinal: properties[ordinal],
+                get_device_capability=lambda ordinal: capabilities[ordinal],
+                get_arch_list=lambda: ["sm_90"],
+                mem_get_info=lambda ordinal: (1 * 1024**3, 2 * 1024**3),
+            ),
+        )
+
+    def test_accelerator_identity_uses_pci_bus_id_when_uuid_missing(self) -> None:
+        info = device_module.DeviceInfo(
+            name="RTX A",
+            has_gpu=True,
+            onnx_provider="CUDAExecutionProvider",
+            available_onnx_providers=("CUDAExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=12.0,
+            ordinal=1,
+            device_identity="0000:01:00.0",
+            acceleration_profile="nvidia-cuda",
+        )
+        with patch.object(device_module, "get_device_info", return_value=info):
+            identity = device_module.accelerator_identity()
+        self.assertIn("0000:01:00.0", identity)
+
+    def test_auto_profile_does_not_leak_cuda_metadata_to_other_backends(self) -> None:
+        torch = self._fake_torch(
+            ((0, "RTX 4090", 24 * 1024**3, "GPU-0000", (9, 0)),)
+        )
+        cases = (
+            ("ROCMExecutionProvider", "amd-rocm", "AMD ROCm"),
+            ("OpenVINOExecutionProvider", "intel-openvino", "Intel OpenVINO"),
+            ("CoreMLExecutionProvider", "apple-mps", "Apple Silicon GPU"),
+        )
+        for provider, expected_profile, expected_name in cases:
+            with self.subTest(provider=provider):
+                device_module.reset_device_runtime_cache()
+                with (
+                    patch.dict(os.environ, {}, clear=False),
+                    patch.dict(sys.modules, {"torch": torch}),
+                    patch("platform.system", return_value="Linux" if provider == "ROCMExecutionProvider" else "Darwin" if provider == "CoreMLExecutionProvider" else "Windows"),
+                    patch.object(device_module, "_probe_nvml_driver_version", return_value=(580, 0)),
+                    patch.object(
+                        device_module,
+                        "_detect_onnx_providers",
+                        return_value=((provider, "CPUExecutionProvider"), False),
+                    ),
+                ):
+                    os.environ.pop("MINI_BACKEND_ACCELERATION_PROFILE", None)
+                    os.environ.pop("MINI_BACKEND_FORCE_DEVICE", None)
+                    device_module.reset_device_runtime_cache()
+                    info = device_module.get_device_info()
+                    providers = device_module.get_onnx_execution_providers(info)
+                self.assertEqual(info.acceleration_profile, expected_profile)
+                self.assertIsNone(info.vram_gb)
+                self.assertIsNone(info.ordinal)
+                self.assertIsNone(info.device_identity)
+                self.assertNotEqual(info.name, "RTX 4090")
+                self.assertEqual(info.name, expected_name)
+                self.assertNotIn(("CUDAExecutionProvider", {"device_id": "0"}), providers)
+                self.assertNotIn(("ROCMExecutionProvider", {"device_id": "0"}), providers)
+
+    def test_auto_rocm_ep_with_cuda_torch_ignores_cuda_identity(self) -> None:
+        torch = self._fake_torch(
+            ((0, "RTX 4090", 24 * 1024**3, "GPU-0000", (9, 0)),)
+        )
+        device_module.reset_device_runtime_cache()
+        with (
+            patch.dict(os.environ),
+            patch.dict(sys.modules, {"torch": torch}),
+            patch("platform.system", return_value="Linux"),
+            patch.object(device_module, "_probe_nvml_driver_version", return_value=(580, 0)),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("ROCMExecutionProvider", "CPUExecutionProvider"), False),
+            ),
+        ):
+            os.environ.pop("MINI_BACKEND_ACCELERATION_PROFILE", None)
+            os.environ.pop("MINI_BACKEND_FORCE_DEVICE", None)
+            device_module.reset_device_runtime_cache()
+            info = device_module.get_device_info()
+        self.assertEqual(info.acceleration_profile, "amd-rocm")
+        self.assertIsNone(info.ordinal)
+        self.assertIsNone(info.device_identity)
+        self.assertNotEqual(info.name, "RTX 4090")
+
+    def test_accelerator_identity_stable_when_detector_changes(self) -> None:
+        torch_a = self._fake_torch(
+            ((0, "RTX A", 8 * 1024**3, "", (9, 0)),)
+        )
+        torch_b = self._fake_torch(
+            ((0, "RTX B", 8 * 1024**3, "GPU-9999", (9, 0)),)
+        )
+        device_module.reset_device_runtime_cache()
+        with (
+            patch.dict(os.environ, {"MINI_BACKEND_ACCELERATION_PROFILE": "nvidia-cuda"}),
+            patch.dict(sys.modules, {"torch": torch_a}),
+            patch.object(device_module, "_detect_torch_device", wraps=device_module._detect_torch_device) as detect,
+            patch.object(device_module, "_probe_nvml_driver_version", return_value=(580, 0)),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("CUDAExecutionProvider", "CPUExecutionProvider"), True),
+            ),
+        ):
+            info_a = device_module.get_device_info()
+            identity_a = device_module.accelerator_identity()
+        detect.assert_called_once_with()
+        self.assertIn("RTX A", identity_a)
+        # Detector later returns B, but cached DeviceInfo must still drive identity.
+        with (
+            patch.dict(os.environ, {"MINI_BACKEND_ACCELERATION_PROFILE": "nvidia-cuda"}),
+            patch.dict(sys.modules, {"torch": torch_b}),
+            patch.object(device_module, "_probe_nvml_driver_version", return_value=(580, 0)),
+            patch.object(
+                device_module,
+                "_detect_torch_device",
+                side_effect=AssertionError("identity must not redetect"),
+            ),
+        ):
+            info_cached = device_module.get_device_info()
+            identity_b = device_module.accelerator_identity()
+        self.assertIs(info_cached, info_a)
+        self.assertEqual(identity_a, identity_b)
+        self.assertNotIn("GPU-9999", identity_b)
+        self.assertNotIn("RTX B", identity_b)
+
+    def test_directml_empty_dxgi_single_enumeration_no_device_id(self) -> None:
+        calls = {"dxgi": 0}
+
+        def first_empty_dxgi() -> tuple[object, ...]:
+            calls["dxgi"] += 1
+            return ()
+
+        def later_dxgi() -> tuple[object, ...]:
+            calls["dxgi"] += 1
+            return (device_module.DxgiAdapterInfo(1, "Late Adapter", "LUID-1", 8 * 1024**3, 0),)
+
+        device_module.reset_device_runtime_cache()
+        with (
+            patch.dict(os.environ, {"MINI_BACKEND_ACCELERATION_PROFILE": "windows-directml"}),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("DmlExecutionProvider", "CPUExecutionProvider"), False),
+            ),
+            patch.object(device_module, "_probe_dxgi_adapters", side_effect=first_empty_dxgi),
+            patch.object(device_module, "_detect_torch_device", return_value=(False, "CPU", None)),
+        ):
+            info = device_module.get_device_info()
+            providers = device_module.get_onnx_execution_providers(info)
+            identity = device_module.accelerator_identity()
+        self.assertEqual(calls["dxgi"], 1)
+        self.assertIsNone(info.dxgi_index)
+        self.assertIsNone(info.luid)
+        self.assertIsNone(info.vram_gb)
+        self.assertEqual(providers[0], "DmlExecutionProvider")
+        self.assertNotIn("device_id", str(providers[0]))
+        # A later call must not re-enumerate either; cached empty decision is authoritative.
+        with patch.object(device_module, "_probe_dxgi_adapters", side_effect=later_dxgi):
+            providers_again = device_module.get_onnx_execution_providers(device_module.get_device_info())
+        self.assertEqual(calls["dxgi"], 1)
+        self.assertEqual(providers_again[0], "DmlExecutionProvider")
+        self.assertNotIn("CPU", identity)
+
+    def test_cuda_ep_and_cache_bind_to_selected_ordinal(self) -> None:
+        torch = self._fake_torch(
+            (
+                (0, "RTX 4090", 24 * 1024**3, "GPU-0000", (7, 5)),
+                (1, "GTX 1650", 4 * 1024**3, "GPU-1111", (9, 0)),
+            )
+        )
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "MINI_BACKEND_ACCELERATION_PROFILE": "nvidia-cuda",
+                    "KOMA_FORCE_SIMPLE_PROVIDERS": "1",
+                },
+            ),
+            patch.dict(sys.modules, {"torch": torch}),
+            patch.object(device_module, "_probe_nvml_driver_version", return_value=(580, 0)),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("CUDAExecutionProvider", "CPUExecutionProvider"), True),
+            ),
+        ):
+            info = device_module.get_device_info()
+            providers = device_module.get_onnx_execution_providers(info)
+            identity = device_module.accelerator_identity()
+        self.assertEqual(info.ordinal, 1)
+        self.assertEqual(info.name, "GTX 1650")
+        self.assertEqual(info.device_identity, "GPU-1111")
+        self.assertEqual(
+            providers,
+            [
+                (
+                    "CUDAExecutionProvider",
+                    {"arena_extend_strategy": "kSameAsRequested", "device_id": "1"},
+                ),
+                "CPUExecutionProvider",
+            ],
+        )
+        self.assertIn("GPU-1111", identity)
+        self.assertIn("|1|", identity)
+
+    def test_cuda_visible_devices_remaps_local_ordinal_and_identity(self) -> None:
+        torch = self._fake_torch(
+            ((0, "GPU-1111", 12 * 1024**3, "GPU-1111", (9, 0)),)
+        )
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "MINI_BACKEND_ACCELERATION_PROFILE": "nvidia-cuda",
+                    "CUDA_VISIBLE_DEVICES": "1",
+                },
+            ),
+            patch.dict(sys.modules, {"torch": torch}),
+            patch.object(device_module, "_probe_nvml_driver_version", return_value=(580, 0)),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("CUDAExecutionProvider", "CPUExecutionProvider"), True),
+            ),
+        ):
+            info = device_module.get_device_info()
+            providers = device_module.get_onnx_execution_providers(info)
+        self.assertEqual(info.ordinal, 0)
+        self.assertEqual(info.device_identity, "GPU-1111")
+        self.assertEqual(providers[0][1]["device_id"], "0")
+
+    def test_visible_devices_env_is_restored(self) -> None:
+        self.assertEqual(os.environ.get("CUDA_VISIBLE_DEVICES"), self._previous_visible)
+
+    def test_legacy_keeps_options_with_selected_ordinal(self) -> None:
+        info = device_module.DeviceInfo(
+            name="GTX 1050 Ti",
+            has_gpu=True,
+            onnx_provider="CUDAExecutionProvider",
+            available_onnx_providers=("CUDAExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=4.0,
+            ordinal=1,
+            device_identity="GPU-1111",
+            acceleration_profile="nvidia-cuda-legacy",
+        )
+        self.assertEqual(
+            device_module.get_onnx_execution_providers(info)[0],
+            (
+                "CUDAExecutionProvider",
+                {
+                    "cudnn_conv_algo_search": "HEURISTIC",
+                    "cudnn_conv_use_max_workspace": "0",
+                    "arena_extend_strategy": "kSameAsRequested",
+                    "device_id": "1",
+                },
+            ),
+        )
+
+    def test_tensorrt_binds_both_gpu_providers_to_selected_ordinal(self) -> None:
+        info = device_module.DeviceInfo(
+            name="RTX 5060",
+            has_gpu=True,
+            onnx_provider="TensorrtExecutionProvider",
+            available_onnx_providers=(
+                "TensorrtExecutionProvider",
+                "CUDAExecutionProvider",
+                "CPUExecutionProvider",
+            ),
+            vram_gb=24.0,
+            ordinal=1,
+            device_identity="GPU-1111",
+            acceleration_profile="nvidia-tensorrt",
+        )
+        self.assertEqual(
+            device_module.get_onnx_execution_providers(info),
+            [
+                ("TensorrtExecutionProvider", {"device_id": "1"}),
+                ("CUDAExecutionProvider", {"device_id": "1"}),
+                "CPUExecutionProvider",
+            ],
+        )
+
+    def test_hip_ranks_devices_by_memory(self) -> None:
+        torch = self._fake_torch(
+            (
+                (0, "Radeon 8GB", 8 * 1024**3, "GPU-0000", (9, 0)),
+                (1, "Radeon 24GB", 24 * 1024**3, "GPU-1111", (9, 0)),
+            ),
+            hip=True,
+        )
+        with (
+            patch.dict(os.environ, {"MINI_BACKEND_ACCELERATION_PROFILE": "amd-rocm"}),
+            patch.dict(sys.modules, {"torch": torch}),
+            patch("platform.system", return_value="Linux"),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("ROCMExecutionProvider", "CPUExecutionProvider"), False),
+            ),
+        ):
+            info = device_module.get_device_info()
+            providers = device_module.get_onnx_execution_providers(info)
+        self.assertEqual(info.ordinal, 1)
+        self.assertEqual(info.name, "Radeon 24GB")
+        self.assertEqual(info.device_identity, "GPU-1111")
+        self.assertEqual(providers[0], ("ROCMExecutionProvider", {"device_id": "1"}))
+
+    def test_dml_keeps_dxgi_identity_and_does_not_use_cuda(self) -> None:
+        adapters = (
+            device_module.DxgiAdapterInfo(0, "NVIDIA", "LUID-0", 2 * 1024**3, 0),
+            device_module.DxgiAdapterInfo(1, "Intel Arc", "LUID-1", 8 * 1024**3, 0),
+        )
+        changed = (
+            device_module.DxgiAdapterInfo(0, "NVIDIA", "LUID-0", 2 * 1024**3, 0),
+            device_module.DxgiAdapterInfo(1, "AMD Radeon", "LUID-2", 24 * 1024**3, 0),
+        )
+        cuda_calls: list[str] = []
+
+        def fail_cuda(*_args: object, **_kwargs: object) -> None:
+            cuda_calls.append("cuda")
+            raise AssertionError("DML must not query CUDA")
+
+        with (
+            patch.dict(os.environ, {"MINI_BACKEND_ACCELERATION_PROFILE": "windows-directml"}),
+            patch.dict(
+                sys.modules,
+                {
+                    "torch": SimpleNamespace(
+                        version=SimpleNamespace(hip=None, cuda=None),
+                        cuda=SimpleNamespace(
+                            is_available=fail_cuda,
+                            device_count=fail_cuda,
+                            mem_get_info=fail_cuda,
+                        ),
+                    )
+                },
+            ),
+            patch.object(
+                device_module,
+                "_select_torch_cuda_ordinal",
+                side_effect=fail_cuda,
+            ),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("DmlExecutionProvider", "CPUExecutionProvider"), False),
+            ),
+            patch.object(
+                device_module, "_probe_dxgi_adapters", side_effect=(adapters, changed)
+            ),
+        ):
+            info = device_module.get_device_info()
+            providers = device_module.get_onnx_execution_providers(info)
+            identity = device_module.accelerator_identity()
+        self.assertEqual(info.name, "Intel Arc")
+        self.assertEqual(info.dxgi_index, 1)
+        self.assertEqual(info.luid, "LUID-1")
+        self.assertEqual(info.device_identity, "LUID-1")
+        self.assertEqual(info.vram_gb, 8.0)
+        self.assertIsNone(info.ordinal)
+        self.assertEqual(providers[0], ("DmlExecutionProvider", {"device_id": "1"}))
+        self.assertIn("LUID-1", identity)
+        self.assertIn("|none|1|8.0", identity)
+        self.assertEqual(cuda_calls, [])
+
+    def test_nvml_reads_uuid_before_memory_and_rejects_mismatch(self) -> None:
+        torch_info = device_module.TorchRuntimeInfo(
+            "cuda", "RTX 4090", None, True, 1, "GPU-1111"
+        )
+        events: list[str] = []
+        nvml = SimpleNamespace(
+            nvmlInit_v2=lambda: events.append("init") or 0,
+            nvmlDeviceGetHandleByIndex_v2=lambda index, pointer: events.append(f"handle:{index}") or 0,
+            nvmlDeviceGetUUID=lambda handle, buffer, size: events.append("uuid") or setattr(buffer, "value", b"GPU-9999") or 0,
+            nvmlDeviceGetMemoryInfo=lambda handle, info: events.append("memory") or 0,
+            nvmlShutdown=lambda: events.append("shutdown") or 0,
+        )
+        with patch.object(device_module.ctypes, "CDLL", return_value=nvml):
+            result = device_module._probe_nvml_correlated_vram(
+                torch_info.ordinal, torch_info.device_identity
+            )
+        self.assertIsNone(result)
+        self.assertEqual(events, ["init", "handle:1", "uuid", "shutdown"])
+
+    def test_fallback_vram_keeps_unknown_when_probe_fails(self) -> None:
+        torch = self._fake_torch(
+            ((0, "RTX", 8 * 1024**3, "GPU-0000", (9, 0)),)
+        )
+        torch.cuda.mem_get_info = lambda _ordinal: (_ for _ in ()).throw(RuntimeError("driver unavailable"))  # type: ignore[method-assign]
+        info = device_module.TorchRuntimeInfo(
+            "cuda", "RTX", None, True, 0, "GPU-0000"
+        )
+        with (
+            patch.dict(sys.modules, {"torch": torch}),
+            patch.object(
+                device_module.ctypes, "CDLL", side_effect=OSError("no nvml")
+            ),
+        ):
+            self.assertIsNone(device_module._probe_fallback_vram_gb(info))
+            self.assertIsNone(device_module.get_free_vram_bytes(info))
+
+    def test_probes_survive_cuda_availability_failure(self) -> None:
+        def fail() -> None:
+            raise RuntimeError("CUDA init failed")
+
+        torch = self._fake_torch(
+            ((0, "RTX", 8 * 1024**3, "GPU-0000", (9, 0)),)
+        )
+        torch.cuda.is_available = fail  # type: ignore[method-assign]
+        info = device_module.TorchRuntimeInfo(
+            "cuda", "RTX", None, True, 0, "GPU-0000"
+        )
+        with (
+            patch.dict(sys.modules, {"torch": torch}),
+            patch.object(
+                device_module.ctypes, "CDLL", side_effect=OSError("no nvml")
+            ),
+        ):
+            self.assertIsNone(device_module._probe_fallback_vram_gb(info))
+            self.assertIsNone(device_module.get_free_vram_bytes(info))
+
+    def test_cuda_legacy_evicts_cache_on_low_free_vram(self) -> None:
+        info = device_module.DeviceInfo(
+            name="RTX 5060",
+            has_gpu=True,
+            onnx_provider="CUDAExecutionProvider",
+            available_onnx_providers=("CUDAExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=8.0,
+            ordinal=1,
+            device_identity="GPU-1111",
+            acceleration_profile="nvidia-cuda-legacy",
+        )
+        with (
+            patch.dict(sys.modules, {"torch": SimpleNamespace(cuda=SimpleNamespace(
+                is_available=lambda: True,
+                mem_get_info=lambda ordinal: (100 * 1024**2, 8 * 1024**3),
+            ))}),
+            patch.object(device_module.ctypes, "CDLL", side_effect=OSError("no nvml")),
+        ):
+            self.assertTrue(device_module.should_evict_gpu_caches(info))
+
+    def test_nvml_device_is_probed_directly_for_missing_uuid_remap_and_failure(self) -> None:
+        events: list[str] = []
+
+        def make_nvml(
+            uuid_result: int,
+            memory_result: int,
+            identities: dict[int, bytes] | None = None,
+        ) -> object:
+            def handle(index: int, _pointer: object) -> int:
+                events.append(f"handle:{index}")
+                return 0 if identities is None or index in identities else 1
+
+            def uuid(_handle: object, buffer: object, _size: object) -> int:
+                events.append("uuid")
+                if identities is not None:
+                    indexes = [event for event in events if event.startswith("handle:")]
+                    buffer.value = identities[int(indexes[-1].split(":")[1])]  # type: ignore[attr-defined]
+                return uuid_result
+
+            def memory(_handle: object, info: object) -> int:
+                events.append("memory")
+                target = getattr(info, "_obj", info)
+                target.total = 8 * 1024**3  # type: ignore[attr-defined]
+                target.free = 3 * 1024**3  # type: ignore[attr-defined]
+                return memory_result
+
+            return SimpleNamespace(
+                nvmlInit_v2=lambda: 0,
+                nvmlDeviceGetHandleByIndex_v2=handle,
+                nvmlDeviceGetUUID=uuid,
+                nvmlDeviceGetMemoryInfo=memory,
+                nvmlShutdown=lambda: 0,
+            )
+
+        missing = make_nvml(1, 0)
+        with patch.object(device_module.ctypes, "CDLL", return_value=missing):
+            self.assertIsNone(device_module._probe_nvml_device(1, "GPU-1111"))
+        self.assertEqual(events, ["handle:1", "uuid"])
+
+        events.clear()
+        remapped = make_nvml(
+            0,
+            0,
+            identities={0: b"GPU-0000", 1: b"GPU-1111"},
+        )
+        with patch.object(device_module.ctypes, "CDLL", return_value=remapped):
+            result = device_module._probe_nvml_device(1, "GPU-1111")
+        self.assertEqual(result, ("GPU-1111", 8 * 1024**3, 3 * 1024**3))
+        self.assertEqual(events, ["handle:1", "uuid", "memory"])
+
+        events.clear()
+        failed = make_nvml(0, 1, identities={1: b"GPU-1111"})
+        with patch.object(device_module.ctypes, "CDLL", return_value=failed):
+            self.assertIsNone(device_module._probe_nvml_device(1, "GPU-1111"))
+        self.assertIn("memory", events)
+
+    def test_eviction_survives_free_vram_probe_failure(self) -> None:
+        info = device_module.DeviceInfo(
+            name="RTX 5060",
+            has_gpu=True,
+            onnx_provider="CUDAExecutionProvider",
+            available_onnx_providers=("CUDAExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=8.0,
+            ordinal=1,
+            device_identity="GPU-1111",
+            acceleration_profile="nvidia-cuda",
+        )
+
+        def fail(_info: object) -> int | None:
+            raise RuntimeError("driver unavailable")
+
+        with patch.object(device_module, "get_free_vram_bytes", side_effect=fail):
+            self.assertFalse(device_module.should_evict_gpu_caches(info))
+
+    def test_nvml_rejects_missing_uuid_without_reading_memory(self) -> None:
+        events: list[str] = []
+        nvml = SimpleNamespace(
+            nvmlInit_v2=lambda: events.append("init") or 0,
+            nvmlDeviceGetHandleByIndex_v2=lambda _index, _pointer: 0,
+            nvmlDeviceGetUUID=lambda _handle, _buffer, _size: events.append("uuid") or 1,
+            nvmlDeviceGetMemoryInfo=lambda _handle, _info: events.append("memory") or 0,
+            nvmlShutdown=lambda: events.append("shutdown") or 0,
+        )
+        with patch.object(device_module.ctypes, "CDLL", return_value=nvml):
+            result = device_module._probe_nvml_correlated_vram(1, "GPU-1111")
+        self.assertIsNone(result)
+        self.assertEqual(events, ["init", "uuid", "shutdown"])
+
+    @staticmethod
+    def _nvml_uuid_response(identity: bytes) -> object:
+        def uuid(_handle: object, buffer: object, _size: object) -> int:
+            buffer.value = identity  # type: ignore[attr-defined]
+            return 0
+
+        return uuid
+
+    @staticmethod
+    def _nvml_memory_response(total: int, free: int) -> object:
+        def memory(_handle: object, info: object) -> int:
+            target = getattr(info, "_obj", info)
+            target.total = total  # type: ignore[attr-defined]
+            target.free = free  # type: ignore[attr-defined]
+            return 0
+
+        return memory
+
+    def test_nvml_accepts_bare_uuid_from_torch(self) -> None:
+        nvml = SimpleNamespace(
+            nvmlInit_v2=lambda: 0,
+            nvmlDeviceGetHandleByIndex_v2=lambda _index, _pointer: 0,
+            nvmlDeviceGetUUID=self._nvml_uuid_response(b"GPU-1111"),
+            nvmlDeviceGetMemoryInfo=self._nvml_memory_response(8 * 1024**3, 3 * 1024**3),
+            nvmlShutdown=lambda: 0,
+        )
+        with patch.object(device_module.ctypes, "CDLL", return_value=nvml):
+            result = device_module._probe_nvml_correlated_vram(1, "1111")
+        self.assertEqual(result, (8 * 1024**3, 3 * 1024**3))
+
+    def test_nvml_finds_uuid_on_remapped_index(self) -> None:
+        identities = {0: b"GPU-0000", 1: b"GPU-1111"}
+        queried: list[int] = []
+
+        def handle(index: int, _pointer: object) -> int:
+            queried.append(index)
+            return 0
+
+        def memory(_handle: object, info: object) -> int:
+            target = getattr(info, "_obj", info)
+            total, free = {
+                0: (2 * 1024**3, 1 * 1024**3),
+                1: (8 * 1024**3, 3 * 1024**3),
+            }[queried[-1]]
+            target.total = total  # type: ignore[attr-defined]
+            target.free = free  # type: ignore[attr-defined]
+            return 0
+
+        nvml = SimpleNamespace(
+            nvmlInit_v2=lambda: 0,
+            nvmlDeviceGetHandleByIndex_v2=handle,
+            nvmlDeviceGetUUID=lambda _handle, buffer, _size: (
+                setattr(buffer, "value", identities[queried[-1]]) or 0  # type: ignore[attr-defined]
+            ),
+            nvmlDeviceGetMemoryInfo=memory,
+            nvmlShutdown=lambda: 0,
+        )
+        with patch.object(device_module.ctypes, "CDLL", return_value=nvml):
+            result = device_module._probe_nvml_vram_for_identity(
+                "GPU-1111", (0, 1)
+            )
+        self.assertEqual(queried, [0, 1])
+        self.assertEqual(result, (8 * 1024**3, 3 * 1024**3))
+
+    def test_nvml_memory_failure_keeps_vram_unknown(self) -> None:
+        def memory(_handle: object, _info: object) -> int:
+            return 1
+
+        nvml = SimpleNamespace(
+            nvmlInit_v2=lambda: 0,
+            nvmlDeviceGetHandleByIndex_v2=lambda _index, _pointer: 0,
+            nvmlDeviceGetUUID=self._nvml_uuid_response(b"GPU-1111"),
+            nvmlDeviceGetMemoryInfo=memory,
+            nvmlShutdown=lambda: 0,
+        )
+        with patch.object(device_module.ctypes, "CDLL", return_value=nvml):
+            self.assertIsNone(device_module._probe_nvml_correlated_vram(1, "GPU-1111"))
+            self.assertIsNone(device_module._probe_fallback_vram_gb(
+                device_module.TorchRuntimeInfo("cuda", "RTX", None, True, 1, "GPU-1111")
+            ))
+
+    def test_nvml_accepts_correlated_uuid(self) -> None:
+        nvml = SimpleNamespace(
+            nvmlInit_v2=lambda: 0,
+            nvmlDeviceGetHandleByIndex_v2=lambda _index, _pointer: 0,
+            nvmlDeviceGetUUID=self._nvml_uuid_response(b"GPU-1111"),
+            nvmlDeviceGetMemoryInfo=self._nvml_memory_response(8 * 1024**3, 3 * 1024**3),
+            nvmlShutdown=lambda: 0,
+        )
+        with patch.object(device_module.ctypes, "CDLL", return_value=nvml):
+            result = device_module._probe_nvml_correlated_vram(1, "GPU-1111")
+        self.assertEqual(result, (8 * 1024**3, 3 * 1024**3))
+
+    def test_eviction_does_not_import_cuda_probe_for_non_nvidia(self) -> None:
+        info = device_module.DeviceInfo(
+            name="Intel Arc",
+            has_gpu=True,
+            onnx_provider="DmlExecutionProvider",
+            available_onnx_providers=("DmlExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=100.0,
+            ordinal=None,
+            device_identity="LUID-1",
+            dxgi_index=1,
+            acceleration_profile="windows-directml",
+        )
+        with patch.object(device_module, "get_free_vram_bytes") as probe:
+            self.assertFalse(device_module.should_evict_gpu_caches(info))
+        probe.assert_not_called()
 
 
 if __name__ == "__main__":

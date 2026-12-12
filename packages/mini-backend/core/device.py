@@ -74,16 +74,22 @@ import onnxruntime as ort  # noqa: E402  — requires the DLLs to be pre-loaded
 _add_nvidia_dll_directories()
 
 from core.device_vram import (  # noqa: E402
+    DxgiAdapterInfo,
     _com_vtable_fn,
     _detect_system_ram_gb,
     _DxgiAdapterDesc1,
     _Guid,
     _Luid,
     _NvmlMemory,
+    _nvml_indexes_for_identity,
+    _probe_dxgi_adapters,
     _probe_dxgi_best_adapter,
     _probe_dxgi_vram_bytes,
     _probe_fallback_vram_gb,
+    _probe_nvml_correlated_vram,
+    _probe_nvml_device,
     _probe_nvml_driver_version,
+    _probe_nvml_vram_for_identity,
     _probe_nvml_vram_info,
     _read_total_memory_gb,
     CUDA_EXACT_ARENA_THRESHOLD_GB,
@@ -104,10 +110,12 @@ from core.device_providers import (  # noqa: E402
     _LOW_VRAM_CUDA_PROVIDER_OPTIONS,
     _resolve_auto_profile,
     _resolve_forced_profile,
+    _resolve_cuda_device_indices,
     _resolve_provider_for_profile,
     _resolve_requested_profile,
     _coerce_torch_runtime_info,
     accelerator_identity,
+    is_torch_cuda_arch_supported,
     AccelerationProfile,
     build_cpu_device_info,
     build_device_payload,
@@ -119,6 +127,8 @@ from core.device_providers import (  # noqa: E402
     FrozenOnnxProviderSpec,
     PROFILE_PROVIDER_ORDER,
     VALID_ACCELERATION_PROFILES,
+    _select_torch_cuda_ordinal,
+    _torch_device_count,
 )
 
 # Original module-level globals the siblings look up through the facade.
