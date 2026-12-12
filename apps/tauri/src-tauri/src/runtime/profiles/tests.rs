@@ -2,6 +2,8 @@ use std::collections::HashSet;
 
 use base64::Engine;
 
+use crate::runtime::gpu::GpuAdapter;
+
 use super::archive::{estimate_runtime_install_required_bytes, is_retryable_error};
 use super::selection::{
     compatible_profiles, ensure_manifest_schema_v2, is_manifest_for_current_platform,
@@ -285,6 +287,16 @@ fn extraction_restores_the_executable_bit_from_zip_modes() {
     fs::remove_dir_all(&dir).ok();
 }
 
+fn gpu_adapter(index: u32, name: &str) -> GpuAdapter {
+    GpuAdapter {
+        enumeration_index: index,
+        vendor_id: None,
+        name: name.to_string(),
+        dedicated_memory_bytes: None,
+        device_identity: Some(format!("test:{index}")),
+    }
+}
+
 /// The profile sets the published manifests ship, per platform.
 fn published_manifest_profiles(platform: &str) -> HashSet<String> {
     let profiles: &[&str] = match platform {
@@ -310,7 +322,12 @@ fn saved_cpu_only_affects_startup_and_published_override_wins() {
             &published,
             env_override.map(str::to_string),
             saved.map(str::to_string),
-            || recommended_profile("linux", "x86_64", &["NVIDIA RTX 4070".into()], &published),
+            || recommended_profile(
+                "linux",
+                "x86_64",
+                &[gpu_adapter(0, "NVIDIA RTX 4070")],
+                &published,
+            ),
         )
     };
     assert_eq!(choose(None, None).as_deref(), Some("nvidia-cuda"));
@@ -329,7 +346,7 @@ fn recommends_only_profiles_published_for_the_platform() {
         recommended_profile(
             "linux",
             "x86_64",
-            &["AMD Radeon RX 7800 XT".to_string()],
+            &[gpu_adapter(0, "AMD Radeon RX 7800 XT")],
             &linux_profiles
         ),
         Some("cpu".to_string())
@@ -339,7 +356,10 @@ fn recommends_only_profiles_published_for_the_platform() {
         recommended_profile(
             "linux",
             "x86_64",
-            &["AMD Radeon RX 7800 XT".to_string(), "Intel UHD Graphics 770".to_string()],
+            &[
+                gpu_adapter(0, "AMD Radeon RX 7800 XT"),
+                gpu_adapter(1, "Intel UHD Graphics 770"),
+            ],
             &linux_profiles
         ),
         Some("intel-openvino".to_string())
@@ -349,7 +369,7 @@ fn recommends_only_profiles_published_for_the_platform() {
         recommended_profile(
             "linux",
             "x86_64",
-            &["NVIDIA GeForce RTX 4070".to_string()],
+            &[gpu_adapter(0, "NVIDIA GeForce RTX 4070")],
             &linux_profiles
         ),
         Some("nvidia-cuda".to_string())
@@ -359,7 +379,7 @@ fn recommends_only_profiles_published_for_the_platform() {
         recommended_profile(
             "linux",
             "x86_64",
-            &["AMD Radeon RX 7800 XT".to_string()],
+            &[gpu_adapter(0, "AMD Radeon RX 7800 XT")],
             &HashSet::from(["nvidia-cuda".to_string()])
         ),
         None
@@ -379,7 +399,7 @@ fn recommends_only_profiles_published_for_the_platform() {
         recommended_profile(
             "linux",
             "x86_64",
-            &["AMD Radeon RX 7800 XT".to_string()],
+            &[gpu_adapter(0, "AMD Radeon RX 7800 XT")],
             &amd_shard
         ),
         Some("amd-rocm".to_string())
@@ -393,7 +413,7 @@ fn published_manifests_never_recommend_an_unpublished_engine() {
         recommended_profile(
             "win32",
             "x86_64",
-            &["NVIDIA GeForce RTX 4070".to_string()],
+            &[gpu_adapter(0, "NVIDIA GeForce RTX 4070")],
             &published_manifest_profiles("win32")
         ),
         Some("nvidia-cuda".to_string())
@@ -402,7 +422,7 @@ fn published_manifests_never_recommend_an_unpublished_engine() {
         recommended_profile(
             "win32",
             "x86_64",
-            &["AMD Radeon RX 7800 XT".to_string()],
+            &[gpu_adapter(0, "AMD Radeon RX 7800 XT")],
             &published_manifest_profiles("win32")
         ),
         Some("windows-directml".to_string())
@@ -421,7 +441,7 @@ fn published_manifests_never_recommend_an_unpublished_engine() {
         recommended_profile(
             "linux",
             "x86_64",
-            &["AMD Radeon RX 7800 XT".to_string()],
+            &[gpu_adapter(0, "AMD Radeon RX 7800 XT")],
             &published_manifest_profiles("linux")
         ),
         Some("cpu".to_string())
@@ -429,16 +449,116 @@ fn published_manifests_never_recommend_an_unpublished_engine() {
 }
 
 #[test]
+fn ranks_physical_adapters_before_choosing_a_profile() {
+    let published = published_manifest_profiles("win32");
+
+    // Enumeration order does not decide: a modern NVIDIA card still wins when
+    // the legacy card is listed first.
+    let legacy_first = [
+        gpu_adapter(0, "NVIDIA GeForce GTX 1050 Ti"),
+        gpu_adapter(1, "NVIDIA GeForce RTX 5060"),
+    ];
+    let modern_first = [
+        gpu_adapter(0, "NVIDIA GeForce RTX 5060"),
+        gpu_adapter(1, "NVIDIA GeForce GTX 1050 Ti"),
+    ];
+    assert_eq!(
+        recommended_profile("win32", "x86_64", &legacy_first, &published).as_deref(),
+        Some("nvidia-cuda")
+    );
+    assert_eq!(
+        recommended_profile("win32", "x86_64", &modern_first, &published).as_deref(),
+        Some("nvidia-cuda")
+    );
+    assert_eq!(
+        recommended_profile("win32", "x86_64", &legacy_first[..1], &published).as_deref(),
+        Some("nvidia-cuda-legacy")
+    );
+    let legacy_only = HashSet::from(["nvidia-cuda-legacy".to_string(), "cpu".to_string()]);
+    assert_eq!(
+        recommended_profile("win32", "x86_64", &modern_first[..1], &legacy_only).as_deref(),
+        Some("cpu")
+    );
+    assert_eq!(
+        recommended_profile("win32", "x86_64", &modern_first, &legacy_only).as_deref(),
+        Some("nvidia-cuda-legacy")
+    );
+}
+
+#[test]
+fn mixed_vendors_have_stable_profile_priority() {
+    for (first, second) in [(0, 1), (1, 0)] {
+        let intel = GpuAdapter {
+            vendor_id: Some(0x8086),
+            ..gpu_adapter(first, "")
+        };
+        let nvidia = gpu_adapter(second, "NVIDIA GeForce RTX 5060");
+        let amd = gpu_adapter(first, "AMD Radeon RX 7800 XT");
+        assert_eq!(
+            compatible_profiles("win32", "x86_64", &[intel, nvidia.clone()]),
+            vec!["nvidia-cuda", "intel-openvino", "cpu"]
+        );
+        assert_eq!(
+            compatible_profiles("linux", "x86_64", &[amd, nvidia]),
+            vec!["nvidia-cuda", "amd-rocm", "cpu"]
+        );
+    }
+    assert_eq!(
+        compatible_profiles(
+            "win32",
+            "x86_64",
+            &[
+                gpu_adapter(0, "AMD Radeon RX 7800 XT"),
+                gpu_adapter(1, "Intel UHD Graphics 770"),
+            ]
+        ),
+        vec!["intel-openvino", "windows-directml", "cpu"]
+    );
+}
+
+#[test]
+fn ranks_distinct_identical_names_and_collapses_only_physical_drm_aliases() {
+    let mut cards = [
+        gpu_adapter(1, "AMD Radeon"),
+        gpu_adapter(3, "AMD Radeon"),
+    ];
+    cards[0].dedicated_memory_bytes = Some(4 << 30);
+    cards[1].dedicated_memory_bytes = Some(8 << 30);
+    assert_eq!(
+        super::selection::ranked_gpu_candidates("win32", &cards),
+        vec![(&cards[1], "windows-directml"), (&cards[0], "windows-directml")]
+    );
+    cards[1].device_identity = cards[0].device_identity.clone();
+    assert_eq!(
+        super::selection::ranked_gpu_candidates("linux", &cards),
+        vec![(&cards[0], "amd-rocm")]
+    );
+}
+
+#[test]
+fn missing_or_unknown_hardware_defaults_to_cpu() {
+    assert_eq!(compatible_profiles("linux", "x86_64", &[]), vec!["cpu"]);
+    assert_eq!(
+        compatible_profiles(
+            "win32",
+            "x86_64",
+            &[gpu_adapter(1, "Microsoft Basic Render Driver"), gpu_adapter(2, "")]
+        ),
+        vec!["cpu"]
+    );
+}
+
+#[test]
 fn compatible_profiles_cover_every_detected_hardware_family() {
     assert_eq!(
-        compatible_profiles("linux", "x86_64", &["AMD Radeon RX 7800 XT".to_string()]),
+        compatible_profiles("linux", "x86_64", &[gpu_adapter(0, "AMD Radeon RX 7800 XT")]),
         vec!["amd-rocm", "cpu"]
     );
     assert_eq!(
         compatible_profiles(
             "win32",
             "x86_64",
-            &["NVIDIA GeForce GTX 1060 6GB".to_string()]
+            &[gpu_adapter(0, "NVIDIA GeForce GTX 1060 6GB")]
         ),
         vec!["nvidia-cuda-legacy", "cpu"]
     );
@@ -446,7 +566,7 @@ fn compatible_profiles_cover_every_detected_hardware_family() {
         compatible_profiles(
             "win32",
             "x86_64",
-            &["NVIDIA GeForce RTX 4070".to_string()]
+            &[gpu_adapter(0, "NVIDIA GeForce RTX 4070")]
         ),
         vec!["nvidia-cuda", "cpu"]
     );
@@ -463,7 +583,7 @@ fn resolves_acceleration_profile_across_platforms() {
             "win32",
             "x86_64",
             None,
-            &["AMD Radeon RX 7800 XT".to_string()]
+            &[gpu_adapter(0, "AMD Radeon RX 7800 XT")]
         ),
         "windows-directml"
     );
@@ -472,7 +592,7 @@ fn resolves_acceleration_profile_across_platforms() {
             "linux",
             "x86_64",
             None,
-            &["AMD Radeon RX 7800 XT".to_string()]
+            &[gpu_adapter(0, "AMD Radeon RX 7800 XT")]
         ),
         "amd-rocm"
     );
@@ -481,7 +601,7 @@ fn resolves_acceleration_profile_across_platforms() {
             "win32",
             "x86_64",
             None,
-            &["NVIDIA GeForce GTX 1060 6GB".to_string()]
+            &[gpu_adapter(0, "NVIDIA GeForce GTX 1060 6GB")]
         ),
         "nvidia-cuda-legacy"
     );
@@ -490,7 +610,7 @@ fn resolves_acceleration_profile_across_platforms() {
             "win32",
             "x86_64",
             None,
-            &["NVIDIA GeForce RTX 4070".to_string()]
+            &[gpu_adapter(0, "NVIDIA GeForce RTX 4070")]
         ),
         "nvidia-cuda"
     );

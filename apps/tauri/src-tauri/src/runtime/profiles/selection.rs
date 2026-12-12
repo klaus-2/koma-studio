@@ -7,7 +7,7 @@ use std::{
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::runtime::gpu::{
-    collect_gpu_vendors, has_vendor_match, is_amd_vendor, is_intel_vendor,
+    GpuAdapter, collect_gpu_adapters, descriptor_for_adapter, is_amd_vendor, is_intel_vendor,
     is_legacy_nvidia_descriptor, is_nvidia_vendor, platform_key,
 };
 use crate::runtime::launch_manifest::resolve_spawnable_runtime_binary;
@@ -48,7 +48,7 @@ pub fn resolve_runtime_profile<R: Runtime>(
         platform_key(),
         env::consts::ARCH,
         override_profile.as_deref(),
-        &collect_gpu_vendors(),
+        &collect_gpu_adapters(),
     );
 
     if !silent {
@@ -100,9 +100,15 @@ pub fn read_runtime_selection<R: Runtime>(
     Ok(Some(parsed))
 }
 
-pub fn resolve_selected_runtime_binary_path<R: Runtime>(
+#[derive(Debug, Clone)]
+pub struct ResolvedSelectedRuntimeBinary {
+    pub program: PathBuf,
+    pub profile: String,
+}
+
+pub fn resolve_selected_runtime_binary<R: Runtime>(
     app: &AppHandle<R>,
-) -> Result<Option<PathBuf>, RuntimeError> {
+) -> Result<Option<ResolvedSelectedRuntimeBinary>, RuntimeError> {
     let Some(selection) = read_runtime_selection(app)? else {
         return Ok(None);
     };
@@ -112,7 +118,17 @@ pub fn resolve_selected_runtime_binary_path<R: Runtime>(
         &install_dir,
         &selection.profile,
         &selection.entry,
-    ))
+    )
+    .map(|program| ResolvedSelectedRuntimeBinary {
+        program,
+        profile: selection.profile,
+    }))
+}
+
+pub fn resolve_selected_runtime_binary_path<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<Option<PathBuf>, RuntimeError> {
+    Ok(resolve_selected_runtime_binary(app)?.map(|resolved| resolved.program))
 }
 
 pub fn runtime_install_dir<R: Runtime>(
@@ -139,34 +155,118 @@ pub fn normalize_profile_override(value: Option<String>) -> String {
     }
 }
 
-/// Profiles the detected hardware could run, most preferred first. `cpu` is
-/// always the last resort and the only universally safe option.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ProfilePreference {
+    ModernNvidia,
+    LegacyNvidia,
+    AmdRocm,
+    Intel,
+    Alternate,
+    Cpu,
+}
+
+fn profile_preference(profile: &str) -> ProfilePreference {
+    match profile {
+        "nvidia-cuda" => ProfilePreference::ModernNvidia,
+        "nvidia-cuda-legacy" => ProfilePreference::LegacyNvidia,
+        "amd-rocm" => ProfilePreference::AmdRocm,
+        "intel-openvino" => ProfilePreference::Intel,
+        "windows-directml" => ProfilePreference::Alternate,
+        _ => ProfilePreference::Cpu,
+    }
+}
+
+fn adapter_candidates(platform: &str, adapter: &GpuAdapter) -> Vec<&'static str> {
+    let descriptor = descriptor_for_adapter(adapter);
+    let mut candidates = Vec::new();
+    let nvidia = is_nvidia_vendor(&descriptor);
+    let intel = is_intel_vendor(&descriptor);
+    let amd = is_amd_vendor(&descriptor);
+    let legacy = platform == "win32" && is_legacy_nvidia_descriptor(&descriptor);
+    if nvidia {
+        candidates.push(if legacy {
+            "nvidia-cuda-legacy"
+        } else {
+            "nvidia-cuda"
+        });
+    }
+    if platform == "win32" && amd && !intel {
+        candidates.push("windows-directml");
+    }
+    if platform == "linux" && amd {
+        // Until an AMD Linux engine is qualified and published, this candidate
+        // is filtered by the manifest intersection in `recommended_profile`.
+        candidates.push("amd-rocm");
+    }
+    if intel {
+        candidates.push("intel-openvino");
+    }
+    candidates
+}
+
+/// Rank physical candidates before projecting them onto unique engine profiles.
 pub fn compatible_profiles(
     platform: &str,
     arch: &str,
-    gpu_vendors: &[String],
+    gpu_adapters: &[GpuAdapter],
 ) -> Vec<&'static str> {
-    let mut candidates: Vec<&'static str> = Vec::new();
+    // Apple Silicon has no DXGI or DRM inventory.
     if platform == "darwin" && arch == "aarch64" {
-        candidates.push("apple-mps");
+        return vec!["apple-mps", "cpu"];
     }
-    if platform == "win32" && has_vendor_match(gpu_vendors, is_legacy_nvidia_descriptor) {
-        // A legacy descriptor needs the legacy engine; the modern one is not a substitute.
-        candidates.push("nvidia-cuda-legacy");
-    } else if has_vendor_match(gpu_vendors, is_nvidia_vendor) {
-        candidates.push("nvidia-cuda");
+    let candidates = ranked_gpu_candidates(platform, gpu_adapters);
+    let mut profiles: Vec<_> = candidates.into_iter().map(|(_, profile)| profile).collect();
+    profiles.dedup();
+    profiles.push("cpu");
+    profiles
+}
+
+pub(super) fn ranked_gpu_candidates<'a>(
+    platform: &str,
+    gpu_adapters: &'a [GpuAdapter],
+) -> Vec<(&'a GpuAdapter, &'static str)> {
+    let mut candidates = Vec::new();
+    let adapters = collect_gpu_adapters_for_selection(platform, gpu_adapters);
+    for adapter in adapters {
+        for profile in adapter_candidates(platform, adapter) {
+            candidates.push((adapter, profile));
+        }
     }
-    if platform == "win32" && has_vendor_match(gpu_vendors, is_amd_vendor) {
-        candidates.push("windows-directml");
-    }
-    if platform == "linux" && has_vendor_match(gpu_vendors, is_amd_vendor) {
-        candidates.push("amd-rocm");
-    }
-    if has_vendor_match(gpu_vendors, is_intel_vendor) {
-        candidates.push("intel-openvino");
-    }
-    candidates.push("cpu");
+    candidates.sort_by_key(|(adapter, profile)| {
+        (
+            profile_preference(profile),
+            std::cmp::Reverse(adapter.dedicated_memory_bytes),
+            adapter.enumeration_index,
+        )
+    });
     candidates
+}
+
+/// Adapters in deterministic enumeration order. DRM entries for the same
+/// physical device are collapsed before selection; DXGI software adapters are
+/// already filtered at the source while original indices remain intact.
+fn collect_gpu_adapters_for_selection<'a>(
+    platform: &str,
+    gpu_adapters: &'a [GpuAdapter],
+) -> Vec<&'a GpuAdapter> {
+    let mut adapters = gpu_adapters.iter().collect::<Vec<_>>();
+    adapters.sort_by(|left, right| {
+        left.enumeration_index
+            .cmp(&right.enumeration_index)
+            .then_with(|| left.name.cmp(&right.name))
+    });
+    if platform == "linux" {
+        let mut seen_devices = HashSet::new();
+        adapters.retain(|adapter| {
+            seen_devices.insert(
+                adapter
+                    .device_identity
+                    .clone()
+                    .unwrap_or_else(|| format!("index:{}", adapter.enumeration_index)),
+            )
+        });
+    }
+    adapters
 }
 
 /// The automatic recommendation: the most preferred compatible profile that the
@@ -174,10 +274,10 @@ pub fn compatible_profiles(
 pub fn recommended_profile(
     platform: &str,
     arch: &str,
-    gpu_vendors: &[String],
+    gpu_adapters: &[GpuAdapter],
     published_profiles: &HashSet<String>,
 ) -> Option<String> {
-    compatible_profiles(platform, arch, gpu_vendors)
+    compatible_profiles(platform, arch, gpu_adapters)
         .into_iter()
         .find(|candidate| published_profiles.contains(*candidate))
         .map(str::to_string)
@@ -208,7 +308,7 @@ fn resolve_published_profile(published: &HashSet<String>, saved: Option<String>)
         published,
         env::var("MINI_BACKEND_ACCELERATION_PROFILE").ok(),
         saved,
-        || recommended_profile(platform_key(), env::consts::ARCH, &collect_gpu_vendors(), published),
+        || recommended_profile(platform_key(), env::consts::ARCH, &collect_gpu_adapters(), published),
     )
 }
 
@@ -230,7 +330,7 @@ pub fn resolve_acceleration_profile(
     platform: &str,
     arch: &str,
     override_profile: Option<&str>,
-    gpu_vendors: &[String],
+    gpu_adapters: &[GpuAdapter],
 ) -> String {
     if let Some(profile) = override_profile {
         let normalized = normalize_profile_override(Some(profile.to_string()));
@@ -238,25 +338,11 @@ pub fn resolve_acceleration_profile(
             return normalized;
         }
     }
-    if platform == "darwin" && arch == "aarch64" {
-        return "apple-mps".to_string();
-    }
-    if platform == "win32" && has_vendor_match(gpu_vendors, is_legacy_nvidia_descriptor) {
-        return "nvidia-cuda-legacy".to_string();
-    }
-    if has_vendor_match(gpu_vendors, is_nvidia_vendor) {
-        return "nvidia-cuda".to_string();
-    }
-    if platform == "win32" && has_vendor_match(gpu_vendors, is_amd_vendor) {
-        return "windows-directml".to_string();
-    }
-    if platform == "linux" && has_vendor_match(gpu_vendors, is_amd_vendor) {
-        return "amd-rocm".to_string();
-    }
-    if has_vendor_match(gpu_vendors, is_intel_vendor) {
-        return "intel-openvino".to_string();
-    }
-    "cpu".to_string()
+    compatible_profiles(platform, arch, gpu_adapters)
+        .into_iter()
+        .next()
+        .unwrap_or("cpu")
+        .to_string()
 }
 
 pub(super) fn resolve_manifest_url<R: Runtime>(

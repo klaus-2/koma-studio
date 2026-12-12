@@ -21,6 +21,7 @@ use self::{
 
 #[derive(Debug, Clone)]
 pub struct ActiveLayeredRuntime {
+    pub profile: String,
     pub engine_abi: String,
     pub engine_version: String,
     pub overlay_hash: String,
@@ -39,10 +40,11 @@ pub fn resolve_active_layered_runtime<R: Runtime>(
         return Ok(None);
     };
 
-    if let Some(profile) = expected_profile {
-        if !profile.eq_ignore_ascii_case("auto") && state.active_profile != profile {
-            return Ok(None);
-        }
+    if let Some(profile) = expected_profile
+        && !profile.eq_ignore_ascii_case("auto")
+        && state.active_profile != profile
+    {
+        return Ok(None);
     }
 
     let engine_dir = engine_install_dir(
@@ -51,6 +53,12 @@ pub fn resolve_active_layered_runtime<R: Runtime>(
         &state.engine_version,
         &state.active_profile,
     )?;
+    let profile = crate::runtime::profiles::normalize_profile_override(Some(
+        state.active_profile.clone(),
+    ));
+    if profile == "auto" {
+        return Ok(None);
+    }
     let python_rel = validate_safe_subpath(&state.python_entry)?;
     let python_bin = engine_dir.join(python_rel);
     if !python_bin.is_file() {
@@ -79,6 +87,7 @@ pub fn resolve_active_layered_runtime<R: Runtime>(
     }
 
     Ok(Some(ActiveLayeredRuntime {
+        profile,
         engine_abi: state.engine_abi,
         engine_version: state.engine_version,
         overlay_hash: state.active_overlay_hash,

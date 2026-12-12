@@ -134,6 +134,46 @@ fn serve_probe_rejects_a_missing_interpreter() {
 }
 
 #[test]
+fn spawn_profile_uses_effectively_installed_engine() {
+    use super::command_spec::resolve_packaged_command;
+    use crate::runtime::{layered::ActiveLayeredRuntime, profiles::ResolvedSelectedRuntimeBinary};
+
+    let root = tempfile::tempdir().unwrap();
+    let layered = ActiveLayeredRuntime {
+        profile: "cpu".into(),
+        engine_abi: "v1".into(),
+        engine_version: "1.0.0".into(),
+        overlay_hash: "12345678".into(),
+        python_bin: root.path().join("cpu/python"),
+        app_py: root.path().join("overlay/app.py"),
+        engine_dir: root.path().join("cpu"),
+        overlay_dir: root.path().join("overlay"),
+    };
+    let command = resolve_packaged_command("nvidia-cuda".into(), Some(layered), || {
+        panic!("an active engine must take precedence over stale legacy selection")
+    })
+    .unwrap();
+    assert_eq!(command.program, root.path().join("cpu/python"));
+    assert_eq!(command.requested_profile, "nvidia-cuda");
+    assert_eq!(command.profile, "cpu");
+
+    let legacy = resolve_packaged_command("cpu".into(), None, || {
+        Ok(Some(ResolvedSelectedRuntimeBinary {
+            program: root.path().join("legacy/mini-backend"),
+            profile: "nvidia-cuda".into(),
+        }))
+    })
+    .unwrap();
+    assert_eq!(legacy.program, root.path().join("legacy/mini-backend"));
+    assert_eq!(legacy.requested_profile, "cpu");
+    assert_eq!(legacy.profile, "nvidia-cuda");
+
+    let fallback = resolve_packaged_command("windows-directml".into(), None, || Ok(None)).unwrap();
+    assert_eq!(fallback.profile, "windows-directml");
+    assert_eq!(fallback.requested_profile, fallback.profile);
+}
+
+#[test]
 fn parses_configured_port_from_loopback_url() {
     assert_eq!(parse_configured_port("http://127.0.0.1:8001"), Some(8001));
     assert_eq!(parse_configured_port("http://127.0.0.1"), None);

@@ -1,9 +1,15 @@
-use std::{collections::HashSet, env, sync::OnceLock};
+use std::{env, sync::OnceLock};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GpuAdapter {
+    /// Original enumeration index. On Windows this is the DXGI ordinal and is
+    /// never reused as a CUDA/HIP device index.
+    pub enumeration_index: u32,
     pub vendor_id: Option<u32>,
     pub name: String,
+    pub dedicated_memory_bytes: Option<u64>,
+    /// Physical device identity from DRM when the kernel exposes it.
+    pub device_identity: Option<String>,
 }
 
 static GPU_ADAPTERS: OnceLock<Vec<GpuAdapter>> = OnceLock::new();
@@ -42,8 +48,13 @@ fn probe_platform_adapters() -> Vec<GpuAdapter> {
             .to_string();
         if !name.is_empty() || desc.VendorId != 0 {
             adapters.push(GpuAdapter {
+                enumeration_index: index,
                 vendor_id: Some(desc.VendorId),
                 name,
+                dedicated_memory_bytes: u64::try_from(desc.DedicatedVideoMemory)
+                    .ok()
+                    .filter(|bytes| *bytes > 0),
+                device_identity: Some(format!("dxgi-{index}")),
             });
         }
     }
@@ -52,21 +63,39 @@ fn probe_platform_adapters() -> Vec<GpuAdapter> {
 
 #[cfg(target_os = "linux")]
 fn probe_platform_adapters() -> Vec<GpuAdapter> {
-    use std::{fs, path::Path};
+    use std::{collections::HashSet, fs, path::Path};
 
     let drm_root = Path::new("/sys/class/drm");
     let Ok(entries) = fs::read_dir(drm_root) else {
         return Vec::new();
     };
-
     let mut adapters = Vec::new();
+    let mut cards = Vec::new();
     for entry in entries.flatten() {
         let card_name = entry.file_name();
         let card_str = card_name.to_string_lossy();
         if !card_str.starts_with("card") || card_str.contains('-') {
             continue;
         }
-        let device_dir = entry.path().join("device");
+        cards.push((card_str.into_owned(), entry.path()));
+    }
+    cards.sort_by(|left, right| {
+        let left_index = left.0.trim_start_matches("card").parse::<u32>().ok();
+        let right_index = right.0.trim_start_matches("card").parse::<u32>().ok();
+        left_index
+            .cmp(&right_index)
+            .then_with(|| left.0.cmp(&right.0))
+    });
+
+    let mut seen_devices = HashSet::new();
+    for (card_str, card_path) in cards {
+        let device_dir = card_path.join("device");
+        let Some(device_id) = fs::canonicalize(&device_dir).ok() else {
+            continue;
+        };
+        if !seen_devices.insert(device_id.clone()) {
+            continue;
+        }
         let Ok(raw_vendor) = fs::read_to_string(device_dir.join("vendor")) else {
             continue;
         };
@@ -81,9 +110,16 @@ fn probe_platform_adapters() -> Vec<GpuAdapter> {
                 .to_string()
         });
         if parsed_vendor.is_some() || !name.is_empty() {
+            let enumeration_index = card_str
+                .trim_start_matches("card")
+                .parse::<u32>()
+                .unwrap_or(u32::MAX);
             adapters.push(GpuAdapter {
+                enumeration_index,
                 vendor_id: parsed_vendor,
                 name,
+                dedicated_memory_bytes: None,
+                device_identity: Some(format!("drm-{}", device_id.to_string_lossy())),
             });
         }
     }
@@ -108,26 +144,22 @@ pub fn detect_gpu_adapters() -> &'static [GpuAdapter] {
     GPU_ADAPTERS.get_or_init(probe_platform_adapters).as_slice()
 }
 
-pub(super) fn collect_gpu_vendors() -> Vec<String> {
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for adapter in detect_gpu_adapters() {
-        let trimmed = adapter.name.trim();
-        let entry = match canonical_vendor_token(adapter.vendor_id) {
-            Some(vendor) if !trimmed.to_ascii_lowercase().contains(vendor) => {
-                if trimmed.is_empty() {
-                    vendor.to_string()
-                } else {
-                    format!("{vendor} {trimmed}")
-                }
+pub(crate) fn descriptor_for_adapter(adapter: &GpuAdapter) -> String {
+    let trimmed = adapter.name.trim().to_ascii_lowercase();
+    match canonical_vendor_token(adapter.vendor_id) {
+        Some(vendor) if !trimmed.contains(vendor) => {
+            if trimmed.is_empty() {
+                vendor.to_string()
+            } else {
+                format!("{vendor} {trimmed}")
             }
-            _ => trimmed.to_string(),
-        };
-        if !entry.is_empty() && seen.insert(entry.clone()) {
-            out.push(entry);
         }
+        _ => trimmed,
     }
-    out
+}
+
+pub(super) fn collect_gpu_adapters() -> Vec<GpuAdapter> {
+    detect_gpu_adapters().to_vec()
 }
 
 pub(super) fn platform_key() -> &'static str {
@@ -137,13 +169,6 @@ pub(super) fn platform_key() -> &'static str {
         "linux" => "linux",
         other => other,
     }
-}
-
-pub(super) fn has_vendor_match(vendors: &[String], matcher: fn(&str) -> bool) -> bool {
-    vendors
-        .iter()
-        .map(|value| value.trim().to_ascii_lowercase())
-        .any(|value| matcher(&value))
 }
 
 pub(super) fn is_nvidia_vendor(vendor: &str) -> bool {
@@ -179,6 +204,29 @@ pub(super) fn is_intel_vendor(vendor: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adapter_descriptors_are_stable_lowercase_and_keep_vendor_identity() {
+        let adapter = |name: &str, vendor_id: Option<u32>| GpuAdapter {
+            enumeration_index: 0,
+            vendor_id,
+            name: name.to_string(),
+            dedicated_memory_bytes: None,
+            device_identity: Some("test:adapter".to_string()),
+        };
+        assert_eq!(
+            descriptor_for_adapter(&adapter("GeForce RTX 5060", Some(0x10de))),
+            "nvidia geforce rtx 5060"
+        );
+        assert_eq!(
+            descriptor_for_adapter(&adapter("", Some(0x8086))),
+            "intel"
+        );
+        assert_eq!(
+            descriptor_for_adapter(&adapter("Radeon RX 7800 XT", None)),
+            "radeon rx 7800 xt"
+        );
+    }
 
     #[test]
     fn legacy_pascal_matches_adapter_description_only() {

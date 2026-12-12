@@ -212,7 +212,7 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
             &app,
             &runtime_store,
             MiniBackendRuntimePatch {
-                requested_profile: Some(command_spec.profile.clone()),
+                requested_profile: Some(command_spec.requested_profile.clone()),
                 active_profile: Some(command_spec.profile.clone()),
                 source: Some("no-runtime-installed".to_string()),
                 status: Some("idle".to_string()),
@@ -238,7 +238,7 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
             &app,
             &runtime_store,
             MiniBackendRuntimePatch {
-                requested_profile: Some(command_spec.profile.clone()),
+                requested_profile: Some(command_spec.requested_profile.clone()),
                 active_profile: Some(command_spec.profile.clone()),
                 source: Some(command_spec.source.clone()),
                 status: Some("checking".to_string()),
@@ -330,7 +330,7 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
         &app,
         &runtime_store,
         MiniBackendRuntimePatch {
-            requested_profile: Some(command_spec.profile.clone()),
+            requested_profile: Some(command_spec.requested_profile.clone()),
             active_profile: Some(spawn_profile.clone()),
             source: Some(command_spec.source.clone()),
             install_dir: Some(

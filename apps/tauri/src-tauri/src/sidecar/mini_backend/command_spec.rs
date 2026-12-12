@@ -6,8 +6,10 @@ use std::{
 
 use tauri::{AppHandle, Manager, Runtime};
 
+use crate::runtime::layered::{ActiveLayeredRuntime, resolve_active_layered_runtime};
 use crate::runtime::profiles::{
-    MiniBackendRuntimeStore, resolve_runtime_profile, resolve_selected_runtime_binary_path,
+    MiniBackendRuntimeStore, ResolvedSelectedRuntimeBinary, RuntimeError, resolve_runtime_profile,
+    resolve_selected_runtime_binary,
 };
 
 pub(crate) const NO_RUNTIME_INSTALLED_SOURCE: &str = "no-runtime-installed";
@@ -24,6 +26,7 @@ pub(crate) struct MiniBackendCommandSpec {
     pub(crate) program: PathBuf,
     pub(crate) args: Vec<String>,
     pub(crate) cwd: PathBuf,
+    pub(crate) requested_profile: String,
     pub(crate) profile: String,
     pub(crate) source: String,
     pub(crate) install_dir: Option<PathBuf>,
@@ -54,12 +57,12 @@ pub(crate) fn resolve_mini_backend_command<R: Runtime>(
     app: &AppHandle<R>,
     runtime_store: &MiniBackendRuntimeStore,
 ) -> Result<MiniBackendCommandSpec, String> {
-    let profile = resolve_runtime_profile(app, runtime_store, false, false)?;
+    let requested_profile = resolve_runtime_profile(app, runtime_store, false, false)?;
     if cfg!(debug_assertions) {
         let project_root = resolve_project_root()?;
         let backend_root = project_root.join("packages").join("mini-backend");
         let app_root = project_root.join("apps").join("tauri");
-        let runtime = resolve_dev_python_runtime(&profile, &app_root);
+        let runtime = resolve_dev_python_runtime(&requested_profile, &app_root);
         let app_path = backend_root.join("app.py");
         return Ok(MiniBackendCommandSpec {
             program: runtime.0,
@@ -69,7 +72,8 @@ pub(crate) fn resolve_mini_backend_command<R: Runtime>(
                 .chain([path_to_string(&app_path)])
                 .collect(),
             cwd: backend_root.clone(),
-            profile,
+            requested_profile: requested_profile.clone(),
+            profile: requested_profile,
             source: "bundled-core".to_string(),
             install_dir: app_path.parent().map(Path::to_path_buf),
             version: Some(env!("CARGO_PKG_VERSION").to_string()),
@@ -78,9 +82,19 @@ pub(crate) fn resolve_mini_backend_command<R: Runtime>(
         });
     }
 
-    if let Some(layered) =
-        crate::runtime::layered::resolve_active_layered_runtime(app, Some(&profile))?
-    {
+    resolve_packaged_command(
+        requested_profile,
+        resolve_active_layered_runtime(app, None)?,
+        || resolve_selected_runtime_binary(app),
+    )
+}
+
+pub(super) fn resolve_packaged_command(
+    requested_profile: String,
+    layered: Option<ActiveLayeredRuntime>,
+    resolve_legacy: impl FnOnce() -> Result<Option<ResolvedSelectedRuntimeBinary>, RuntimeError>,
+) -> Result<MiniBackendCommandSpec, String> {
+    if let Some(layered) = layered {
         let short_hash = &layered.overlay_hash[..layered.overlay_hash.len().min(8)];
         let overlay_str = path_to_string(&layered.overlay_dir);
         let installed_manifest =
@@ -93,7 +107,8 @@ pub(crate) fn resolve_mini_backend_command<R: Runtime>(
                 path_to_string(&layered.app_py),
             ],
             cwd: layered.overlay_dir,
-            profile,
+            requested_profile,
+            profile: layered.profile,
             source: "downloaded-runtime".to_string(),
             install_dir: Some(layered.engine_dir),
             version: Some(format!(
@@ -120,17 +135,19 @@ pub(crate) fn resolve_mini_backend_command<R: Runtime>(
         });
     }
 
-    if let Some(selected_binary) = resolve_selected_runtime_binary_path(app)? {
+    if let Some(selected) = resolve_legacy()? {
         return Ok(MiniBackendCommandSpec {
-            program: selected_binary.clone(),
+            program: selected.program.clone(),
             args: Vec::new(),
-            cwd: selected_binary
+            cwd: selected
+                .program
                 .parent()
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| PathBuf::from(".")),
-            profile,
+            requested_profile,
+            profile: selected.profile,
             source: "downloaded-runtime".to_string(),
-            install_dir: selected_binary.parent().map(Path::to_path_buf),
+            install_dir: selected.program.parent().map(Path::to_path_buf),
             version: None,
             use_sidecar: false,
             extra_env: Vec::new(),
@@ -145,7 +162,8 @@ pub(crate) fn resolve_mini_backend_command<R: Runtime>(
                 .ok()
                 .and_then(|path| path.parent().map(Path::to_path_buf))
                 .unwrap_or_else(|| PathBuf::from(".")),
-            profile,
+            requested_profile: requested_profile.clone(),
+            profile: requested_profile,
             source: NO_RUNTIME_INSTALLED_SOURCE.to_string(),
             install_dir: None,
             version: None,
@@ -161,7 +179,8 @@ pub(crate) fn resolve_mini_backend_command<R: Runtime>(
             .ok()
             .and_then(|path| path.parent().map(Path::to_path_buf))
             .unwrap_or_else(|| PathBuf::from(".")),
-        profile,
+        requested_profile: requested_profile.clone(),
+        profile: requested_profile,
         source: "bundled-core".to_string(),
         install_dir: None,
         version: Some(env!("CARGO_PKG_VERSION").to_string()),
