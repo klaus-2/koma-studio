@@ -4,8 +4,9 @@ use base64::Engine;
 
 use super::archive::{estimate_runtime_install_required_bytes, is_retryable_error};
 use super::selection::{
-    ensure_manifest_schema_v2, is_manifest_for_current_platform, list_artifact_options, node_arch,
-    node_platform, normalize_profile_override, resolve_acceleration_profile,
+    compatible_profiles, ensure_manifest_schema_v2, is_manifest_for_current_platform,
+    list_artifact_options, node_arch, node_platform, normalize_profile_override,
+    preferred_published_profile, recommended_profile, resolve_acceleration_profile,
     resolve_manifest_url_for_platform,
 };
 use super::types::{
@@ -129,6 +130,17 @@ fn schema_v2_rejects_empty_and_malformed_part_digests() {
         ensure_manifest_schema_v2(&unsafe_file),
         Err(RuntimeError::Integrity(_))
     ));
+}
+
+#[test]
+fn legacy_profile_must_match_its_key_and_manifest_target() {
+    let mut manifest = sample_manifest();
+    ensure_manifest_schema_v2(&manifest).unwrap();
+    manifest.profiles.get_mut("cpu").unwrap().profile = "nvidia-cuda".to_string();
+    assert!(ensure_manifest_schema_v2(&manifest).is_err());
+    manifest.profiles.get_mut("cpu").unwrap().profile = "cpu".to_string();
+    manifest.platform = "linux".to_string();
+    assert!(ensure_manifest_schema_v2(&manifest).is_err());
 }
 
 #[test]
@@ -271,6 +283,177 @@ fn extraction_restores_the_executable_bit_from_zip_modes() {
     assert_eq!(mode & 0o111, 0o111, "the entry must stay executable");
 
     fs::remove_dir_all(&dir).ok();
+}
+
+/// The profile sets the published manifests ship, per platform.
+fn published_manifest_profiles(platform: &str) -> HashSet<String> {
+    let profiles: &[&str] = match platform {
+        "win32" => &[
+            "cpu",
+            "intel-openvino",
+            "nvidia-cuda",
+            "nvidia-cuda-legacy",
+            "windows-directml",
+        ],
+        "linux" => &["cpu", "intel-openvino", "nvidia-cuda"],
+        "darwin" => &["apple-mps", "cpu"],
+        _ => &["cpu"],
+    };
+    profiles.iter().map(|profile| (*profile).to_string()).collect()
+}
+
+#[test]
+fn saved_cpu_only_affects_startup_and_published_override_wins() {
+    let published = published_manifest_profiles("linux");
+    let choose = |env_override: Option<&str>, saved: Option<&str>| {
+        preferred_published_profile(
+            &published,
+            env_override.map(str::to_string),
+            saved.map(str::to_string),
+            || recommended_profile("linux", "x86_64", &["NVIDIA RTX 4070".into()], &published),
+        )
+    };
+    assert_eq!(choose(None, None).as_deref(), Some("nvidia-cuda"));
+    assert_eq!(choose(None, Some("cpu")).as_deref(), Some("cpu"));
+    assert_eq!(choose(Some("amd-rocm"), Some("cpu")).as_deref(), Some("cpu"));
+    assert_eq!(choose(Some("NVIDIA-CUDA"), Some("cpu")).as_deref(), Some("nvidia-cuda"));
+    assert_eq!(choose(None, Some("amd-rocm")).as_deref(), Some("nvidia-cuda"));
+}
+
+#[test]
+fn recommends_only_profiles_published_for_the_platform() {
+    let linux_profiles = published_manifest_profiles("linux");
+
+    // AMD Linux without a published shard falls back to CPU.
+    assert_eq!(
+        recommended_profile(
+            "linux",
+            "x86_64",
+            &["AMD Radeon RX 7800 XT".to_string()],
+            &linux_profiles
+        ),
+        Some("cpu".to_string())
+    );
+    // An Intel iGPU is preferred over CPU when the manifest publishes it.
+    assert_eq!(
+        recommended_profile(
+            "linux",
+            "x86_64",
+            &["AMD Radeon RX 7800 XT".to_string(), "Intel UHD Graphics 770".to_string()],
+            &linux_profiles
+        ),
+        Some("intel-openvino".to_string())
+    );
+    // A published candidate is kept as-is.
+    assert_eq!(
+        recommended_profile(
+            "linux",
+            "x86_64",
+            &["NVIDIA GeForce RTX 4070".to_string()],
+            &linux_profiles
+        ),
+        Some("nvidia-cuda".to_string())
+    );
+    // Nothing is recommended when the manifest publishes no safe option.
+    assert_eq!(
+        recommended_profile(
+            "linux",
+            "x86_64",
+            &["AMD Radeon RX 7800 XT".to_string()],
+            &HashSet::from(["nvidia-cuda".to_string()])
+        ),
+        None
+    );
+    assert_eq!(
+        recommended_profile("linux", "x86_64", &[], &HashSet::new()),
+        None
+    );
+
+    // With an eligible AMD shard published, the simulation allows AMD.
+    let amd_shard = HashSet::from([
+        "cpu".to_string(),
+        "amd-rocm".to_string(),
+        "nvidia-cuda".to_string(),
+    ]);
+    assert_eq!(
+        recommended_profile(
+            "linux",
+            "x86_64",
+            &["AMD Radeon RX 7800 XT".to_string()],
+            &amd_shard
+        ),
+        Some("amd-rocm".to_string())
+    );
+}
+
+#[test]
+fn published_manifests_never_recommend_an_unpublished_engine() {
+    // Every published platform recommends an engine the manifest actually ships.
+    assert_eq!(
+        recommended_profile(
+            "win32",
+            "x86_64",
+            &["NVIDIA GeForce RTX 4070".to_string()],
+            &published_manifest_profiles("win32")
+        ),
+        Some("nvidia-cuda".to_string())
+    );
+    assert_eq!(
+        recommended_profile(
+            "win32",
+            "x86_64",
+            &["AMD Radeon RX 7800 XT".to_string()],
+            &published_manifest_profiles("win32")
+        ),
+        Some("windows-directml".to_string())
+    );
+    assert_eq!(
+        recommended_profile(
+            "darwin",
+            "aarch64",
+            &[],
+            &published_manifest_profiles("darwin")
+        ),
+        Some("apple-mps".to_string())
+    );
+    // Linux publishes no AMD shard, so an AMD card is recommended CPU.
+    assert_eq!(
+        recommended_profile(
+            "linux",
+            "x86_64",
+            &["AMD Radeon RX 7800 XT".to_string()],
+            &published_manifest_profiles("linux")
+        ),
+        Some("cpu".to_string())
+    );
+}
+
+#[test]
+fn compatible_profiles_cover_every_detected_hardware_family() {
+    assert_eq!(
+        compatible_profiles("linux", "x86_64", &["AMD Radeon RX 7800 XT".to_string()]),
+        vec!["amd-rocm", "cpu"]
+    );
+    assert_eq!(
+        compatible_profiles(
+            "win32",
+            "x86_64",
+            &["NVIDIA GeForce GTX 1060 6GB".to_string()]
+        ),
+        vec!["nvidia-cuda-legacy", "cpu"]
+    );
+    assert_eq!(
+        compatible_profiles(
+            "win32",
+            "x86_64",
+            &["NVIDIA GeForce RTX 4070".to_string()]
+        ),
+        vec!["nvidia-cuda", "cpu"]
+    );
+    assert_eq!(
+        compatible_profiles("darwin", "aarch64", &[]),
+        vec!["apple-mps", "cpu"]
+    );
 }
 
 #[test]

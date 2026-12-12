@@ -30,7 +30,8 @@ use super::shared::{
 pub use super::shared::patch_runtime_state;
 use selection::{
     ensure_manifest_schema_v2, format_runtime_fallback_reason, is_manifest_for_current_platform,
-    list_artifact_options, normalize_profile_override, resolve_manifest_url, runtime_install_dir,
+    list_artifact_options, normalize_profile_override, patch_resolving_profile, resolve_manifest_url,
+    resolve_recommended_profile, resolve_startup_profile, runtime_install_dir,
 };
 pub use selection::{resolve_runtime_profile, resolve_selected_runtime_binary_path};
 use types::{MiniBackendRuntimeArtifactManifest, MiniBackendRuntimeInstallResult};

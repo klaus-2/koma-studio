@@ -52,24 +52,34 @@ pub fn resolve_runtime_profile<R: Runtime>(
     );
 
     if !silent {
-        let _ = patch_runtime_state(
-            app,
-            store,
-            MiniBackendRuntimePatch {
-                status: Some("resolving".to_string()),
-                status_message: Some(Some(
-                    "Detecting the best local runtime profile.".to_string(),
-                )),
-                requested_profile: Some(profile.clone()),
-                attempt: Some(0),
-                max_attempts: Some(0),
-                progress: Some(None),
-                ..Default::default()
-            },
-        );
+        patch_resolving_profile(app, store, &profile);
     }
 
     Ok(profile)
+}
+
+/// Announces the profile being resolved so the UI shows the profile that will
+/// actually be installed.
+pub(super) fn patch_resolving_profile<R: Runtime>(
+    app: &AppHandle<R>,
+    store: &MiniBackendRuntimeStore,
+    profile: &str,
+) {
+    let _ = patch_runtime_state(
+        app,
+        store,
+        MiniBackendRuntimePatch {
+            status: Some("resolving".to_string()),
+            status_message: Some(Some(
+                "Detecting the best local runtime profile.".to_string(),
+            )),
+            requested_profile: Some(profile.to_string()),
+            attempt: Some(0),
+            max_attempts: Some(0),
+            progress: Some(None),
+            ..Default::default()
+        },
+    );
 }
 
 pub fn read_runtime_selection<R: Runtime>(
@@ -127,6 +137,93 @@ pub fn normalize_profile_override(value: Option<String>) -> String {
     } else {
         "auto".to_string()
     }
+}
+
+/// Profiles the detected hardware could run, most preferred first. `cpu` is
+/// always the last resort and the only universally safe option.
+pub fn compatible_profiles(
+    platform: &str,
+    arch: &str,
+    gpu_vendors: &[String],
+) -> Vec<&'static str> {
+    let mut candidates: Vec<&'static str> = Vec::new();
+    if platform == "darwin" && arch == "aarch64" {
+        candidates.push("apple-mps");
+    }
+    if platform == "win32" && has_vendor_match(gpu_vendors, is_legacy_nvidia_descriptor) {
+        // A legacy descriptor needs the legacy engine; the modern one is not a substitute.
+        candidates.push("nvidia-cuda-legacy");
+    } else if has_vendor_match(gpu_vendors, is_nvidia_vendor) {
+        candidates.push("nvidia-cuda");
+    }
+    if platform == "win32" && has_vendor_match(gpu_vendors, is_amd_vendor) {
+        candidates.push("windows-directml");
+    }
+    if platform == "linux" && has_vendor_match(gpu_vendors, is_amd_vendor) {
+        candidates.push("amd-rocm");
+    }
+    if has_vendor_match(gpu_vendors, is_intel_vendor) {
+        candidates.push("intel-openvino");
+    }
+    candidates.push("cpu");
+    candidates
+}
+
+/// The automatic recommendation: the most preferred compatible profile that the
+/// validated manifest actually publishes. `None` when nothing safe is published.
+pub fn recommended_profile(
+    platform: &str,
+    arch: &str,
+    gpu_vendors: &[String],
+    published_profiles: &HashSet<String>,
+) -> Option<String> {
+    compatible_profiles(platform, arch, gpu_vendors)
+        .into_iter()
+        .find(|candidate| published_profiles.contains(*candidate))
+        .map(str::to_string)
+}
+
+/// Profile to install for the automatic flows (artifact listing, recommended
+/// install). A valid environment override wins when the manifest publishes it;
+/// the saved selection is deliberately not consulted here.
+pub fn resolve_recommended_profile(published_profiles: &HashSet<String>) -> Option<String> {
+    resolve_published_profile(published_profiles, None)
+}
+
+/// Profile to install on first boot. The saved selection is respected while the
+/// manifest still publishes it; otherwise the automatic recommendation applies.
+pub fn resolve_startup_profile<R: Runtime>(
+    app: &AppHandle<R>,
+    published_profiles: &HashSet<String>,
+) -> Option<String> {
+    let saved = read_runtime_selection(app)
+        .ok()
+        .flatten()
+        .map(|value| value.profile);
+    resolve_published_profile(published_profiles, saved)
+}
+
+fn resolve_published_profile(published: &HashSet<String>, saved: Option<String>) -> Option<String> {
+    preferred_published_profile(
+        published,
+        env::var("MINI_BACKEND_ACCELERATION_PROFILE").ok(),
+        saved,
+        || recommended_profile(platform_key(), env::consts::ARCH, &collect_gpu_vendors(), published),
+    )
+}
+
+pub(super) fn preferred_published_profile(
+    published: &HashSet<String>,
+    env_override: Option<String>,
+    saved: Option<String>,
+    automatic: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    [env_override, saved]
+        .into_iter()
+        .flatten()
+        .map(|profile| normalize_profile_override(Some(profile)))
+        .find(|profile| profile != "auto" && published.contains(profile))
+        .or_else(automatic)
 }
 
 pub fn resolve_acceleration_profile(
@@ -192,6 +289,14 @@ pub fn ensure_manifest_schema_v2(
         )));
     }
     for (profile_name, record) in &manifest.profiles {
+        if profile_name != &record.profile
+            || record.platform != manifest.platform
+            || record.arch != manifest.arch
+        {
+            return Err(RuntimeError::Integrity(format!(
+                "Runtime profile {profile_name} does not match its manifest target"
+            )));
+        }
         if record.parts.is_empty() {
             return Err(RuntimeError::Integrity(format!(
                 "runtime profile {profile_name} has no artifact parts"

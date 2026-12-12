@@ -5,7 +5,7 @@ use crate::runtime::layered::{
         install_layered_runtime_from_manifest, list_layered_artifact_options,
         reconcile_startup_overlay,
     },
-    manifest::runtimes_root_dir,
+    manifest::{LayeredRuntimeManifest, runtimes_root_dir},
     resolve_active_layered_runtime,
 };
 use crate::runtime::manifest_trust::{
@@ -13,12 +13,88 @@ use crate::runtime::manifest_trust::{
     verify_fetched_manifest_signature,
 };
 
+/// The runtime manifest already validated for this platform/architecture. It is
+/// fetched once per operation so that evaluating a candidate profile never
+/// triggers a second manifest download.
+enum ValidatedManifest {
+    Layered {
+        url: String,
+        manifest: Box<LayeredRuntimeManifest>,
+    },
+    Legacy {
+        url: String,
+        manifest: MiniBackendRuntimeArtifactManifest,
+    },
+}
+
+impl ValidatedManifest {
+    /// Profiles this manifest actually publishes for the running platform.
+    fn published_profiles(&self) -> HashSet<String> {
+        match self {
+            Self::Layered { manifest, .. } => manifest.profiles.keys().cloned().collect(),
+            Self::Legacy { manifest, .. } => manifest.profiles.keys().cloned().collect(),
+        }
+    }
+}
+
+/// Fetches and validates the manifest for this platform. `None` when no
+/// manifest is published, the network is unavailable, or the manifest does not
+/// belong to this platform/architecture.
+async fn fetch_validated_manifest<R: Runtime>(
+    app: &AppHandle<R>,
+    store: &MiniBackendRuntimeStore,
+    silent: bool,
+) -> Result<Option<ValidatedManifest>, RuntimeError> {
+    let platform_mismatch = |url: String, platform: &str, arch: &str| {
+        let message = format!(
+            "Runtime manifest platform mismatch: manifest is {}/{}, build is {}/{}.",
+            platform,
+            arch,
+            node_platform(),
+            node_arch()
+        );
+        if !silent {
+            patch_runtime_state(
+                app,
+                store,
+                MiniBackendRuntimePatch {
+                    status: Some("fallback".to_string()),
+                    status_message: Some(Some(message.clone())),
+                    runtime_manifest_url: Some(Some(url)),
+                    last_error: Some(Some(message)),
+                    ..Default::default()
+                },
+            )?;
+        }
+        Ok(None)
+    };
+    if let LayeredManifestFetch::Found(url, manifest) =
+        fetch_layered_manifest(app, store, silent).await?
+    {
+        if manifest.platform != node_platform() || manifest.arch != node_arch() {
+            return platform_mismatch(url, &manifest.platform, &manifest.arch);
+        }
+        return Ok(Some(ValidatedManifest::Layered { url, manifest }));
+    }
+
+    let Some(url) = resolve_manifest_url(app)? else {
+        return Ok(None);
+    };
+    let Some(manifest) = read_runtime_manifest(app, store, &url, silent).await? else {
+        return Ok(None);
+    };
+    if !is_manifest_for_current_platform(&manifest) {
+        return platform_mismatch(url, &manifest.platform, &manifest.arch);
+    }
+    Ok(Some(ValidatedManifest::Legacy { url, manifest }))
+}
+
 pub(super) async fn install_recommended_runtime<R: Runtime>(
     app: &AppHandle<R>,
     store: &MiniBackendRuntimeStore,
 ) -> Result<MiniBackendRuntimeInstallResult, RuntimeError> {
-    let profile = resolve_runtime_profile(app, store, false, false)?;
     if cfg!(debug_assertions) {
+        let profile = resolve_runtime_profile(app, store, false, false)?;
         set_manual_install_blocked(app, store, "dev-only-unavailable", &profile)?;
         return Ok(install_result(
             false,
@@ -26,6 +102,38 @@ pub(super) async fn install_recommended_runtime<R: Runtime>(
             "runtime_manual_install_dev_only_unavailable",
         ));
     }
+
+    let manifest = fetch_validated_manifest(app, store, false).await?;
+    let Some(manifest) = manifest else {
+        let reason = snapshot_runtime_state(app, store)?
+            .last_error
+            .unwrap_or_else(|| "runtime_manual_install_manifest_unavailable".to_string());
+        return Ok(install_result(false, "auto", &reason));
+    };
+    let published = manifest.published_profiles();
+    let Some(profile) = resolve_recommended_profile(&published) else {
+        patch_runtime_state(
+            app,
+            store,
+            MiniBackendRuntimePatch {
+                status: Some("fallback".to_string()),
+                status_message: Some(Some(
+                    "No runtime engine published for this platform is compatible with this device."
+                        .to_string(),
+                )),
+                last_error: Some(Some(
+                    "No runtime profile published for this platform is compatible with this device."
+                        .to_string(),
+                )),
+                ..Default::default()
+            },
+        )?;
+        return Ok(install_result(
+            false,
+            "auto",
+            "runtime_manual_install_profile_unavailable",
+        ));
+    };
     if profile == "cpu" && crate::sidecar::mini_backend::embedded_mini_backend_enabled() {
         set_manual_install_blocked(app, store, "cpu-not-required", &profile)?;
         return Ok(install_result(
@@ -35,7 +143,7 @@ pub(super) async fn install_recommended_runtime<R: Runtime>(
         ));
     }
 
-    install_and_restart(app, store, &profile, true).await
+    install_and_restart(app, store, &manifest, &profile, true).await
 }
 
 pub(super) async fn install_runtime_profile<R: Runtime>(
@@ -60,7 +168,15 @@ pub(super) async fn install_runtime_profile<R: Runtime>(
         ));
     }
 
-    install_and_restart(app, store, &profile, true).await
+    let manifest = fetch_validated_manifest(app, store, false).await?;
+    let Some(manifest) = manifest else {
+        let reason = snapshot_runtime_state(app, store)?
+            .last_error
+            .unwrap_or_else(|| "runtime_manual_install_manifest_unavailable".to_string());
+        return Ok(install_result(false, &profile, &reason));
+    };
+
+    install_and_restart(app, store, &manifest, &profile, true).await
 }
 
 pub(crate) async fn ensure_startup_runtime<R: Runtime>(
@@ -79,13 +195,20 @@ pub(crate) async fn ensure_startup_runtime<R: Runtime>(
         return Ok(false);
     };
 
-    let profile = resolve_runtime_profile(app, store, false, false)?;
-    if install_startup_runtime_selection(app, store, &profile).await? {
-        return Ok(true);
-    }
-
-    if profile != "cpu" && install_startup_runtime_selection(app, store, "cpu").await? {
-        return Ok(true);
+    let manifest = fetch_validated_manifest(app, store, false).await?;
+    if let Some(manifest) = manifest {
+        let published = manifest.published_profiles();
+        if let Some(profile) = resolve_startup_profile(app, &published) {
+            if install_startup_runtime_selection(app, store, &manifest, &profile).await? {
+                return Ok(true);
+            }
+            if profile != "cpu"
+                && published.contains("cpu")
+                && install_startup_runtime_selection(app, store, &manifest, "cpu").await?
+            {
+                return Ok(true);
+            }
+        }
     }
 
     // Only fall back to a pre-1.4.0 legacy PyInstaller runtime if layered installation could
@@ -109,9 +232,7 @@ pub(crate) async fn ensure_startup_runtime<R: Runtime>(
         MiniBackendRuntimePatch {
             status: Some("error".to_string()),
             status_message: Some(Some(message.to_string())),
-            requested_profile: Some(profile),
-            active_profile: Some("cpu".to_string()),
-            source: Some("downloaded-runtime".to_string()),
+            source: Some("no-runtime-installed".to_string()),
             last_error: Some(Some(message.to_string())),
             progress: Some(None),
             ..Default::default()
@@ -123,9 +244,11 @@ pub(crate) async fn ensure_startup_runtime<R: Runtime>(
 async fn install_startup_runtime_selection<R: Runtime>(
     app: &AppHandle<R>,
     store: &MiniBackendRuntimeStore,
+    manifest: &ValidatedManifest,
     profile: &str,
 ) -> Result<bool, RuntimeError> {
-    let Some(installed) = ensure_downloaded_runtime(app, store, profile, true).await? else {
+    let Some(installed) = ensure_downloaded_runtime(app, store, manifest, profile, true).await?
+    else {
         return Ok(false);
     };
 
@@ -143,11 +266,12 @@ async fn install_startup_runtime_selection<R: Runtime>(
 async fn install_and_restart<R: Runtime>(
     app: &AppHandle<R>,
     store: &MiniBackendRuntimeStore,
+    manifest: &ValidatedManifest,
     profile: &str,
     allow_cpu_download: bool,
 ) -> Result<MiniBackendRuntimeInstallResult, RuntimeError> {
     let Some(installed) =
-        ensure_downloaded_runtime(app, store, profile, allow_cpu_download).await?
+        ensure_downloaded_runtime(app, store, manifest, profile, allow_cpu_download).await?
     else {
         let reason = snapshot_runtime_state(app, store)?
             .last_error
@@ -189,6 +313,7 @@ struct InstalledRuntime {
 async fn ensure_downloaded_runtime<R: Runtime>(
     app: &AppHandle<R>,
     store: &MiniBackendRuntimeStore,
+    manifest: &ValidatedManifest,
     profile: &str,
     allow_cpu_download: bool,
 ) -> Result<Option<InstalledRuntime>, RuntimeError> {
@@ -196,25 +321,27 @@ async fn ensure_downloaded_runtime<R: Runtime>(
         return Ok(None);
     }
 
-    match fetch_layered_manifest(app, store, false).await? {
-        LayeredManifestFetch::Found(manifest_url, manifest) => {
-            return Ok(
-                install_layered_runtime_from_manifest(app, store, &manifest_url, &manifest, profile)
-                    .await?
-                    .map(|(version, entry)| InstalledRuntime { version, entry }),
-            );
+    patch_resolving_profile(app, store, profile);
+    match manifest {
+        ValidatedManifest::Layered { url, manifest } => {
+            Ok(install_layered_runtime_from_manifest(app, store, url, manifest, profile)
+                .await?
+                .map(|(version, entry)| InstalledRuntime { version, entry }))
         }
-        LayeredManifestFetch::NotFound => {}
+        ValidatedManifest::Legacy { url, manifest } => {
+            install_legacy_runtime_from_manifest(app, store, url, manifest, profile).await
+        }
     }
+}
 
-    let manifest_url = match resolve_manifest_url(app)? {
-        Some(url) => url,
-        None => return Ok(None),
-    };
-    let Some(manifest) = read_runtime_manifest(app, store, false).await? else {
-        return Ok(None);
-    };
-
+/// Installs a profile from the legacy (schema v2) artifact manifest.
+async fn install_legacy_runtime_from_manifest<R: Runtime>(
+    app: &AppHandle<R>,
+    store: &MiniBackendRuntimeStore,
+    manifest_url: &str,
+    manifest: &MiniBackendRuntimeArtifactManifest,
+    profile: &str,
+) -> Result<Option<InstalledRuntime>, RuntimeError> {
     let fail_to_fallback = |message: String| -> Result<Option<InstalledRuntime>, RuntimeError> {
         patch_runtime_state(
             app,
@@ -222,23 +349,13 @@ async fn ensure_downloaded_runtime<R: Runtime>(
             MiniBackendRuntimePatch {
                 status: Some("fallback".to_string()),
                 status_message: Some(Some(message.clone())),
-                runtime_manifest_url: Some(Some(manifest_url.clone())),
+                runtime_manifest_url: Some(Some(manifest_url.to_string())),
                 last_error: Some(Some(message)),
                 ..Default::default()
             },
         )?;
         Ok(None)
     };
-
-    if !is_manifest_for_current_platform(&manifest) {
-        return fail_to_fallback(format!(
-            "Runtime manifest platform mismatch: manifest is {}/{}, build is {}/{}.",
-            manifest.platform,
-            manifest.arch,
-            node_platform(),
-            node_arch()
-        ));
-    }
 
     let Some(record) = manifest.profiles.get(profile).cloned() else {
         return fail_to_fallback(format!("Runtime profile not available in manifest: {profile}"));
@@ -248,7 +365,7 @@ async fn ensure_downloaded_runtime<R: Runtime>(
     validate_manifest_relative_path(&record.entry)?;
     for part in &record.parts {
         validate_manifest_relative_path(&part.file)?;
-        ensure_runtime_archive_url(&manifest_url, &part.url)?;
+        ensure_runtime_archive_url(manifest_url, &part.url)?;
     }
     let install_dir = runtime_install_dir(app, &manifest.version, profile)?;
     let binary_path = install_dir.join(&record.entry);
@@ -265,7 +382,7 @@ async fn ensure_downloaded_runtime<R: Runtime>(
                 requested_profile: Some(profile.to_string()),
                 active_profile: Some(profile.to_string()),
                 source: Some("downloaded-runtime".to_string()),
-                runtime_manifest_url: Some(Some(manifest_url)),
+                runtime_manifest_url: Some(Some(manifest_url.to_string())),
                 runtime_archive_url: Some(Some(archive_url)),
                 install_dir: Some(Some(install_dir.to_string_lossy().to_string())),
                 version: Some(Some(manifest.version.clone())),
@@ -279,7 +396,7 @@ async fn ensure_downloaded_runtime<R: Runtime>(
             },
         )?;
         return Ok(Some(InstalledRuntime {
-            version: manifest.version,
+            version: manifest.version.clone(),
             entry: record.entry,
         }));
     }
@@ -416,7 +533,7 @@ async fn ensure_downloaded_runtime<R: Runtime>(
                     requested_profile: Some(profile.to_string()),
                     active_profile: Some(profile.to_string()),
                     source: Some("downloaded-runtime".to_string()),
-                    runtime_manifest_url: Some(Some(manifest_url)),
+                    runtime_manifest_url: Some(Some(manifest_url.to_string())),
                     runtime_archive_url: Some(Some(archive_url)),
                     install_dir: Some(Some(install_dir.to_string_lossy().to_string())),
                     version: Some(Some(manifest.version.clone())),
@@ -435,7 +552,7 @@ async fn ensure_downloaded_runtime<R: Runtime>(
                 let _ = fs::remove_file(part_path);
             }
             Ok(Some(InstalledRuntime {
-                version: manifest.version,
+                version: manifest.version.clone(),
                 entry: record.entry,
             }))
         }
@@ -449,10 +566,10 @@ async fn ensure_downloaded_runtime<R: Runtime>(
                     requested_profile: Some(profile.to_string()),
                     active_profile: Some("cpu".to_string()),
                     source: Some("bundled-core".to_string()),
-                    runtime_manifest_url: Some(Some(manifest_url)),
+                    runtime_manifest_url: Some(Some(manifest_url.to_string())),
                     runtime_archive_url: Some(Some(archive_url)),
                     install_dir: Some(None),
-                    version: Some(Some(manifest.version)),
+                    version: Some(Some(manifest.version.clone())),
                     last_error: Some(Some(message.clone())),
                     status: Some("fallback".to_string()),
                     status_message: Some(Some(format!(
@@ -472,56 +589,55 @@ pub(super) async fn list_runtime_artifacts<R: Runtime>(
     app: &AppHandle<R>,
     store: &MiniBackendRuntimeStore,
 ) -> Result<Vec<MiniBackendRuntimeArtifactOption>, RuntimeError> {
-    if let LayeredManifestFetch::Found(_url, manifest) =
-        fetch_layered_manifest(app, store, true).await?
-    {
-        if manifest.platform != node_platform() || manifest.arch != node_arch() {
-            return Ok(Vec::new());
-        }
-        let recommended = resolve_runtime_profile(app, store, true, true)?;
-        let root = runtimes_root_dir(app)?;
-        return Ok(list_layered_artifact_options(
-            &root,
-            &manifest,
-            Some(&recommended),
-        ));
-    }
-
-    let Some(manifest) = read_runtime_manifest(app, store, true).await? else {
+    let Some(manifest) = fetch_validated_manifest(app, store, true).await? else {
         return Ok(Vec::new());
     };
-    if !is_manifest_for_current_platform(&manifest) {
-        return Ok(Vec::new());
-    }
-    let recommended = resolve_runtime_profile(app, store, true, true)?;
-    let installed_profiles = manifest
-        .profiles
-        .values()
-        .filter(|record| {
-            runtime_install_dir(app, &manifest.version, &record.profile)
-                .map(|dir| {
-                    resolve_spawnable_runtime_binary(&dir, &record.profile, &record.entry).is_some()
-                })
-                .unwrap_or(false)
-        })
-        .map(|record| record.profile.clone())
-        .collect::<HashSet<_>>();
+    let published = manifest.published_profiles();
+    let recommended = resolve_recommended_profile(&published);
 
-    Ok(list_artifact_options(
-        &manifest,
-        Some(&recommended),
-        &installed_profiles,
-    ))
+    match manifest {
+        ValidatedManifest::Layered { manifest, .. } => {
+            let root = runtimes_root_dir(app)?;
+            Ok(list_layered_artifact_options(
+                &root,
+                &manifest,
+                recommended.as_deref(),
+            ))
+        }
+        ValidatedManifest::Legacy { manifest, .. } => {
+            let installed_profiles = manifest
+                .profiles
+                .values()
+                .filter(|record| {
+                    runtime_install_dir(app, &manifest.version, &record.profile)
+                        .map(|dir| {
+                            resolve_spawnable_runtime_binary(
+                                &dir,
+                                &record.profile,
+                                &record.entry,
+                            )
+                            .is_some()
+                        })
+                        .unwrap_or(false)
+                })
+                .map(|record| record.profile.clone())
+                .collect::<HashSet<_>>();
+
+            Ok(list_artifact_options(
+                &manifest,
+                recommended.as_deref(),
+                &installed_profiles,
+            ))
+        }
+    }
 }
 
 async fn read_runtime_manifest<R: Runtime>(
     app: &AppHandle<R>,
     store: &MiniBackendRuntimeStore,
+    manifest_url: &str,
     silent: bool,
 ) -> Result<Option<MiniBackendRuntimeArtifactManifest>, RuntimeError> {
-    let Some(manifest_url) = resolve_manifest_url(app)? else {
-        return Ok(None);
-    };
     if !silent {
         patch_runtime_state(
             app,
@@ -529,7 +645,7 @@ async fn read_runtime_manifest<R: Runtime>(
             MiniBackendRuntimePatch {
                 status: Some("checking".to_string()),
                 status_message: Some(Some("Checking runtime artifact manifest.".to_string())),
-                runtime_manifest_url: Some(Some(manifest_url.clone())),
+                runtime_manifest_url: Some(Some(manifest_url.to_string())),
                 ..Default::default()
             },
         )?;
@@ -539,14 +655,14 @@ async fn read_runtime_manifest<R: Runtime>(
         .map_err(|error| RuntimeError::Message(error.to_string()))?;
     for attempt in 1..=RUNTIME_DOWNLOAD_RETRY_COUNT + 1 {
         match client
-            .get(&manifest_url)
+            .get(manifest_url)
             .timeout(Duration::from_secs(30))
             .send()
             .await
         {
             Ok(response) if response.status().is_success() => {
                 let body = response.text().await?;
-                verify_fetched_manifest_signature(&client, &manifest_url, body.as_bytes()).await?;
+                verify_fetched_manifest_signature(&client, manifest_url, body.as_bytes()).await?;
                 let manifest: MiniBackendRuntimeArtifactManifest = serde_json::from_str(&body)?;
                 ensure_manifest_schema_v2(&manifest)?;
                 return Ok(Some(manifest));

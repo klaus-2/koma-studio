@@ -15,6 +15,27 @@ fn install_result_populates_fields_consistently() {
 }
 
 #[test]
+fn validated_manifest_publishes_only_its_own_profiles() {
+    let raw = include_str!("fixtures/mini-backend-manifest-v2.golden.json");
+    let mut manifest: MiniBackendRuntimeArtifactManifest = serde_json::from_str(raw).unwrap();
+    for record in manifest.profiles.values_mut() {
+        for part in &mut record.parts {
+            part.sha512 = general_purpose::STANDARD.encode([0xab_u8; 64]);
+        }
+    }
+    ensure_manifest_schema_v2(&manifest).unwrap();
+    let manifest = ValidatedManifest::Legacy {
+        url: "https://example.com/mini-backend-latest-win32-x64.json".to_string(),
+        manifest,
+    };
+
+    assert_eq!(
+        manifest.published_profiles(),
+        HashSet::from(["cpu".to_string(), "nvidia-cuda".to_string()])
+    );
+}
+
+#[test]
 fn validate_manifest_relative_path_rejects_traversal_and_absolute_paths() {
     assert!(validate_manifest_relative_path("1.4.0").is_ok());
     assert!(validate_manifest_relative_path("koma-mini-backend.exe").is_ok());

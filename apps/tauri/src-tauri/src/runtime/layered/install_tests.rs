@@ -212,6 +212,39 @@ fn list_layered_artifact_options_reports_order_sizes_installed_and_recommended()
 }
 
 #[test]
+fn layered_profile_must_match_its_key_and_manifest_target() {
+    let mut manifest = sample_manifest();
+    ensure_layered_profile_targets(&manifest).unwrap();
+    manifest.profiles.get_mut("cpu").unwrap().profile = "nvidia-cuda".to_string();
+    assert!(ensure_layered_profile_targets(&manifest).is_err());
+    manifest.profiles.get_mut("cpu").unwrap().profile = "cpu".to_string();
+    manifest.arch = "arm64".to_string();
+    assert!(ensure_layered_profile_targets(&manifest).is_err());
+}
+
+#[test]
+fn list_layered_artifact_options_marks_only_a_published_recommendation() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = sample_manifest();
+
+    let options = list_layered_artifact_options(dir.path(), &manifest, Some("nvidia-cuda"));
+    assert_eq!(options.iter().filter(|entry| entry.recommended).count(), 1);
+    assert!(
+        options
+            .iter()
+            .any(|entry| entry.recommended && entry.profile == "nvidia-cuda")
+    );
+
+    // A profile the manifest does not publish can never be recommended.
+    let options = list_layered_artifact_options(dir.path(), &manifest, Some("amd-rocm"));
+    assert_eq!(options.iter().filter(|entry| entry.recommended).count(), 0);
+
+    // Without a safe option nothing is recommended.
+    let options = list_layered_artifact_options(dir.path(), &manifest, None);
+    assert_eq!(options.iter().filter(|entry| entry.recommended).count(), 0);
+}
+
+#[test]
 fn overlay_swap_replaces_active_dir_and_failed_checksum_keeps_it() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

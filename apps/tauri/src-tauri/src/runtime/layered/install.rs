@@ -93,6 +93,7 @@ pub(crate) async fn fetch_layered_manifest<R: Runtime>(
                 verify_fetched_manifest_signature(&client, &manifest_url, body.as_bytes()).await?;
                 let manifest: LayeredRuntimeManifest = serde_json::from_str(&body)?;
                 ensure_manifest_schema_v3(&manifest)?;
+                ensure_layered_profile_targets(&manifest)?;
                 return Ok(LayeredManifestFetch::Found(
                     manifest_url,
                     Box::new(manifest),
@@ -155,6 +156,20 @@ pub(crate) async fn fetch_layered_manifest<R: Runtime>(
     }
 
     Ok(LayeredManifestFetch::NotFound)
+}
+
+fn ensure_layered_profile_targets(manifest: &LayeredRuntimeManifest) -> Result<(), RuntimeError> {
+    for (name, record) in &manifest.profiles {
+        if name != &record.profile
+            || record.platform != manifest.platform
+            || record.arch != manifest.arch
+        {
+            return Err(RuntimeError::Integrity(format!(
+                "Layered runtime profile {name} does not match its manifest target"
+            )));
+        }
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -538,7 +553,12 @@ pub(crate) async fn install_layered_runtime_from_manifest<R: Runtime>(
     }
 
     let Some(record) = manifest.profiles.get(profile).cloned() else {
-        let message = format!("Runtime profile not available in manifest: {profile}");
+        let mut published = manifest.profiles.keys().map(String::as_str).collect::<Vec<_>>();
+        published.sort_unstable();
+        let message = format!(
+            "Runtime profile not available in manifest: {profile}. Published profiles: {}.",
+            published.join(", ")
+        );
         patch_runtime_state(
             app,
             store,
