@@ -3,6 +3,7 @@ import { AlertTriangle, Cpu, Rocket, Zap, type LucideIcon } from 'lucide-react';
 
 import type { DesktopMiniBackendRuntimeState } from '../../types';
 import { useI18n } from '../../i18n';
+import type { TranslationKey } from '../../i18n/messages';
 import type { RuntimeExecutionNotice, StatusMessageTone } from '../../types/dashboard.types';
 import type { AioDeviceInfo } from '../../models/aioStageCatalog';
 import { deriveAioFooterProcessingLabel } from '../../pages/dashboard/hooks/aio-snapshot-state';
@@ -12,6 +13,12 @@ import { useStatusStore } from '../../pages/dashboard/stores/status-store';
 import { useUiShellStore } from '../../pages/dashboard/stores/ui-shell-store';
 import { useWorkspacePersistenceStore } from '../../pages/dashboard/stores/workspace-persistence-store';
 import type { FooterMemoryMeterData } from './footer/FooterMemoryMeter';
+import {
+  formatRuntimeProfileCompactLabel,
+  formatRuntimeProfileLabel,
+  isKnownRuntimeProfile,
+  type KnownRuntimeProfile,
+} from '../runtime/runtime-profile-selection';
 
 export interface DashboardFooterProps {
   statusMessage?: string;
@@ -52,6 +59,64 @@ export interface RuntimeBadgeInfo {
   icon: LucideIcon;
 }
 
+interface ActiveProfileBadgeMeta {
+  readonly tone: RuntimeBadgeTone;
+  readonly titleKey: TranslationKey;
+  readonly detailKey: TranslationKey;
+  readonly icon: LucideIcon;
+}
+
+const ACTIVE_PROFILE_BADGE_META: Readonly<Record<KnownRuntimeProfile, ActiveProfileBadgeMeta>> = {
+  'nvidia-tensorrt': {
+    tone: 'tensorrt',
+    titleKey: 'dashboard.footer.runtime.tensorrt.title',
+    detailKey: 'dashboard.footer.runtime.tensorrt.detail',
+    icon: Rocket,
+  },
+  'nvidia-cuda': {
+    tone: 'cuda',
+    titleKey: 'dashboard.footer.runtime.cuda.title',
+    detailKey: 'dashboard.footer.runtime.cuda.detail',
+    icon: Zap,
+  },
+  'nvidia-cuda-legacy': {
+    tone: 'legacy',
+    titleKey: 'dashboard.footer.runtime.legacy.title',
+    detailKey: 'dashboard.footer.runtime.legacy.detail',
+    icon: Cpu,
+  },
+  'intel-openvino': {
+    tone: 'openvino',
+    titleKey: 'dashboard.footer.runtime.openvino.title',
+    detailKey: 'dashboard.footer.runtime.openvino.detail',
+    icon: Cpu,
+  },
+  'windows-directml': {
+    tone: 'openvino',
+    titleKey: 'dashboard.footer.runtime.directml.title',
+    detailKey: 'dashboard.footer.runtime.directml.detail',
+    icon: Zap,
+  },
+  'apple-mps': {
+    tone: 'cuda',
+    titleKey: 'dashboard.footer.runtime.mps.title',
+    detailKey: 'dashboard.footer.runtime.mps.detail',
+    icon: Zap,
+  },
+  'amd-rocm': {
+    tone: 'cuda',
+    titleKey: 'dashboard.footer.runtime.rocm.title',
+    detailKey: 'dashboard.footer.runtime.rocm.detail',
+    icon: Zap,
+  },
+  cpu: {
+    tone: 'cpu',
+    titleKey: 'dashboard.footer.runtime.cpu.title',
+    detailKey: 'dashboard.footer.runtime.cpu.detail',
+    icon: Cpu,
+  },
+};
+
 export function formatRuntimeBytes(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return '0 B';
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -64,21 +129,7 @@ export function formatRuntimeBytes(value: number): string {
   return `${size.toFixed(size >= 10 || unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
 }
 
-export function formatProfileLabel(profile: string): string {
-  switch (profile) {
-    case 'nvidia-cuda':
-      return 'CUDA';
-    case 'nvidia-cuda-legacy':
-      return 'CUDA Legacy';
-    case 'nvidia-tensorrt':
-      return 'TensorRT';
-    case 'intel-openvino':
-      return 'OpenVINO';
-    case 'cpu':
-    default:
-      return 'CPU';
-  }
-}
+export { formatRuntimeProfileCompactLabel as formatProfileLabel } from '../runtime/runtime-profile-selection';
 
 export function useDashboardFooterData(props: DashboardFooterProps) {
   const { t, translateDynamic, localeTag } = useI18n();
@@ -142,38 +193,62 @@ export function useDashboardFooterData(props: DashboardFooterProps) {
 
   const { miniBackendRuntimeState, aioDeviceInfo } = props;
 
+  const effectiveActiveProfile = ((): string | null => {
+    if (aioDeviceInfo?.active_profile) {
+      return aioDeviceInfo.active_profile;
+    }
+    if (aioDeviceInfo && aioDeviceInfo.has_gpu === false) {
+      return 'cpu';
+    }
+    return miniBackendRuntimeState?.activeProfile ?? aioDeviceInfo?.profile ?? null;
+  })();
+
+  const effectiveFallbackReason =
+    miniBackendRuntimeState?.lastError?.trim() ||
+    aioDeviceInfo?.fallback_reason?.trim() ||
+    null;
+
   const gpuInfoLabel = ((): string | null => {
-    const gpuName = miniBackendRuntimeState?.gpuName ?? aioDeviceInfo?.name;
-    const vramGb = miniBackendRuntimeState?.vramGb ?? aioDeviceInfo?.vram_gb;
-    const activeProfile = miniBackendRuntimeState?.activeProfile;
-    if (!gpuName && !activeProfile) return null;
-    if (gpuName) return vramGb ? `${gpuName} (${vramGb} GB VRAM)` : gpuName;
-    if (activeProfile && activeProfile !== 'cpu') {
-      const profileNames: Record<string, string> = {
-        'nvidia-cuda': 'NVIDIA CUDA',
-        'nvidia-cuda-legacy': 'NVIDIA CUDA Legacy',
-        'nvidia-tensorrt': 'NVIDIA TensorRT',
-        'amd-rocm': 'AMD ROCm',
-        'intel-openvino': 'Intel OpenVINO',
-        'apple-mps': 'Apple Silicon GPU',
-      };
-      const label = profileNames[activeProfile] ?? activeProfile;
+    const rawGpuName = miniBackendRuntimeState?.gpuName ?? aioDeviceInfo?.name;
+    const gpuName = rawGpuName?.trim() || null;
+    const rawVramGb = miniBackendRuntimeState?.vramGb ?? aioDeviceInfo?.vram_gb;
+    const validVramGb =
+      typeof rawVramGb === 'number' && Number.isFinite(rawVramGb) && rawVramGb > 0
+        ? rawVramGb
+        : null;
+    if (!gpuName && !effectiveActiveProfile) return null;
+    if (gpuName) {
+      return validVramGb !== null ? `${gpuName} (${validVramGb} GB VRAM)` : gpuName;
+    }
+    if (effectiveActiveProfile && effectiveActiveProfile !== 'cpu') {
+      const label = formatRuntimeProfileLabel(effectiveActiveProfile);
       return miniBackendRuntimeState?.source === 'no-runtime-installed'
-        ? `Recommended profile: ${label}`
+        ? t('dashboard.footer.runtime.recommendedProfile', { profile: label })
         : label;
     }
-    return 'CPU';
+    return effectiveActiveProfile === 'cpu'
+      ? 'CPU'
+      : formatRuntimeProfileLabel(effectiveActiveProfile);
   })();
 
   const hasFallback =
     miniBackendRuntimeState?.status === 'fallback' ||
-    miniBackendRuntimeState?.requestedProfile !== miniBackendRuntimeState?.activeProfile;
+    (miniBackendRuntimeState !== null &&
+      miniBackendRuntimeState !== undefined &&
+      effectiveActiveProfile !== null &&
+      miniBackendRuntimeState.requestedProfile !== effectiveActiveProfile);
   const cpuWithGpuAvailable =
-    miniBackendRuntimeState?.activeProfile === 'cpu' && aioDeviceInfo?.has_gpu === true;
+    effectiveActiveProfile === 'cpu' && aioDeviceInfo?.has_gpu === true;
 
   const runtimeBadge = ((): RuntimeBadgeInfo | null => {
     if (!miniBackendRuntimeState) return null;
     const s = miniBackendRuntimeState.status;
+    const activeProfile = effectiveActiveProfile ?? miniBackendRuntimeState.activeProfile;
+    const mixedDetail =
+      effectiveFallbackReason && miniBackendRuntimeState.statusMessage
+        ? normalizeMessage(miniBackendRuntimeState.statusMessage)
+        : '';
+
     if (['resolving', 'checking', 'downloading', 'verifying', 'extracting'].includes(s)) {
       const progressLabel =
         s === 'downloading' && miniBackendRuntimeState.progress
@@ -199,7 +274,7 @@ export function useDashboardFooterData(props: DashboardFooterProps) {
         title: t('dashboard.footer.runtime.errorTitle'),
         detail:
           normalizeMessage(miniBackendRuntimeState.statusMessage) ||
-          miniBackendRuntimeState.lastError ||
+          effectiveFallbackReason ||
           t('dashboard.footer.runtime.errorDetail'),
         icon: AlertTriangle,
       };
@@ -214,8 +289,8 @@ export function useDashboardFooterData(props: DashboardFooterProps) {
         detail: cpuWithGpuAvailable
           ? t('dashboard.footer.runtime.cpuAlert.detail')
           : t('dashboard.footer.runtime.fallback.detail', {
-              requested: formatProfileLabel(miniBackendRuntimeState.requestedProfile),
-              active: formatProfileLabel(miniBackendRuntimeState.activeProfile),
+              requested: formatRuntimeProfileCompactLabel(miniBackendRuntimeState.requestedProfile),
+              active: formatRuntimeProfileCompactLabel(activeProfile),
             }),
         icon: AlertTriangle,
       };
@@ -231,52 +306,37 @@ export function useDashboardFooterData(props: DashboardFooterProps) {
         icon: AlertTriangle,
       };
     }
-    switch (miniBackendRuntimeState.activeProfile) {
-      case 'nvidia-tensorrt':
-        return {
-          label: 'TensorRT',
-          tone: 'tensorrt',
-          title: t('dashboard.footer.runtime.tensorrt.title'),
-          detail: t('dashboard.footer.runtime.tensorrt.detail'),
-          icon: Rocket,
-        };
-      case 'nvidia-cuda':
-        return {
-          label: 'CUDA',
-          tone: 'cuda',
-          title: t('dashboard.footer.runtime.cuda.title'),
-          detail: t('dashboard.footer.runtime.cuda.detail'),
-          icon: Zap,
-        };
-      case 'nvidia-cuda-legacy':
-        return {
-          label: t('dashboard.footer.runtime.legacy.label'),
-          tone: 'legacy',
-          title: t('dashboard.footer.runtime.legacy.title'),
-          detail: t('dashboard.footer.runtime.legacy.detail'),
-          icon: Cpu,
-        };
-      case 'intel-openvino':
-        return {
-          label: 'OpenVINO',
-          tone: 'openvino',
-          title: t('dashboard.footer.runtime.openvino.title'),
-          detail: t('dashboard.footer.runtime.openvino.detail'),
-          icon: Cpu,
-        };
-      default:
-        return {
-          label: 'CPU',
-          tone: 'cpu',
-          title: cpuWithGpuAvailable
-            ? t('dashboard.footer.runtime.cpuAlert.title')
-            : t('dashboard.footer.runtime.cpu.title'),
-          detail: cpuWithGpuAvailable
-            ? t('dashboard.footer.runtime.cpuAlert.detail')
-            : t('dashboard.footer.runtime.cpu.detail'),
-          icon: Cpu,
-        };
+    const label = formatRuntimeProfileCompactLabel(activeProfile);
+    if (activeProfile === 'cpu') {
+      return {
+        label,
+        tone: 'cpu',
+        title: cpuWithGpuAvailable
+          ? t('dashboard.footer.runtime.cpuAlert.title')
+          : t('dashboard.footer.runtime.cpu.title'),
+        detail: cpuWithGpuAvailable
+          ? t('dashboard.footer.runtime.cpuAlert.detail')
+          : t('dashboard.footer.runtime.cpu.detail'),
+        icon: Cpu,
+      };
     }
+    if (isKnownRuntimeProfile(activeProfile)) {
+      const meta = ACTIVE_PROFILE_BADGE_META[activeProfile];
+      return {
+        label,
+        tone: meta.tone,
+        title: t(meta.titleKey),
+        detail: mixedDetail || t(meta.detailKey),
+        icon: meta.icon,
+      };
+    }
+    return {
+      label,
+      tone: 'cpu',
+      title: t('dashboard.footer.runtime.unknown.title', { profile: label }),
+      detail: mixedDetail || t('dashboard.footer.runtime.unknown.detail', { profile: label }),
+      icon: Cpu,
+    };
   })();
 
   const showConfigCta = hasFallback && runtimeBadge?.tone === 'fallback';
@@ -297,6 +357,7 @@ export function useDashboardFooterData(props: DashboardFooterProps) {
     lastSavedLabel,
     runtimeSourceLabel,
     gpuInfoLabel,
+    effectiveFallbackReason,
     hasFallback,
     runtimeBadge,
     showConfigCta,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  aioDeviceInfoSchema,
   buildAioStageCatalog,
   DEFAULT_AIO_STAGE_OPTIONS,
   isStageOptionSelectable,
@@ -356,5 +357,55 @@ describe('translation service availability hydration', () => {
       (candidate) => candidate.key === 'style_classifier_8head',
     );
     expect(styleClassifier).toBeUndefined();
+  });
+});
+
+describe('aioDeviceInfoSchema', () => {
+  it('validates and preserves optional DirectML, WebGPU, active_profile and split capability flags', () => {
+    const parsed = aioDeviceInfoSchema.parse({
+      name: 'AMD Radeon RX 7800 XT',
+      has_gpu: true,
+      provider: 'DmlExecutionProvider',
+      vram_gb: 16,
+      profile: 'windows-directml',
+      active_profile: 'windows-directml',
+      fallback_reason: null,
+      available_providers: ['DmlExecutionProvider', 'CPUExecutionProvider'],
+      windows_directml_available: true,
+      webgpu_available: false,
+      torch_gpu_available: false,
+      onnx_gpu_available: true,
+      system_ram_gb: 32,
+      ram_bandwidth_gbs: 51.2,
+    });
+
+    expect(parsed.windows_directml_available).toBe(true);
+    expect(parsed.webgpu_available).toBe(false);
+    expect(parsed.active_profile).toBe('windows-directml');
+    expect(parsed.torch_gpu_available).toBe(false);
+    expect(parsed.onnx_gpu_available).toBe(true);
+    expect(parsed.ram_bandwidth_gbs).toBe(51.2);
+  });
+
+  it('rejects non-boolean DirectML and WebGPU flags', () => {
+    expect(() =>
+      aioDeviceInfoSchema.parse({
+        name: 'GPU',
+        has_gpu: true,
+        provider: 'DmlExecutionProvider',
+        vram_gb: 8,
+        windows_directml_available: 'yes',
+      }),
+    ).toThrow('Invalid AIO device info payload.');
+
+    expect(() =>
+      aioDeviceInfoSchema.parse({
+        name: 'GPU',
+        has_gpu: true,
+        provider: 'WebGpuExecutionProvider',
+        vram_gb: 8,
+        webgpu_available: 1,
+      }),
+    ).toThrow('Invalid AIO device info payload.');
   });
 });

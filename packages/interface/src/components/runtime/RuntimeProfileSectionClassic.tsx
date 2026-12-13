@@ -9,6 +9,7 @@ import type {
 } from "../../types";
 import { resolveRuntimeEngineUpdate } from "./runtime-banner-state";
 import { resolveRecommendedSelectableProfile } from "./runtime-profile-selection";
+import { formatRuntimeArtifactBytes as formatArtifactSize } from "./use-runtime-startup-toast";
 
 interface RuntimeProfileSectionProps {
   runtimeState: DesktopMiniBackendRuntimeState | null;
@@ -29,22 +30,6 @@ interface RuntimeProfileSectionProps {
   onCancelInstall?: () => void;
   formatRuntimeProfileLabel: (profile: string) => string;
 }
-
-const formatArtifactSize = (bytes: number): string => {
-  if (!Number.isFinite(bytes) || bytes <= 0) {
-    return "0 B";
-  }
-
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let value = bytes;
-  let unitIndex = 0;
-  while (value >= 1024 && unitIndex < units.length - 1) {
-    value /= 1024;
-    unitIndex += 1;
-  }
-
-  return `${value.toFixed(value >= 10 || unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
-};
 
 export const RuntimeProfileSectionClassic = ({
   runtimeState,
@@ -69,6 +54,12 @@ export const RuntimeProfileSectionClassic = ({
   const [engineUpdateStarting, setEngineUpdateStarting] = useState(false);
   const showManualSelector = runtimeArtifactsAvailable && manualArtifacts.length > 0;
   const selectedManualArtifact = manualArtifacts.find((entry) => entry.profile === selectedManualProfile) ?? null;
+  const installedArtifact = manualArtifacts.find((entry) => entry.installed) ?? null;
+  const installedProfile =
+    installedArtifact?.profile ??
+    (runtimeState?.source === "downloaded-runtime" && runtimeState.requestedProfile
+      ? runtimeState.requestedProfile
+      : null);
   const isManualInstallActive = runtimeInstallBusy || (runtimeInstallInProgress && runtimeInstallMode === "manual");
   const engineUpdate =
     !runtimeInstallBusy && !runtimeInstallInProgress
@@ -97,20 +88,34 @@ export const RuntimeProfileSectionClassic = ({
       <div className="koma-stg-grid">
         <div className="koma-stg-item">
           <span className="koma-stg-item__label">Recommended profile</span>
-          <span className="koma-stg-item__value">{formatRuntimeProfileLabel(recommendedProfile)}</span>
+          <span className="koma-stg-item__value">
+            {recommendedProfile ? formatRuntimeProfileLabel(recommendedProfile) : t("settings.runtime.profileUnavailable")}
+          </span>
+        </div>
+        <div className="koma-stg-item">
+          <span className="koma-stg-item__label">{t("settings.runtime.installedProfile")}</span>
+          <span className="koma-stg-item__value">
+            {installedProfile ? formatRuntimeProfileLabel(installedProfile) : t("settings.runtime.notInstalled")}
+          </span>
         </div>
         <div className="koma-stg-item">
           <span className="koma-stg-item__label">Active profile</span>
-          <span className="koma-stg-item__value">{formatRuntimeProfileLabel(runtimeState?.activeProfile ?? "cpu")}</span>
+          <span className="koma-stg-item__value">
+            {runtimeState?.activeProfile
+              ? formatRuntimeProfileLabel(runtimeState.activeProfile)
+              : t("settings.runtime.profileUnavailable")}
+          </span>
         </div>
         <div className="koma-stg-item">
           <span className="koma-stg-item__label">Runtime source</span>
           <span className="koma-stg-item__value">
-            {runtimeState?.version?.startsWith("engine-")
-              ? "Layered Python Engine"
-              : runtimeState?.source === "downloaded-runtime"
-                ? "Downloaded runtime"
-                : "Embedded core"}
+            {runtimeState?.source === "no-runtime-installed"
+              ? t("settings.runtime.notInstalled")
+              : runtimeState?.version?.startsWith("engine-")
+                ? "Layered Python Engine"
+                : runtimeState?.source === "downloaded-runtime"
+                  ? "Downloaded runtime"
+                  : "Embedded core"}
           </span>
         </div>
         <div className="koma-stg-item">
@@ -136,6 +141,11 @@ export const RuntimeProfileSectionClassic = ({
           {runtimeState.statusMessage}
         </p>
       )}
+      {runtimeState?.lastError && (
+        <p className="koma-stg-section__desc" style={{ marginTop: 6 }}>
+          {t("dashboard.footer.runtime.errorReason", { value: runtimeState.lastError })}
+        </p>
+      )}
 
       {runtimeState?.progress && (
         <div style={{ marginTop: 14 }}>
@@ -151,8 +161,12 @@ export const RuntimeProfileSectionClassic = ({
       <div className="koma-stg-actions koma-stg-actions--row" style={{ marginTop: 18 }}>
         <button
           type="button"
-          disabled={!showManualSelector || runtimeInstallBusy || runtimeInstallInProgress}
-          onClick={() => onUseRecommendedProfile(recommendedSelectableProfile)}
+          disabled={!showManualSelector || !recommendedSelectableProfile || runtimeInstallBusy || runtimeInstallInProgress}
+          onClick={() => {
+            if (recommendedSelectableProfile) {
+              onUseRecommendedProfile(recommendedSelectableProfile);
+            }
+          }}
           className="koma-btn koma-btn--ghost koma-btn--sm koma-runtime-profile__select-btn"
         >
           Use recommended profile

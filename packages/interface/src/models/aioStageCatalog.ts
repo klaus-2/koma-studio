@@ -53,6 +53,11 @@ const parseAioDeviceInfo = (value: unknown): AioDeviceInfo => {
       typeof value.profile === 'string'
     ) ||
     !(
+      value.active_profile === undefined ||
+      value.active_profile === null ||
+      typeof value.active_profile === 'string'
+    ) ||
+    !(
       value.fallback_reason === undefined ||
       value.fallback_reason === null ||
       typeof value.fallback_reason === 'string'
@@ -67,10 +72,19 @@ const parseAioDeviceInfo = (value: unknown): AioDeviceInfo => {
       value.system_ram_gb === null ||
       typeof value.system_ram_gb === 'number'
     ) ||
+    !(
+      value.ram_bandwidth_gbs === undefined ||
+      value.ram_bandwidth_gbs === null ||
+      typeof value.ram_bandwidth_gbs === 'number'
+    ) ||
     !isOptionalBoolean(value.nvidia_cuda_available) ||
     !isOptionalBoolean(value.nvidia_tensorrt_available) ||
     !isOptionalBoolean(value.intel_openvino_available) ||
-    !isOptionalBoolean(value.amd_rocm_available)
+    !isOptionalBoolean(value.amd_rocm_available) ||
+    !isOptionalBoolean(value.windows_directml_available) ||
+    !isOptionalBoolean(value.webgpu_available) ||
+    !isOptionalBoolean(value.torch_gpu_available) ||
+    !isOptionalBoolean(value.onnx_gpu_available)
   ) {
     throw new Error('Invalid AIO device info payload.');
   }
@@ -85,6 +99,9 @@ const parseAioDeviceInfo = (value: unknown): AioDeviceInfo => {
   if (typeof value.profile === 'string' || value.profile === null) {
     info.profile = value.profile;
   }
+  if (typeof value.active_profile === 'string' || value.active_profile === null) {
+    info.active_profile = value.active_profile;
+  }
   if (typeof value.fallback_reason === 'string' || value.fallback_reason === null) {
     info.fallback_reason = value.fallback_reason;
   }
@@ -93,6 +110,9 @@ const parseAioDeviceInfo = (value: unknown): AioDeviceInfo => {
   }
   if (typeof value.system_ram_gb === 'number' || value.system_ram_gb === null) {
     info.system_ram_gb = value.system_ram_gb;
+  }
+  if (typeof value.ram_bandwidth_gbs === 'number' || value.ram_bandwidth_gbs === null) {
+    info.ram_bandwidth_gbs = value.ram_bandwidth_gbs;
   }
   if (value.nvidia_cuda_available !== undefined) {
     info.nvidia_cuda_available = value.nvidia_cuda_available;
@@ -105,6 +125,18 @@ const parseAioDeviceInfo = (value: unknown): AioDeviceInfo => {
   }
   if (value.amd_rocm_available !== undefined) {
     info.amd_rocm_available = value.amd_rocm_available;
+  }
+  if (value.windows_directml_available !== undefined) {
+    info.windows_directml_available = value.windows_directml_available;
+  }
+  if (value.webgpu_available !== undefined) {
+    info.webgpu_available = value.webgpu_available;
+  }
+  if (value.torch_gpu_available !== undefined) {
+    info.torch_gpu_available = value.torch_gpu_available;
+  }
+  if (value.onnx_gpu_available !== undefined) {
+    info.onnx_gpu_available = value.onnx_gpu_available;
   }
 
   return info;

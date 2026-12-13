@@ -454,4 +454,10 @@ export const settingsMessages = {
   "settings.integrations.mcp.description": "Expose KOMA tools over Streamable HTTP on loopback for external AI agents.",
   "settings.integrations.mcp.enableLabel": "Enable local MCP server",
   "settings.integrations.mcp.endpointLabel": "Loopback endpoint",
+  "settings.runtime.installedProfile": "Installed profile",
+  "settings.runtime.notInstalled": "Not installed",
+  "settings.runtime.profileUnavailable": "Unavailable",
+  "settings.runtime.artifactsLoadError": "Could not load available runtime packages. Check your connection and try again.",
+  "settings.runtime.artifactsEmpty": "No runtime packages are available for this platform.",
+  "settings.runtime.selectValidProfile": "Select an available runtime profile before installing.",
 } as const;

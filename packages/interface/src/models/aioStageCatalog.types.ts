@@ -37,12 +37,17 @@ export interface AioDeviceInfo {
   provider: string;
   vram_gb: number | null;
   profile?: string | null;
+  active_profile?: string | null;
   fallback_reason?: string | null;
   available_providers?: string[];
   nvidia_cuda_available?: boolean;
   nvidia_tensorrt_available?: boolean;
   intel_openvino_available?: boolean;
   amd_rocm_available?: boolean;
+  windows_directml_available?: boolean;
+  webgpu_available?: boolean;
+  torch_gpu_available?: boolean;
+  onnx_gpu_available?: boolean;
   /** Total system RAM reported by the backend (GB); absent on older backends. */
   system_ram_gb?: number | null;
   /** Optional measured/inferred system RAM bandwidth (GB/s); absent on older backends. */

@@ -58,6 +58,7 @@ const DashboardFooterNoir: React.FC<DashboardFooterProps> = (props) => {
     lastSavedLabel,
     runtimeSourceLabel,
     gpuInfoLabel,
+    effectiveFallbackReason,
     runtimeBadge,
     showConfigCta,
   } = useDashboardFooterData(props);
@@ -160,7 +161,7 @@ const DashboardFooterNoir: React.FC<DashboardFooterProps> = (props) => {
                 <p className="font-mono text-[11px] text-paper-dim">{runtimeBadge.detail}</p>
                 {miniBackendRuntimeState && <p className="font-mono text-[10px] text-paper-dim">{t('dashboard.footer.runtime.source', { value: runtimeSourceLabel(miniBackendRuntimeState.source) })}</p>}
                 {miniBackendRuntimeState?.runtimeArchiveUrl && <p className="font-mono text-[10px] text-paper-dim">{t('dashboard.footer.runtime.remoteAvailable')}</p>}
-                {miniBackendRuntimeState?.lastError && <p className="font-mono text-[10px] text-crimson">{t('dashboard.footer.runtime.errorReason', { value: miniBackendRuntimeState.lastError })}</p>}
+                {effectiveFallbackReason && <p className="font-mono text-[10px] text-crimson">{t('dashboard.footer.runtime.errorReason', { value: effectiveFallbackReason })}</p>}
                 {miniBackendRuntimeState?.progress && (
                   <p className="font-mono text-[10px] text-azure">
                     {`${Math.round(miniBackendRuntimeState.progress.percent)}% · ${formatRuntimeBytes(miniBackendRuntimeState.progress.transferredBytes)} / ${formatRuntimeBytes(miniBackendRuntimeState.progress.totalBytes)}`}

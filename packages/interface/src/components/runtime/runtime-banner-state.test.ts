@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   buildRuntimeBannerToast,
   getRuntimeEngineUpdateDismissKey,
+  isConfirmedWindowsPlatform,
   resolveRuntimeEngineUpdate,
 } from "./runtime-banner-state.ts";
 import type { DesktopMiniBackendRuntimeState } from "../../types";
@@ -113,6 +114,7 @@ test("buildRuntimeBannerToast offers engine update or DirectML recovery", () => 
     false,
     undefined,
     "Win32",
+    { directmlAvailable: true, installEnabled: true },
   );
   assert.deepEqual(withUpdate?.action, {
     kind: "update-engine",
@@ -126,6 +128,7 @@ test("buildRuntimeBannerToast offers engine update or DirectML recovery", () => 
     false,
     undefined,
     "Win32",
+    { directmlAvailable: true, installEnabled: true },
   );
   assert.deepEqual(withoutUpdate?.action, {
     kind: "switch-directml",
@@ -133,8 +136,46 @@ test("buildRuntimeBannerToast offers engine update or DirectML recovery", () => 
     labelKey: "runtime.fallback.switchDirectml",
   });
 
+  // DirectML missing or install disabled -> no impossible action even on Windows
   assert.equal(
-    buildRuntimeBannerToast(createRuntimeState(fallback), false, undefined, "Linux")?.action,
+    buildRuntimeBannerToast(createRuntimeState(fallback), false, undefined, "Win32", {
+      directmlAvailable: false,
+      installEnabled: true,
+    })?.action,
+    undefined,
+  );
+  assert.equal(
+    buildRuntimeBannerToast(createRuntimeState(fallback), false, undefined, "Win32", {
+      directmlAvailable: true,
+      installEnabled: false,
+    })?.action,
+    undefined,
+  );
+  assert.equal(
+    buildRuntimeBannerToast(createRuntimeState(fallback), false, undefined, "Win32")?.action,
+    undefined,
+  );
+
+  // Darwin contains substring "win" and must NEVER be treated as Windows
+  assert.equal(isConfirmedWindowsPlatform("Win32"), true);
+  assert.equal(isConfirmedWindowsPlatform("Windows"), true);
+  assert.equal(isConfirmedWindowsPlatform("Darwin"), false);
+  assert.equal(isConfirmedWindowsPlatform("MacIntel"), false);
+  assert.equal(isConfirmedWindowsPlatform("Linux"), false);
+  assert.equal(isConfirmedWindowsPlatform("Linux x86_64"), false);
+
+  assert.equal(
+    buildRuntimeBannerToast(createRuntimeState(fallback), false, undefined, "Darwin", {
+      directmlAvailable: true,
+      installEnabled: true,
+    })?.action,
+    undefined,
+  );
+  assert.equal(
+    buildRuntimeBannerToast(createRuntimeState(fallback), false, undefined, "Linux", {
+      directmlAvailable: true,
+      installEnabled: true,
+    })?.action,
     undefined,
   );
 });

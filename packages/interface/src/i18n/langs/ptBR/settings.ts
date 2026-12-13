@@ -454,4 +454,10 @@ export const settingsMessages: Readonly<Record<string, string>> = {
   "settings.app.performance.tunables.save": "Salvar configurações do motor",
   "settings.app.performance.tunables.saved": "Configurações do motor salvas.",
   "settings.app.performance.tunables.title": "Ajustes do motor local",
+  "settings.runtime.installedProfile": "Perfil instalado",
+  "settings.runtime.notInstalled": "Não instalado",
+  "settings.runtime.profileUnavailable": "Indisponível",
+  "settings.runtime.artifactsLoadError": "Não foi possível carregar os pacotes de runtime disponíveis. Verifique sua conexão e tente novamente.",
+  "settings.runtime.artifactsEmpty": "Nenhum pacote de runtime está disponível para esta plataforma.",
+  "settings.runtime.selectValidProfile": "Selecione um perfil de runtime disponível antes de instalar.",
 };

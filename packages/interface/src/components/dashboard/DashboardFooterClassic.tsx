@@ -45,6 +45,7 @@ const DashboardFooterClassic: React.FC<DashboardFooterProps> = (props) => {
     lastSavedLabel,
     runtimeSourceLabel,
     gpuInfoLabel,
+    effectiveFallbackReason,
     runtimeBadge,
     showConfigCta,
   } = useDashboardFooterData(props);
@@ -61,9 +62,7 @@ const DashboardFooterClassic: React.FC<DashboardFooterProps> = (props) => {
     : runtimeTooltipOpen;
 
   const handleRuntimeTooltipOpenChange = (nextOpen: boolean) => {
-    if (runtimeExecutionNotice) {
-      return;
-    }
+    if (runtimeExecutionNotice) return;
     setRuntimeTooltipOpen(nextOpen);
   };
 
@@ -187,8 +186,8 @@ const DashboardFooterClassic: React.FC<DashboardFooterProps> = (props) => {
                 {miniBackendRuntimeState?.runtimeArchiveUrl && (
                   <p>{t('dashboard.footer.runtime.remoteAvailable')}</p>
                 )}
-                {miniBackendRuntimeState?.lastError && (
-                  <p>{t('dashboard.footer.runtime.errorReason', { value: miniBackendRuntimeState.lastError })}</p>
+                {effectiveFallbackReason && (
+                  <p>{t('dashboard.footer.runtime.errorReason', { value: effectiveFallbackReason })}</p>
                 )}
                 {miniBackendRuntimeState?.progress && (
                   <p>

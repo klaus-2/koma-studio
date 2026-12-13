@@ -30,7 +30,7 @@ export const useSettingsRuntimeInstall = ({ t }: UseSettingsRuntimeInstallArgs) 
   const [runtimeInstallFeedback, setRuntimeInstallFeedback] = useState<string | null>(null);
   const [runtimeInstallError, setRuntimeInstallError] = useState<string | null>(null);
   const [runtimeArtifactOptions, setRuntimeArtifactOptions] = useState<DesktopMiniBackendRuntimeArtifactOption[]>([]);
-  const [selectedRuntimeArtifactProfile, setSelectedRuntimeArtifactProfile] = useState<string>("cpu");
+  const [selectedRuntimeArtifactProfile, setSelectedRuntimeArtifactProfile] = useState<string>("");
 
   const runtimeInstallInProgress = runtimeState
     ? ["resolving", "checking", "downloading", "verifying", "extracting"].includes(runtimeState.status)
@@ -53,27 +53,36 @@ export const useSettingsRuntimeInstall = ({ t }: UseSettingsRuntimeInstallArgs) 
       : "Packaged app without runtime artifact source configured")
     : "Unavailable in development mode";
   const recommendedRuntimeArtifact = runtimeArtifactOptions.find((entry) => entry.recommended) ?? null;
-  const recommendedRuntimeProfile = recommendedRuntimeArtifact?.profile ?? runtimeState?.requestedProfile ?? "cpu";
+  const recommendedRuntimeProfile = recommendedRuntimeArtifact?.profile ?? runtimeState?.requestedProfile ?? "";
   const loadRuntimeArtifactOptions = useCallback(async () => {
     if (!desktopBridge.desktop?.listMiniBackendRuntimeArtifacts || !runtimeConfig?.appPackaged || !runtimeConfig.runtimeArtifactsUrl) {
       setRuntimeArtifactOptions([]);
+      setSelectedRuntimeArtifactProfile("");
       return;
     }
 
     try {
       const options = await desktopBridge.desktop.listMiniBackendRuntimeArtifacts();
       setRuntimeArtifactOptions(options);
+      if (options.length === 0) {
+        setSelectedRuntimeArtifactProfile("");
+        setRuntimeInstallError(t("settings.runtime.artifactsEmpty"));
+        return;
+      }
+      setRuntimeInstallError(null);
       setSelectedRuntimeArtifactProfile((currentValue) => {
         if (options.some((entry) => entry.profile === currentValue)) {
           return currentValue;
         }
         const recommended = options.find((entry) => entry.recommended);
-        return recommended?.profile ?? options[0]?.profile ?? "cpu";
+        return recommended?.profile ?? options[0]?.profile ?? "";
       });
     } catch {
       setRuntimeArtifactOptions([]);
+      setSelectedRuntimeArtifactProfile("");
+      setRuntimeInstallError(t("settings.runtime.artifactsLoadError"));
     }
-  }, [runtimeConfig?.appPackaged, runtimeConfig?.runtimeArtifactsUrl]);
+  }, [runtimeConfig?.appPackaged, runtimeConfig?.runtimeArtifactsUrl, t]);
 
   useEffect(() => {
     if (!desktopBridge.desktop) {
@@ -111,10 +120,14 @@ export const useSettingsRuntimeInstall = ({ t }: UseSettingsRuntimeInstallArgs) 
   }, [loadRuntimeArtifactOptions]);
 
   const handleUseRecommendedRuntimeProfile = useCallback((profile: string) => {
+    if (!profile || !runtimeArtifactOptions.some((entry) => entry.profile === profile)) {
+      setRuntimeInstallError(t("settings.runtime.selectValidProfile"));
+      return;
+    }
     setSelectedRuntimeArtifactProfile(profile);
     setRuntimeInstallFeedback(`Selected ${formatRuntimeProfileLabel(profile)} for manual installation.`);
     setRuntimeInstallError(null);
-  }, [formatRuntimeProfileLabel]);
+  }, [runtimeArtifactOptions, t]);
 
   const handleInstallSelectedRuntimeProfile = useCallback(async () => {
     setRuntimeInstallFeedback(null);
@@ -133,8 +146,11 @@ export const useSettingsRuntimeInstall = ({ t }: UseSettingsRuntimeInstallArgs) 
       return;
     }
 
-    if (!selectedRuntimeArtifactProfile) {
-      setRuntimeInstallError("Select a runtime profile before installing.");
+    if (
+      !selectedRuntimeArtifactProfile ||
+      !runtimeArtifactOptions.some((entry) => entry.profile === selectedRuntimeArtifactProfile)
+    ) {
+      setRuntimeInstallError(t("settings.runtime.selectValidProfile"));
       setRuntimeInstallMode(null);
       return;
     }
@@ -155,7 +171,7 @@ export const useSettingsRuntimeInstall = ({ t }: UseSettingsRuntimeInstallArgs) 
       setRuntimeInstallBusy(false);
       setRuntimeInstallMode(null);
     }
-  }, [loadRuntimeArtifactOptions, runtimeConfig?.appPackaged, selectedRuntimeArtifactProfile, t]);
+  }, [loadRuntimeArtifactOptions, runtimeArtifactOptions, runtimeConfig?.appPackaged, selectedRuntimeArtifactProfile, t]);
 
   const handleCancelRuntimeInstall = useCallback(async () => {
     if (!desktopBridge.desktop?.cancelMiniBackendRuntimeInstall) {

@@ -192,22 +192,4 @@ export const statusCfg = (s: string): UpdaterStatusConfig => {
   return map[s] ?? fallback;
 };
 
-export const formatRuntimeProfileLabel = (profile: string): string => {
-  switch (profile) {
-    case "nvidia-cuda":
-      return "NVIDIA CUDA";
-    case "nvidia-cuda-legacy":
-      return "NVIDIA CUDA Legacy";
-    case "nvidia-tensorrt":
-      return "NVIDIA TensorRT";
-    case "intel-openvino":
-      return "Intel OpenVINO";
-    case "apple-mps":
-      return "Apple MPS";
-    case "amd-rocm":
-      return "AMD ROCm";
-    case "cpu":
-    default:
-      return "CPU";
-  }
-};
+export { formatRuntimeProfileLabel } from "../../components/runtime/runtime-profile-selection";

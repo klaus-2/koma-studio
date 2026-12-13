@@ -80,11 +80,26 @@ export const getRuntimeEngineUpdateDismissKey = (
 ): string =>
   `engine-update::${update.profile}::${update.availableEngineAbi}-${update.availableEngineVersion}`;
 
+export interface RuntimeBannerRecoveryOptions {
+  directmlAvailable?: boolean;
+  installEnabled?: boolean;
+}
+
+const CONFIRMED_WINDOWS_PLATFORMS = new Set<string>(["win32", "win64", "windows"]);
+
+export const isConfirmedWindowsPlatform = (platform: string | null | undefined): boolean => {
+  if (typeof platform !== "string") {
+    return false;
+  }
+  return CONFIRMED_WINDOWS_PLATFORMS.has(platform.trim().toLowerCase());
+};
+
 export const buildRuntimeBannerToast = (
   runtimeState: DesktopMiniBackendRuntimeState | null,
   showReadyNotice: boolean,
   t?: TranslateFn,
   platform: string = "",
+  recoveryOptions: RuntimeBannerRecoveryOptions = {},
 ): RuntimeBannerToast | null => {
   if (!runtimeState) {
     return null;
@@ -109,7 +124,9 @@ export const buildRuntimeBannerToast = (
           labelKey: "runtime.engineUpdate.updateNow",
         };
       } else if (
-        platform.toLowerCase().includes("win")
+        isConfirmedWindowsPlatform(platform)
+        && recoveryOptions.directmlAvailable === true
+        && recoveryOptions.installEnabled === true
         && runtimeState.requestedProfile.startsWith("nvidia-")
       ) {
         action = {

@@ -8,6 +8,7 @@ import type {
 } from "../../../types";
 import { resolveRuntimeEngineUpdate } from "../runtime-banner-state";
 import { resolveRecommendedSelectableProfile } from "../runtime-profile-selection";
+import { formatRuntimeArtifactBytes as formatArtifactSize } from "../use-runtime-startup-toast";
 import { Sec, SpecGrid, SpecRow, Alert, selectCls, btnPrimary, btnGhost, chip } from "../../../pages/settings/noir/primitives";
 import { StripeBar } from "../../system/v2/kit";
 
@@ -31,14 +32,6 @@ interface RuntimeProfileSectionProps {
   formatRuntimeProfileLabel: (profile: string) => string;
 }
 
-const formatArtifactSize = (bytes: number): string => {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let value = bytes, unitIndex = 0;
-  while (value >= 1024 && unitIndex < units.length - 1) { value /= 1024; unitIndex += 1; }
-  return `${value.toFixed(value >= 10 || unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
-};
-
 export const RuntimeProfileSectionNoir = ({
   runtimeState, recommendedProfile, runtimeArtifactsAvailable, runtimeArtifactsAvailabilityLabel,
   runtimeInstallBusy, runtimeInstallInProgress, runtimeInstallMode, runtimeInstallButtonLabel,
@@ -49,6 +42,12 @@ export const RuntimeProfileSectionNoir = ({
   const [engineUpdateStarting, setEngineUpdateStarting] = useState(false);
   const showManualSelector = runtimeArtifactsAvailable && manualArtifacts.length > 0;
   const selectedManualArtifact = manualArtifacts.find((e) => e.profile === selectedManualProfile) ?? null;
+  const installedArtifact = manualArtifacts.find((e) => e.installed) ?? null;
+  const installedProfile =
+    installedArtifact?.profile ??
+    (runtimeState?.source === "downloaded-runtime" && runtimeState.requestedProfile
+      ? runtimeState.requestedProfile
+      : null);
   const isManualInstallActive = runtimeInstallBusy || (runtimeInstallInProgress && runtimeInstallMode === "manual");
   const recommendedSelectableProfile = resolveRecommendedSelectableProfile(
     manualArtifacts.map((a) => ({ profile: a.profile, recommended: a.recommended })),
@@ -64,19 +63,31 @@ export const RuntimeProfileSectionNoir = ({
 
       <SpecGrid>
         <SpecRow label="Recommended profile">
-          <span className={chip("gold")}>★ {formatRuntimeProfileLabel(recommendedProfile)}</span>
+          <span className={chip("gold")}>
+            ★ {recommendedProfile ? formatRuntimeProfileLabel(recommendedProfile) : t("settings.runtime.profileUnavailable")}
+          </span>
+        </SpecRow>
+        <SpecRow label={t("settings.runtime.installedProfile")}>
+          <span className={chip("azure")}>
+            {installedProfile ? formatRuntimeProfileLabel(installedProfile) : t("settings.runtime.notInstalled")}
+          </span>
         </SpecRow>
         <SpecRow label="Active profile">
           <span className={chip("mint")}>
-            <span className="blink">●</span> {formatRuntimeProfileLabel(runtimeState?.activeProfile ?? "cpu")}
+            <span className="blink">●</span>{" "}
+            {runtimeState?.activeProfile
+              ? formatRuntimeProfileLabel(runtimeState.activeProfile)
+              : t("settings.runtime.profileUnavailable")}
           </span>
         </SpecRow>
         <SpecRow label="Runtime source" mono>
-          {runtimeState?.version?.startsWith("engine-")
-            ? "LAYERED ENGINE"
-            : runtimeState?.source === "downloaded-runtime"
-              ? "DOWNLOADED"
-              : "EMBEDDED CORE"}
+          {runtimeState?.source === "no-runtime-installed"
+            ? t("settings.runtime.notInstalled")
+            : runtimeState?.version?.startsWith("engine-")
+              ? "LAYERED ENGINE"
+              : runtimeState?.source === "downloaded-runtime"
+                ? "DOWNLOADED"
+                : "EMBEDDED CORE"}
         </SpecRow>
         <SpecRow label="Manual install" mono>{runtimeArtifactsAvailabilityLabel}</SpecRow>
         {runtimeState?.installDir && (
@@ -90,6 +101,11 @@ export const RuntimeProfileSectionNoir = ({
       {runtimeState?.statusMessage && (
         <p className="mt-3 font-mono text-[10px] uppercase tracking-wider text-paper/45">
           <span aria-hidden className="text-crimson">//</span> {runtimeState.statusMessage}
+        </p>
+      )}
+      {runtimeState?.lastError && (
+        <p className="mt-1.5 font-mono text-[10px] text-crimson">
+          {t("dashboard.footer.runtime.errorReason", { value: runtimeState.lastError })}
         </p>
       )}
 
@@ -106,8 +122,12 @@ export const RuntimeProfileSectionNoir = ({
 
       <div className="mt-4 flex flex-wrap gap-2">
         <button type="button" className={btnGhost}
-          disabled={!showManualSelector || busy}
-          onClick={() => onUseRecommendedProfile(recommendedSelectableProfile)}>
+          disabled={!showManualSelector || !recommendedSelectableProfile || busy}
+          onClick={() => {
+            if (recommendedSelectableProfile) {
+              onUseRecommendedProfile(recommendedSelectableProfile);
+            }
+          }}>
           <Sparkles size={11} className="text-gold" /> Use recommended profile
         </button>
       </div>
