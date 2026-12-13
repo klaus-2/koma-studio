@@ -31,22 +31,24 @@ packages/mini-backend
 
 ## Acceleration profiles
 
-The mini-backend picks the right ONNX Runtime variant for the host GPU.
-Profiles are stored in `scripts/ensure-mini-deps.py` (single source of truth — the
-Tauri shell's parity test parses this dict).
+The mini-backend distinguishes three separate layers — **local development catalog**, **distributed Layer-1 engine artifacts**, and **verified physical execution** — so an unpublished or unvalidated profile is never recommended or promoted as supported:
 
-| Profile              | Windows         | Linux           | macOS           |
-| -------------------- | --------------- | --------------- | --------------- |
-| `cpu` (default)      | ✅              | ✅              | ✅              |
-| `nvidia-cuda`        | ✅              | ✅              | —               |
-| `nvidia-tensorrt`    | ✅              | ✅              | —               |
-| `nvidia-cuda-legacy` | ✅ (Pascal/CC6.1) | ✅            | —               |
-| `amd-rocm`           | —               | ✅              | —               |
-| `intel-openvino`     | ✅              | ✅              | —               |
-| `apple-mps`          | —               | —               | ✅              |
+- **Dev catalog (`scripts/ensure-mini-deps.py` / `apps/tauri/scripts/lib/hardware-profiles.mjs`)**: profiles that local developers can provision via requirements files.
+- **Distributed engine (`scripts/release/build-engine-base.mjs` `PROFILES_BY_PLATFORM` & `.github/workflows/runtime-artifacts.yml`)**: profiles actually built and published in the signed runtime manifests (`koma-runtime-<platform>-<arch>.json`). Automatic recommendation only picks from profiles present in the validated manifest for the host OS/architecture.
+- **Verified execution (`docs/audits/gpu-profile-parity.md`)**: separates unit/simulated tests from physical hardware runs. Package validation never certifies physical GPU execution.
 
-The shell picks automatically on first run (you can override with
-`MINI_BACKEND_ACCELERATION_PROFILE=cpu|nvidia-cuda|…`).
+| Profile              | Dev config (`ensure-mini-deps.py`) | Distributed engine (`PROFILES_BY_PLATFORM`) | Verified execution status |
+| -------------------- | ---------------------------------- | ------------------------------------------- | ------------------------- |
+| `cpu` (default)      | Windows, Linux, macOS              | Windows x64, Linux x64, macOS arm64         | Simulated/unit + package smoke + Windows CPU-only stage (partial); full CPU profile E2E & Linux/macOS physical pending |
+| `nvidia-cuda`        | Windows, Linux                     | Windows x64, Linux x64                      | Simulated/unit + package checks; RTX 5060 / CUDA 13 & Linux physical pending |
+| `nvidia-cuda-legacy` | Windows, Linux (shares CUDA reqs)  | Windows x64 only (no Linux legacy shard)    | Verified physical on Windows x64 GTX 1050 Ti 4 GiB (cuDNN 8, exact arena `kSameAsRequested`) |
+| `windows-directml`   | Windows                            | Windows x64                                 | Simulated/unit + package checks; Windows Radeon/Intel/UMA physical pending |
+| `intel-openvino`     | Windows, Linux                     | Windows x64, Linux x64                      | Simulated/unit + package checks; Intel Arc/iGPU Windows & Linux physical pending |
+| `apple-mps`          | macOS                              | macOS arm64                                 | Simulated/unit + package checks; macOS arm64 physical pending |
+| `nvidia-tensorrt`    | Windows, Linux                     | Not published (dev-only)                    | Simulated/unit fallback (`TRT -> CUDA -> CPU`); no distributed shard |
+| `amd-rocm`           | Linux (legacy spec, dev-only)      | Not published (**NO-GO**, items 14–15 blocked) | Pending physical Radeon Linux x64 qualification (`docs/audits/gpu-amd-linux-qualification.md`) |
+
+The desktop shell picks automatically on first run strictly from the validated manifest for the host platform/architecture (you can override in development with `MINI_BACKEND_ACCELERATION_PROFILE=cpu|nvidia-cuda|…`). On Linux with AMD GPUs, automatic selection stays on `cpu` (or another safe published candidate) until physical Radeon Linux x64 qualification completes. See `docs/audits/gpu-profile-parity.md` for full evidence and pending physical checks.
 
 ## Local development
 

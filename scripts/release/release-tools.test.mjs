@@ -633,3 +633,137 @@ test("runRelocatedPackageValidation executes real Python validator and enforces 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("published matrix reconciles with CI workflow, dev catalog, and mini-backend README", () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const workflowSrc = fs.readFileSync(
+    path.join(repoRoot, ".github", "workflows", "runtime-artifacts.yml"),
+    "utf8",
+  );
+  const ensureDepsSrc = fs.readFileSync(
+    path.join(repoRoot, "packages", "mini-backend", "scripts", "ensure-mini-deps.py"),
+    "utf8",
+  );
+  const readmeSrc = fs.readFileSync(
+    path.join(repoRoot, "packages", "mini-backend", "README.md"),
+    "utf8",
+  );
+
+  // Reconcile PROFILES_BY_PLATFORM with .github/workflows/runtime-artifacts.yml manifests.
+  const manifestToPlatform = {
+    "koma-runtime-win32-x64.json": "win32",
+    "koma-runtime-linux-x64.json": "linux",
+    "koma-runtime-darwin-arm64.json": "darwin",
+  };
+  const ciByPlatform = { win32: new Set(), linux: new Set(), darwin: new Set() };
+  for (const match of workflowSrc.matchAll(/profiles:\s*"([^"]+)"\s*\r?\n\s*manifest:\s*([^\s]+)/g)) {
+    const platformKey = manifestToPlatform[match[2].trim()];
+    assert.ok(platformKey, `Unexpected manifest in runtime-artifacts.yml: ${match[2]}`);
+    for (const profile of match[1].split(",").map((s) => s.trim()).filter(Boolean)) {
+      ciByPlatform[platformKey].add(profile);
+    }
+  }
+  for (const [platformKey, expectedProfiles] of Object.entries(PROFILES_BY_PLATFORM)) {
+    assert.deepEqual(
+      [...ciByPlatform[platformKey]].sort(),
+      [...expectedProfiles].sort(),
+      `CI workflow matrix diverged from PROFILES_BY_PLATFORM for ${platformKey}`,
+    );
+  }
+
+  // Every published non-CPU profile must exist in ensure-mini-deps.py for its OS.
+  const pySystemByPlatform = { win32: "Windows", linux: "Linux", darwin: "Darwin" };
+  for (const [platformKey, profiles] of Object.entries(PROFILES_BY_PLATFORM)) {
+    const pySystem = pySystemByPlatform[platformKey];
+    for (const profile of profiles) {
+      if (profile === "cpu") continue;
+      assert.match(
+        ensureDepsSrc,
+        new RegExp(`\\("${profile}",\\s*"${pySystem}"\\)`),
+        `Published profile ${profile} (${pySystem}) missing from ensure-mini-deps.py`,
+      );
+    }
+  }
+
+  // Guard: amd-rocm Linux remains unpublished (items 14-15 blocked pending physical qualification).
+  assert.equal(PROFILES_BY_PLATFORM.linux.includes("amd-rocm"), false);
+  assert.equal(PROFILES_BY_PLATFORM.linux.includes("nvidia-cuda-legacy"), false);
+  assert.equal(PROFILES_BY_PLATFORM.win32.includes("windows-directml"), true);
+
+  // README must reconcile per-profile published platforms with PROFILES_BY_PLATFORM
+  // and must reject any drift (e.g. publishing Legacy Linux or dropping Windows DirectML).
+  const parseReadmeDistributedPlatforms = (markdown) => {
+    const byProfile = new Map();
+    for (const line of markdown.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("|") || !trimmed.endsWith("|")) continue;
+      const cells = trimmed
+        .slice(1, -1)
+        .split("|")
+        .map((c) => c.trim());
+      if (cells.length !== 4) continue;
+      const m = cells[0].match(/^`([a-z0-9-]+)`/);
+      if (!m) continue;
+      const distCell = cells[2];
+      const platforms = new Set();
+      if (!/\bnot published\b/i.test(distCell)) {
+        const primary = distCell.replace(/\([^)]*\)/g, "");
+        if (/\bwindows\b/i.test(primary)) platforms.add("win32");
+        if (/\blinux\b/i.test(primary)) platforms.add("linux");
+        if (/\bmacos\b/i.test(primary)) platforms.add("darwin");
+      }
+      byProfile.set(m[1], { distCell, platforms });
+    }
+    return byProfile;
+  };
+
+  assert.match(readmeSrc, /Dev config/);
+  assert.match(readmeSrc, /Distributed engine/);
+  assert.match(readmeSrc, /Verified execution/);
+
+  const assertReadmeMatchesPublished = (markdown) => {
+    const parsed = parseReadmeDistributedPlatforms(markdown);
+    const expectedByProfile = new Map();
+    for (const [platformKey, profiles] of Object.entries(PROFILES_BY_PLATFORM)) {
+      for (const profile of profiles) {
+        if (!expectedByProfile.has(profile)) expectedByProfile.set(profile, new Set());
+        expectedByProfile.get(profile).add(platformKey);
+      }
+    }
+    for (const profile of ["nvidia-tensorrt", "amd-rocm"]) {
+      if (!expectedByProfile.has(profile)) expectedByProfile.set(profile, new Set());
+    }
+    for (const [profile, expectedPlatforms] of expectedByProfile.entries()) {
+      const entry = parsed.get(profile);
+      assert.ok(entry, `Profile ${profile} missing from README table`);
+      assert.deepEqual(
+        [...entry.platforms].sort(),
+        [...expectedPlatforms].sort(),
+        `README Distributed engine mismatch for ${profile}: ${entry.distCell}`,
+      );
+      if (expectedPlatforms.size === 0) {
+        assert.match(entry.distCell, /Not published/);
+      }
+    }
+    assert.match(parsed.get("amd-rocm").distCell, /NO-GO/);
+  };
+
+  assertReadmeMatchesPublished(readmeSrc);
+  assert.throws(
+    () =>
+      assertReadmeMatchesPublished(
+        readmeSrc.replace("Windows x64 only (no Linux legacy shard)", "Windows x64, Linux x64"),
+      ),
+    /nvidia-cuda-legacy/,
+  );
+  assert.throws(
+    () =>
+      assertReadmeMatchesPublished(
+        readmeSrc.replace(
+          "| `windows-directml`   | Windows                            | Windows x64",
+          "| `windows-directml`   | Windows                            | Not published",
+        ),
+      ),
+    /windows-directml/,
+  );
+});
