@@ -368,8 +368,8 @@ def test_worker_applies_the_same_directml_session_contract() -> None:
         def get_providers(self) -> list[str]:
             return [_DML, _CPU]
 
-        def run(self, *_args: object, **_kwargs: object) -> None:
-            return None
+        def run(self, _outputs: object, inputs: dict[str, object]) -> list[object]:
+            return [inputs["X"] * 2.0]  # type: ignore[operator]
 
     import core.device as device
 

@@ -200,7 +200,13 @@ class DeviceInfoTests(unittest.TestCase):
     def test_tensorrt_profile_prioritizes_tensorrt_then_cuda_then_cpu(
         self, *_mocks: object
     ) -> None:
-        info = device_module.get_device_info()
+        with patch.dict(
+            os.environ,
+            {"MINI_BACKEND_ACCELERATION_PROFILE": "nvidia-tensorrt"},
+            clear=False,
+        ):
+            device_module.reset_device_runtime_cache()
+            info = device_module.get_device_info()
 
         self.assertEqual(info.acceleration_profile, "nvidia-tensorrt")
         self.assertEqual(info.onnx_provider, "TensorrtExecutionProvider")
@@ -212,6 +218,54 @@ class DeviceInfoTests(unittest.TestCase):
                 "CPUExecutionProvider",
             ],
         )
+
+    @patch.object(
+        device_module, "_detect_torch_device", return_value=(True, "RTX 4090", 24.0)
+    )
+    @patch.object(
+        device_module,
+        "_detect_onnx_providers",
+        return_value=(
+            (
+                "TensorrtExecutionProvider",
+                "CUDAExecutionProvider",
+                "CPUExecutionProvider",
+            ),
+            True,
+        ),
+    )
+    def test_auto_profile_does_not_prioritize_listed_tensorrt_over_cuda(
+        self, *_mocks: object
+    ) -> None:
+        os.environ.pop("MINI_BACKEND_ACCELERATION_PROFILE", None)
+        device_module.reset_device_runtime_cache()
+        info = device_module.get_device_info()
+
+        self.assertEqual(info.acceleration_profile, "nvidia-cuda")
+        self.assertEqual(info.onnx_provider, "CUDAExecutionProvider")
+
+    @patch.object(
+        device_module, "_detect_torch_device", return_value=(False, "CPU", None)
+    )
+    @patch.object(
+        device_module,
+        "_detect_onnx_providers",
+        return_value=(("OpenVINOExecutionProvider", "CPUExecutionProvider"), False),
+    )
+    @patch.object(
+        device_module,
+        "probe_openvino_targets",
+        return_value=("CPU",),
+    )
+    def test_auto_profile_does_not_prioritize_openvino_without_gpu_target(
+        self, *_mocks: object
+    ) -> None:
+        os.environ.pop("MINI_BACKEND_ACCELERATION_PROFILE", None)
+        device_module.reset_device_runtime_cache()
+        info = device_module.get_device_info()
+
+        self.assertEqual(info.acceleration_profile, "cpu")
+        self.assertFalse(info.has_gpu)
 
     @patch.object(
         device_module, "_detect_torch_device", return_value=(False, "Intel Arc", 16.0)
@@ -1995,6 +2049,403 @@ class OpenVinoAndDirectMlParityTests(unittest.TestCase):
         self.assertEqual(mps_only.onnx_provider, "CPUExecutionProvider")
         self.assertEqual(mps_only.fallback_reason, "coreml_only_for_onnx")
         self.assertEqual(mps_providers, ["CPUExecutionProvider"])
+
+    def test_verified_capabilities_on_divergent_local_selection_preserves_verified_adapter_and_arena(
+        self,
+    ) -> None:
+        os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = "nvidia-cuda"
+        local_gpu1 = device_module.TorchRuntimeInfo(
+            backend="cuda",
+            device_name="GPU 1",
+            vram_gb=12.0,
+            has_gpu=True,
+            ordinal=1,
+            device_identity="GPU-1111",
+        )
+        for device_name, vram_gb, expected_name, expected_vram in (
+            ("GPU 0", 4.0, "GPU 0", 4.0),
+            (None, None, "NVIDIA CUDA", None),
+        ):
+            with self.subTest(device_name=device_name, vram_gb=vram_gb):
+                device_module.set_verified_gpu_capabilities(
+                    device_module.VerifiedGpuCapabilities(
+                        profile="nvidia-cuda",
+                        onnx_ok=True,
+                        onnx_provider="CUDAExecutionProvider",
+                        torch_ok=True,
+                        torch_backend="cuda",
+                        ordinal=0,
+                        device_identity="GPU-0000",
+                        device_name=device_name,
+                        vram_gb=vram_gb,
+                        onnx_status="verified",
+                        torch_status="verified",
+                    )
+                )
+                with (
+                    patch.object(device_module, "_detect_torch_device", return_value=local_gpu1),
+                    patch.object(
+                        device_module,
+                        "_detect_onnx_providers",
+                        return_value=(("CUDAExecutionProvider", "CPUExecutionProvider"), True),
+                    ),
+                ):
+                    info = device_module.get_device_info()
+                    providers = device_module.get_onnx_execution_providers(info)
+
+                self.assertEqual(info.ordinal, 0)
+                self.assertEqual(info.device_identity, "GPU-0000")
+                self.assertEqual(info.name, expected_name)
+                self.assertEqual(info.vram_gb, expected_vram)
+                self.assertNotEqual(info.name, "GPU 1")
+                self.assertNotEqual(info.vram_gb, 12.0)
+                self.assertEqual(
+                    providers,
+                    [
+                        (
+                            "CUDAExecutionProvider",
+                            {"arena_extend_strategy": "kSameAsRequested", "device_id": "0"},
+                        ),
+                        "CPUExecutionProvider",
+                    ],
+                )
+
+    def test_verified_directml_with_divergent_cuda_auto_redetection_does_not_publish_cuda(
+        self,
+    ) -> None:
+        os.environ.pop("MINI_BACKEND_ACCELERATION_PROFILE", None)
+        os.environ.pop("MINI_BACKEND_FORCE_DEVICE", None)
+        device_module.set_verified_gpu_capabilities(
+            device_module.VerifiedGpuCapabilities(
+                profile="windows-directml",
+                onnx_ok=True,
+                onnx_provider="DmlExecutionProvider",
+                torch_ok=False,
+                torch_backend=None,
+                dxgi_index=0,
+                device_identity="LUID-0",
+                onnx_status="verified",
+                torch_status="not_applicable",
+            )
+        )
+        local_cuda = device_module.TorchRuntimeInfo(
+            backend="cuda",
+            device_name="RTX 4090",
+            vram_gb=24.0,
+            has_gpu=True,
+            ordinal=0,
+            device_identity="GPU-0000",
+        )
+        with (
+            patch.object(device_module, "_detect_torch_device", return_value=local_cuda),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("CUDAExecutionProvider", "CPUExecutionProvider"), True),
+            ),
+        ):
+            diverged = device_module.get_device_info()
+
+        self.assertNotEqual(diverged.acceleration_profile, "nvidia-cuda")
+        self.assertFalse(diverged.has_gpu)
+        self.assertFalse(diverged.torch_gpu_available)
+        self.assertFalse(diverged.onnx_gpu_available)
+        self.assertEqual(diverged.onnx_provider, "CPUExecutionProvider")
+        self.assertEqual(diverged.fallback_reason, "gpu_probe_reverification_required")
+
+        # After a fresh CUDA probe for the new generation, CUDA publishes normally.
+        device_module.set_verified_gpu_capabilities(
+            device_module.VerifiedGpuCapabilities(
+                profile="nvidia-cuda",
+                onnx_ok=True,
+                onnx_provider="CUDAExecutionProvider",
+                torch_ok=True,
+                torch_backend="cuda",
+                ordinal=0,
+                device_identity="GPU-0000",
+                device_name="RTX 4090",
+                vram_gb=24.0,
+                onnx_status="verified",
+                torch_status="verified",
+            )
+        )
+        with (
+            patch.object(device_module, "_detect_torch_device", return_value=local_cuda),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("CUDAExecutionProvider", "CPUExecutionProvider"), True),
+            ),
+        ):
+            reverified = device_module.get_device_info()
+
+        self.assertEqual(reverified.acceleration_profile, "nvidia-cuda")
+        self.assertTrue(reverified.has_gpu)
+        self.assertTrue(reverified.torch_gpu_available)
+        self.assertTrue(reverified.onnx_gpu_available)
+
+    def test_verified_onnx_only_without_identity_preserves_unknown_vram_and_conservative_arena(
+        self,
+    ) -> None:
+        # CUDA ONNX-only child with no ordinal/identity must not inherit local GPU 1's 12 GiB.
+        os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = "nvidia-cuda"
+        local_gpu1 = device_module.TorchRuntimeInfo(
+            backend="cuda",
+            device_name="GPU 1",
+            vram_gb=12.0,
+            has_gpu=True,
+            ordinal=1,
+            device_identity="GPU-1111",
+        )
+        device_module.set_verified_gpu_capabilities(
+            device_module.VerifiedGpuCapabilities(
+                profile="nvidia-cuda",
+                onnx_ok=True,
+                onnx_provider="CUDAExecutionProvider",
+                torch_ok=False,
+                torch_backend=None,
+                ordinal=None,
+                device_identity=None,
+                device_name=None,
+                vram_gb=None,
+                onnx_status="verified",
+                torch_status="failed",
+                reason_code="gpu_probe_torch_failed_to_cpu",
+            )
+        )
+        with (
+            patch.object(device_module, "_detect_torch_device", return_value=local_gpu1),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("CUDAExecutionProvider", "CPUExecutionProvider"), True),
+            ),
+        ):
+            cuda_info = device_module.get_device_info()
+            cuda_providers = device_module.get_onnx_execution_providers(cuda_info)
+
+        self.assertTrue(cuda_info.has_gpu)
+        self.assertTrue(cuda_info.onnx_gpu_available)
+        self.assertFalse(cuda_info.torch_gpu_available)
+        self.assertEqual(cuda_info.name, "NVIDIA CUDA")
+        self.assertIsNone(cuda_info.vram_gb)
+        self.assertIsNone(cuda_info.ordinal)
+        self.assertIsNone(cuda_info.device_identity)
+        self.assertEqual(
+            cuda_providers,
+            [
+                ("CUDAExecutionProvider", {"arena_extend_strategy": "kSameAsRequested"}),
+                "CPUExecutionProvider",
+            ],
+        )
+
+        # DirectML child without DXGI metadata must not inherit local DXGI 12 GiB adapter.
+        os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = "windows-directml"
+        local_dxgi = (
+            device_module.DxgiAdapterInfo(1, "Discrete GPU 1", "LUID-1", 12 * 1024**3, 0),
+        )
+        device_module.set_verified_gpu_capabilities(
+            device_module.VerifiedGpuCapabilities(
+                profile="windows-directml",
+                onnx_ok=True,
+                onnx_provider="DmlExecutionProvider",
+                torch_ok=False,
+                torch_backend=None,
+                dxgi_index=None,
+                device_identity=None,
+                device_name=None,
+                vram_gb=None,
+                luid=None,
+                onnx_status="verified",
+                torch_status="not_applicable",
+            )
+        )
+        with (
+            patch.object(device_module, "_detect_torch_device", return_value=(False, "CPU", None)),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("DmlExecutionProvider", "CPUExecutionProvider"), False),
+            ),
+            patch.object(device_module, "_probe_dxgi_adapters", return_value=local_dxgi),
+        ):
+            dml_info = device_module.get_device_info()
+            dml_providers = device_module.get_onnx_execution_providers(dml_info)
+
+        self.assertTrue(dml_info.has_gpu)
+        self.assertEqual(dml_info.name, "Windows GPU (DirectML)")
+        self.assertIsNone(dml_info.vram_gb)
+        self.assertIsNone(dml_info.dxgi_index)
+        self.assertIsNone(dml_info.luid)
+        self.assertIsNone(dml_info.device_identity)
+        self.assertEqual(dml_providers, ["DmlExecutionProvider", "CPUExecutionProvider"])
+
+    def test_get_device_info_race_with_set_verified_never_repopulates_stale_cache(
+        self,
+    ) -> None:
+        import threading
+
+        os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = "nvidia-cuda"
+        device_module.reset_device_runtime_cache()
+
+        entered_read = threading.Barrier(2, timeout=5.0)
+        published_verified = threading.Barrier(2, timeout=5.0)
+
+        old_gpu = device_module.TorchRuntimeInfo(
+            backend="cuda",
+            device_name="Stale GPU 0",
+            vram_gb=12.0,
+            has_gpu=True,
+            ordinal=0,
+            device_identity="GPU-OLD",
+        )
+        detect_count = 0
+
+        def detect_torch() -> device_module.TorchRuntimeInfo:
+            nonlocal detect_count
+            detect_count += 1
+            if detect_count == 1:
+                entered_read.wait()
+                published_verified.wait()
+            return old_gpu
+
+        thread_a_results: list[device_module.DeviceInfo] = []
+        thread_errors: list[BaseException] = []
+
+        def reader_thread() -> None:
+            try:
+                thread_a_results.append(device_module.get_device_info())
+            except BaseException as exc:  # noqa: BLE001
+                thread_errors.append(exc)
+
+        with (
+            patch.object(device_module, "_detect_torch_device", side_effect=detect_torch),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("CUDAExecutionProvider", "CPUExecutionProvider"), True),
+            ),
+        ):
+            reader = threading.Thread(target=reader_thread)
+            reader.start()
+            entered_read.wait()
+            device_module.set_verified_gpu_capabilities(
+                device_module.VerifiedGpuCapabilities(
+                    profile="nvidia-cuda", onnx_ok=False, onnx_provider=None,
+                    torch_ok=True, torch_backend="cuda", ordinal=0,
+                    onnx_status="failed", torch_status="verified",
+                )
+            )
+            device_module.set_verified_gpu_capabilities(
+                device_module.VerifiedGpuCapabilities(
+                    profile="nvidia-cuda",
+                    onnx_ok=True,
+                    onnx_provider="CUDAExecutionProvider",
+                    torch_ok=True,
+                    torch_backend="cuda",
+                    ordinal=1,
+                    device_identity="GPU-NEW",
+                    device_name="Verified GPU 1",
+                    vram_gb=4.0,
+                    onnx_status="verified",
+                    torch_status="verified",
+                )
+            )
+            published_verified.wait()
+            reader.join(timeout=5.0)
+            self.assertFalse(reader.is_alive())
+            self.assertEqual(thread_errors, [])
+            after = device_module.get_device_info()
+
+        self.assertIs(thread_a_results[0], after)
+        self.assertEqual(after.name, "Verified GPU 1")
+        self.assertEqual(after.ordinal, 1)
+        self.assertEqual(after.device_identity, "GPU-NEW")
+        self.assertEqual(after.vram_gb, 4.0)
+
+    def test_verified_ep_reconciles_with_local_inventory_before_publishing(
+        self,
+    ) -> None:
+        local_cuda = device_module.TorchRuntimeInfo(
+            backend="cuda",
+            device_name="RTX 4090",
+            vram_gb=24.0,
+            has_gpu=True,
+            ordinal=0,
+            device_identity="GPU-0000",
+        )
+
+        # Case 1: TRT verified + Torch CUDA verified, but local ONNX inventory only has CUDA+CPU.
+        # Parent must not declare TRT active while delivering CUDA; ONNX is disabled while Torch stays valid.
+        os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = "nvidia-tensorrt"
+        device_module.set_verified_gpu_capabilities(
+            device_module.VerifiedGpuCapabilities(
+                profile="nvidia-tensorrt",
+                onnx_ok=True,
+                onnx_provider="TensorrtExecutionProvider",
+                torch_ok=True,
+                torch_backend="cuda",
+                ordinal=0,
+                device_identity="GPU-0000",
+                device_name="RTX 4090",
+                vram_gb=24.0,
+                onnx_status="verified",
+                torch_status="verified",
+            )
+        )
+        with (
+            patch.object(device_module, "_detect_torch_device", return_value=local_cuda),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("CUDAExecutionProvider", "CPUExecutionProvider"), True),
+            ),
+        ):
+            trt_diverged = device_module.get_device_info()
+            trt_providers = device_module.get_onnx_execution_providers(trt_diverged)
+
+        self.assertTrue(trt_diverged.has_gpu)
+        self.assertTrue(trt_diverged.torch_gpu_available)
+        self.assertFalse(trt_diverged.onnx_gpu_available)
+        self.assertEqual(trt_diverged.onnx_provider, "CPUExecutionProvider")
+        self.assertEqual(trt_diverged.fallback_reason, "gpu_probe_reverification_required")
+        self.assertEqual(trt_providers, ["CPUExecutionProvider"])
+
+        # Case 2: CUDA ONNX verified (Torch failed), but local ONNX inventory is CPU-only.
+        # Parent must not publish has_gpu=True / onnx_gpu_available=True while delivering CPU.
+        os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = "nvidia-cuda"
+        device_module.set_verified_gpu_capabilities(
+            device_module.VerifiedGpuCapabilities(
+                profile="nvidia-cuda",
+                onnx_ok=True,
+                onnx_provider="CUDAExecutionProvider",
+                torch_ok=False,
+                torch_backend=None,
+                ordinal=None,
+                device_identity=None,
+                onnx_status="verified",
+                torch_status="failed",
+                reason_code="gpu_probe_torch_failed_to_cpu",
+            )
+        )
+        with (
+            patch.object(device_module, "_detect_torch_device", return_value=(False, "CPU", None)),
+            patch.object(
+                device_module,
+                "_detect_onnx_providers",
+                return_value=(("CPUExecutionProvider",), False),
+            ),
+        ):
+            cuda_diverged = device_module.get_device_info()
+            cuda_providers = device_module.get_onnx_execution_providers(cuda_diverged)
+
+        self.assertFalse(cuda_diverged.has_gpu)
+        self.assertFalse(cuda_diverged.onnx_gpu_available)
+        self.assertFalse(cuda_diverged.torch_gpu_available)
+        self.assertEqual(cuda_diverged.acceleration_profile, "cpu")
+        self.assertEqual(cuda_diverged.onnx_provider, "CPUExecutionProvider")
+        self.assertEqual(cuda_diverged.fallback_reason, "gpu_probe_reverification_required")
+        self.assertEqual(cuda_providers, ["CPUExecutionProvider"])
 
 
 if __name__ == "__main__":

@@ -16,7 +16,9 @@ import logging
 import os
 from pathlib import Path
 import platform
+import re
 import sys
+import threading
 from types import ModuleType
 from typing import Any
 
@@ -25,6 +27,7 @@ from core.device_vram import (
     DxgiAdapterInfo,
     TorchCandidateSelection,
     TorchRuntimeInfo,
+    VerifiedGpuCapabilities,
     _probe_nvml_driver_version,
     _read_total_memory_gb,
     should_use_exact_cuda_arena,
@@ -40,6 +43,7 @@ WEBGPU_PROVIDER = "WebGpuExecutionProvider"
 OPENVINO_PROVIDER = "OpenVINOExecutionProvider"
 _OPENVINO_GPU_PREFIX = "GPU"
 _OPENVINO_CPU_DEVICE = "CPU"
+_OPENVINO_GPU_TARGET_RE = re.compile(r"^GPU(?:\.[0-9]+)?$")
 
 
 def is_webgpu_provider(provider: str) -> bool:
@@ -49,11 +53,7 @@ def is_webgpu_provider(provider: str) -> bool:
 
 def _is_openvino_gpu_target(target: str | None) -> bool:
     return bool(
-        target is not None
-        and (
-            target == _OPENVINO_GPU_PREFIX
-            or target.startswith(f"{_OPENVINO_GPU_PREFIX}.")
-        )
+        isinstance(target, str) and _OPENVINO_GPU_TARGET_RE.fullmatch(target)
     )
 
 
@@ -206,6 +206,33 @@ VALID_ACCELERATION_PROFILES = {
 _NON_NVIDIA_PROFILES: frozenset[str] = frozenset(
     {"cpu", "apple-mps", "intel-openvino", "amd-rocm", "windows-directml"}
 )
+
+_DEVICE_STATE_LOCK = threading.RLock()
+_VERIFIED_GPU_CAPABILITIES: VerifiedGpuCapabilities | None = None
+_VERIFIED_GPU_GENERATION: int = 0
+_DEVICE_INFO_CACHE: tuple[int, DeviceInfo] | None = None
+
+
+def get_verified_gpu_capabilities() -> VerifiedGpuCapabilities | None:
+    with _DEVICE_STATE_LOCK:
+        return _VERIFIED_GPU_CAPABILITIES
+
+
+def _clear_device_info_cache() -> None:
+    global _DEVICE_INFO_CACHE, _VERIFIED_GPU_GENERATION
+    with _DEVICE_STATE_LOCK:
+        _DEVICE_INFO_CACHE = None
+        _VERIFIED_GPU_GENERATION += 1
+
+
+def set_verified_gpu_capabilities(
+    capabilities: VerifiedGpuCapabilities | None,
+) -> None:
+    global _VERIFIED_GPU_CAPABILITIES, _VERIFIED_GPU_GENERATION, _DEVICE_INFO_CACHE
+    with _DEVICE_STATE_LOCK:
+        _VERIFIED_GPU_CAPABILITIES = capabilities
+        _VERIFIED_GPU_GENERATION += 1
+        _DEVICE_INFO_CACHE = None
 
 
 def _facade() -> ModuleType:
@@ -591,10 +618,6 @@ def _resolve_auto_profile(
     has_cuda_provider: bool,
     torch_info: TorchRuntimeInfo,
 ) -> AccelerationProfile:
-    if "TensorrtExecutionProvider" in providers and (
-        has_cuda_provider or torch_info.backend == "cuda"
-    ):
-        return "nvidia-tensorrt"
     if OPENVINO_PROVIDER in providers:
         if _is_openvino_gpu_target(resolve_openvino_device_type()):
             return "intel-openvino"
@@ -664,8 +687,11 @@ def _resolve_provider_for_profile(
     )
 
 
-@lru_cache(maxsize=1)
-def get_device_info() -> DeviceInfo:
+def _build_device_info(
+    *,
+    verified: VerifiedGpuCapabilities | None,
+    generation: int,
+) -> DeviceInfo:
     facade = _facade()
     system_name = platform.system()
     providers, has_cuda_provider = facade._detect_onnx_providers()
@@ -705,6 +731,8 @@ def get_device_info() -> DeviceInfo:
             selection_reason_code=selection_reason_code,
             selection_driver_required=selection_driver_required,
             selection_compute_capability=selection_compute_capability,
+            torch_gpu_available=False,
+            onnx_gpu_available=False,
         )
 
     selected_provider, fallback_reason = _resolve_provider_for_profile(
@@ -826,8 +854,218 @@ def get_device_info() -> DeviceInfo:
         elif backend_matches_profile and requested_profile.startswith("nvidia-"):
             resolved_vram_gb = facade._probe_fallback_vram_gb(torch_info)
 
+    torch_gpu_available = backend_matches_profile
+    onnx_gpu_available = profile_has_gpu and selected_provider != CPU_PROVIDER
+    resolved_name = profile_name_map.get(requested_profile, torch_info.device_name)
+    if verified is not None:
+        if verified.profile != requested_profile:
+            LOGGER.warning(
+                "device.verified_profile_diverged",
+                extra={
+                    "verified_profile": verified.profile,
+                    "requested_profile": requested_profile,
+                    "generation": generation,
+                },
+            )
+            return DeviceInfo(
+                name="CPU",
+                has_gpu=False,
+                onnx_provider=CPU_PROVIDER,
+                available_onnx_providers=providers,
+                vram_gb=None,
+                acceleration_profile="cpu",
+                fallback_reason="gpu_probe_reverification_required",
+                system_ram_gb=system_ram_gb,
+                selection_reason_code=selection_reason_code,
+                selection_driver_required=selection_driver_required,
+                selection_compute_capability=selection_compute_capability,
+                torch_gpu_available=False,
+                onnx_gpu_available=False,
+            )
+
+        torch_gpu_available = bool(verified.torch_ok)
+        available_provider_set = set(providers)
+        if verified.onnx_ok and verified.onnx_provider and verified.onnx_provider != CPU_PROVIDER:
+            verified_provider_usable = verified.onnx_provider in available_provider_set
+            if verified_provider_usable and verified.onnx_provider == OPENVINO_PROVIDER:
+                local_ov_targets = facade.probe_openvino_targets()
+                verified_ov_target = (
+                    verified.device_identity.removeprefix("openvino:")
+                    if isinstance(verified.device_identity, str)
+                    and verified.device_identity.startswith("openvino:")
+                    else None
+                )
+                verified_provider_usable = bool(
+                    local_ov_targets is not None
+                    and verified_ov_target is not None
+                    and _is_openvino_gpu_target(verified_ov_target)
+                    and verified_ov_target in local_ov_targets
+                )
+            if verified_provider_usable:
+                selected_provider = verified.onnx_provider
+                onnx_gpu_available = True
+                if (
+                    requested_profile == "nvidia-tensorrt"
+                    and selected_provider == "CUDAExecutionProvider"
+                    and fallback_reason is None
+                ):
+                    fallback_reason = "onnx_tensorrt_provider_unavailable"
+                elif (
+                    requested_profile == "windows-directml"
+                    and is_webgpu_provider(selected_provider)
+                    and fallback_reason is None
+                ):
+                    fallback_reason = "onnx_directml_fallback_to_webgpu"
+            else:
+                LOGGER.warning(
+                    "device.verified_onnx_provider_diverged",
+                    extra={
+                        "verified_provider": verified.onnx_provider,
+                        "available_providers": providers,
+                        "requested_profile": requested_profile,
+                        "generation": generation,
+                    },
+                )
+                selected_provider = CPU_PROVIDER
+                onnx_gpu_available = False
+                fallback_reason = "gpu_probe_reverification_required"
+        else:
+            selected_provider = CPU_PROVIDER
+            onnx_gpu_available = False
+            if fallback_reason is None:
+                fallback_reason = verified.reason_code or (
+                    "gpu_probe_onnx_unverified_to_cpu"
+                    if verified.onnx_status == "unverified"
+                    else "gpu_probe_onnx_failed_to_cpu"
+                )
+        profile_has_gpu = bool(onnx_gpu_available or torch_gpu_available)
+        if not profile_has_gpu:
+            return DeviceInfo(
+                name="CPU",
+                has_gpu=False,
+                onnx_provider=CPU_PROVIDER,
+                available_onnx_providers=providers,
+                vram_gb=None,
+                acceleration_profile="cpu",
+                fallback_reason=fallback_reason or "gpu_probe_reverification_required",
+                system_ram_gb=system_ram_gb,
+                selection_reason_code=selection_reason_code,
+                selection_driver_required=selection_driver_required,
+                selection_compute_capability=selection_compute_capability,
+                torch_gpu_available=False,
+                onnx_gpu_available=False,
+            )
+        generic_profile_names = {
+            "nvidia-tensorrt": "NVIDIA TensorRT",
+            "nvidia-cuda": "NVIDIA CUDA",
+            "nvidia-cuda-legacy": "NVIDIA Legacy (CUDA)",
+            "amd-rocm": "AMD ROCm",
+            "apple-mps": "Apple Silicon GPU",
+            "intel-openvino": "Intel OpenVINO",
+            "windows-directml": (
+                "Windows GPU (WebGPU)"
+                if is_webgpu_provider(selected_provider)
+                else "Windows GPU (DirectML)"
+            ),
+        }
+        generic_name = generic_profile_names.get(requested_profile, "GPU")
+        if requested_profile == "windows-directml" and is_webgpu_provider(selected_provider):
+            resolved_name = verified.device_name or "Windows GPU (WebGPU)"
+            resolved_vram_gb = None
+            adapter_ordinal = None
+            dxgi_index = None
+            dxgi_luid = None
+            adapter_identity = None
+        elif requested_profile == "windows-directml":
+            has_positive_dxgi_match = (
+                (verified.luid is not None and dxgi_luid == verified.luid)
+                or (
+                    verified.device_identity is not None
+                    and adapter_identity == verified.device_identity
+                )
+                or (
+                    verified.dxgi_index is not None
+                    and dxgi_index == verified.dxgi_index
+                )
+            )
+            local_matches = (
+                dxgi_providers
+                and has_positive_dxgi_match
+                and (verified.dxgi_index is None or dxgi_index == verified.dxgi_index)
+                and (verified.device_identity is None or adapter_identity == verified.device_identity)
+                and (verified.luid is None or dxgi_luid == verified.luid)
+            )
+            adapter_ordinal = None
+            dxgi_index = verified.dxgi_index
+            adapter_identity = verified.device_identity
+            dxgi_luid = (
+                verified.luid
+                if verified.luid is not None
+                else (
+                    dxgi_luid
+                    if local_matches
+                    and verified.device_identity is not None
+                    and dxgi_luid == verified.device_identity
+                    else None
+                )
+            )
+            resolved_name = (
+                verified.device_name
+                or (resolved_name if local_matches else generic_name)
+            )
+            resolved_vram_gb = (
+                verified.vram_gb
+                if verified.vram_gb is not None
+                else (resolved_vram_gb if local_matches else None)
+            )
+        elif requested_profile in {
+            "nvidia-tensorrt",
+            "nvidia-cuda",
+            "nvidia-cuda-legacy",
+            "amd-rocm",
+        }:
+            has_positive_torch_match = (
+                (
+                    verified.device_identity is not None
+                    and adapter_identity == verified.device_identity
+                )
+                or (
+                    verified.ordinal is not None
+                    and adapter_ordinal == verified.ordinal
+                )
+            )
+            local_matches = (
+                backend_matches_profile
+                and has_positive_torch_match
+                and (verified.ordinal is None or adapter_ordinal == verified.ordinal)
+                and (
+                    verified.device_identity is None
+                    or adapter_identity == verified.device_identity
+                )
+            )
+            adapter_ordinal = verified.ordinal
+            adapter_identity = verified.device_identity
+            dxgi_index = None
+            dxgi_luid = None
+            resolved_name = (
+                verified.device_name
+                or (resolved_name if local_matches else generic_name)
+            )
+            resolved_vram_gb = (
+                verified.vram_gb
+                if verified.vram_gb is not None
+                else (resolved_vram_gb if local_matches else None)
+            )
+        else:
+            adapter_ordinal = None
+            dxgi_index = None
+            dxgi_luid = None
+            adapter_identity = verified.device_identity
+            resolved_name = verified.device_name or generic_name
+            resolved_vram_gb = None
+
     return DeviceInfo(
-        name=profile_name_map.get(requested_profile, torch_info.device_name),
+        name=resolved_name,
         has_gpu=profile_has_gpu,
         onnx_provider=selected_provider,
         available_onnx_providers=providers,
@@ -842,7 +1080,32 @@ def get_device_info() -> DeviceInfo:
         selection_reason_code=selection_reason_code,
         selection_driver_required=selection_driver_required,
         selection_compute_capability=selection_compute_capability,
+        torch_gpu_available=torch_gpu_available,
+        onnx_gpu_available=onnx_gpu_available,
     )
+
+
+def get_device_info() -> DeviceInfo:
+    global _DEVICE_INFO_CACHE
+    while True:
+        with _DEVICE_STATE_LOCK:
+            generation = _VERIFIED_GPU_GENERATION
+            cached = _DEVICE_INFO_CACHE
+            if cached is not None and cached[0] == generation:
+                return cached[1]
+            verified = _VERIFIED_GPU_CAPABILITIES
+
+        info = _build_device_info(verified=verified, generation=generation)
+
+        with _DEVICE_STATE_LOCK:
+            if generation != _VERIFIED_GPU_GENERATION:
+                continue
+            if _DEVICE_INFO_CACHE is None:
+                _DEVICE_INFO_CACHE = (generation, info)
+            return _DEVICE_INFO_CACHE[1]
+
+
+setattr(get_device_info, "cache_clear", _clear_device_info_cache)
 
 
 _CUDA_LEGACY_PROVIDER_OPTIONS: dict[str, str] = {
@@ -875,15 +1138,27 @@ def get_onnx_execution_providers(
     is_legacy = device_info.acceleration_profile == "nvidia-cuda-legacy"
     ordered: list[str | tuple[str, dict[str, str]]] = []
     seen: set[str] = set()
-    for provider in PROFILE_PROVIDER_ORDER.get(
+    provider_order = PROFILE_PROVIDER_ORDER.get(
         device_info.acceleration_profile, ("CPUExecutionProvider",)
+    )
+    if (
+        device_info.onnx_provider != "CPUExecutionProvider"
+        and device_info.onnx_provider in provider_order
     ):
+        provider_order = provider_order[provider_order.index(device_info.onnx_provider) :]
+    onnx_allowed = getattr(device_info, "onnx_gpu_available", None) is not False
+    if (
+        device_info.onnx_provider != "CPUExecutionProvider"
+        and device_info.onnx_provider not in available_set
+    ):
+        onnx_allowed = False
+    for provider in provider_order:
         if provider == "CPUExecutionProvider":
             if "CPUExecutionProvider" in available_set and provider not in seen:
                 ordered.append(provider)
                 seen.add(provider)
             continue
-        if device_info.onnx_provider == "CPUExecutionProvider":
+        if device_info.onnx_provider == "CPUExecutionProvider" or not onnx_allowed:
             continue
         if provider in available_set and provider not in seen:
             backend_matches = device_info.has_gpu

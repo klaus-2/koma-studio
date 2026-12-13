@@ -45,6 +45,24 @@ class TorchCandidateSelection:
 SUPPORTED_MODEL_FAMILIES = ("ocr", "detection", "enhance", "inpainting", "translation")
 
 
+@dataclass(frozen=True, slots=True)
+class VerifiedGpuCapabilities:
+    profile: str
+    onnx_ok: bool
+    onnx_provider: str | None
+    torch_ok: bool
+    torch_backend: str | None
+    ordinal: int | None = None
+    dxgi_index: int | None = None
+    device_identity: str | None = None
+    device_name: str | None = None
+    vram_gb: float | None = None
+    luid: str | None = None
+    onnx_status: str = "not_applicable"
+    torch_status: str = "not_applicable"
+    reason_code: str | None = None
+
+
 @dataclass(frozen=True)
 class DeviceInfo:
     name: str
@@ -64,6 +82,8 @@ class DeviceInfo:
     supported_model_families: tuple[str, ...] = SUPPORTED_MODEL_FAMILIES
     system_ram_gb: float | None = None
     ram_bandwidth_gbs: float | None = None
+    torch_gpu_available: bool | None = None
+    onnx_gpu_available: bool | None = None
 
 
 def _detect_system_ram_gb() -> float | None:

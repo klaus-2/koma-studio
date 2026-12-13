@@ -101,6 +101,7 @@ from core.device_vram import (  # noqa: E402
     should_use_exact_cuda_arena,
     SUPPORTED_MODEL_FAMILIES,
     TorchRuntimeInfo,
+    VerifiedGpuCapabilities,
 )
 from core.device_providers import (  # noqa: E402
     _CUDA_LEGACY_PROVIDER_OPTIONS,
@@ -128,9 +129,11 @@ from core.device_providers import (  # noqa: E402
     get_device_info,
     get_onnx_execution_providers,
     get_provider_specs,
+    get_verified_gpu_capabilities,
     prepare_onnx_session_options,
     probe_openvino_targets,
     resolve_openvino_device_type,
+    set_verified_gpu_capabilities,
     OnnxProviderSpec,
     FrozenOnnxProviderSpec,
     PROFILE_PROVIDER_ORDER,
@@ -150,6 +153,7 @@ _CONSERVATIVE_LOW_VRAM_WARNED = False
 
 
 def reset_device_runtime_cache() -> None:
+    set_verified_gpu_capabilities(None)
     _detect_onnx_providers.cache_clear()
     get_device_info.cache_clear()
     probe_openvino_targets.cache_clear()

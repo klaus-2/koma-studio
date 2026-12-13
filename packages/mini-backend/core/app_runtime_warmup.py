@@ -22,9 +22,12 @@ from core.app_settings import _env_flag
 from core.config import get_config
 from core.device import (
     DeviceInfo,
+    VerifiedGpuCapabilities,
+    _resolve_forced_profile,
     get_device_info as _get_device_info,
     repair_profile_dlls as _repair_profile_dlls,
     reset_device_runtime_cache as _reset_device_runtime_cache,
+    set_verified_gpu_capabilities as _set_verified_gpu_capabilities,
     verify_profile_dlls,
 )
 from core.gpu_probe import GpuProbeResult, probe_gpu_runtime as _probe_gpu_runtime
@@ -61,7 +64,15 @@ def _facade_attr(name: str, fallback: _T) -> _T:
 
 
 def _current_profile() -> str:
-    return (os.getenv("MINI_BACKEND_ACCELERATION_PROFILE") or "").strip().lower() or "cpu"
+    forced = _resolve_forced_profile()
+    if forced != "auto":
+        return forced
+    get_device_info: Callable[[], DeviceInfo] = _facade_attr("get_device_info", _get_device_info)
+    info = get_device_info()
+    resolved = getattr(info, "acceleration_profile", None)
+    if isinstance(resolved, str) and resolved.strip():
+        return resolved.strip().lower()
+    return "cpu"
 
 
 def _switch_to_cpu_profile(*, reason: str | None = None) -> None:
@@ -85,6 +96,8 @@ def _switch_to_cpu_profile(*, reason: str | None = None) -> None:
 
 def _probe_profile_runtime(profile: str) -> str | None:
     """Return ``"cpu"`` after a downgrade, or ``None`` when GPU probe passes."""
+    if profile == "cpu":
+        return None
     env_flag: Callable[..., bool] = _facade_attr("_env_flag", _env_flag)
     if not env_flag("MINI_BACKEND_GPU_PROBE", default=True):
         return None
@@ -93,6 +106,41 @@ def _probe_profile_runtime(profile: str) -> str | None:
     )
     probe = probe_runtime(profile)
     if probe.ok:
+        if (
+            probe.onnx_status != "not_applicable"
+            or probe.torch_status != "not_applicable"
+        ):
+            _set_verified_gpu_capabilities(
+                VerifiedGpuCapabilities(
+                    profile=probe.profile or profile,
+                    onnx_ok=probe.onnx_ok,
+                    onnx_provider=probe.onnx_provider,
+                    torch_ok=probe.torch_ok,
+                    torch_backend=probe.torch_backend,
+                    ordinal=probe.ordinal,
+                    dxgi_index=probe.dxgi_index,
+                    device_identity=probe.device_identity,
+                    device_name=probe.device_name,
+                    vram_gb=probe.vram_gb,
+                    luid=probe.luid,
+                    onnx_status=probe.onnx_status,
+                    torch_status=probe.torch_status,
+                    reason_code=probe.reason_code,
+                )
+            )
+            if not probe.onnx_ok or probe.reason_code:
+                logger.warning(
+                    "runtime.gpu_probe_partial",
+                    extra={
+                        "profile": profile,
+                        "onnx_ok": probe.onnx_ok,
+                        "onnx_provider": probe.onnx_provider,
+                        "torch_ok": probe.torch_ok,
+                        "torch_backend": probe.torch_backend,
+                        "reason": probe.reason_code,
+                        "detail": probe.detail,
+                    },
+                )
         return None
     logger.warning(
         "runtime.gpu_probe_failed",
@@ -112,8 +160,11 @@ def _probe_profile_runtime(profile: str) -> str | None:
 
 
 def _ensure_profile_runtime(profile: str) -> str:
+    if profile == "cpu":
+        return "cpu"
     if profile in PROFILES_WITHOUT_DLLS:
-        return profile
+        probed = _probe_profile_runtime(profile)
+        return probed or profile
     ok, missing = verify_profile_dlls(profile)
     if ok:
         probed = _probe_profile_runtime(profile)
@@ -133,7 +184,7 @@ def _ensure_profile_runtime(profile: str) -> str:
     else:
         logger.error("dll.repair_failed", extra={"profile": profile})
     switch_to_cpu: Callable[..., None] = _facade_attr("_switch_to_cpu_profile", _switch_to_cpu_profile)
-    switch_to_cpu()
+    switch_to_cpu(reason="dll_verify_failed_to_cpu")
     return "cpu"
 
 
@@ -152,9 +203,7 @@ async def _run_detector_smoke_test() -> None:
 
 async def warmup_text_detection_model() -> None:
     env_flag: Callable[..., bool] = _facade_attr("_env_flag", _env_flag)
-    if not env_flag("MINI_BACKEND_WARMUP_DETECTOR", default=True):
-        set_warmup_state(status="skipped", profile=_current_profile(), elapsed_s=0.0)
-        return
+    warmup_detector = env_flag("MINI_BACKEND_WARMUP_DETECTOR", default=True)
     start = time.perf_counter()
     initial_profile = _current_profile()
     set_warmup_state(status="warming", profile=initial_profile)
@@ -162,6 +211,13 @@ async def warmup_text_detection_model() -> None:
         "_ensure_profile_runtime", _ensure_profile_runtime
     )
     profile = await asyncio.to_thread(ensure_profile_runtime, initial_profile)
+    if not warmup_detector:
+        set_warmup_state(
+            status="skipped",
+            profile=profile,
+            elapsed_s=round(time.perf_counter() - start, 2),
+        )
+        return
     attempts: tuple[str, ...] = (profile,) if profile == "cpu" else (profile, "cpu")
     for attempt in attempts:
         try:
@@ -187,7 +243,7 @@ async def warmup_text_detection_model() -> None:
                 switch_to_cpu: Callable[..., None] = _facade_attr(
                     "_switch_to_cpu_profile", _switch_to_cpu_profile
                 )
-                switch_to_cpu()
+                switch_to_cpu(reason="runtime_warmup_fallback_to_cpu")
             if attempt == attempts[-1]:
                 set_warmup_state(
                     status="failed",

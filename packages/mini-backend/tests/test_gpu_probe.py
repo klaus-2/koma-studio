@@ -180,8 +180,8 @@ class GpuProbeTests(unittest.TestCase):
             def get_providers(self) -> list[str]:
                 return ["CUDAExecutionProvider", "CPUExecutionProvider"]
 
-            def run(self, *_args: object, **_kwargs: object) -> None:
-                return None
+            def run(self, _outputs: object, inputs: dict[str, object]) -> list[object]:
+                return [inputs["X"] * 2.0]  # type: ignore[operator]
 
         device.reset_device_runtime_cache()
         with (
@@ -245,8 +245,8 @@ class GpuProbeTests(unittest.TestCase):
             def get_providers(self) -> list[str]:
                 return ["CUDAExecutionProvider", "CPUExecutionProvider"]
 
-            def run(self, *_args: object, **_kwargs: object) -> None:
-                return None
+            def run(self, _outputs: object, inputs: dict[str, object]) -> list[object]:
+                return [inputs["X"] * 2.0]  # type: ignore[operator]
 
         import core.device as device
         from core.device import get_onnx_execution_providers as real_providers
@@ -273,7 +273,7 @@ class GpuProbeTests(unittest.TestCase):
         self.assertEqual(tensors, ["cuda:0"])
         self.assertEqual(
             seen_providers,
-            [[("CUDAExecutionProvider", {"arena_extend_strategy": "kSameAsRequested", "device_id": "0"}), "CPUExecutionProvider"]],
+            [[("CUDAExecutionProvider", {"arena_extend_strategy": "kSameAsRequested", "device_id": "0"})]],
         )
         self.assertTrue(seen_infos, "worker must build providers from consolidated DeviceInfo")
         self.assertEqual(seen["prop1_calls"], 1)
@@ -358,8 +358,8 @@ class GpuProbeTests(unittest.TestCase):
             def get_providers(self) -> list[str]:
                 return ["CUDAExecutionProvider", "CPUExecutionProvider"]
 
-            def run(self, *_args: object, **_kwargs: object) -> None:
-                return None
+            def run(self, _outputs: object, inputs: dict[str, object]) -> list[object]:
+                return [inputs["X"] * 2.0]  # type: ignore[operator]
 
         for initial_profile in ("cpu", "nvidia-cuda-legacy", None):
             for fail_session in (False, True):
@@ -396,22 +396,18 @@ class GpuProbeTests(unittest.TestCase):
                         ),
                         zeros=lambda _shape, device: _Tensor(),
                     )
-                    session_ctor = FakeSession
                     if fail_session:
-                        def failing_ctor(
-                            _model: object,
-                            providers: object,
-                            sess_options: object | None = None,
-                        ) -> None:
-                            del providers, sess_options
-                            raise OSError("session failed")
+                        def failing_device_info() -> object:
+                            raise OSError("device info failed")
 
-                        session_ctor = failing_ctor
+                        ctx = patch.object(device, "get_device_info", side_effect=failing_device_info)
+                    else:
+                        ctx = patch("onnxruntime.InferenceSession", FakeSession)
                     with (
                         patch.dict(sys.modules, {"torch": fake_torch}),
                         patch.object(device, "_probe_nvml_driver_version", return_value=(580, 0)),
                         patch.object(device, "_detect_onnx_providers", return_value=(("CUDAExecutionProvider", "CPUExecutionProvider"), True)),
-                        patch("onnxruntime.InferenceSession", session_ctor),
+                        ctx,
                     ):
                         try:
                             if fail_session:
@@ -693,6 +689,1021 @@ class GpuProbeTests(unittest.TestCase):
                 os.environ.pop("KOMA_RUNTIME_FALLBACK_REASON", None)
             else:
                 os.environ["KOMA_RUNTIME_FALLBACK_REASON"] = previous
+
+    def test_apple_mps_does_not_skip_subprocess(self) -> None:
+        import json
+
+        payload = json.dumps(
+            {
+                "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                "profile": "apple-mps",
+                "ordinal": None,
+                "dxgi_index": None,
+                "device_identity": None,
+                "onnx_ok": False,
+                "onnx_status": "failed",
+                "onnx_provider": None,
+                "torch_ok": True,
+                "torch_status": "verified",
+                "torch_backend": "mps",
+                "reason_code": "gpu_probe_onnx_failed_to_cpu",
+                "detail": "CoreML unavailable",
+                "compute_capability": None,
+            }
+        )
+        completed = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=payload + "\n", stderr=""
+        )
+        with patch.object(gpu_probe.subprocess, "run", return_value=completed) as run_mock:
+            result = gpu_probe.probe_gpu_runtime("apple-mps")
+
+        run_mock.assert_called_once()
+        self.assertTrue(result.ok)
+        self.assertTrue(result.torch_ok)
+        self.assertEqual(result.torch_backend, "mps")
+        self.assertFalse(result.onnx_ok)
+
+    def test_worker_rejects_ep_only_announced_falling_back_to_cpu_at_creation(self) -> None:
+        import io
+        import json
+        import core.device as device
+
+        class AnnouncedOnlySession:
+            def __init__(self, _model: object, providers: object, sess_options: object | None = None) -> None:
+                del providers, sess_options
+
+            def get_providers(self) -> list[str]:
+                return ["CPUExecutionProvider"]
+
+            def run(self, _outputs: object, inputs: dict[str, object]) -> list[object]:
+                return [inputs["X"] * 2.0]  # type: ignore[operator]
+
+        stdout = io.StringIO()
+        with (
+            patch.object(device, "_detect_torch_device", return_value=(False, "CPU", None)),
+            patch.object(
+                device,
+                "_detect_onnx_providers",
+                return_value=(("DmlExecutionProvider", "CPUExecutionProvider"), False),
+            ),
+            patch.object(device, "_probe_dxgi_adapters", return_value=()),
+            patch("onnxruntime.InferenceSession", AnnouncedOnlySession),
+            patch("sys.stdout", stdout),
+        ):
+            code = gpu_probe.run_gpu_probe_worker("windows-directml")
+
+        self.assertEqual(code, 1)
+        payload = json.loads(stdout.getvalue().strip().splitlines()[-1])
+        self.assertFalse(payload["onnx_ok"])
+        self.assertEqual(payload["onnx_status"], "failed")
+
+    def test_worker_rejects_ep_dropped_after_run(self) -> None:
+        import io
+        import json
+        import core.device as device
+
+        class DropAfterRunSession:
+            def __init__(self, _model: object, providers: object, sess_options: object | None = None) -> None:
+                del providers, sess_options
+                self._ran = False
+
+            def get_providers(self) -> list[str]:
+                return ["CPUExecutionProvider"] if self._ran else ["DmlExecutionProvider", "CPUExecutionProvider"]
+
+            def run(self, _outputs: object, inputs: dict[str, object]) -> list[object]:
+                self._ran = True
+                return [inputs["X"] * 2.0]  # type: ignore[operator]
+
+        stdout = io.StringIO()
+        with (
+            patch.object(device, "_detect_torch_device", return_value=(False, "CPU", None)),
+            patch.object(
+                device,
+                "_detect_onnx_providers",
+                return_value=(("DmlExecutionProvider", "CPUExecutionProvider"), False),
+            ),
+            patch.object(device, "_probe_dxgi_adapters", return_value=()),
+            patch("onnxruntime.InferenceSession", DropAfterRunSession),
+            patch("sys.stdout", stdout),
+        ):
+            code = gpu_probe.run_gpu_probe_worker("windows-directml")
+
+        self.assertEqual(code, 1)
+        payload = json.loads(stdout.getvalue().strip().splitlines()[-1])
+        self.assertFalse(payload["onnx_ok"])
+        self.assertIn("dropped after Run", payload["detail"])
+
+    def test_worker_rejects_incorrect_conv_output_value(self) -> None:
+        import io
+        import json
+        import numpy as np
+        import core.device as device
+
+        class WrongValueSession:
+            def __init__(self, _model: object, providers: object, sess_options: object | None = None) -> None:
+                del providers, sess_options
+
+            def get_providers(self) -> list[str]:
+                return ["DmlExecutionProvider"]
+
+            def run(self, _outputs: object, _inputs: dict[str, object]) -> list[object]:
+                return [np.zeros((1, 1, 4, 4), dtype=np.float32)]
+
+        stdout = io.StringIO()
+        with (
+            patch.object(device, "_detect_torch_device", return_value=(False, "CPU", None)),
+            patch.object(
+                device,
+                "_detect_onnx_providers",
+                return_value=(("DmlExecutionProvider", "CPUExecutionProvider"), False),
+            ),
+            patch.object(device, "_probe_dxgi_adapters", return_value=()),
+            patch("onnxruntime.InferenceSession", WrongValueSession),
+            patch("sys.stdout", stdout),
+        ):
+            code = gpu_probe.run_gpu_probe_worker("windows-directml")
+
+        self.assertEqual(code, 1)
+        payload = json.loads(stdout.getvalue().strip().splitlines()[-1])
+        self.assertFalse(payload["onnx_ok"])
+        self.assertIn("did not match expected Conv2D", payload["detail"])
+
+    def test_worker_classifies_onnx_unverified_when_ort_lacks_disable_cpu_fallback(self) -> None:
+        import io
+        import json
+        import onnxruntime as ort
+        import core.device as device
+
+        class ValidOutputSession:
+            def __init__(self, _model: object, providers: object, sess_options: object | None = None) -> None:
+                del providers, sess_options
+
+            def get_providers(self) -> list[str]:
+                return ["DmlExecutionProvider"]
+
+            def run(self, _outputs: object, inputs: dict[str, object]) -> list[object]:
+                return [inputs["X"] * 2.0]  # type: ignore[operator]
+
+        stdout = io.StringIO()
+        with (
+            patch.object(device, "_detect_torch_device", return_value=(False, "CPU", None)),
+            patch.object(
+                device,
+                "_detect_onnx_providers",
+                return_value=(("DmlExecutionProvider", "CPUExecutionProvider"), False),
+            ),
+            patch.object(device, "_probe_dxgi_adapters", return_value=()),
+            patch.object(ort, "__version__", "1.14.1"),
+            patch("onnxruntime.InferenceSession", ValidOutputSession),
+            patch("sys.stdout", stdout),
+        ):
+            code = gpu_probe.run_gpu_probe_worker("windows-directml")
+
+        self.assertEqual(code, 1)
+        payload = json.loads(stdout.getvalue().strip().splitlines()[-1])
+        self.assertFalse(payload["onnx_ok"])
+        self.assertEqual(payload["onnx_status"], "unverified")
+        self.assertEqual(payload["reason_code"], "gpu_probe_unverified_to_cpu")
+
+    def test_probe_rejects_timeout_and_preserves_single_25s_budget(self) -> None:
+        with patch.object(
+            gpu_probe.subprocess,
+            "run",
+            side_effect=subprocess.TimeoutExpired(cmd=["python"], timeout=25.0),
+        ) as run_mock:
+            result = gpu_probe.probe_gpu_runtime("nvidia-cuda")
+
+        run_mock.assert_called_once()
+        self.assertEqual(run_mock.call_args.kwargs["timeout"], 25.0)
+        self.assertFalse(result.ok)
+        self.assertEqual(result.reason_code, "gpu_runtime_probe_failed_to_cpu")
+        self.assertIn("timed out", result.detail)
+
+    def test_probe_rejects_invalid_or_cpu_only_child_output(self) -> None:
+        import json
+
+        bad_outputs = [
+            "",
+            "not-json",
+            json.dumps({"schema": "wrong", "profile": "nvidia-cuda", "onnx_ok": True}),
+            json.dumps(
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "windows-directml",
+                    "onnx_ok": True,
+                    "onnx_status": "verified",
+                    "onnx_provider": "DmlExecutionProvider",
+                    "torch_ok": False,
+                    "torch_status": "not_applicable",
+                    "torch_backend": None,
+                }
+            ),
+            json.dumps(
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "nvidia-cuda",
+                    "ordinal": -1,
+                    "onnx_ok": True,
+                    "onnx_status": "verified",
+                    "onnx_provider": "CUDAExecutionProvider",
+                    "torch_ok": False,
+                    "torch_status": "failed",
+                    "torch_backend": None,
+                }
+            ),
+            json.dumps(
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "nvidia-cuda",
+                    "ordinal": True,
+                    "onnx_ok": True,
+                    "onnx_status": "verified",
+                    "onnx_provider": "CUDAExecutionProvider",
+                    "torch_ok": False,
+                    "torch_status": "failed",
+                    "torch_backend": None,
+                }
+            ),
+            json.dumps(
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "nvidia-cuda",
+                    "ordinal": 0,
+                    "onnx_ok": True,
+                    "onnx_status": "verified",
+                    "onnx_provider": "CPUExecutionProvider",
+                    "torch_ok": False,
+                    "torch_status": "failed",
+                    "torch_backend": None,
+                }
+            ),
+            json.dumps(
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "nvidia-cuda",
+                    "ordinal": 0,
+                    "onnx_ok": False,
+                    "onnx_status": "failed",
+                    "onnx_provider": None,
+                    "torch_ok": False,
+                    "torch_status": "failed",
+                    "torch_backend": None,
+                }
+            ),
+            json.dumps(
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "nvidia-cuda",
+                    "ordinal": None,
+                    "onnx_ok": False,
+                    "onnx_status": "failed",
+                    "onnx_provider": None,
+                    "torch_ok": True,
+                    "torch_status": "verified",
+                    "torch_backend": "cuda",
+                }
+            ),
+        ]
+        for stdout in bad_outputs:
+            with self.subTest(stdout=stdout[:80]):
+                completed = subprocess.CompletedProcess(
+                    args=[], returncode=0, stdout=stdout, stderr=""
+                )
+                with patch.object(gpu_probe.subprocess, "run", return_value=completed):
+                    result = gpu_probe.probe_gpu_runtime("nvidia-cuda")
+                self.assertFalse(result.ok)
+
+    def test_worker_torch_only_partial_pass_and_ort_only_partial_pass(self) -> None:
+        import io
+        import json
+        import core.device as device
+
+        synced: list[int] = []
+
+        class _FakeTensor:
+            def __init__(self, vals: list[float]) -> None:
+                self._vals = vals
+
+            def __mul__(self, factor: float) -> _FakeTensor:
+                return _FakeTensor([v * factor for v in self._vals])
+
+            def __add__(self, delta: float) -> _FakeTensor:
+                return _FakeTensor([v + delta for v in self._vals])
+
+            def sum(self) -> _FakeTensor:
+                return _FakeTensor([sum(self._vals)])
+
+            def item(self) -> float:
+                return self._vals[0]
+
+        fake_torch = SimpleNamespace(
+            float32="float32",
+            version=SimpleNamespace(cuda="12.8", hip=None),
+            cuda=SimpleNamespace(
+                is_available=lambda: True,
+                device_count=lambda: 1,
+                get_device_properties=lambda ordinal: SimpleNamespace(
+                    name="GPU 0", total_memory=int(12 * 1024**3), uuid="GPU-0000"
+                ),
+                get_device_capability=lambda ordinal: (9, 0),
+                get_arch_list=lambda: ["sm_90"],
+                mem_get_info=lambda ordinal: (1, int(12 * 1024**3)),
+                synchronize=lambda ordinal: synced.append(ordinal),
+            ),
+            tensor=lambda values, **_kwargs: _FakeTensor(list(values)),
+        )
+
+        # Case 1: Torch-only (ONNX has only CPU)
+        stdout_torch = io.StringIO()
+        with (
+            patch.dict(sys.modules, {"torch": fake_torch}),
+            patch.object(device, "_probe_nvml_driver_version", return_value=(580, 0)),
+            patch.object(device, "_detect_onnx_providers", return_value=(("CPUExecutionProvider",), False)),
+            patch("sys.stdout", stdout_torch),
+        ):
+            code = gpu_probe.run_gpu_probe_worker("nvidia-cuda")
+        self.assertEqual(code, 0)
+        self.assertEqual(synced, [0])
+        payload_torch = json.loads(stdout_torch.getvalue().strip().splitlines()[-1])
+        self.assertTrue(payload_torch["torch_ok"])
+        self.assertEqual(payload_torch["torch_backend"], "cuda")
+        self.assertFalse(payload_torch["onnx_ok"])
+
+        # Case 2: ORT-only (Torch CUDA unavailable, ONNX CUDA verified)
+        class ValidCudaSession:
+            def __init__(self, _model: object, providers: object, sess_options: object | None = None) -> None:
+                del providers, sess_options
+
+            def get_providers(self) -> list[str]:
+                return ["CUDAExecutionProvider"]
+
+            def run(self, _outputs: object, inputs: dict[str, object]) -> list[object]:
+                return [inputs["X"] * 2.0]  # type: ignore[operator]
+
+        broken_torch = SimpleNamespace(
+            version=SimpleNamespace(cuda="12.8", hip=None),
+            cuda=SimpleNamespace(is_available=lambda: False),
+        )
+        stdout_ort = io.StringIO()
+        with (
+            patch.dict(sys.modules, {"torch": broken_torch}),
+            patch.object(device, "_probe_nvml_driver_version", return_value=(580, 0)),
+            patch.object(
+                device,
+                "_detect_onnx_providers",
+                return_value=(("CUDAExecutionProvider", "CPUExecutionProvider"), True),
+            ),
+            patch("onnxruntime.InferenceSession", ValidCudaSession),
+            patch("sys.stdout", stdout_ort),
+        ):
+            code_ort = gpu_probe.run_gpu_probe_worker("nvidia-cuda")
+        self.assertEqual(code_ort, 0)
+        payload_ort = json.loads(stdout_ort.getvalue().strip().splitlines()[-1])
+        self.assertTrue(payload_ort["onnx_ok"])
+        self.assertEqual(payload_ort["onnx_provider"], "CUDAExecutionProvider")
+        self.assertFalse(payload_ort["torch_ok"])
+
+    def test_worker_mps_without_coreml_and_coreml_without_mps(self) -> None:
+        import io
+        import json
+        import core.device as device
+
+        mps_synced: list[bool] = []
+
+        class _FakeTensor:
+            def __init__(self, vals: list[float]) -> None:
+                self._vals = vals
+
+            def __mul__(self, factor: float) -> _FakeTensor:
+                return _FakeTensor([v * factor for v in self._vals])
+
+            def __add__(self, delta: float) -> _FakeTensor:
+                return _FakeTensor([v + delta for v in self._vals])
+
+            def sum(self) -> _FakeTensor:
+                return _FakeTensor([sum(self._vals)])
+
+            def item(self) -> float:
+                return self._vals[0]
+
+        mps_torch = SimpleNamespace(
+            float32="float32",
+            version=SimpleNamespace(cuda=None, hip=None),
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: True)),
+            mps=SimpleNamespace(synchronize=lambda: mps_synced.append(True)),
+            tensor=lambda values, **_kwargs: _FakeTensor(list(values)),
+        )
+
+        # MPS works, CoreML unavailable
+        stdout_mps = io.StringIO()
+        with (
+            patch("platform.system", return_value="Darwin"),
+            patch.dict(sys.modules, {"torch": mps_torch}),
+            patch.object(device, "_detect_onnx_providers", return_value=(("CPUExecutionProvider",), False)),
+            patch("sys.stdout", stdout_mps),
+        ):
+            code_mps = gpu_probe.run_gpu_probe_worker("apple-mps")
+        self.assertEqual(code_mps, 0)
+        self.assertEqual(mps_synced, [True])
+        payload_mps = json.loads(stdout_mps.getvalue().strip().splitlines()[-1])
+        self.assertTrue(payload_mps["torch_ok"])
+        self.assertEqual(payload_mps["torch_backend"], "mps")
+        self.assertFalse(payload_mps["onnx_ok"])
+
+        # CoreML works, MPS unavailable
+        class ValidCoreMLSession:
+            def __init__(self, _model: object, providers: object, sess_options: object | None = None) -> None:
+                del providers, sess_options
+
+            def get_providers(self) -> list[str]:
+                return ["CoreMLExecutionProvider"]
+
+            def run(self, _outputs: object, inputs: dict[str, object]) -> list[object]:
+                return [inputs["X"] * 2.0]  # type: ignore[operator]
+
+        no_mps_torch = SimpleNamespace(
+            version=SimpleNamespace(cuda=None, hip=None),
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
+        )
+        stdout_coreml = io.StringIO()
+        with (
+            patch("platform.system", return_value="Darwin"),
+            patch.dict(sys.modules, {"torch": no_mps_torch}),
+            patch.object(
+                device,
+                "_detect_onnx_providers",
+                return_value=(("CoreMLExecutionProvider", "CPUExecutionProvider"), False),
+            ),
+            patch("onnxruntime.InferenceSession", ValidCoreMLSession),
+            patch("sys.stdout", stdout_coreml),
+        ):
+            code_coreml = gpu_probe.run_gpu_probe_worker("apple-mps")
+        self.assertEqual(code_coreml, 0)
+        payload_coreml = json.loads(stdout_coreml.getvalue().strip().splitlines()[-1])
+        self.assertFalse(payload_coreml["torch_ok"])
+        self.assertTrue(payload_coreml["onnx_ok"])
+        self.assertEqual(payload_coreml["onnx_provider"], "CoreMLExecutionProvider")
+
+    def test_worker_tensorrt_degrades_to_cuda_within_single_probe(self) -> None:
+        import io
+        import json
+        import core.device as device
+
+        attempted: list[str] = []
+
+        class TrtFailsCudaPassesSession:
+            def __init__(self, _model: object, providers: list[object], sess_options: object | None = None) -> None:
+                del sess_options
+                first = providers[0]
+                name = first[0] if isinstance(first, tuple) else str(first)
+                attempted.append(name)
+                if name == "TensorrtExecutionProvider":
+                    raise RuntimeError("TensorRT nvinfer missing")
+                self._name = name
+
+            def get_providers(self) -> list[str]:
+                return [self._name]
+
+            def run(self, _outputs: object, inputs: dict[str, object]) -> list[object]:
+                return [inputs["X"] * 2.0]  # type: ignore[operator]
+
+        broken_torch = SimpleNamespace(
+            version=SimpleNamespace(cuda="12.8", hip=None),
+            cuda=SimpleNamespace(is_available=lambda: False),
+        )
+        stdout = io.StringIO()
+        with (
+            patch.dict(sys.modules, {"torch": broken_torch}),
+            patch.object(device, "_probe_nvml_driver_version", return_value=(580, 0)),
+            patch.object(
+                device,
+                "_detect_onnx_providers",
+                return_value=(
+                    ("TensorrtExecutionProvider", "CUDAExecutionProvider", "CPUExecutionProvider"),
+                    True,
+                ),
+            ),
+            patch("onnxruntime.InferenceSession", TrtFailsCudaPassesSession),
+            patch("sys.stdout", stdout),
+        ):
+            code = gpu_probe.run_gpu_probe_worker("nvidia-tensorrt")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(attempted, ["TensorrtExecutionProvider", "CUDAExecutionProvider"])
+        payload = json.loads(stdout.getvalue().strip().splitlines()[-1])
+        self.assertTrue(payload["onnx_ok"])
+        self.assertEqual(payload["onnx_provider"], "CUDAExecutionProvider")
+
+    def test_probe_rejects_incompatible_unknown_or_whitespace_providers_per_profile(self) -> None:
+        import json
+
+        bad_cases: list[tuple[str, dict[str, object]]] = [
+            (
+                "nvidia-cuda",
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "nvidia-cuda",
+                    "ordinal": 0,
+                    "onnx_ok": True,
+                    "onnx_status": "verified",
+                    "onnx_provider": "DmlExecutionProvider",
+                    "torch_ok": False,
+                    "torch_status": "failed",
+                    "torch_backend": None,
+                },
+            ),
+            (
+                "nvidia-cuda",
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "nvidia-cuda",
+                    "ordinal": 0,
+                    "onnx_ok": True,
+                    "onnx_status": "verified",
+                    "onnx_provider": "FakeExecutionProvider",
+                    "torch_ok": False,
+                    "torch_status": "failed",
+                    "torch_backend": None,
+                },
+            ),
+            (
+                "nvidia-cuda",
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "nvidia-cuda",
+                    "ordinal": 0,
+                    "onnx_ok": True,
+                    "onnx_status": "verified",
+                    "onnx_provider": " CPUExecutionProvider ",
+                    "torch_ok": False,
+                    "torch_status": "failed",
+                    "torch_backend": None,
+                },
+            ),
+            (
+                "nvidia-cuda",
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "nvidia-cuda",
+                    "ordinal": 0,
+                    "onnx_ok": True,
+                    "onnx_status": "verified",
+                    "onnx_provider": " CUDAExecutionProvider ",
+                    "torch_ok": False,
+                    "torch_status": "failed",
+                    "torch_backend": None,
+                },
+            ),
+            (
+                "nvidia-cuda",
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "nvidia-cuda",
+                    "ordinal": 0,
+                    "onnx_ok": True,
+                    "onnx_status": "verified",
+                    "onnx_provider": "TensorrtExecutionProvider",
+                    "torch_ok": False,
+                    "torch_status": "failed",
+                    "torch_backend": None,
+                },
+            ),
+            (
+                "nvidia-cuda",
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "nvidia-cuda",
+                    "ordinal": 0,
+                    "onnx_ok": False,
+                    "onnx_status": "failed",
+                    "onnx_provider": None,
+                    "torch_ok": True,
+                    "torch_status": "verified",
+                    "torch_backend": "rocm",
+                },
+            ),
+            (
+                "nvidia-cuda-legacy",
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "nvidia-cuda-legacy",
+                    "ordinal": 0,
+                    "dxgi_index": 0,
+                    "onnx_ok": True,
+                    "onnx_status": "verified",
+                    "onnx_provider": "CUDAExecutionProvider",
+                    "torch_ok": False,
+                    "torch_status": "failed",
+                    "torch_backend": None,
+                },
+            ),
+            (
+                "nvidia-tensorrt",
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "nvidia-tensorrt",
+                    "ordinal": 0,
+                    "onnx_ok": True,
+                    "onnx_status": "verified",
+                    "onnx_provider": "OpenVINOExecutionProvider",
+                    "torch_ok": False,
+                    "torch_status": "failed",
+                    "torch_backend": None,
+                },
+            ),
+            (
+                "amd-rocm",
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "amd-rocm",
+                    "ordinal": 0,
+                    "onnx_ok": True,
+                    "onnx_status": "verified",
+                    "onnx_provider": "CUDAExecutionProvider",
+                    "torch_ok": False,
+                    "torch_status": "failed",
+                    "torch_backend": None,
+                },
+            ),
+            (
+                "apple-mps",
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "apple-mps",
+                    "ordinal": 0,
+                    "onnx_ok": False,
+                    "onnx_status": "failed",
+                    "onnx_provider": None,
+                    "torch_ok": True,
+                    "torch_status": "verified",
+                    "torch_backend": "mps",
+                },
+            ),
+            (
+                "intel-openvino",
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "intel-openvino",
+                    "ordinal": None,
+                    "device_identity": None,
+                    "onnx_ok": True,
+                    "onnx_status": "verified",
+                    "onnx_provider": "OpenVINOExecutionProvider",
+                    "torch_ok": False,
+                    "torch_status": "not_applicable",
+                    "torch_backend": None,
+                },
+            ),
+            (
+                "windows-directml",
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "windows-directml",
+                    "ordinal": None,
+                    "dxgi_index": 0,
+                    "onnx_ok": True,
+                    "onnx_status": "verified",
+                    "onnx_provider": "DmlExecutionProvider",
+                    "torch_ok": True,
+                    "torch_status": "verified",
+                    "torch_backend": "cuda",
+                },
+            ),
+            (
+                "windows-directml",
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "windows-directml",
+                    "ordinal": None,
+                    "dxgi_index": 1,
+                    "device_identity": "LUID-1",
+                    "onnx_ok": True,
+                    "onnx_status": "verified",
+                    "onnx_provider": "WebGpuExecutionProvider",
+                    "torch_ok": False,
+                    "torch_status": "not_applicable",
+                    "torch_backend": None,
+                },
+            ),
+        ]
+        for profile, payload in bad_cases:
+            with self.subTest(profile=profile, payload=payload):
+                completed = subprocess.CompletedProcess(
+                    args=[], returncode=0, stdout=json.dumps(payload), stderr=""
+                )
+                with patch.object(gpu_probe.subprocess, "run", return_value=completed):
+                    result = gpu_probe.probe_gpu_runtime(profile)
+                self.assertFalse(result.ok)
+                self.assertEqual(result.reason_code, "gpu_probe_invalid_output_to_cpu")
+
+    def test_webgpu_winner_clears_directml_dxgi_luid_identity_and_vram_in_child_and_parent(
+        self,
+    ) -> None:
+        import io
+        import json
+        import core.device as device
+
+        adapter = device.DxgiAdapterInfo(
+            index=1,
+            name="AMD Radeon RX 6800",
+            dedicated_bytes=int(8 * 1024**3),
+            shared_bytes=0,
+            luid="LUID-1",
+        )
+
+        class DmlFailsWebGpuPassesSession:
+            def __init__(
+                self,
+                _model: object,
+                providers: list[object],
+                sess_options: object | None = None,
+            ) -> None:
+                del sess_options
+                first = providers[0]
+                name = first[0] if isinstance(first, tuple) else str(first)
+                if name == "DmlExecutionProvider":
+                    raise RuntimeError("DirectML init failed")
+                self._name = name
+
+            def get_providers(self) -> list[str]:
+                return [self._name]
+
+            def run(self, _outputs: object, inputs: dict[str, object]) -> list[object]:
+                return [inputs["X"] * 2.0]  # type: ignore[operator]
+
+        stdout = io.StringIO()
+        with (
+            patch.object(device, "_detect_torch_device", return_value=(False, "CPU", None)),
+            patch.object(
+                device,
+                "_detect_onnx_providers",
+                return_value=(
+                    ("DmlExecutionProvider", "WebGpuExecutionProvider", "CPUExecutionProvider"),
+                    False,
+                ),
+            ),
+            patch.object(device, "_probe_dxgi_adapters", return_value=(adapter,)),
+            patch("onnxruntime.InferenceSession", DmlFailsWebGpuPassesSession),
+            patch("sys.stdout", stdout),
+        ):
+            code = gpu_probe.run_gpu_probe_worker("windows-directml")
+
+        self.assertEqual(code, 0)
+        raw_stdout = stdout.getvalue()
+        payload = json.loads(raw_stdout.strip().splitlines()[-1])
+        self.assertTrue(payload["onnx_ok"])
+        self.assertEqual(payload["onnx_provider"], "WebGpuExecutionProvider")
+        self.assertIsNone(payload["dxgi_index"])
+        self.assertIsNone(payload["device_identity"])
+        self.assertIsNone(payload.get("luid"))
+        self.assertIsNone(payload.get("vram_gb"))
+
+        parsed = gpu_probe._validate_success_payload("windows-directml", raw_stdout)
+        self.assertTrue(parsed.ok, parsed.detail)
+        self.assertIsNone(parsed.dxgi_index)
+        self.assertIsNone(parsed.device_identity)
+
+        os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = "windows-directml"
+        device.reset_device_runtime_cache()
+        device.set_verified_gpu_capabilities(
+            device.VerifiedGpuCapabilities(
+                profile="windows-directml",
+                onnx_ok=parsed.onnx_ok,
+                onnx_provider=parsed.onnx_provider,
+                torch_ok=parsed.torch_ok,
+                torch_backend=parsed.torch_backend,
+                ordinal=parsed.ordinal,
+                dxgi_index=parsed.dxgi_index,
+                device_identity=parsed.device_identity,
+                onnx_status=parsed.onnx_status,
+                torch_status=parsed.torch_status,
+                reason_code=parsed.reason_code,
+            )
+        )
+        with (
+            patch.object(device, "_detect_torch_device", return_value=(False, "CPU", None)),
+            patch.object(
+                device,
+                "_detect_onnx_providers",
+                return_value=(
+                    ("DmlExecutionProvider", "WebGpuExecutionProvider", "CPUExecutionProvider"),
+                    False,
+                ),
+            ),
+            patch.object(device, "_probe_dxgi_adapters", return_value=(adapter,)),
+        ):
+            info = device.get_device_info()
+
+        self.assertEqual(info.onnx_provider, "WebGpuExecutionProvider")
+        self.assertEqual(info.name, "Windows GPU (WebGPU)")
+        self.assertIsNone(info.dxgi_index)
+        self.assertIsNone(info.luid)
+        self.assertIsNone(info.device_identity)
+        self.assertIsNone(info.vram_gb)
+
+    def test_worker_classifies_onnx_unverified_when_ort_version_missing_or_unparseable(
+        self,
+    ) -> None:
+        import io
+        import json
+        import onnxruntime as ort
+        import core.device as device
+
+        class ValidOutputSession:
+            def __init__(
+                self,
+                _model: object,
+                providers: object,
+                sess_options: object | None = None,
+            ) -> None:
+                del providers, sess_options
+
+            def get_providers(self) -> list[str]:
+                return ["DmlExecutionProvider"]
+
+            def run(self, _outputs: object, inputs: dict[str, object]) -> list[object]:
+                return [inputs["X"] * 2.0]  # type: ignore[operator]
+
+        for bad_version in (None, "", "unknown", "dev"):
+            with self.subTest(ort_version=bad_version):
+                stdout = io.StringIO()
+                with (
+                    patch.object(device, "_detect_torch_device", return_value=(False, "CPU", None)),
+                    patch.object(
+                        device,
+                        "_detect_onnx_providers",
+                        return_value=(("DmlExecutionProvider", "CPUExecutionProvider"), False),
+                    ),
+                    patch.object(device, "_probe_dxgi_adapters", return_value=()),
+                    patch.object(ort, "__version__", bad_version),
+                    patch("onnxruntime.InferenceSession", ValidOutputSession),
+                    patch("sys.stdout", stdout),
+                ):
+                    code = gpu_probe.run_gpu_probe_worker("windows-directml")
+
+                self.assertEqual(code, 1)
+                payload = json.loads(stdout.getvalue().strip().splitlines()[-1])
+                self.assertFalse(payload["onnx_ok"])
+                self.assertEqual(payload["onnx_status"], "unverified")
+                self.assertEqual(payload["reason_code"], "gpu_probe_unverified_to_cpu")
+
+    def test_worker_mps_is_available_runtime_error_does_not_block_coreml_probe(self) -> None:
+        import io
+        import json
+        import core.device as device
+
+        created_sessions: list[str] = []
+
+        class ValidCoreMLSession:
+            def __init__(
+                self,
+                _model: object,
+                providers: list[object],
+                sess_options: object | None = None,
+            ) -> None:
+                del sess_options
+                first = providers[0]
+                created_sessions.append(first[0] if isinstance(first, tuple) else str(first))
+
+            def get_providers(self) -> list[str]:
+                return ["CoreMLExecutionProvider"]
+
+            def run(self, _outputs: object, inputs: dict[str, object]) -> list[object]:
+                return [inputs["X"] * 2.0]  # type: ignore[operator]
+
+        def broken_mps_is_available() -> bool:
+            raise RuntimeError("MPS backend initialization failed")
+
+        crashing_mps_torch = SimpleNamespace(
+            version=SimpleNamespace(cuda=None, hip=None),
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=broken_mps_is_available)),
+        )
+        stdout = io.StringIO()
+        with (
+            patch("platform.system", return_value="Darwin"),
+            patch.dict(sys.modules, {"torch": crashing_mps_torch}),
+            patch.object(
+                device,
+                "_detect_onnx_providers",
+                return_value=(("CoreMLExecutionProvider", "CPUExecutionProvider"), False),
+            ),
+            patch("onnxruntime.InferenceSession", ValidCoreMLSession),
+            patch("sys.stdout", stdout),
+        ):
+            code = gpu_probe.run_gpu_probe_worker("apple-mps")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(created_sessions, ["CoreMLExecutionProvider"])
+        payload = json.loads(stdout.getvalue().strip().splitlines()[-1])
+        self.assertFalse(payload["torch_ok"])
+        self.assertEqual(payload["torch_status"], "failed")
+        self.assertTrue(payload["onnx_ok"])
+        self.assertEqual(payload["onnx_status"], "verified")
+        self.assertEqual(payload["onnx_provider"], "CoreMLExecutionProvider")
+
+    def test_probe_rejects_malformed_openvino_identities_and_inconsistent_directml_luid(
+        self,
+    ) -> None:
+        import json
+
+        bad_cases: list[tuple[str, dict[str, object]]] = [
+            (
+                "intel-openvino",
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "intel-openvino",
+                    "ordinal": None,
+                    "device_identity": "openvino:GPU.CPU",
+                    "onnx_ok": True,
+                    "onnx_status": "verified",
+                    "onnx_provider": "OpenVINOExecutionProvider",
+                    "torch_ok": False,
+                    "torch_status": "not_applicable",
+                    "torch_backend": None,
+                },
+            ),
+            (
+                "intel-openvino",
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "intel-openvino",
+                    "ordinal": None,
+                    "device_identity": "openvino:GPU.1,CPU",
+                    "onnx_ok": True,
+                    "onnx_status": "verified",
+                    "onnx_provider": "OpenVINOExecutionProvider",
+                    "torch_ok": False,
+                    "torch_status": "not_applicable",
+                    "torch_backend": None,
+                },
+            ),
+            (
+                "intel-openvino",
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "intel-openvino",
+                    "ordinal": None,
+                    "device_identity": "openvino:GPU. 0",
+                    "onnx_ok": True,
+                    "onnx_status": "verified",
+                    "onnx_provider": "OpenVINOExecutionProvider",
+                    "torch_ok": False,
+                    "torch_status": "not_applicable",
+                    "torch_backend": None,
+                },
+            ),
+            (
+                "windows-directml",
+                {
+                    "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+                    "profile": "windows-directml",
+                    "ordinal": None,
+                    "dxgi_index": 0,
+                    "device_identity": "LUID-A",
+                    "luid": "LUID-B",
+                    "onnx_ok": True,
+                    "onnx_status": "verified",
+                    "onnx_provider": "DmlExecutionProvider",
+                    "torch_ok": False,
+                    "torch_status": "not_applicable",
+                    "torch_backend": None,
+                },
+            ),
+        ]
+        for profile, payload in bad_cases:
+            with self.subTest(profile=profile, identity=payload.get("device_identity")):
+                completed = subprocess.CompletedProcess(
+                    args=[], returncode=0, stdout=json.dumps(payload), stderr=""
+                )
+                with patch.object(gpu_probe.subprocess, "run", return_value=completed):
+                    result = gpu_probe.probe_gpu_runtime(profile)
+                self.assertFalse(result.ok)
+                self.assertEqual(result.reason_code, "gpu_probe_invalid_output_to_cpu")
+
+    def test_probe_rejects_overflowing_vram_gb_without_raising(self) -> None:
+        import json
+
+        payload = {
+            "schema": gpu_probe.PROBE_PAYLOAD_SCHEMA,
+            "profile": "nvidia-cuda",
+            "ordinal": 0,
+            "device_identity": "GPU-0000",
+            "vram_gb": 10**400,
+            "onnx_ok": True,
+            "onnx_status": "verified",
+            "onnx_provider": "CUDAExecutionProvider",
+            "torch_ok": True,
+            "torch_status": "verified",
+            "torch_backend": "cuda",
+        }
+        completed = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=json.dumps(payload), stderr=""
+        )
+        with patch.object(gpu_probe.subprocess, "run", return_value=completed):
+            result = gpu_probe.probe_gpu_runtime("nvidia-cuda")
+
+        self.assertFalse(result.ok)
+        self.assertEqual(result.reason_code, "gpu_probe_invalid_output_to_cpu")
 
 
 if __name__ == "__main__":
