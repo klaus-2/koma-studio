@@ -13,25 +13,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const MINI_BACKEND_DIR = path.join(REPO_ROOT, "packages", "mini-backend");
 
-const CUDA_CAPABILITY_SMOKE = `
-import sys
-import core.device as device
-import onnxruntime as ort
-import torch
-assert str(torch.version.cuda).startswith("13."), torch.version.cuda
-arch_list = torch.cuda.get_arch_list()
-assert "sm_120" in arch_list, arch_list
-if sys.platform == "win32":
-    preload = getattr(ort, "preload_dlls", None)
-    if callable(preload):
-        preload(cuda=True, cudnn=True, msvc=True)
-    ok, missing = device.verify_profile_dlls("nvidia-cuda")
-    assert ok, missing
-assert "CUDAExecutionProvider" in ort.get_available_providers()
-print("TORCH_CUDA_VERSION=" + str(torch.version.cuda))
-print("TORCH_CUDA_ARCH_LIST=" + ",".join(arch_list))
-`;
-
 export const ENGINE_PART_BUDGET_BYTES = Math.floor(1.85 * 1024 * 1024 * 1024);
 
 export const PROFILES_BY_PLATFORM = Object.freeze({
@@ -39,6 +20,38 @@ export const PROFILES_BY_PLATFORM = Object.freeze({
   linux: ["cpu", "intel-openvino", "nvidia-cuda"],
   darwin: ["cpu", "apple-mps"],
 });
+
+export const validateEngineProfile = (profile, platform = process.platform) => {
+  const allowed = PROFILES_BY_PLATFORM[platform];
+  if (!allowed) {
+    throw new Error(`Unsupported engine build platform "${platform}".`);
+  }
+  const normalized = String(profile ?? "").trim().toLowerCase();
+  if (!normalized || !allowed.includes(normalized)) {
+    throw new Error(
+      `Invalid or unpublished engine profile "${profile}" for platform "${platform}". ` +
+        `Allowed profiles: ${allowed.join(", ")}.`,
+    );
+  }
+  return normalized;
+};
+
+export const validateEngineProfiles = (profiles, platform = process.platform) => {
+  if (!Array.isArray(profiles) || profiles.length === 0) {
+    throw new Error(`At least one engine profile is required for platform "${platform}".`);
+  }
+  const seen = new Set();
+  const validated = [];
+  for (const raw of profiles) {
+    const normalized = validateEngineProfile(raw, platform);
+    if (seen.has(normalized)) {
+      throw new Error(`Duplicate engine profile "${normalized}" for platform "${platform}".`);
+    }
+    seen.add(normalized);
+    validated.push(normalized);
+  }
+  return validated;
+};
 
 const RELOCATABLE_PYTHON_VERSION = "3.12";
 
@@ -68,7 +81,11 @@ const runChecked = (cmd, args, { cwd = REPO_ROOT, env = process.env } = {}) => {
   }
 };
 
-export const computeEngineInputHash = (profile, miniBackendDir = MINI_BACKEND_DIR) => {
+export const computeEngineInputHash = (
+  profile,
+  miniBackendDir = MINI_BACKEND_DIR,
+  { platform = process.platform, arch = process.arch } = {},
+) => {
   const targets = [
     path.join(miniBackendDir, "scripts", "ensure-mini-deps.py"),
     path.join(miniBackendDir, "mini_backend_tools"),
@@ -83,9 +100,36 @@ export const computeEngineInputHash = (profile, miniBackendDir = MINI_BACKEND_DI
     excludeTests: true,
   });
   return createHash("sha256")
-    .update(`${ENGINE_ABI_VERSION}:${profile}:${process.platform}:${process.arch}:${treeHash}`)
+    .update(`${ENGINE_ABI_VERSION}:${profile}:${platform}:${arch}:${treeHash}`)
     .digest("hex")
     .slice(0, 16);
+};
+
+export const isEngineLedgerCacheHit = (
+  ledger,
+  { contentHash, environmentFingerprint, profile, engineVersion, requirementsSha256, outputDir },
+) => {
+  if (!ledger || typeof ledger !== "object") return false;
+  if (
+    ledger.contentHash !== contentHash ||
+    ledger.environmentFingerprint !== environmentFingerprint ||
+    ledger.profile !== profile ||
+    ledger.engineVersion !== engineVersion ||
+    ledger.requirementsSha256 !== requirementsSha256
+  ) {
+    return false;
+  }
+  if (!Array.isArray(ledger.parts) || ledger.parts.length === 0) {
+    return false;
+  }
+  return ledger.parts.every((part) => {
+    if (!part || typeof part.file !== "string" || typeof part.size !== "number") {
+      return false;
+    }
+    const partPath = path.join(outputDir, part.file);
+    if (!fs.existsSync(partPath)) return false;
+    return fs.statSync(partPath).size === part.size;
+  });
 };
 
 export const pruneEngineBloat = (engineRoot, { platform = process.platform } = {}) => {
@@ -199,12 +243,94 @@ const installStandalonePython = (stageEngineDir, pythonCacheDir) => {
   return path.join(stageEngineDir, resolvePythonEntryRelative());
 };
 
+export const buildRelocatedHealthEnv = ({
+  overlayDir,
+  port,
+  profile,
+  baseEnv = process.env,
+  disableGpuProbe = true,
+}) => ({
+  ...baseEnv,
+  PORT: String(port),
+  PYTHONNOUSERSITE: "1",
+  PYTHONPATH: overlayDir,
+  MINI_BACKEND_ACCELERATION_PROFILE: profile,
+  MINI_BACKEND_WARMUP_DETECTOR: "0",
+  MINI_BACKEND_GPU_PROBE: disableGpuProbe ? "0" : "1",
+  KOMA_LOCAL_API_SESSION_SECRET: "smoke-test-secret",
+});
+
+export const parsePackageValidationOutput = (stdout) => {
+  const parsed = {};
+  for (const rawLine of String(stdout ?? "").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    const value = line.slice(eq + 1).trim();
+    if (/^[A-Z0-9_]+$/.test(key)) {
+      parsed[key] = value;
+    }
+  }
+  return parsed;
+};
+
+export const runRelocatedPackageValidation = ({
+  pythonBin,
+  overlayDir,
+  profile,
+  platform = process.platform,
+  baseEnv = process.env,
+}) => {
+  const validatedProfile = validateEngineProfile(profile, platform);
+  const runner = [
+    "import sys",
+    "from mini_backend_tools.dependencies import run_package_validation_cli",
+    "raise SystemExit(run_package_validation_cli(sys.argv[1:]))",
+  ].join("; ");
+  const result = spawnSync(pythonBin, ["-s", "-B", "-c", runner, validatedProfile], {
+    cwd: overlayDir,
+    env: {
+      ...baseEnv,
+      PYTHONNOUSERSITE: "1",
+      PYTHONPATH: overlayDir,
+      MINI_BACKEND_ACCELERATION_PROFILE: validatedProfile,
+      MINI_BACKEND_GPU_PROBE: "0",
+    },
+    encoding: "utf8",
+  });
+  if (result.error) {
+    throw result.error;
+  }
+  if (result.status !== 0) {
+    throw new Error(
+      `Relocated engine package validation failed for ${validatedProfile} (exit ${result.status}): ${result.stderr || result.stdout}`,
+    );
+  }
+  const parsed = parsePackageValidationOutput(result.stdout);
+  if (
+    parsed.VALIDATION_LAYER !== "package" ||
+    parsed.PACKAGE_VALIDATED !== "true" ||
+    parsed.HARDWARE_VALIDATED !== "false"
+  ) {
+    throw new Error(
+      `Relocated engine package validation returned invalid layer contract for ${validatedProfile}: ${result.stdout}`,
+    );
+  }
+  return {
+    profile: validatedProfile,
+    stdout: result.stdout.trim(),
+    parsed,
+  };
+};
+
 const smokeRelocatedEngine = async ({
   parts,
   overlayArchivePath,
   pythonEntry,
   profile,
 }) => {
+  const validatedProfile = validateEngineProfile(profile);
   const smokeRoot = fs.realpathSync.native(
     fs.mkdtempSync(path.join(os.tmpdir(), "koma-engine-smoke-")),
   );
@@ -224,14 +350,12 @@ const smokeRelocatedEngine = async ({
     const port = 18800 + Math.floor(Math.random() * 90);
     const child = spawn(pythonBin, ["-s", "-B", path.join(overlayDir, "app.py")], {
       cwd: overlayDir,
-      env: {
-        ...process.env,
-        PORT: String(port),
-        PYTHONNOUSERSITE: "1",
-        PYTHONPATH: overlayDir,
-        MINI_BACKEND_WARMUP_DETECTOR: "0",
-        KOMA_LOCAL_API_SESSION_SECRET: "smoke-test-secret",
-      },
+      env: buildRelocatedHealthEnv({
+        overlayDir,
+        port,
+        profile: validatedProfile,
+        disableGpuProbe: true,
+      }),
       stdio: ["ignore", "pipe", "pipe"],
     });
 
@@ -263,33 +387,14 @@ const smokeRelocatedEngine = async ({
         throw new Error(`Relocated engine /health timeout on port ${port}: ${stderr}`);
       }
 
-      const expectedProvider = {
-        "nvidia-cuda": null,
-        "windows-directml": "DmlExecutionProvider",
-        "intel-openvino": "OpenVINOExecutionProvider",
-        "apple-mps": "CoreMLExecutionProvider",
-      }[profile];
-      const smokeScript = expectedProvider === null
-        ? CUDA_CAPABILITY_SMOKE
-        : expectedProvider
-          ? `import onnxruntime as ort\nassert "${expectedProvider}" in ort.get_available_providers()\n`
-          : "import onnxruntime\n";
-      const capability = spawnSync(pythonBin, ["-s", "-B", "-c", smokeScript], {
-        cwd: overlayDir,
-        env: {
-          ...process.env,
-          PYTHONNOUSERSITE: "1",
-          PYTHONPATH: overlayDir,
-          MINI_BACKEND_ACCELERATION_PROFILE: profile,
-        },
-        encoding: "utf8",
+      const validation = runRelocatedPackageValidation({
+        pythonBin,
+        overlayDir,
+        profile: validatedProfile,
       });
-      if (capability.status !== 0) {
-        throw new Error(
-          `Relocated engine capability smoke failed for ${profile}: ${capability.stderr || capability.stdout}`,
-        );
-      }
-      console.log(`[release:engine] ${profile} capability smoke: ${capability.stdout.trim()}`);
+      console.log(
+        `[release:engine] ${validatedProfile} package validation (package only; hardware probe disabled): ${validation.stdout}`,
+      );
     } finally {
       if (child.exitCode === null) {
         await new Promise((resolve) => {
@@ -321,25 +426,30 @@ export const buildEngineProfiles = async ({
     throw new Error("--engine-version is required (e.g. 1.0.0)");
   }
 
+  const validatedProfiles = validateEngineProfiles(profiles, process.platform);
   fs.mkdirSync(outputDir, { recursive: true });
   const overlayBuild = await buildBackendOverlay({ outputDir });
   const pythonCacheDir = path.join(fs.realpathSync.native(os.tmpdir()), "koma-uv-python-cache");
   const environmentFingerprint = `${process.platform}-${process.arch}-py${RELOCATABLE_PYTHON_VERSION}-${ENGINE_ABI_VERSION}`;
+  const requirementsSha256 = computeRequirementsSha256(MINI_BACKEND_DIR);
 
   const manifestProfiles = {};
 
-  for (const profile of profiles) {
+  for (const profile of validatedProfiles) {
     const contentHash = computeEngineInputHash(profile);
     const baseName = `koma-engine-${ENGINE_ABI_VERSION}-${profile}-${engineVersion}-${process.platform}-${process.arch}`;
     const ledgerPath = path.join(outputDir, `${baseName}.engine-ledger.json`);
 
     if (fs.existsSync(ledgerPath)) {
       const ledger = JSON.parse(fs.readFileSync(ledgerPath, "utf8"));
-      const allPresent =
-        ledger.contentHash === contentHash &&
-        ledger.environmentFingerprint === environmentFingerprint &&
-        Array.isArray(ledger.parts) &&
-        ledger.parts.every((part) => fs.existsSync(path.join(outputDir, part.file)));
+      const allPresent = isEngineLedgerCacheHit(ledger, {
+        contentHash,
+        environmentFingerprint,
+        profile,
+        engineVersion,
+        requirementsSha256,
+        outputDir,
+      });
 
       if (allPresent) {
         console.log(`[release:engine] CACHE HIT profile=${profile} (${ledger.parts.length} part(s))`);
@@ -350,6 +460,7 @@ export const buildEngineProfiles = async ({
           platform: process.platform,
           arch: process.arch,
           pythonEntry: resolvePythonEntryRelative(),
+          requirementsSha256,
           parts: ledger.parts,
         };
         continue;
@@ -440,9 +551,11 @@ export const buildEngineProfiles = async ({
         `${JSON.stringify(
           {
             schemaVersion: 3,
+            profile,
             contentHash,
             environmentFingerprint,
             engineVersion,
+            requirementsSha256,
             parts: manifestParts,
           },
           null,
@@ -458,7 +571,7 @@ export const buildEngineProfiles = async ({
         platform: process.platform,
         arch: process.arch,
         pythonEntry: resolvePythonEntryRelative(),
-        requirementsSha256: computeRequirementsSha256(MINI_BACKEND_DIR),
+        requirementsSha256,
         parts: manifestParts,
       };
     } finally {

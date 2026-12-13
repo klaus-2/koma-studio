@@ -9,7 +9,16 @@ import { fileURLToPath } from "node:url";
 
 import { buildBackendOverlay } from "./build-backend-overlay.mjs";
 import { createVerifiedZstdDelta } from "./build-delta.mjs";
-import { pruneEngineBloat } from "./build-engine-base.mjs";
+import {
+  PROFILES_BY_PLATFORM,
+  buildRelocatedHealthEnv,
+  computeEngineInputHash,
+  isEngineLedgerCacheHit,
+  parsePackageValidationOutput,
+  pruneEngineBloat,
+  runRelocatedPackageValidation,
+  validateEngineProfiles,
+} from "./build-engine-base.mjs";
 import { computeContentTreeHash } from "./hash-tree.mjs";
 import { signMinisignWithVersion, verifyTauriMinisignFile } from "./minisign.mjs";
 import { extractTarZst, packShardedTarZst, writeTarZst } from "./tar-zst.mjs";
@@ -305,5 +314,322 @@ test("writeTarZst handles multi-megabyte multi-file streams without EOF race", a
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(extractDir, { recursive: true, force: true });
+  }
+});
+
+const parseWorkflowMatrixProfiles = (workflowText) => {
+  const byPlatform = new Map();
+  const blockRe =
+    /-\s+id:\s+([^\r\n]+)\r?\n\s+os:\s+([^\r\n]+)\r?\n\s+profiles:\s+"([^"]+)"\r?\n\s+manifest:\s+koma-runtime-(win32|linux|darwin)-[^\r\n]+/g;
+  for (const match of workflowText.matchAll(blockRe)) {
+    const [, , , profilesRaw, platform] = match;
+    const list = byPlatform.get(platform) ?? [];
+    for (const item of profilesRaw.split(",").map((s) => s.trim()).filter(Boolean)) {
+      list.push(item);
+    }
+    byPlatform.set(platform, list);
+  }
+  return byPlatform;
+};
+
+test("PROFILES_BY_PLATFORM matches runtime-artifacts.yml CI matrix without drift or duplicates", () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const workflowPath = path.join(repoRoot, ".github", "workflows", "runtime-artifacts.yml");
+  const workflowText = fs.readFileSync(workflowPath, "utf8");
+  const ciByPlatform = parseWorkflowMatrixProfiles(workflowText);
+
+  assert.deepEqual(
+    [...ciByPlatform.keys()].sort(),
+    Object.keys(PROFILES_BY_PLATFORM).sort(),
+  );
+
+  for (const [platform, builderProfiles] of Object.entries(PROFILES_BY_PLATFORM)) {
+    const ciProfiles = ciByPlatform.get(platform) ?? [];
+    assert.equal(
+      new Set(ciProfiles).size,
+      ciProfiles.length,
+      `duplicate profile in CI matrix for ${platform}: ${ciProfiles.join(", ")}`,
+    );
+    assert.deepEqual(
+      [...ciProfiles].sort(),
+      [...builderProfiles].sort(),
+      `CI matrix and builder defaults diverged for ${platform}`,
+    );
+  }
+});
+
+test("validateEngineProfiles rejects invalid, duplicate, and unpublished platform profiles", () => {
+  for (const [platform, allowed] of Object.entries(PROFILES_BY_PLATFORM)) {
+    assert.deepEqual(validateEngineProfiles(allowed, platform), allowed);
+  }
+
+  assert.throws(() => validateEngineProfiles([], "win32"), /At least one engine profile/);
+  assert.throws(() => validateEngineProfiles(["bogus"], "win32"), /Invalid or unpublished/);
+  assert.throws(() => validateEngineProfiles(["cpu", "cpu"], "linux"), /Duplicate engine profile/);
+  assert.throws(() => validateEngineProfiles(["amd-rocm"], "linux"), /Invalid or unpublished/);
+  assert.throws(
+    () => validateEngineProfiles(["nvidia-cuda-legacy"], "linux"),
+    /Invalid or unpublished/,
+  );
+  assert.throws(
+    () => validateEngineProfiles(["windows-directml"], "darwin"),
+    /Invalid or unpublished/,
+  );
+});
+
+test("buildRelocatedHealthEnv passes profile and disables physical GPU probe for packaging smoke", () => {
+  const env = buildRelocatedHealthEnv({
+    overlayDir: "/tmp/overlay",
+    port: 18888,
+    profile: "nvidia-cuda-legacy",
+    baseEnv: { PATH: "/usr/bin" },
+  });
+  assert.equal(env.MINI_BACKEND_ACCELERATION_PROFILE, "nvidia-cuda-legacy");
+  assert.equal(env.MINI_BACKEND_WARMUP_DETECTOR, "0");
+  assert.equal(env.MINI_BACKEND_GPU_PROBE, "0");
+  assert.equal(env.PYTHONPATH, "/tmp/overlay");
+  assert.equal(env.PYTHONNOUSERSITE, "1");
+  assert.equal(env.PORT, "18888");
+
+  const withProbe = buildRelocatedHealthEnv({
+    overlayDir: "/tmp/overlay",
+    port: 18889,
+    profile: "windows-directml",
+    baseEnv: {},
+    disableGpuProbe: false,
+  });
+  assert.equal(withProbe.MINI_BACKEND_GPU_PROBE, "1");
+});
+
+test("computeEngineInputHash and isEngineLedgerCacheHit invalidate cache when inputs change", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "koma-engine-cache-"));
+  const miniDir = path.join(root, "mini-backend");
+  const outDir = path.join(root, "out");
+  try {
+    fs.mkdirSync(path.join(miniDir, "scripts"), { recursive: true });
+    fs.mkdirSync(path.join(miniDir, "mini_backend_tools"), { recursive: true });
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(miniDir, "scripts", "ensure-mini-deps.py"), "print('v1')\n");
+    fs.writeFileSync(path.join(miniDir, "mini_backend_tools", "dependencies.py"), "V = 1\n");
+    fs.writeFileSync(path.join(miniDir, "requirements.txt"), "fastapi==0.115.0\n");
+
+    const hashA = computeEngineInputHash("cpu", miniDir, { platform: "win32", arch: "x64" });
+    const hashOtherProfile = computeEngineInputHash("nvidia-cuda", miniDir, {
+      platform: "win32",
+      arch: "x64",
+    });
+    const hashOtherPlatform = computeEngineInputHash("cpu", miniDir, {
+      platform: "linux",
+      arch: "x64",
+    });
+    assert.notEqual(hashA, hashOtherProfile);
+    assert.notEqual(hashA, hashOtherPlatform);
+
+    fs.writeFileSync(path.join(miniDir, "requirements.txt"), "fastapi==0.116.0\n");
+    const hashReqChanged = computeEngineInputHash("cpu", miniDir, {
+      platform: "win32",
+      arch: "x64",
+    });
+    assert.notEqual(hashA, hashReqChanged);
+
+    fs.writeFileSync(path.join(miniDir, "mini_backend_tools", "dependencies.py"), "V = 2\n");
+    const hashToolChanged = computeEngineInputHash("cpu", miniDir, {
+      platform: "win32",
+      arch: "x64",
+    });
+    assert.notEqual(hashReqChanged, hashToolChanged);
+
+    const partFile = "koma-engine-v1-cpu-1.0.0-win32-x64.part001.tar.zst";
+    fs.writeFileSync(path.join(outDir, partFile), "payload-bytes");
+    const partSize = fs.statSync(path.join(outDir, partFile)).size;
+
+    const ledger = {
+      schemaVersion: 3,
+      profile: "cpu",
+      contentHash: hashToolChanged,
+      environmentFingerprint: "win32-x64-py3.12-v1",
+      engineVersion: "1.0.0",
+      requirementsSha256: "req-hash-1",
+      parts: [{ file: partFile, size: partSize }],
+    };
+    const ctx = {
+      contentHash: hashToolChanged,
+      environmentFingerprint: "win32-x64-py3.12-v1",
+      profile: "cpu",
+      engineVersion: "1.0.0",
+      requirementsSha256: "req-hash-1",
+      outputDir: outDir,
+    };
+    assert.equal(isEngineLedgerCacheHit(ledger, ctx), true);
+    assert.equal(isEngineLedgerCacheHit(ledger, { ...ctx, contentHash: "changed" }), false);
+    assert.equal(isEngineLedgerCacheHit(ledger, { ...ctx, requirementsSha256: "req-hash-2" }), false);
+    assert.equal(isEngineLedgerCacheHit(ledger, { ...ctx, profile: "nvidia-cuda" }), false);
+    assert.equal(isEngineLedgerCacheHit(ledger, { ...ctx, engineVersion: "1.0.1" }), false);
+
+    fs.writeFileSync(path.join(outDir, partFile), "payload-bytes-modified");
+    assert.equal(isEngineLedgerCacheHit(ledger, ctx), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("parsePackageValidationOutput extracts package-only markers without hardware seal", () => {
+  const parsed = parsePackageValidationOutput(
+    [
+      "VALIDATION_LAYER=package",
+      "VALIDATION_PROFILE=cpu",
+      "PACKAGE_VALIDATED=true",
+      "HARDWARE_VALIDATED=false",
+      "HARDWARE_VALIDATION_STATUS=not_run",
+    ].join("\n"),
+  );
+  assert.equal(parsed.VALIDATION_LAYER, "package");
+  assert.equal(parsed.PACKAGE_VALIDATED, "true");
+  assert.equal(parsed.HARDWARE_VALIDATED, "false");
+  assert.equal(parsed.HARDWARE_VALIDATION_STATUS, "not_run");
+});
+
+test("runRelocatedPackageValidation executes real Python validator and enforces package-only contract", (t) => {
+  const pythonCmd = process.platform === "win32" ? "python" : "python3";
+  const probe = spawnSync(pythonCmd, ["--version"], { encoding: "utf8" });
+  if (probe.status !== 0) {
+    t.skip("python executable unavailable in PATH");
+    return;
+  }
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "koma-pkg-val-"));
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const toolsSrc = path.join(repoRoot, "packages", "mini-backend", "mini_backend_tools");
+  const venvDir = path.join(root, "venv");
+  try {
+    const venvRes = spawnSync(pythonCmd, ["-m", "venv", "--without-pip", venvDir], {
+      encoding: "utf8",
+    });
+    if (venvRes.status !== 0) {
+      t.skip(`python -m venv unavailable: ${venvRes.stderr}`);
+      return;
+    }
+    const venvPython =
+      process.platform === "win32"
+        ? path.join(venvDir, "Scripts", "python.exe")
+        : path.join(venvDir, "bin", "python");
+
+    // Copy minimal stub dependencies needed for importing mini_backend_tools.dependencies
+    const setupOverlay = (name, { ortDists, providers, torchCuda = null, numpyVersion = "2.1.0" }) => {
+      const overlay = path.join(root, name);
+      fs.cpSync(toolsSrc, path.join(overlay, "mini_backend_tools"), { recursive: true });
+      // Minimal shims for filelock/packaging/pydantic so isolated venv can import dependencies.py
+      fs.writeFileSync(
+        path.join(overlay, "filelock.py"),
+        "class Timeout(Exception): pass\nclass FileLock:\n  def __init__(self, *a, **k): pass\n",
+      );
+      fs.mkdirSync(path.join(overlay, "packaging"), { recursive: true });
+      fs.writeFileSync(path.join(overlay, "packaging", "__init__.py"), "");
+      fs.writeFileSync(
+        path.join(overlay, "packaging", "utils.py"),
+        "import re\ndef canonicalize_name(n): return re.sub(r'[-_.]+', '-', n).lower()\n",
+      );
+      fs.writeFileSync(
+        path.join(overlay, "packaging", "requirements.py"),
+        "class InvalidRequirement(Exception): pass\nclass Requirement:\n  def __init__(self, s): self.name = s\n",
+      );
+      fs.writeFileSync(
+        path.join(overlay, "pydantic.py"),
+        "class ValidationError(Exception): pass\nclass BaseModel: pass\nclass HttpUrl(str): pass\ndef ConfigDict(**k): return k\ndef Field(**k): return None\ndef field_validator(*a, **k): return lambda f: f\n",
+      );
+
+      for (const [dist, ver] of [...ortDists, ["numpy", numpyVersion]]) {
+        const distDir = path.join(overlay, `${dist.replaceAll("-", "_")}-${ver}.dist-info`);
+        fs.mkdirSync(distDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(distDir, "METADATA"),
+          `Metadata-Version: 2.1\nName: ${dist}\nVersion: ${ver}\n`,
+        );
+      }
+      fs.mkdirSync(path.join(overlay, "onnxruntime", "capi"), { recursive: true });
+      fs.writeFileSync(
+        path.join(overlay, "onnxruntime", "__init__.py"),
+        `__version__ = ${JSON.stringify(ortDists[0][1])}\n` +
+          "class InferenceSession: pass\n" +
+          `def get_available_providers(): return ${JSON.stringify(providers)}\n`,
+      );
+      fs.mkdirSync(path.join(overlay, "numpy"), { recursive: true });
+      fs.writeFileSync(
+        path.join(overlay, "numpy", "__init__.py"),
+        `__version__ = ${JSON.stringify(numpyVersion)}\n`,
+      );
+      fs.mkdirSync(path.join(overlay, "fastapi"), { recursive: true });
+      fs.writeFileSync(path.join(overlay, "fastapi", "__init__.py"), "__version__ = '0.115.0'\n");
+      fs.mkdirSync(path.join(overlay, "torch", "lib"), { recursive: true });
+      fs.writeFileSync(
+        path.join(overlay, "torch", "__init__.py"),
+        `class version:\n  cuda = ${torchCuda === null ? "None" : JSON.stringify(torchCuda)}\n` +
+          "class cuda:\n  @staticmethod\n  def get_arch_list(): return []\n",
+      );
+      return overlay;
+    };
+
+    const validCpuOverlay = setupOverlay("cpu-ok", {
+      ortDists: [["onnxruntime", "1.24.0"]],
+      providers: ["CPUExecutionProvider"],
+    });
+    const res = runRelocatedPackageValidation({
+      pythonBin: venvPython,
+      overlayDir: validCpuOverlay,
+      profile: "cpu",
+    });
+    assert.equal(res.parsed.VALIDATION_LAYER, "package");
+    assert.equal(res.parsed.PACKAGE_VALIDATED, "true");
+    assert.equal(res.parsed.HARDWARE_VALIDATED, "false");
+    assert.equal(res.parsed.HARDWARE_VALIDATION_STATUS, "not_run");
+
+    const competingOverlay = setupOverlay("competing-ort", {
+      ortDists: [
+        ["onnxruntime", "1.24.0"],
+        ["onnxruntime-gpu", "1.32.0"],
+      ],
+      providers: ["CPUExecutionProvider", "CUDAExecutionProvider"],
+    });
+    assert.throws(
+      () =>
+        runRelocatedPackageValidation({
+          pythonBin: venvPython,
+          overlayDir: competingOverlay,
+          profile: "cpu",
+        }),
+      /competing_ort_distributions/,
+    );
+
+    if (process.platform === "win32") {
+      const legacyModernOverlay = setupOverlay("legacy-modern", {
+        ortDists: [["onnxruntime-gpu", "1.32.0"]],
+        providers: ["CUDAExecutionProvider", "CPUExecutionProvider"],
+        torchCuda: "13.0",
+        numpyVersion: "2.1.0",
+      });
+      for (const rel of [
+        "onnxruntime/capi/onnxruntime_providers_cuda.dll",
+        "nvidia/cuda_runtime/bin/cudart64_110.dll",
+        "nvidia/cublas/bin/cublas64_11.dll",
+        "nvidia/cublas/bin/cublasLt64_11.dll",
+        "nvidia/cudnn/bin/cudnn64_8.dll",
+      ]) {
+        const target = path.join(legacyModernOverlay, rel);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, "dll");
+      }
+      assert.throws(
+        () =>
+          runRelocatedPackageValidation({
+            pythonBin: venvPython,
+            overlayDir: legacyModernOverlay,
+            profile: "nvidia-cuda-legacy",
+            platform: "win32",
+          }),
+        /legacy_modern_stack_mismatch/,
+      );
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });

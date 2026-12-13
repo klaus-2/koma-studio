@@ -65,61 +65,173 @@ _EXPECTED_ONNX = {
 
 _PROBE = r"""
 import importlib
+from importlib.metadata import distributions
+from pathlib import Path
 import platform
+import re
 import sys
 
-profile = sys.argv[1]
-ort = importlib.import_module("onnxruntime")
-providers = set(ort.get_available_providers())
-if not callable(ort.InferenceSession):
-    print("probe failed: onnxruntime.InferenceSession is not callable", file=sys.stderr)
-    raise SystemExit(10)
+_ONNX_VARIANTS = frozenset({
+    "onnxruntime",
+    "onnxruntime-gpu",
+    "onnxruntime-directml",
+    "onnxruntime-openvino",
+    "onnxruntime-rocm",
+})
+_EXPECTED_ONNX = {
+    "cpu": "onnxruntime",
+    "nvidia-cuda": "onnxruntime-gpu",
+    "nvidia-cuda-legacy": "onnxruntime-gpu",
+    "nvidia-tensorrt": "onnxruntime-gpu",
+    "amd-rocm": "onnxruntime-rocm",
+    "intel-openvino": "onnxruntime-openvino",
+    "apple-mps": "onnxruntime",
+    "windows-directml": "onnxruntime-directml",
+}
 
-if profile == "windows-directml":
-    if not ({"WebGPUExecutionProvider", "DmlExecutionProvider"} & providers):
-        print(
-            f"probe failed for {profile}: missing DirectML/WebGPU provider; available={sorted(providers)}",
-            file=sys.stderr,
+
+def _norm(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _parse_major_minor(version_str):
+    match = re.match(r"^\s*(\d+)(?:\.(\d+))?", str(version_str or ""))
+    if not match:
+        return None
+    return (int(match.group(1)), int(match.group(2) or 0))
+
+
+def _fail(code, reason_code, message):
+    print("VALIDATION_LAYER=package", file=sys.stderr)
+    print(f"VALIDATION_CODE={reason_code}", file=sys.stderr)
+    print(message, file=sys.stderr)
+    raise SystemExit(code)
+
+
+profile = (sys.argv[1] if len(sys.argv) > 1 else "").strip().lower()
+if profile != "auto" and profile not in _EXPECTED_ONNX:
+    _fail(13, "invalid_profile", f"package validation failed: invalid profile {profile!r}")
+
+try:
+    installed_dists = {}
+    for dist in distributions():
+        raw_name = dist.metadata.get("Name") or ""
+        if raw_name:
+            installed_dists[_norm(raw_name)] = str(dist.version or "")
+except Exception as exc:
+    _fail(
+        13,
+        "metadata_unreadable",
+        f"package validation failed for {profile}: cannot enumerate distributions: {type(exc).__name__}: {exc}",
+    )
+
+installed_ort = sorted(name for name in installed_dists if name in _ONNX_VARIANTS)
+if len(installed_ort) > 1:
+    _fail(
+        13,
+        "competing_ort_distributions",
+        f"package validation failed for {profile}: competing ONNX Runtime distributions installed: {installed_ort}",
+    )
+expected_onnx = (
+    (installed_ort[0] if installed_ort else "onnxruntime")
+    if profile == "auto"
+    else _EXPECTED_ONNX[profile]
+)
+if installed_ort != [expected_onnx]:
+    _fail(
+        13,
+        "wrong_ort_distribution",
+        f"package validation failed for {profile}: expected distribution {expected_onnx}; found {installed_ort}",
+    )
+
+required_modules = ["onnxruntime", "numpy", "fastapi"]
+if profile == "intel-openvino":
+    required_modules.append("openvino")
+
+loaded = {}
+for mod_name in required_modules:
+    try:
+        loaded[mod_name] = importlib.import_module(mod_name)
+    except Exception as exc:
+        _fail(
+            10,
+            "abi_import_failed",
+            f"package validation failed for {profile}: import {mod_name} failed: {type(exc).__name__}: {exc}",
         )
-        raise SystemExit(11)
+
+ort = loaded["onnxruntime"]
+numpy = loaded["numpy"]
+if not callable(getattr(ort, "InferenceSession", None)) or not callable(
+    getattr(ort, "get_available_providers", None)
+):
+    _fail(10, "ort_abi_invalid", "probe failed: onnxruntime.InferenceSession is not callable")
+
+if sys.platform == "win32" and profile in {"nvidia-cuda", "nvidia-tensorrt"}:
+    preload = getattr(ort, "preload_dlls", None)
+    if callable(preload):
+        try:
+            preload(cuda=True, cudnn=True, msvc=True)
+        except Exception:
+            pass
+
+providers_list = list(ort.get_available_providers())
+providers = set(providers_list)
+
+if profile == "windows-directml" or (
+    profile == "auto" and expected_onnx == "onnxruntime-directml"
+):
+    if not ({"WebGPUExecutionProvider", "DmlExecutionProvider"} & providers):
+        _fail(
+            11,
+            "missing_execution_provider",
+            f"probe failed for {profile}: missing DirectML/WebGPU provider; available={sorted(providers)}",
+        )
 else:
     apple_expected = (
         "CoreMLExecutionProvider"
         if sys.platform == "darwin" and platform.machine().lower().startswith("arm")
         else "CPUExecutionProvider"
     )
-    expected = {
-        "cpu": "CPUExecutionProvider",
-        "nvidia-cuda": "CUDAExecutionProvider",
-        "nvidia-cuda-legacy": "CUDAExecutionProvider",
-        "nvidia-tensorrt": "TensorrtExecutionProvider",
-        "amd-rocm": "ROCMExecutionProvider",
-        "intel-openvino": "OpenVINOExecutionProvider",
-        "apple-mps": apple_expected,
-    }.get(profile)
+    if profile == "auto":
+        expected = {
+            "onnxruntime": "CPUExecutionProvider",
+            "onnxruntime-gpu": "CUDAExecutionProvider",
+            "onnxruntime-openvino": "OpenVINOExecutionProvider",
+            "onnxruntime-rocm": "ROCMExecutionProvider",
+        }.get(expected_onnx)
+    else:
+        expected = {
+            "cpu": "CPUExecutionProvider",
+            "nvidia-cuda": "CUDAExecutionProvider",
+            "nvidia-cuda-legacy": "CUDAExecutionProvider",
+            "nvidia-tensorrt": "TensorrtExecutionProvider",
+            "amd-rocm": "ROCMExecutionProvider",
+            "intel-openvino": "OpenVINOExecutionProvider",
+            "apple-mps": apple_expected,
+        }.get(profile)
 
     if expected is not None and expected not in providers:
-        print(
+        _fail(
+            11,
+            "missing_execution_provider",
             f"probe failed for {profile}: expected {expected}; available={sorted(providers)}",
-            file=sys.stderr,
         )
-        raise SystemExit(11)
+
+torch = None
+torch_lib = None
+torch_error = None
+try:
+    torch = importlib.import_module("torch")
+    torch_file = getattr(torch, "__file__", None)
+    if isinstance(torch_file, str) and torch_file:
+        torch_lib = Path(torch_file).resolve().parent / "lib"
+except Exception as exc:
+    torch = None
+    torch_lib = None
+    torch_error = f"{type(exc).__name__}: {exc}"
 
 if sys.platform == "win32" and profile.startswith("nvidia-"):
-    from pathlib import Path
     root = Path(ort.__file__).resolve().parent.parent
-    torch_lib = None
-    torch_error = None
-    try:
-        import torch
-        torch_lib = Path(torch.__file__).resolve().parent / "lib"
-        if profile == "nvidia-cuda":
-            print("TORCH_CUDA_VERSION=" + str(torch.version.cuda))
-            print("TORCH_CUDA_ARCH_LIST=" + ",".join(torch.cuda.get_arch_list()))
-    except Exception as exc:
-        torch_lib = None
-        torch_error = f"{type(exc).__name__}: {exc}"
-
     patterns = ["onnxruntime/capi/onnxruntime_providers_cuda.dll"]
     nvidia_patterns = [
         "nvidia/cuda_runtime/bin/cudart64_*.dll",
@@ -128,7 +240,10 @@ if sys.platform == "win32" and profile.startswith("nvidia-"):
         "nvidia/cudnn/bin/cudnn64_*.dll",
     ]
     torch_patterns = ["cudart64_*.dll", "cublas64_*.dll", "cublasLt64_*.dll", "cudnn64_*.dll"]
-    if profile != "nvidia-cuda-legacy":
+    if profile == "nvidia-cuda-legacy":
+        nvidia_patterns[-1] = "nvidia/cudnn/bin/cudnn64_8*.dll"
+        torch_patterns[-1] = "cudnn64_8*.dll"
+    else:
         nvidia_patterns.extend([
             "nvidia/cudnn/bin/cudnn_engines_precompiled64_*.dll",
             "nvidia/cudnn/bin/cudnn_engines_runtime_compiled64_*.dll",
@@ -154,8 +269,151 @@ if sys.platform == "win32" and profile.startswith("nvidia-"):
         details = ", ".join(missing)
         if torch_error is not None:
             details = f"{details}; torch_import_error={torch_error}"
-        print(f"probe missing DLLs for {profile}: {details}", file=sys.stderr)
-        raise SystemExit(12)
+        _fail(12, "missing_profile_dlls", f"probe missing DLLs for {profile}: {details}")
+
+if sys.platform == "win32" and profile == "intel-openvino":
+    root = Path(ort.__file__).resolve().parent.parent
+    ov_dll = "onnxruntime/capi/onnxruntime_providers_openvino.dll"
+    if not any(root.glob(ov_dll)):
+        _fail(12, "missing_profile_dlls", f"probe missing DLLs for {profile}: {ov_dll}")
+
+if torch is None:
+    _fail(
+        10,
+        "abi_import_failed",
+        f"package validation failed for {profile}: import torch failed: {torch_error}",
+    )
+
+torch_cuda = getattr(getattr(torch, "version", None), "cuda", None)
+ort_version = installed_dists.get(expected_onnx) or str(getattr(ort, "__version__", ""))
+numpy_version = str(getattr(numpy, "__version__", "") or installed_dists.get("numpy", ""))
+arch_list = []
+sm120_status = None
+
+if profile == "nvidia-cuda":
+    if not (isinstance(torch_cuda, str) and torch_cuda.startswith("13.")):
+        _fail(
+            14,
+            "torch_cuda_version_mismatch",
+            f"package validation failed for {profile}: expected torch CUDA 13.x, got {torch_cuda!r}",
+        )
+    arch_error = None
+    try:
+        arch_list = list(torch.cuda.get_arch_list() or [])
+    except Exception as exc:
+        arch_error = f"{type(exc).__name__}: {exc}"
+    if arch_list:
+        if "sm_120" not in arch_list:
+            _fail(
+                15,
+                "torch_cuda_sm120_absent",
+                f"package validation failed for {profile}: sm_120 absent from torch.cuda.get_arch_list()={arch_list}",
+            )
+        sm120_status = "confirmed"
+    else:
+        config_text = ""
+        try:
+            config_mod = getattr(torch, "__config__", None)
+            if config_mod is not None and callable(getattr(config_mod, "show", None)):
+                config_text = str(config_mod.show() or "")
+        except Exception:
+            config_text = ""
+        arch_tokens = re.findall(r"(?:sm_|compute_)\d+", config_text)
+        arch_list_match = re.search(
+            r"TORCH_CUDA_ARCH_LIST=(.*?)(?:,\s*[A-Za-z_][A-Za-z0-9_]*=|\r?\n|$)",
+            config_text,
+        )
+        arch_list_values = (
+            re.findall(r"\d+\.\d+", arch_list_match.group(1))
+            if arch_list_match
+            else []
+        )
+        if (
+            "sm_120" in arch_tokens
+            or "compute_120" in arch_tokens
+            or "12.0" in arch_list_values
+        ):
+            sm120_status = "confirmed_from_build_config"
+        elif arch_tokens or arch_list_values:
+            _fail(
+                15,
+                "torch_cuda_sm120_absent",
+                f"package validation failed for {profile}: sm_120 absent from torch build config",
+            )
+        else:
+            detail = f" ({arch_error})" if arch_error else ""
+            _fail(
+                16,
+                "torch_cuda_sm120_signal_unavailable",
+                f"package validation failed for {profile}: torch CUDA architecture signal unavailable{detail}",
+            )
+elif profile == "nvidia-cuda-legacy":
+    if not (isinstance(torch_cuda, str) and torch_cuda.startswith("11.")):
+        _fail(
+            14,
+            "legacy_modern_stack_mismatch",
+            f"package validation failed for {profile}: expected CUDA 11.x torch wheel, got {torch_cuda!r}",
+        )
+    ort_mm = _parse_major_minor(ort_version)
+    if ort_mm is None or ort_mm >= (1, 19):
+        _fail(
+            14,
+            "legacy_modern_stack_mismatch",
+            f"package validation failed for {profile}: expected onnxruntime-gpu <1.19, got {ort_version!r}",
+        )
+    numpy_mm = _parse_major_minor(numpy_version)
+    if numpy_mm is None or numpy_mm[0] >= 2:
+        _fail(
+            14,
+            "legacy_modern_stack_mismatch",
+            f"package validation failed for {profile}: expected numpy<2, got {numpy_version!r}",
+        )
+    modern_nvidia = sorted(
+        name
+        for name in installed_dists
+        if name.startswith("nvidia-") and (name.endswith("-cu12") or name.endswith("-cu13"))
+    )
+    if modern_nvidia:
+        _fail(
+            14,
+            "legacy_modern_stack_mismatch",
+            f"package validation failed for {profile}: modern CUDA distributions present: {modern_nvidia}",
+        )
+elif profile in {"cpu", "windows-directml"} or (
+    profile == "intel-openvino" and sys.platform.startswith("linux")
+):
+    if torch_cuda is not None:
+        _fail(
+            14,
+            "unexpected_cuda_torch",
+            f"package validation failed for {profile}: unexpected CUDA torch wheel ({torch_cuda!r})",
+        )
+elif profile == "apple-mps":
+    if sys.platform == "darwin" and platform.machine().lower().startswith("arm"):
+        mps_backend = getattr(getattr(torch, "backends", None), "mps", None)
+        is_built = getattr(mps_backend, "is_built", None)
+        if not (callable(is_built) and is_built()):
+            _fail(
+                14,
+                "torch_mps_not_built",
+                f"package validation failed for {profile}: torch wheel was not built with MPS support",
+            )
+
+print("VALIDATION_LAYER=package")
+print("VALIDATION_PROFILE=" + profile)
+print("PACKAGE_VALIDATED=true")
+print("HARDWARE_VALIDATED=false")
+print("HARDWARE_VALIDATION_STATUS=not_run")
+print("ORT_DISTRIBUTION=" + expected_onnx)
+print("ORT_VERSION=" + ort_version)
+print("ORT_PROVIDERS=" + ",".join(providers_list))
+if profile == "nvidia-cuda":
+    print("TORCH_CUDA_VERSION=" + str(torch_cuda))
+    print("TORCH_CUDA_ARCH_LIST=" + ",".join(arch_list))
+    print("TORCH_CUDA_SM120_STATUS=" + str(sm120_status))
+elif profile == "nvidia-cuda-legacy":
+    print("TORCH_CUDA_VERSION=" + str(torch_cuda))
+    print("NUMPY_VERSION=" + numpy_version)
 """
 
 TORCH_BUILD_SMOKE = r"""
@@ -219,7 +477,7 @@ _QUERY_STAGE = "environment-query"
 _PROBE_STAGES = frozenset({"probe", "probe-repaired"})
 _NETWORK_STAGES = frozenset({"resolve", "remove-conflicts", "install"})
 _PREREQUISITE_STAGES = frozenset({"guard", "uv-discovery", "lock-held"})
-_PROBE_UNUSABLE_CODES = frozenset({10, 11, 12})
+_PROBE_UNUSABLE_CODES = frozenset({10, 11, 12, 13, 14, 15, 16})
 _QUERY_MEANINGS = {
     20: "the environment's distribution metadata cannot be enumerated",
     21: "a required module is not importable",
@@ -1068,3 +1326,24 @@ def run_provisioning(
             extra={"error_type": type(exc).__name__, "error": str(exc)},
         )
         return EXIT_FAILED
+
+
+def run_package_validation_cli(argv: Sequence[str] | None = None) -> int:
+    """Execute the package-only validation script for a single profile.
+
+    Validates installed distributions, ABI imports, expected Execution Provider,
+    Windows DLLs, and profile-specific wheel constraints without invoking any
+    physical GPU hardware probe.
+    """
+    args = list(sys.argv[1:] if argv is None else argv)
+    profile = args[0] if args else ""
+    saved_argv = list(sys.argv)
+    try:
+        sys.argv = ["package-validation", profile]
+        exec(compile(_PROBE, "<package-validation>", "exec"), {"__name__": "__main__"})
+        return EXIT_OK
+    except SystemExit as exc:
+        code = exc.code
+        return code if isinstance(code, int) else (EXIT_OK if code is None else EXIT_FAILED)
+    finally:
+        sys.argv = saved_argv

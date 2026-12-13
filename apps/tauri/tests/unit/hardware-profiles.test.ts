@@ -144,4 +144,86 @@ describe("hardware profile catalog", () => {
     it("exposes unique profile ids", () => {
         expect(new Set(PROFILE_IDS).size).toBe(PROFILE_IDS.length);
     });
+
+    it("keeps CI runtime-artifacts matrix and builder defaults as a verified publishable subset of the dev catalog", () => {
+        const monorepoRoot = path.resolve(repoRoot, "..", "..");
+        const workflowText = fs.readFileSync(
+            path.join(monorepoRoot, ".github", "workflows", "runtime-artifacts.yml"),
+            "utf8",
+        );
+        const builderText = fs.readFileSync(
+            path.join(monorepoRoot, "scripts", "release", "build-engine-base.mjs"),
+            "utf8",
+        );
+
+        const parseCiMatrix = (): Record<string, string[]> => {
+            const byPlatform: Record<string, string[]> = {};
+            const blockRe =
+                /-\s+id:\s+[^\r\n]+\r?\n\s+os:\s+[^\r\n]+\r?\n\s+profiles:\s+"([^"]+)"\r?\n\s+manifest:\s+koma-runtime-(win32|linux|darwin)-[^\r\n]+/g;
+            for (const match of workflowText.matchAll(blockRe)) {
+                const profilesRaw = match[1];
+                const nodePlatform = match[2];
+                if (!profilesRaw || !nodePlatform) continue;
+                const list = byPlatform[nodePlatform] ?? [];
+                for (const profileId of profilesRaw.split(",").map((s) => s.trim()).filter(Boolean)) {
+                    list.push(profileId);
+                }
+                byPlatform[nodePlatform] = list;
+            }
+            return byPlatform;
+        };
+
+        const parseBuilderDefaults = (): Record<string, string[]> => {
+            const start = builderText.indexOf("PROFILES_BY_PLATFORM");
+            expect(start).toBeGreaterThan(-1);
+            const end = builderText.indexOf("});", start);
+            const body = builderText.slice(start, end);
+            const byPlatform: Record<string, string[]> = {};
+            const lineRe = /(win32|linux|darwin)\s*:\s*\[([^\]]+)\]/g;
+            for (const match of body.matchAll(lineRe)) {
+                const nodePlatform = match[1];
+                const rawList = match[2];
+                if (!nodePlatform || !rawList) continue;
+                const items = [...rawList.matchAll(/"([^"]+)"/g)]
+                    .map((m) => m[1])
+                    .filter((item): item is string => Boolean(item));
+                byPlatform[nodePlatform] = items;
+            }
+            return byPlatform;
+        };
+
+        const ciByPlatform = parseCiMatrix();
+        const builderByPlatform = parseBuilderDefaults();
+
+        expect(Object.keys(ciByPlatform).sort()).toEqual(["darwin", "linux", "win32"]);
+        expect(Object.keys(builderByPlatform).sort()).toEqual(["darwin", "linux", "win32"]);
+
+        for (const nodePlatform of ["win32", "linux", "darwin"] as const) {
+            const ciProfiles = ciByPlatform[nodePlatform] ?? [];
+            const builderProfiles = builderByPlatform[nodePlatform] ?? [];
+            expect(new Set(ciProfiles).size).toBe(ciProfiles.length);
+            expect([...ciProfiles].sort()).toEqual([...builderProfiles].sort());
+
+            const platformKey = platformKeyFromNodePlatform(nodePlatform);
+            if (platformKey !== "win" && platformKey !== "mac" && platformKey !== "linux") {
+                throw new Error(`Unexpected platform key "${platformKey}" for "${nodePlatform}"`);
+            }
+            const devCatalogIds = new Set(profilesForPlatform(platformKey).map((p) => p.id));
+            for (const publishedId of builderProfiles) {
+                expect(
+                    devCatalogIds.has(publishedId),
+                    `Published profile "${publishedId}" on "${nodePlatform}" must exist in dev catalog`,
+                ).toBe(true);
+                const resolved = resolveProfileRequirements(publishedId, platformKey);
+                const reqPath = path.join(monorepoRoot, "packages", "mini-backend", resolved.relativePath);
+                expect(fs.existsSync(reqPath), `${publishedId}/${nodePlatform} -> ${resolved.relativePath}`).toBe(true);
+            }
+        }
+
+        // Dev-only profiles must not leak into published builder/CI defaults
+        expect(builderByPlatform.linux).not.toContain("amd-rocm");
+        expect(builderByPlatform.linux).not.toContain("nvidia-cuda-legacy");
+        expect(builderByPlatform.linux).not.toContain("nvidia-tensorrt");
+        expect(builderByPlatform.win32).not.toContain("nvidia-tensorrt");
+    });
 });

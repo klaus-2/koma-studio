@@ -8,6 +8,7 @@ runtime in a fresh interpreter. These tests pin the pure-logic pieces
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import importlib.util
 import sys
 from pathlib import Path
@@ -142,20 +143,93 @@ def test_probe_accepts_single_source_torch_lib_and_logs_arch_list() -> None:
     assert 'assert "sm_120" in arch_list' in dependencies.TORCH_BUILD_SMOKE
 
 
+def _write_dist_info(site: Path, dist_name: str, version: str) -> None:
+    folder = site / f"{dist_name.replace('-', '_')}-{version}.dist-info"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "METADATA").write_text(
+        f"Metadata-Version: 2.1\nName: {dist_name}\nVersion: {version}\n",
+        encoding="utf-8",
+    )
+
+
+def _write_synthetic_site(
+    site: Path,
+    *,
+    ort_dists: Sequence[tuple[str, str]],
+    providers: Sequence[str],
+    numpy_version: str = "2.1.0",
+    torch_cuda: str | None = None,
+    torch_arch_list: Sequence[str] | None = None,
+    torch_config_show: str = "",
+    include_torch: bool = True,
+    include_openvino: bool = False,
+    extra_dists: Sequence[tuple[str, str]] = (),
+    dll_paths: Sequence[str] = (),
+) -> None:
+    site.mkdir(parents=True, exist_ok=True)
+    for dist_name, version in [*ort_dists, ("numpy", numpy_version), *extra_dists]:
+        _write_dist_info(site, dist_name, version)
+
+    ort_dir = site / "onnxruntime"
+    (ort_dir / "capi").mkdir(parents=True, exist_ok=True)
+    (ort_dir / "__init__.py").write_text(
+        f"__version__ = {ort_dists[0][1]!r}\n"
+        "class InferenceSession: pass\n"
+        f"def get_available_providers(): return {list(providers)!r}\n",
+        encoding="utf-8",
+    )
+    (site / "numpy").mkdir(exist_ok=True)
+    (site / "numpy" / "__init__.py").write_text(
+        f"__version__ = {numpy_version!r}\n", encoding="utf-8"
+    )
+    (site / "fastapi").mkdir(exist_ok=True)
+    (site / "fastapi" / "__init__.py").write_text("__version__ = '0.115.0'\n", encoding="utf-8")
+
+    if include_openvino:
+        (site / "openvino").mkdir(exist_ok=True)
+        (site / "openvino" / "__init__.py").write_text(
+            "__version__ = '2026.0.0'\n", encoding="utf-8"
+        )
+
+    if include_torch:
+        torch_dir = site / "torch"
+        (torch_dir / "lib").mkdir(parents=True, exist_ok=True)
+        arch_list = [] if torch_arch_list is None else list(torch_arch_list)
+        (torch_dir / "__init__.py").write_text(
+            "class version:\n"
+            f"    cuda = {torch_cuda!r}\n"
+            "class cuda:\n"
+            "    @staticmethod\n"
+            f"    def get_arch_list(): return {arch_list!r}\n"
+            "class __config__:\n"
+            "    @staticmethod\n"
+            f"    def show(): return {torch_config_show!r}\n"
+            "class backends:\n"
+            "    class mps:\n"
+            "        @staticmethod\n"
+            "        def is_built(): return True\n",
+            encoding="utf-8",
+        )
+
+    for rel in dll_paths:
+        target = site / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"dll")
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows DLL probe diagnostics")
 def test_probe_reports_missing_dlls_and_accepts_torch_lib_layout(tmp_path: Path) -> None:
     import subprocess
     from mini_backend_tools import dependencies
 
     site = tmp_path / "site"
-    ort_dir = site / "onnxruntime"
-    (ort_dir / "capi").mkdir(parents=True)
-    (ort_dir / "__init__.py").write_text(
-        "class InferenceSession: pass\n"
-        "def get_available_providers(): return ['CUDAExecutionProvider', 'CPUExecutionProvider']\n",
-        encoding="utf-8",
+    _write_synthetic_site(
+        site,
+        ort_dists=[("onnxruntime-gpu", "1.32.0")],
+        providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+        include_torch=False,
+        dll_paths=["onnxruntime/capi/onnxruntime_providers_cuda.dll"],
     )
-    (ort_dir / "capi" / "onnxruntime_providers_cuda.dll").write_bytes(b"dll")
 
     env = {"PYTHONPATH": str(site)}
     missing_proc = subprocess.run(
@@ -165,31 +239,30 @@ def test_probe_reports_missing_dlls_and_accepts_torch_lib_layout(tmp_path: Path)
         text=True,
     )
     assert missing_proc.returncode == 12
+    assert "VALIDATION_LAYER=package" in missing_proc.stderr
+    assert "VALIDATION_CODE=missing_profile_dlls" in missing_proc.stderr
     assert "probe missing DLLs for nvidia-cuda:" in missing_proc.stderr
     assert "torch_import_error=" in missing_proc.stderr
 
-    torch_dir = site / "torch"
-    torch_lib = torch_dir / "lib"
-    torch_lib.mkdir(parents=True)
-    (torch_dir / "__init__.py").write_text(
-        "class version:\n"
-        "    cuda = '13.0'\n"
-        "class cuda:\n"
-        "    @staticmethod\n"
-        "    def get_arch_list(): return ['sm_80', 'sm_120']\n",
-        encoding="utf-8",
+    _write_synthetic_site(
+        site,
+        ort_dists=[("onnxruntime-gpu", "1.32.0")],
+        providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+        torch_cuda="13.0",
+        torch_arch_list=["sm_80", "sm_120"],
+        include_torch=True,
+        dll_paths=[
+            "onnxruntime/capi/onnxruntime_providers_cuda.dll",
+            "torch/lib/cudart64_13.dll",
+            "torch/lib/cublas64_13.dll",
+            "torch/lib/cublasLt64_13.dll",
+            "torch/lib/cudnn64_9.dll",
+            "torch/lib/cudnn_engines_precompiled64_9.dll",
+            "torch/lib/cudnn_engines_runtime_compiled64_9.dll",
+            "torch/lib/cudnn_graph64_9.dll",
+            "torch/lib/cudnn_heuristic64_9.dll",
+        ],
     )
-    for dll in (
-        "cudart64_13.dll",
-        "cublas64_13.dll",
-        "cublasLt64_13.dll",
-        "cudnn64_9.dll",
-        "cudnn_engines_precompiled64_9.dll",
-        "cudnn_engines_runtime_compiled64_9.dll",
-        "cudnn_graph64_9.dll",
-        "cudnn_heuristic64_9.dll",
-    ):
-        (torch_lib / dll).write_bytes(b"dll")
 
     ok_proc = subprocess.run(
         [sys.executable, "-S", "-c", dependencies._PROBE, "nvidia-cuda"],
@@ -198,8 +271,392 @@ def test_probe_reports_missing_dlls_and_accepts_torch_lib_layout(tmp_path: Path)
         text=True,
     )
     assert ok_proc.returncode == 0, ok_proc.stderr
+    assert "VALIDATION_LAYER=package" in ok_proc.stdout
+    assert "PACKAGE_VALIDATED=true" in ok_proc.stdout
+    assert "HARDWARE_VALIDATED=false" in ok_proc.stdout
+    assert "HARDWARE_VALIDATION_STATUS=not_run" in ok_proc.stdout
     assert "TORCH_CUDA_VERSION=13.0" in ok_proc.stdout
     assert "TORCH_CUDA_ARCH_LIST=sm_80,sm_120" in ok_proc.stdout
+    assert "TORCH_CUDA_SM120_STATUS=confirmed" in ok_proc.stdout
+
+
+def test_package_validation_rejects_wrong_ep_competing_ort_and_invalid_profile(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+    from mini_backend_tools import dependencies
+
+    # 1. Invalid profile
+    site_invalid = tmp_path / "invalid"
+    _write_synthetic_site(
+        site_invalid,
+        ort_dists=[("onnxruntime", "1.24.0")],
+        providers=["CPUExecutionProvider"],
+    )
+    bad_profile = subprocess.run(
+        [sys.executable, "-S", "-c", dependencies._PROBE, "bogus-profile"],
+        env={"PYTHONPATH": str(site_invalid)},
+        capture_output=True,
+        text=True,
+    )
+    assert bad_profile.returncode == 13
+    assert "VALIDATION_CODE=invalid_profile" in bad_profile.stderr
+
+    # 2. Competing ORT distributions
+    site_competing = tmp_path / "competing"
+    _write_synthetic_site(
+        site_competing,
+        ort_dists=[("onnxruntime", "1.24.0"), ("onnxruntime-gpu", "1.32.0")],
+        providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+    )
+    competing = subprocess.run(
+        [sys.executable, "-S", "-c", dependencies._PROBE, "cpu"],
+        env={"PYTHONPATH": str(site_competing)},
+        capture_output=True,
+        text=True,
+    )
+    assert competing.returncode == 13
+    assert "VALIDATION_CODE=competing_ort_distributions" in competing.stderr
+
+    # 3. Wrong Execution Provider
+    site_wrong_ep = tmp_path / "wrong-ep"
+    _write_synthetic_site(
+        site_wrong_ep,
+        ort_dists=[("onnxruntime-directml", "1.24.4")],
+        providers=["CPUExecutionProvider"],
+    )
+    wrong_ep = subprocess.run(
+        [sys.executable, "-S", "-c", dependencies._PROBE, "windows-directml"],
+        env={"PYTHONPATH": str(site_wrong_ep)},
+        capture_output=True,
+        text=True,
+    )
+    assert wrong_ep.returncode == 11
+    assert "VALIDATION_CODE=missing_execution_provider" in wrong_ep.stderr
+
+
+def test_package_validation_distinguishes_sm120_absent_from_signal_unavailable(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+    from mini_backend_tools import dependencies
+
+    cuda_dlls = (
+        [
+            "onnxruntime/capi/onnxruntime_providers_cuda.dll",
+            "torch/lib/cudart64_13.dll",
+            "torch/lib/cublas64_13.dll",
+            "torch/lib/cublasLt64_13.dll",
+            "torch/lib/cudnn64_9.dll",
+            "torch/lib/cudnn_engines_precompiled64_9.dll",
+            "torch/lib/cudnn_engines_runtime_compiled64_9.dll",
+            "torch/lib/cudnn_graph64_9.dll",
+            "torch/lib/cudnn_heuristic64_9.dll",
+        ]
+        if sys.platform == "win32"
+        else []
+    )
+
+    # Proven absent: get_arch_list returns non-empty list without sm_120
+    site_absent = tmp_path / "sm120-absent"
+    _write_synthetic_site(
+        site_absent,
+        ort_dists=[("onnxruntime-gpu", "1.32.0")],
+        providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+        torch_cuda="13.0",
+        torch_arch_list=["sm_80", "sm_90"],
+        dll_paths=cuda_dlls,
+    )
+    absent_proc = subprocess.run(
+        [sys.executable, "-S", "-c", dependencies._PROBE, "nvidia-cuda"],
+        env={"PYTHONPATH": str(site_absent)},
+        capture_output=True,
+        text=True,
+    )
+    assert absent_proc.returncode == 15
+    assert "VALIDATION_CODE=torch_cuda_sm120_absent" in absent_proc.stderr
+
+    # Signal unavailable: headless runner with empty get_arch_list and no build config
+    site_unavail = tmp_path / "sm120-unavail"
+    _write_synthetic_site(
+        site_unavail,
+        ort_dists=[("onnxruntime-gpu", "1.32.0")],
+        providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+        torch_cuda="13.0",
+        torch_arch_list=[],
+        torch_config_show="",
+        dll_paths=cuda_dlls,
+    )
+    unavail_proc = subprocess.run(
+        [sys.executable, "-S", "-c", dependencies._PROBE, "nvidia-cuda"],
+        env={"PYTHONPATH": str(site_unavail)},
+        capture_output=True,
+        text=True,
+    )
+    assert unavail_proc.returncode == 16
+    assert "VALIDATION_CODE=torch_cuda_sm120_signal_unavailable" in unavail_proc.stderr
+
+    # Fallback evidence from torch.__config__.show() when get_arch_list() is empty
+    site_cfg = tmp_path / "sm120-cfg"
+    _write_synthetic_site(
+        site_cfg,
+        ort_dists=[("onnxruntime-gpu", "1.32.0")],
+        providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+        torch_cuda="13.0",
+        torch_arch_list=[],
+        torch_config_show="PyTorch built with: TORCH_CUDA_ARCH_LIST=8.0;9.0;12.0+PTX\n",
+        dll_paths=cuda_dlls,
+    )
+    cfg_proc = subprocess.run(
+        [sys.executable, "-S", "-c", dependencies._PROBE, "nvidia-cuda"],
+        env={"PYTHONPATH": str(site_cfg)},
+        capture_output=True,
+        text=True,
+    )
+    assert cfg_proc.returncode == 0, cfg_proc.stderr
+    assert "TORCH_CUDA_SM120_STATUS=confirmed_from_build_config" in cfg_proc.stdout
+    assert "HARDWARE_VALIDATED=false" in cfg_proc.stdout
+
+
+def test_package_validation_enforces_legacy_stack_and_rejects_modern_stack(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+    from mini_backend_tools import dependencies
+
+    legacy_dlls = (
+        [
+            "onnxruntime/capi/onnxruntime_providers_cuda.dll",
+            "nvidia/cuda_runtime/bin/cudart64_110.dll",
+            "nvidia/cublas/bin/cublas64_11.dll",
+            "nvidia/cublas/bin/cublasLt64_11.dll",
+            "nvidia/cudnn/bin/cudnn64_8.dll",
+        ]
+        if sys.platform == "win32"
+        else []
+    )
+
+    # Modern stack (ORT 1.32 + NumPy 2 + CUDA 13) must FAIL for nvidia-cuda-legacy
+    site_modern = tmp_path / "legacy-modern"
+    _write_synthetic_site(
+        site_modern,
+        ort_dists=[("onnxruntime-gpu", "1.32.0")],
+        providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+        numpy_version="2.1.0",
+        torch_cuda="13.0",
+        dll_paths=legacy_dlls,
+    )
+    modern_proc = subprocess.run(
+        [sys.executable, "-S", "-c", dependencies._PROBE, "nvidia-cuda-legacy"],
+        env={"PYTHONPATH": str(site_modern)},
+        capture_output=True,
+        text=True,
+    )
+    assert modern_proc.returncode == 14
+    assert "VALIDATION_CODE=legacy_modern_stack_mismatch" in modern_proc.stderr
+
+    # Valid legacy stack (ORT 1.18.1 + NumPy 1.26.4 + CUDA 11.8 + cuDNN 8) passes package-only
+    site_ok = tmp_path / "legacy-ok"
+    _write_synthetic_site(
+        site_ok,
+        ort_dists=[("onnxruntime-gpu", "1.18.1")],
+        providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+        numpy_version="1.26.4",
+        torch_cuda="11.8",
+        extra_dists=[("nvidia-cudnn-cu11", "8.9.5.29")],
+        dll_paths=legacy_dlls,
+    )
+    ok_proc = subprocess.run(
+        [sys.executable, "-S", "-c", dependencies._PROBE, "nvidia-cuda-legacy"],
+        env={"PYTHONPATH": str(site_ok)},
+        capture_output=True,
+        text=True,
+    )
+    assert ok_proc.returncode == 0, ok_proc.stderr
+    assert "VALIDATION_LAYER=package" in ok_proc.stdout
+    assert "PACKAGE_VALIDATED=true" in ok_proc.stdout
+    assert "HARDWARE_VALIDATED=false" in ok_proc.stdout
+    assert "TORCH_CUDA_VERSION=11.8" in ok_proc.stdout
+    assert "NUMPY_VERSION=1.26.4" in ok_proc.stdout
+
+
+def test_package_validation_rejects_cuda_torch_in_cpu_and_runs_real_cli(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+    from mini_backend_tools import dependencies
+
+    site_bad_cpu = tmp_path / "cpu-with-cuda"
+    _write_synthetic_site(
+        site_bad_cpu,
+        ort_dists=[("onnxruntime", "1.24.0")],
+        providers=["CPUExecutionProvider"],
+        torch_cuda="13.0",
+    )
+    bad_cpu = subprocess.run(
+        [sys.executable, "-S", "-c", dependencies._PROBE, "cpu"],
+        env={"PYTHONPATH": str(site_bad_cpu)},
+        capture_output=True,
+        text=True,
+    )
+    assert bad_cpu.returncode == 14
+    assert "VALIDATION_CODE=unexpected_cuda_torch" in bad_cpu.stderr
+
+    site_good_cpu = tmp_path / "cpu-ok"
+    _write_synthetic_site(
+        site_good_cpu,
+        ort_dists=[("onnxruntime", "1.24.0")],
+        providers=["CPUExecutionProvider"],
+        torch_cuda=None,
+    )
+    good_cpu = subprocess.run(
+        [sys.executable, "-S", "-c", dependencies._PROBE, "cpu"],
+        env={"PYTHONPATH": str(site_good_cpu)},
+        capture_output=True,
+        text=True,
+    )
+    assert good_cpu.returncode == 0, good_cpu.stderr
+    assert "PACKAGE_VALIDATED=true" in good_cpu.stdout
+    assert "HARDWARE_VALIDATED=false" in good_cpu.stdout
+
+
+def test_package_validation_auto_profile_resolves_installed_ort_without_exit_13(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+    from mini_backend_tools import dependencies
+
+    site_auto_cpu = tmp_path / "auto-cpu"
+    _write_synthetic_site(
+        site_auto_cpu,
+        ort_dists=[("onnxruntime", "1.24.0")],
+        providers=["CPUExecutionProvider"],
+    )
+    auto_cpu = subprocess.run(
+        [sys.executable, "-S", "-c", dependencies._PROBE, "auto"],
+        env={"PYTHONPATH": str(site_auto_cpu)},
+        capture_output=True,
+        text=True,
+    )
+    assert auto_cpu.returncode == 0, auto_cpu.stderr
+    assert "VALIDATION_LAYER=package" in auto_cpu.stdout
+    assert "VALIDATION_PROFILE=auto" in auto_cpu.stdout
+    assert "ORT_DISTRIBUTION=onnxruntime" in auto_cpu.stdout
+    assert "PACKAGE_VALIDATED=true" in auto_cpu.stdout
+    assert "HARDWARE_VALIDATED=false" in auto_cpu.stdout
+
+    site_auto_gpu = tmp_path / "auto-gpu"
+    _write_synthetic_site(
+        site_auto_gpu,
+        ort_dists=[("onnxruntime-gpu", "1.32.0")],
+        providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+    )
+    auto_gpu = subprocess.run(
+        [sys.executable, "-S", "-c", dependencies._PROBE, "auto"],
+        env={"PYTHONPATH": str(site_auto_gpu)},
+        capture_output=True,
+        text=True,
+    )
+    assert auto_gpu.returncode == 0, auto_gpu.stderr
+    assert "ORT_DISTRIBUTION=onnxruntime-gpu" in auto_gpu.stdout
+
+    site_auto_competing = tmp_path / "auto-competing"
+    _write_synthetic_site(
+        site_auto_competing,
+        ort_dists=[("onnxruntime", "1.24.0"), ("onnxruntime-gpu", "1.32.0")],
+        providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+    )
+    auto_competing = subprocess.run(
+        [sys.executable, "-S", "-c", dependencies._PROBE, "auto"],
+        env={"PYTHONPATH": str(site_auto_competing)},
+        capture_output=True,
+        text=True,
+    )
+    assert auto_competing.returncode == 13
+    assert "VALIDATION_CODE=competing_ort_distributions" in auto_competing.stderr
+
+
+def test_package_validation_empty_torch_config_arch_list_returns_16_not_15(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+    from mini_backend_tools import dependencies
+
+    cuda_dlls = (
+        [
+            "onnxruntime/capi/onnxruntime_providers_cuda.dll",
+            "torch/lib/cudart64_13.dll",
+            "torch/lib/cublas64_13.dll",
+            "torch/lib/cublasLt64_13.dll",
+            "torch/lib/cudnn64_9.dll",
+            "torch/lib/cudnn_engines_precompiled64_9.dll",
+            "torch/lib/cudnn_engines_runtime_compiled64_9.dll",
+            "torch/lib/cudnn_graph64_9.dll",
+            "torch/lib/cudnn_heuristic64_9.dll",
+        ]
+        if sys.platform == "win32"
+        else []
+    )
+
+    # Empty TORCH_CUDA_ARCH_LIST= must return 16 (signal unavailable), NOT 15 (proven absent)
+    site_empty_cfg = tmp_path / "sm120-empty-cfg"
+    _write_synthetic_site(
+        site_empty_cfg,
+        ort_dists=[("onnxruntime-gpu", "1.32.0")],
+        providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+        torch_cuda="13.0",
+        torch_arch_list=[],
+        torch_config_show="PyTorch built with:\n  TORCH_CUDA_ARCH_LIST=\n",
+        dll_paths=cuda_dlls,
+    )
+    empty_proc = subprocess.run(
+        [sys.executable, "-S", "-c", dependencies._PROBE, "nvidia-cuda"],
+        env={"PYTHONPATH": str(site_empty_cfg)},
+        capture_output=True,
+        text=True,
+    )
+    assert empty_proc.returncode == 16
+    assert "VALIDATION_CODE=torch_cuda_sm120_signal_unavailable" in empty_proc.stderr
+
+    # Empty TORCH_CUDA_ARCH_LIST followed by another field on the same line must still return 16
+    site_empty_same_line = tmp_path / "sm120-empty-same-line"
+    _write_synthetic_site(
+        site_empty_same_line,
+        ort_dists=[("onnxruntime-gpu", "1.32.0")],
+        providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+        torch_cuda="13.0",
+        torch_arch_list=[],
+        torch_config_show="PyTorch built with: TORCH_CUDA_ARCH_LIST=, CUDA_VERSION=13.0\n",
+        dll_paths=cuda_dlls,
+    )
+    same_line_proc = subprocess.run(
+        [sys.executable, "-S", "-c", dependencies._PROBE, "nvidia-cuda"],
+        env={"PYTHONPATH": str(site_empty_same_line)},
+        capture_output=True,
+        text=True,
+    )
+    assert same_line_proc.returncode == 16
+    assert "VALIDATION_CODE=torch_cuda_sm120_signal_unavailable" in same_line_proc.stderr
+
+    # Readable non-empty TORCH_CUDA_ARCH_LIST without 12.0 proves absence => 15
+    site_absent_cfg = tmp_path / "sm120-absent-cfg"
+    _write_synthetic_site(
+        site_absent_cfg,
+        ort_dists=[("onnxruntime-gpu", "1.32.0")],
+        providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+        torch_cuda="13.0",
+        torch_arch_list=[],
+        torch_config_show="PyTorch built with:\n  TORCH_CUDA_ARCH_LIST=8.0;9.0\n",
+        dll_paths=cuda_dlls,
+    )
+    absent_proc = subprocess.run(
+        [sys.executable, "-S", "-c", dependencies._PROBE, "nvidia-cuda"],
+        env={"PYTHONPATH": str(site_absent_cfg)},
+        capture_output=True,
+        text=True,
+    )
+    assert absent_proc.returncode == 15
+    assert "VALIDATION_CODE=torch_cuda_sm120_absent" in absent_proc.stderr
 
 
 def test_nvidia_requirements_drop_duplicate_cudnn_wheels() -> None:
