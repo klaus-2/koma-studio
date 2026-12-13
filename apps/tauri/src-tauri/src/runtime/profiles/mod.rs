@@ -1,6 +1,6 @@
 use std::{
     collections::HashSet,
-    env, fs,
+    fs,
     path::{Path, PathBuf},
     sync::atomic::Ordering,
     time::Duration,
@@ -682,8 +682,8 @@ use types::{MiniBackendRuntimeArtifactManifest, MiniBackendRuntimeInstallResult}
 #[cfg(test)]
 pub(crate) use types::apply_patch;
 use types::{
-    MiniBackendRuntimeArtifactOption, MiniBackendRuntimeSelection, RUNTIME_DOWNLOAD_DIR,
-    RUNTIME_DOWNLOAD_RETRY_COUNT, install_result,
+    MiniBackendRuntimeArtifactOption, MiniBackendRuntimeSelection, RUNTIME_DOWNLOAD_RETRY_COUNT,
+    install_result,
 };
 pub use types::{
     MiniBackendRuntimePatch, MiniBackendRuntimeState, MiniBackendRuntimeStore, RuntimeError,
@@ -931,12 +931,9 @@ fn refresh_runtime_context<R: Runtime>(
     store: &MiniBackendRuntimeStore,
 ) -> Result<(), RuntimeError> {
     let runtime_artifacts_url = resolve_artifacts_url(app)?;
-    let download_cache_dir = Some(
-        env::temp_dir()
-            .join(RUNTIME_DOWNLOAD_DIR)
-            .to_string_lossy()
-            .to_string(),
-    );
+    let download_cache_dir =
+        super::shared::runtime_download_cache_dir_logged(app, "runtime-context-refresh")
+            .map(|path| path.to_string_lossy().to_string());
     let mut guard = store
         .state
         .lock()

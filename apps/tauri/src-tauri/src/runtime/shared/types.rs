@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    env, fmt,
+    fmt,
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
@@ -88,6 +88,7 @@ pub struct MiniBackendRuntimeStore {
     pub(crate) installing: AtomicBool,
     pub(crate) cancel_requested: AtomicBool,
     pub(crate) progress_channel: Mutex<Option<Channel<MiniBackendRuntimeState>>>,
+    pub(crate) install_sync: Mutex<()>,
 }
 
 impl fmt::Debug for MiniBackendRuntimeStore {
@@ -113,6 +114,7 @@ impl Default for MiniBackendRuntimeStore {
             installing: AtomicBool::new(false),
             cancel_requested: AtomicBool::new(false),
             progress_channel: Mutex::new(None),
+            install_sync: Mutex::new(()),
         }
     }
 }
@@ -132,10 +134,21 @@ impl Drop for InstallSessionGuard<'_> {
 }
 
 impl MiniBackendRuntimeStore {
+    fn lock_install_sync(&self) -> std::sync::MutexGuard<'_, ()> {
+        match self.install_sync.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => {
+                tracing::warn!("mini-backend-runtime: recovering poisoned install_sync mutex");
+                poisoned.into_inner()
+            }
+        }
+    }
+
     pub(crate) fn try_begin_install(
         &self,
         channel: Option<Channel<MiniBackendRuntimeState>>,
     ) -> Option<InstallSessionGuard<'_>> {
+        let _sync = self.lock_install_sync();
         if self.installing.swap(true, Ordering::SeqCst) {
             return None;
         }
@@ -144,6 +157,17 @@ impl MiniBackendRuntimeStore {
             *guard = channel;
         }
         Some(InstallSessionGuard { store: self })
+    }
+
+    /// Runs `action` atomically with respect to `try_begin_install`, returning `None` if an
+    /// installation is active. Used by the download-cache sweeper so an installation can never
+    /// start between checking `installing` and deleting a cached file.
+    pub(crate) fn run_if_not_installing<T>(&self, action: impl FnOnce() -> T) -> Option<T> {
+        let _sync = self.lock_install_sync();
+        if self.installing.load(Ordering::SeqCst) {
+            return None;
+        }
+        Some(action())
     }
 
     pub fn request_cancel(&self) -> bool {
@@ -308,12 +332,7 @@ fn initial_runtime_state() -> MiniBackendRuntimeState {
         runtime_manifest_url: None,
         runtime_archive_url: None,
         install_dir: None,
-        download_cache_dir: Some(
-            env::temp_dir()
-                .join(RUNTIME_DOWNLOAD_DIR)
-                .to_string_lossy()
-                .to_string(),
-        ),
+        download_cache_dir: None,
         version: None,
         last_error: None,
         exit_code: None,

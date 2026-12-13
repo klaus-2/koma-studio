@@ -25,7 +25,8 @@ use crate::{
         is_runtime_install_in_progress, patch_runtime_state, patch_runtime_state_if_idle,
         sanitize_install_error_message, sync_runtime_state_from_api_for_generation,
     },
-    runtime::temp_sweeper::sweep_stale_runtime_temp,
+    runtime::shared::runtime_download_cache_dir_logged,
+    runtime::temp_sweeper::sweep_stale_runtime_artifacts,
 };
 
 mod command_spec;
@@ -258,6 +259,7 @@ pub(super) fn build_starting_runtime_patch(
     command_spec: &command_spec::MiniBackendCommandSpec,
     spawn_profile: &str,
     cpu_fallback_reason: Option<&str>,
+    download_cache_dir: Option<&std::path::Path>,
 ) -> MiniBackendRuntimePatch {
     MiniBackendRuntimePatch {
         requested_profile: Some(command_spec.requested_profile.clone()),
@@ -265,9 +267,7 @@ pub(super) fn build_starting_runtime_patch(
         source: Some(command_spec.source.clone()),
         install_dir: Some(command_spec.install_dir.as_ref().map(|p| path_to_string(p))),
         version: Some(command_spec.version.clone()),
-        download_cache_dir: Some(Some(
-            env::temp_dir().join("koma-runtime-downloads").to_string_lossy().to_string(),
-        )),
+        download_cache_dir: download_cache_dir.map(|dir| Some(path_to_string(dir))),
         status: Some("checking".to_string()),
         status_message: Some(Some(if command_spec.source == "downloaded-runtime" {
             "Starting downloaded runtime.".to_string()
@@ -345,13 +345,15 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
     }
     sidecar_store.mark_restart_intent();
 
-    tauri::async_runtime::spawn_blocking(|| {
-        let sweep_report =
-            sweep_stale_runtime_temp(&env::temp_dir(), Duration::from_secs(24 * 3600));
+    let sweep_app = app.clone();
+    let sweep_cache_dir = runtime_download_cache_dir_logged(&app, "startup-sweep");
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = sweep_app.state::<MiniBackendRuntimeStore>();
+        let report = sweep_stale_runtime_artifacts(&env::temp_dir(), sweep_cache_dir.as_deref(), Duration::from_secs(24 * 3600), &store);
         log::info!(
             "mini-backend: runtime temp sweep removed {} stale entries, kept {} (24h floor)",
-            sweep_report.removed.len(),
-            sweep_report.skipped
+            report.removed.len(),
+            report.skipped
         );
     });
 
@@ -535,10 +537,12 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
                 command_spec.profile.clone()
             };
 
+            let download_cache_dir = runtime_download_cache_dir_logged(&app, "sidecar-start-patch");
             let starting_patch = build_starting_runtime_patch(
                 &command_spec,
                 &spawn_profile,
                 cpu_fallback_reason.as_deref(),
+                download_cache_dir.as_deref(),
             );
             if patch_runtime_state_if_idle(&app, &runtime_store, move |_| Some(starting_patch))
                 .map_err(|e| SpawnStepError::PrepareFailed(StartFailure::raw(e.to_string())))?

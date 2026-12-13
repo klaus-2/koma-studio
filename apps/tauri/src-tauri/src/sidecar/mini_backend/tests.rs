@@ -664,7 +664,7 @@ fn concurrent_install_during_resolve_command_skips_spawn_and_preserves_progress(
     assert_eq!(outcome.err(), Some(StartOutcome::NoRuntime));
 
     // Also verify the pre-spawn starting patch itself cannot overwrite active install progress.
-    let patch = build_starting_runtime_patch(&valid_spec, "cpu", None);
+    let patch = build_starting_runtime_patch(&valid_spec, "cpu", None, None);
     let applied = apply_runtime_patch_if_idle(&runtime_store, move |_| Some(patch))
         .expect("idle check succeeds");
     assert!(applied.is_none());
@@ -705,12 +705,17 @@ fn starting_prior_runtime_preserves_last_error_when_cpu_fallback_is_none() {
         guard.source = "downloaded-runtime".to_string();
         guard.last_error = Some("Failed to read runtime manifest: offline".to_string());
     }
-    let patch = build_starting_runtime_patch(&prior_spec, "cpu", None);
+    let private_cache = PathBuf::from("/home/João Silva/.cache/com.koma.studio/koma-runtime-downloads");
+    let patch = build_starting_runtime_patch(&prior_spec, "cpu", None, Some(&private_cache));
     assert!(patch.last_error.is_none());
     let updated = apply_runtime_patch_if_idle(&runtime_store, move |_| Some(patch))
         .expect("apply starting patch")
         .expect("patch applied while idle");
     assert_eq!(updated.status, "checking");
+    assert_eq!(
+        updated.download_cache_dir.as_deref(),
+        Some("/home/João Silva/.cache/com.koma.studio/koma-runtime-downloads")
+    );
     assert_eq!(
         updated.status_message.as_deref(),
         Some("Starting downloaded runtime.")
@@ -725,7 +730,7 @@ fn starting_prior_runtime_preserves_last_error_when_cpu_fallback_is_none() {
         let mut guard = runtime_store.state.lock().unwrap();
         guard.last_error = Some("Runtime installation cancelled.".to_string());
     }
-    let cancel_patch = build_starting_runtime_patch(&prior_spec, "cpu", None);
+    let cancel_patch = build_starting_runtime_patch(&prior_spec, "cpu", None, None);
     let updated_cancel = apply_runtime_patch_if_idle(&runtime_store, move |_| Some(cancel_patch))
         .expect("apply starting patch after cancel")
         .expect("patch applied while idle");
@@ -739,6 +744,7 @@ fn starting_prior_runtime_preserves_last_error_when_cpu_fallback_is_none() {
         &prior_spec,
         "cpu",
         Some("Forced CPU fallback after repeated GPU crashes."),
+        None,
     );
     let updated_fallback =
         apply_runtime_patch_if_idle(&runtime_store, move |_| Some(fallback_patch))

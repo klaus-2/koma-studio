@@ -646,7 +646,7 @@ async fn install_legacy_runtime_from_manifest<R: Runtime>(
         }));
     }
 
-    let temp_dir = env::temp_dir().join(RUNTIME_DOWNLOAD_DIR);
+    let temp_dir = crate::runtime::shared::prepare_runtime_download_cache_dir(app)?;
     let temp_extract_dir = PathBuf::from(format!("{}.tmp", install_dir.to_string_lossy()));
     let part_paths: Vec<PathBuf> = record
         .parts

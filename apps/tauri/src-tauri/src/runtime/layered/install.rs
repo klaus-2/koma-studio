@@ -1,6 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
-    env, fs,
+    fs,
     io::Read,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -17,10 +17,11 @@ use crate::runtime::manifest_trust::{
 };
 use crate::runtime::shared::{
     MiniBackendRuntimeArtifactOption, MiniBackendRuntimePatch, MiniBackendRuntimeSelection,
-    MiniBackendRuntimeStore, RUNTIME_DOWNLOAD_DIR, RUNTIME_DOWNLOAD_RETRY_COUNT, RuntimeError,
-    artifact_profile_order, ensure_runtime_disk_space, estimate_runtime_install_required_bytes,
-    existing_download_bytes, is_retryable_error, is_retryable_status, node_arch, node_platform,
-    now_millis, patch_runtime_state, progress_snapshot, resolve_artifacts_url,
+    MiniBackendRuntimeStore, RUNTIME_DOWNLOAD_RETRY_COUNT, RuntimeError, artifact_profile_order,
+    ensure_private_download_cache_dir, ensure_runtime_disk_space,
+    estimate_runtime_install_required_bytes, existing_download_bytes, is_retryable_error,
+    is_retryable_status, node_arch, node_platform, now_millis, patch_runtime_state,
+    prepare_runtime_download_cache_dir, progress_snapshot, resolve_artifacts_url,
     resolve_runtime_transfer_timeout, sha512_base64_file, write_runtime_selection,
 };
 
@@ -309,19 +310,7 @@ where
     use std::io::Write;
 
     if let Some(parent) = output_path.parent() {
-        fs::create_dir_all(parent)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let meta = fs::symlink_metadata(parent)?;
-            if !meta.is_dir() {
-                return Err(RuntimeError::Integrity(format!(
-                    "runtime download staging path is not a directory: {}",
-                    parent.display()
-                )));
-            }
-            fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
-        }
+        ensure_private_download_cache_dir(parent)?;
     }
     if let Ok(meta) = fs::symlink_metadata(output_path)
         && meta.file_type().is_symlink()
@@ -457,7 +446,7 @@ pub(crate) async fn ensure_remote_overlay_installed<R: Runtime>(
         return Ok(overlay.overlay_hash.clone());
     }
 
-    let temp_dir = env::temp_dir().join(RUNTIME_DOWNLOAD_DIR);
+    let temp_dir = prepare_runtime_download_cache_dir(app)?;
     let archive_path = temp_dir.join(&overlay.file);
     let cached_valid = if fs::metadata(&archive_path).map(|meta| meta.len()).ok()
         == Some(overlay.size)
@@ -618,7 +607,7 @@ pub(crate) async fn install_layered_runtime_from_manifest<R: Runtime>(
         profile,
     )?;
     let python_bin = engine_dir.join(&python_rel);
-    let temp_dir = env::temp_dir().join(RUNTIME_DOWNLOAD_DIR);
+    let temp_dir = prepare_runtime_download_cache_dir(app)?;
     let temp_extract_dir = PathBuf::from(format!("{}.tmp", engine_dir.to_string_lossy()));
     let part_paths: Vec<PathBuf> = record
         .parts
