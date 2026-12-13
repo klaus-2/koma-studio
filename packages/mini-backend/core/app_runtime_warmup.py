@@ -27,6 +27,7 @@ from core.device import (
     get_device_info as _get_device_info,
     repair_profile_dlls as _repair_profile_dlls,
     reset_device_runtime_cache as _reset_device_runtime_cache,
+    sanitize_fallback_reason,
     set_verified_gpu_capabilities as _set_verified_gpu_capabilities,
     verify_profile_dlls,
 )
@@ -77,9 +78,10 @@ def _current_profile() -> str:
 
 def _switch_to_cpu_profile(*, reason: str | None = None) -> None:
     previous = _current_profile()
+    safe_reason = sanitize_fallback_reason(reason)
     os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = "cpu"
-    if reason:
-        os.environ["KOMA_RUNTIME_FALLBACK_REASON"] = reason
+    if safe_reason:
+        os.environ["KOMA_RUNTIME_FALLBACK_REASON"] = safe_reason
     reset_cache: Callable[[], None] = _facade_attr(
         "reset_device_runtime_cache", _reset_device_runtime_cache
     )
@@ -90,7 +92,7 @@ def _switch_to_cpu_profile(*, reason: str | None = None) -> None:
         marker: str = _facade_attr("CPU_FALLBACK_LOG_MARKER", "runtime.falling_back_to_cpu")
         logger.warning(
             marker,
-            extra={"from_profile": previous, "reason": reason or "runtime_warmup_fallback_to_cpu"},
+            extra={"from_profile": previous, "reason": safe_reason or "runtime_warmup_fallback_to_cpu"},
         )
 
 

@@ -462,12 +462,89 @@ pub(super) fn list_artifact_options(
         .collect()
 }
 
-pub(super) fn format_runtime_fallback_reason(value: Option<&str>) -> Option<String> {
+pub(super) const GENERIC_FALLBACK_REASON: &str = "gpu_runtime_fallback_to_cpu";
+
+pub(super) const ALLOWED_FALLBACK_REASONS: &[&str] = &[
+    "onnx_cuda_provider_unavailable",
+    "onnx_cuda_legacy_provider_unavailable",
+    "onnx_tensorrt_provider_unavailable",
+    "onnx_rocm_provider_unavailable",
+    "openvino_provider_unavailable",
+    "openvino_gpu_unavailable",
+    "openvino_runtime_unavailable",
+    "coreml_only_for_onnx",
+    "onnx_directml_provider_unavailable",
+    "onnx_directml_fallback_to_webgpu",
+    "onnx_provider_unavailable",
+    "runtime_warmup_fallback_to_cpu",
+    "gpu_native_crash_to_cpu",
+    "cuda_arch_unsupported_to_cpu",
+    "cuda_properties_unreadable_to_cpu",
+    "nvidia_driver_too_old_to_cpu",
+    "dll_verify_failed_to_cpu",
+    "gpu_runtime_probe_failed_to_cpu",
+    "gpu_probe_timeout_to_cpu",
+    "gpu_probe_unverified_to_cpu",
+    "gpu_probe_invalid_output_to_cpu",
+    "gpu_probe_onnx_failed_to_cpu",
+    "gpu_probe_onnx_unverified_to_cpu",
+    "gpu_probe_torch_failed_to_cpu",
+    "gpu_probe_reverification_required",
+    GENERIC_FALLBACK_REASON,
+];
+
+pub(super) fn is_safe_reason_code(value: &str) -> bool {
+    ALLOWED_FALLBACK_REASONS.contains(&value)
+}
+
+pub(super) fn sanitize_runtime_fallback_reason(value: Option<&str>) -> Option<String> {
     let normalized = value?.trim();
     if normalized.is_empty() {
         return None;
     }
-    let message = match normalized {
+    if is_safe_reason_code(normalized) {
+        Some(normalized.to_string())
+    } else {
+        Some(GENERIC_FALLBACK_REASON.to_string())
+    }
+}
+
+pub(super) fn format_runtime_status_message(
+    value: Option<&str>,
+    active_profile: &str,
+    partial_onnx_fallback: bool,
+) -> Option<String> {
+    let sanitized = sanitize_runtime_fallback_reason(value)?;
+    if partial_onnx_fallback {
+        let message = match sanitized.as_str() {
+            "coreml_only_for_onnx" => {
+                "Apple MPS is active for PyTorch models; ONNX stages are running on CPU."
+            }
+            _ => "PyTorch GPU acceleration is active; ONNX stages are running on CPU.",
+        };
+        return Some(message.to_string());
+    }
+    if active_profile != "cpu" && sanitized == "gpu_probe_torch_failed_to_cpu" {
+        return Some(
+            "ONNX GPU acceleration is active; PyTorch models are running on CPU.".to_string(),
+        );
+    }
+    if active_profile == "nvidia-cuda" && sanitized == "onnx_tensorrt_provider_unavailable" {
+        return Some(
+            "TensorRT is unavailable on this runtime; using NVIDIA CUDA acceleration.".to_string(),
+        );
+    }
+    if active_profile == "windows-directml" && sanitized == "onnx_directml_fallback_to_webgpu" {
+        return Some(
+            "DirectML is unavailable on this runtime; using WebGPU acceleration.".to_string(),
+        );
+    }
+    format_runtime_fallback_reason(Some(&sanitized))
+}
+
+pub(super) fn format_runtime_fallback_reason(value: Option<&str>) -> Option<String> {
+    let sanitized = sanitize_runtime_fallback_reason(value)?;
+    let message = match sanitized.as_str() {
         "onnx_cuda_provider_unavailable" => {
             "The requested CUDA runtime is unavailable, so the app is using CPU execution."
         }
@@ -483,11 +560,20 @@ pub(super) fn format_runtime_fallback_reason(value: Option<&str>) -> Option<Stri
         "openvino_provider_unavailable" => {
             "OpenVINO is unavailable on this runtime, so the app is using CPU execution."
         }
+        "openvino_gpu_unavailable" | "openvino_runtime_unavailable" => {
+            "OpenVINO GPU acceleration is unavailable on this runtime, so the app is using CPU execution."
+        }
         "coreml_only_for_onnx" => {
             "CoreML acceleration is unavailable for the current ONNX runtime, so the app is using CPU execution."
         }
         "onnx_directml_provider_unavailable" => {
             "DirectML / WebGPU acceleration is unavailable on this runtime, so the app is using CPU execution."
+        }
+        "onnx_directml_fallback_to_webgpu" => {
+            "DirectML is unavailable on this runtime; using WebGPU acceleration."
+        }
+        "onnx_provider_unavailable" => {
+            "The requested ONNX GPU provider is unavailable, so the app is using CPU execution."
         }
         "runtime_warmup_fallback_to_cpu" => {
             "The selected runtime profile failed warmup and was downgraded to CPU."
@@ -498,13 +584,28 @@ pub(super) fn format_runtime_fallback_reason(value: Option<&str>) -> Option<Stri
         "cuda_arch_unsupported_to_cpu" => {
             "Your GPU architecture is not supported by the installed CUDA engine, so KŌMA switched automatically to CPU mode. Check Settings → Runtime for engine updates."
         }
+        "cuda_properties_unreadable_to_cpu" => {
+            "CUDA device properties could not be read, so KŌMA switched automatically to CPU mode."
+        }
         "gpu_runtime_probe_failed_to_cpu" => {
             "The GPU runtime failed its startup compatibility check, so KŌMA switched automatically to CPU mode."
+        }
+        "gpu_probe_timeout_to_cpu" => {
+            "The GPU startup compatibility check timed out, so KŌMA switched automatically to CPU mode."
+        }
+        "gpu_probe_onnx_failed_to_cpu" | "gpu_probe_onnx_unverified_to_cpu" => {
+            "The ONNX GPU startup check failed, so KŌMA switched automatically to CPU mode."
+        }
+        "gpu_probe_reverification_required" => {
+            "The GPU runtime could not be reverified for the active profile, so KŌMA switched automatically to CPU mode."
         }
         "nvidia_driver_too_old_to_cpu" => {
             "Your NVIDIA driver is older than the installed CUDA engine requires. Update the driver or switch to DirectML to restore GPU acceleration."
         }
-        other => other,
+        "dll_verify_failed_to_cpu" => {
+            "Required GPU runtime libraries are missing or could not be repaired, so KŌMA switched automatically to CPU mode."
+        }
+        _ => "The GPU runtime could not be activated, so KŌMA switched automatically to CPU mode.",
     };
     Some(message.to_string())
 }

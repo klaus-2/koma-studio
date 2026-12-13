@@ -180,10 +180,7 @@ def create_app(settings: LocalApiSettings) -> FastAPI:
         if not settings.is_production and not tracemalloc.is_tracing():
             tracemalloc.start(25)
         _configure_torch_thread_limit()
-        if _env_flag("MINI_BACKEND_WARMUP_DETECTOR", default=True):
-            set_warmup_state(status="warming", profile=_current_profile())
-        else:
-            set_warmup_state(status="skipped", profile=_current_profile(), elapsed_s=0.0)
+        set_warmup_state(status="warming", profile=_current_profile())
         startup_warmup_task = asyncio.create_task(warmup_text_detection_model())
         set_startup_warmup_task(startup_warmup_task)
         from core.models_store import reconcile_models_on_startup

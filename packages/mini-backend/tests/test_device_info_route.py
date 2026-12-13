@@ -104,6 +104,32 @@ class DeviceInfoRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()["code"], "LOCAL_API_SESSION_REQUIRED")
 
+    def test_device_info_route_emits_active_profile_and_sanitizes_reason(self) -> None:
+        client = TestClient(mini_app.app)
+        fake_device = SimpleNamespace(
+            name="RTX 4070",
+            has_gpu=True,
+            onnx_provider="CUDAExecutionProvider",
+            available_onnx_providers=("CUDAExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=12.0,
+            acceleration_profile="nvidia-tensorrt",
+            fallback_reason="C:\\secret\\path\\trt.dll failed",
+            supported_model_families=("ocr", "detection"),
+            torch_gpu_available=True,
+            onnx_gpu_available=True,
+        )
+
+        with patch.object(mini_app, "get_device_info", return_value=fake_device):
+            response = client.get("/device/info")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["profile"], "nvidia-tensorrt")
+        self.assertEqual(payload["active_profile"], "nvidia-cuda")
+        self.assertEqual(payload["fallback_reason"], "gpu_runtime_fallback_to_cpu")
+        self.assertIs(payload["torch_gpu_available"], True)
+        self.assertIs(payload["onnx_gpu_available"], True)
+
 
 if __name__ == "__main__":
     unittest.main()

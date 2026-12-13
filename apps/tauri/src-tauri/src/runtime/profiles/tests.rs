@@ -619,3 +619,288 @@ fn resolves_acceleration_profile_across_platforms() {
         "apple-mps"
     );
 }
+
+fn sample_runtime_state(requested: &str, active: &str) -> super::MiniBackendRuntimeState {
+    super::MiniBackendRuntimeState {
+        status: "checking".to_string(),
+        status_message: None,
+        requested_profile: requested.to_string(),
+        active_profile: active.to_string(),
+        source: "downloaded-runtime".to_string(),
+        runtime_artifacts_url: None,
+        runtime_manifest_url: None,
+        runtime_archive_url: None,
+        install_dir: None,
+        download_cache_dir: None,
+        version: None,
+        last_error: None,
+        exit_code: None,
+        last_stderr: None,
+        crash_log_path: None,
+        attempt: 0,
+        max_attempts: 0,
+        progress: None,
+        updated_at: None,
+        gpu_name: None,
+        vram_gb: None,
+        engine_update: None,
+    }
+}
+
+#[test]
+fn reconciles_legacy_and_new_payloads_including_manual_cpu() {
+    let legacy_cpu_downgrade = serde_json::json!({
+        "name": "CPU",
+        "has_gpu": false,
+        "provider": "CPUExecutionProvider",
+        "available_providers": ["CPUExecutionProvider"],
+        "vram_gb": null,
+        "profile": "nvidia-cuda",
+        "fallback_reason": "onnx_cuda_provider_unavailable"
+    });
+    let current = sample_runtime_state("nvidia-cuda", "nvidia-cuda");
+    let patch = super::build_runtime_patch_from_device_payload(&current, &legacy_cpu_downgrade, None);
+    assert_eq!(patch.requested_profile.as_deref(), Some("nvidia-cuda"));
+    assert_eq!(patch.active_profile.as_deref(), Some("cpu"));
+    assert_eq!(patch.status.as_deref(), Some("fallback"));
+    assert_eq!(
+        patch.last_error.as_ref().and_then(|v| v.as_deref()),
+        Some("onnx_cuda_provider_unavailable")
+    );
+
+    let new_divergent = serde_json::json!({
+        "name": "CPU",
+        "has_gpu": false,
+        "provider": "CPUExecutionProvider",
+        "available_providers": ["CPUExecutionProvider"],
+        "vram_gb": null,
+        "profile": "nvidia-cuda",
+        "active_profile": "cpu",
+        "torch_gpu_available": false,
+        "onnx_gpu_available": false,
+        "fallback_reason": "dll_verify_failed_to_cpu"
+    });
+    let patch = super::build_runtime_patch_from_device_payload(&current, &new_divergent, None);
+    assert_eq!(patch.requested_profile.as_deref(), Some("nvidia-cuda"));
+    assert_eq!(patch.active_profile.as_deref(), Some("cpu"));
+    assert_eq!(patch.status.as_deref(), Some("fallback"));
+    assert_eq!(
+        patch.last_error.as_ref().and_then(|v| v.as_deref()),
+        Some("dll_verify_failed_to_cpu")
+    );
+
+    let manual_cpu = serde_json::json!({
+        "name": "CPU (forced)",
+        "has_gpu": false,
+        "provider": "CPUExecutionProvider",
+        "available_providers": ["CPUExecutionProvider"],
+        "vram_gb": null,
+        "profile": "cpu",
+        "fallback_reason": null,
+        "torch_gpu_available": false,
+        "onnx_gpu_available": false
+    });
+    let cpu_state = sample_runtime_state("cpu", "cpu");
+    let patch = super::build_runtime_patch_from_device_payload(&cpu_state, &manual_cpu, None);
+    assert_eq!(patch.requested_profile.as_deref(), Some("cpu"));
+    assert_eq!(patch.active_profile.as_deref(), Some("cpu"));
+    assert_eq!(patch.status.as_deref(), Some("ready"));
+    assert_eq!(patch.last_error, Some(None));
+    assert_eq!(patch.status_message, Some(None));
+}
+
+#[test]
+fn preserves_requested_profile_on_driver_dll_timeout_and_supervisor_crash_downgrades() {
+    let current = sample_runtime_state("nvidia-cuda", "cpu");
+    for reason in [
+        "nvidia_driver_too_old_to_cpu",
+        "dll_verify_failed_to_cpu",
+        "gpu_probe_timeout_to_cpu",
+        "gpu_native_crash_to_cpu",
+    ] {
+        let payload = serde_json::json!({
+            "name": "CPU (forced)",
+            "has_gpu": false,
+            "provider": "CPUExecutionProvider",
+            "available_providers": ["CPUExecutionProvider"],
+            "vram_gb": null,
+            "profile": "cpu",
+            "fallback_reason": reason
+        });
+        let patch = super::build_runtime_patch_from_device_payload(&current, &payload, None);
+        assert_eq!(
+            patch.requested_profile.as_deref(),
+            Some("nvidia-cuda"),
+            "reason {reason} must preserve requested profile"
+        );
+        assert_eq!(patch.active_profile.as_deref(), Some("cpu"));
+        assert_eq!(patch.status.as_deref(), Some("fallback"));
+        assert_eq!(
+            patch.last_error.as_ref().and_then(|v| v.as_deref()),
+            Some(reason)
+        );
+        assert!(patch.status_message.as_ref().and_then(|v| v.as_deref()).is_some());
+    }
+
+    // Supervisor-forced CPU must retain requested profile and reason even if payload omits fallback_reason.
+    let payload_without_reason = serde_json::json!({
+        "name": "CPU (forced)",
+        "has_gpu": false,
+        "provider": "CPUExecutionProvider",
+        "available_providers": ["CPUExecutionProvider"],
+        "vram_gb": null,
+        "profile": "cpu",
+        "fallback_reason": null
+    });
+    let patch = super::build_runtime_patch_from_device_payload(
+        &current,
+        &payload_without_reason,
+        Some("gpu_native_crash_to_cpu"),
+    );
+    assert_eq!(patch.requested_profile.as_deref(), Some("nvidia-cuda"));
+    assert_eq!(patch.active_profile.as_deref(), Some("cpu"));
+    assert_eq!(patch.status.as_deref(), Some("fallback"));
+    assert_eq!(
+        patch.last_error.as_ref().and_then(|v| v.as_deref()),
+        Some("gpu_native_crash_to_cpu")
+    );
+}
+
+#[test]
+fn treats_partial_mps_and_trt_to_cuda_as_ready_without_total_fallback_warning() {
+    let mps_state = sample_runtime_state("apple-mps", "apple-mps");
+    let mps_onnx_cpu = serde_json::json!({
+        "name": "Apple M3 Max",
+        "has_gpu": true,
+        "provider": "CPUExecutionProvider",
+        "available_providers": ["CPUExecutionProvider"],
+        "vram_gb": null,
+        "profile": "apple-mps",
+        "fallback_reason": "coreml_only_for_onnx",
+        "torch_gpu_available": true,
+        "onnx_gpu_available": false
+    });
+    let patch = super::build_runtime_patch_from_device_payload(&mps_state, &mps_onnx_cpu, None);
+    assert_eq!(patch.requested_profile.as_deref(), Some("apple-mps"));
+    assert_eq!(patch.active_profile.as_deref(), Some("apple-mps"));
+    assert_eq!(patch.status.as_deref(), Some("ready"));
+    assert_eq!(
+        patch.last_error.as_ref().and_then(|v| v.as_deref()),
+        Some("coreml_only_for_onnx")
+    );
+    let msg = patch
+        .status_message
+        .as_ref()
+        .and_then(|v| v.as_deref())
+        .expect("partial message");
+    assert!(msg.contains("Apple MPS"));
+    assert!(!msg.contains("switched automatically to CPU"));
+
+    let trt_state = sample_runtime_state("nvidia-tensorrt", "nvidia-tensorrt");
+    let trt_to_cuda = serde_json::json!({
+        "name": "RTX 4070",
+        "has_gpu": true,
+        "provider": "CUDAExecutionProvider",
+        "available_providers": ["CUDAExecutionProvider", "CPUExecutionProvider"],
+        "vram_gb": 12.0,
+        "profile": "nvidia-tensorrt",
+        "active_profile": "nvidia-cuda",
+        "fallback_reason": "onnx_tensorrt_provider_unavailable",
+        "torch_gpu_available": true,
+        "onnx_gpu_available": true
+    });
+    let patch = super::build_runtime_patch_from_device_payload(&trt_state, &trt_to_cuda, None);
+    assert_eq!(patch.requested_profile.as_deref(), Some("nvidia-tensorrt"));
+    assert_eq!(patch.active_profile.as_deref(), Some("nvidia-cuda"));
+    assert_eq!(patch.status.as_deref(), Some("ready"));
+    assert_eq!(
+        patch.last_error.as_ref().and_then(|v| v.as_deref()),
+        Some("onnx_tensorrt_provider_unavailable")
+    );
+    let msg = patch
+        .status_message
+        .as_ref()
+        .and_then(|v| v.as_deref())
+        .expect("trt->cuda message");
+    assert!(msg.contains("CUDA"));
+    assert!(!msg.contains("CPU"));
+}
+
+#[test]
+fn never_exposes_stderr_or_sensitive_paths_as_reason_codes() {
+    let current = sample_runtime_state("nvidia-cuda", "cpu");
+    for unsafe_reason in [
+        r"Traceback: C:\Users\alice\AppData\Local\koma\cublas64_12.dll not found",
+        "segfault",
+        "secret_token",
+    ] {
+        let payload = serde_json::json!({
+            "name": "CPU",
+            "has_gpu": false,
+            "provider": "CPUExecutionProvider",
+            "available_providers": ["CPUExecutionProvider"],
+            "vram_gb": null,
+            "profile": "cpu",
+            "fallback_reason": unsafe_reason
+        });
+        let patch = super::build_runtime_patch_from_device_payload(&current, &payload, None);
+        assert_eq!(patch.status.as_deref(), Some("fallback"));
+        assert_eq!(
+            patch.last_error.as_ref().and_then(|v| v.as_deref()),
+            Some("gpu_runtime_fallback_to_cpu"),
+            "unsafe reason {unsafe_reason:?} must be sanitized against the allowlist"
+        );
+        let msg = patch
+            .status_message
+            .as_ref()
+            .and_then(|v| v.as_deref())
+            .expect("sanitized message");
+        assert!(!msg.contains("alice"));
+        assert!(!msg.contains("cublas64_12.dll"));
+        assert!(!msg.contains("Traceback"));
+        assert!(!msg.contains("segfault"));
+        assert!(!msg.contains("secret_token"));
+    }
+}
+
+#[test]
+fn gpu_to_cpu_divergence_without_reason_is_total_fallback_never_silent_ready() {
+    let current = sample_runtime_state("nvidia-cuda", "nvidia-cuda");
+    for payload in [
+        serde_json::json!({
+            "name": "CPU",
+            "has_gpu": false,
+            "provider": "CPUExecutionProvider",
+            "available_providers": ["CPUExecutionProvider"],
+            "vram_gb": null,
+            "profile": "nvidia-cuda",
+            "fallback_reason": null
+        }),
+        serde_json::json!({
+            "name": "CPU",
+            "has_gpu": false,
+            "provider": "CPUExecutionProvider",
+            "available_providers": ["CPUExecutionProvider"],
+            "vram_gb": null,
+            "profile": "nvidia-cuda",
+            "active_profile": "cpu",
+            "fallback_reason": null
+        }),
+    ] {
+        let patch = super::build_runtime_patch_from_device_payload(&current, &payload, None);
+        assert_eq!(patch.requested_profile.as_deref(), Some("nvidia-cuda"));
+        assert_eq!(patch.active_profile.as_deref(), Some("cpu"));
+        assert_eq!(patch.status.as_deref(), Some("fallback"));
+        assert_eq!(
+            patch.last_error.as_ref().and_then(|v| v.as_deref()),
+            Some("gpu_runtime_fallback_to_cpu")
+        );
+        assert!(
+            patch
+                .status_message
+                .as_ref()
+                .and_then(|v| v.as_deref())
+                .is_some()
+        );
+    }
+}

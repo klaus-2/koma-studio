@@ -84,6 +84,7 @@ class DeviceInfo:
     ram_bandwidth_gbs: float | None = None
     torch_gpu_available: bool | None = None
     onnx_gpu_available: bool | None = None
+    active_profile: str | None = None
 
 
 def _detect_system_ram_gb() -> float | None:

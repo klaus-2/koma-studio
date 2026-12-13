@@ -21,7 +21,7 @@ use crate::{
     },
     runtime::profiles::{
         MiniBackendRuntimePatch, MiniBackendRuntimeStore, ensure_startup_runtime,
-        patch_runtime_state, sync_runtime_state_from_api,
+        patch_runtime_state, sync_runtime_state_from_api_for_generation,
     },
     runtime::temp_sweeper::sweep_stale_runtime_temp,
 };
@@ -168,6 +168,7 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
     let reuse_config = build_runtime_config(&app);
     let runtime_store = app.state::<MiniBackendRuntimeStore>();
     if cfg!(debug_assertions) && check_local_backend_health(&reuse_config.local_api_url).await {
+        let generation = begin_dev_reuse_generation(&sidecar_store).map_err(StartFailure::raw)?;
         sidecar_store
             .set_active_local_api_url(Some(reuse_config.local_api_url.clone()))
             .map_err(StartFailure::raw)?;
@@ -179,11 +180,42 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
             &app,
             &runtime_store,
             MiniBackendRuntimePatch {
-                status: Some("ready".to_string()),
+                status: Some("checking".to_string()),
+                status_message: Some(Some("Warming up local runtime.".to_string())),
                 ..Default::default()
             },
         )
         .map_err(StartFailure::raw)?;
+        let reuse_app = app.clone();
+        let reuse_url = reuse_config.local_api_url.clone();
+        tauri::async_runtime::spawn(async move {
+            let is_stale = || {
+                !reuse_app
+                    .state::<MiniBackendSidecarStore>()
+                    .is_current_generation(generation)
+            };
+            let outcome = run_post_health_reconciliation(
+                PostHealthSyncPolicy::DEFAULT,
+                is_stale,
+                || check_local_backend_ready(&reuse_url),
+                || {
+                    let _ = reuse_app
+                        .state::<MiniBackendSidecarStore>()
+                        .mark_ready(now_millis());
+                },
+                || {
+                    let app = reuse_app.clone();
+                    async move {
+                        let store = app.state::<MiniBackendRuntimeStore>();
+                        sync_runtime_state_from_api_for_generation(&app, &store, Some(generation))
+                            .await
+                            .map_err(|error| error.to_string())
+                    }
+                },
+            )
+            .await;
+            log_post_health_outcome(outcome);
+        });
         return Ok(StartOutcome::AlreadyRunning);
     }
 
@@ -352,7 +384,7 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
             } else {
                 "Starting local runtime.".to_string()
             })),
-            last_error: Some(None),
+            last_error: Some(cpu_fallback_reason.clone()),
             progress: Some(None),
             ..Default::default()
         },
@@ -560,39 +592,159 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
                     .state::<MiniBackendSidecarStore>()
                     .is_current_generation(generation)
         };
-        for _ in 0..60u32 {
-            if is_stale() {
-                return;
-            }
-            if check_local_backend_ready(&active_url).await {
+        let outcome = run_post_health_reconciliation(
+            PostHealthSyncPolicy::DEFAULT,
+            is_stale,
+            || check_local_backend_ready(&active_url),
+            || {
                 let _ = sync_app
                     .state::<MiniBackendSidecarStore>()
                     .mark_ready(now_millis());
-                break;
-            }
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-        let runtime_store = sync_app.state::<MiniBackendRuntimeStore>();
-        for attempt in 1..=20u32 {
-            if is_stale() {
-                return;
-            }
-            match sync_runtime_state_from_api(&sync_app, &runtime_store).await {
-                Ok(()) => {
-                    log::info!("runtime state synced after {attempt} attempt(s)");
-                    return;
+            },
+            || {
+                let app = sync_app.clone();
+                async move {
+                    let runtime_store = app.state::<MiniBackendRuntimeStore>();
+                    sync_runtime_state_from_api_for_generation(&app, &runtime_store, Some(generation))
+                        .await
+                        .map_err(|error| error.to_string())
                 }
-                Err(error) if attempt < 20 => {
-                    log::warn!("runtime state sync attempt {attempt} failed: {error}; retrying");
-                    tokio::time::sleep(Duration::from_secs(3)).await;
-                }
-                Err(error) => {
-                    log::warn!("runtime state sync gave up after 20 attempts: {error}");
-                }
-            }
-        }
+            },
+        )
+        .await;
+        log_post_health_outcome(outcome);
     });
     Ok(StartOutcome::Started)
+}
+
+pub(crate) fn begin_dev_reuse_generation(
+    store: &MiniBackendSidecarStore,
+) -> Result<u64, String> {
+    let generation = store.record_spawn()?;
+    store.mark_healthy(now_millis())?;
+    Ok(generation)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PostHealthSyncPolicy {
+    pub(crate) ready_attempts: u32,
+    pub(crate) ready_delay: Duration,
+    pub(crate) sync_attempts: u32,
+    pub(crate) sync_delay: Duration,
+}
+
+impl PostHealthSyncPolicy {
+    pub(crate) const DEFAULT: Self = Self {
+        ready_attempts: 60,
+        ready_delay: Duration::from_secs(1),
+        sync_attempts: 20,
+        sync_delay: Duration::from_secs(3),
+    };
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PostHealthSyncOutcome {
+    Synced { attempts: u32 },
+    Stale,
+    ReadyTimedOut,
+    SyncExhausted { attempts: u32, last_error: String },
+}
+
+pub(crate) async fn run_post_health_reconciliation<
+    FStale,
+    FReady,
+    FutReady,
+    FOnReady,
+    FSync,
+    FutSync,
+>(
+    policy: PostHealthSyncPolicy,
+    is_stale: FStale,
+    mut check_ready: FReady,
+    mut on_ready: FOnReady,
+    mut sync_once: FSync,
+) -> PostHealthSyncOutcome
+where
+    FStale: Fn() -> bool,
+    FReady: FnMut() -> FutReady,
+    FutReady: std::future::Future<Output = bool>,
+    FOnReady: FnMut(),
+    FSync: FnMut() -> FutSync,
+    FutSync: std::future::Future<Output = Result<(), String>>,
+{
+    let mut ready_confirmed = false;
+    for attempt in 1..=policy.ready_attempts {
+        if is_stale() {
+            return PostHealthSyncOutcome::Stale;
+        }
+        let is_ready = check_ready().await;
+        if is_stale() {
+            return PostHealthSyncOutcome::Stale;
+        }
+        if is_ready {
+            on_ready();
+            ready_confirmed = true;
+            break;
+        }
+        if attempt < policy.ready_attempts && !policy.ready_delay.is_zero() {
+            tokio::time::sleep(policy.ready_delay).await;
+        }
+    }
+    if !ready_confirmed {
+        return PostHealthSyncOutcome::ReadyTimedOut;
+    }
+
+    let mut last_error = String::new();
+    for attempt in 1..=policy.sync_attempts {
+        if is_stale() {
+            return PostHealthSyncOutcome::Stale;
+        }
+        match sync_once().await {
+            Ok(()) => {
+                if is_stale() {
+                    return PostHealthSyncOutcome::Stale;
+                }
+                return PostHealthSyncOutcome::Synced { attempts: attempt };
+            }
+            Err(error) => {
+                last_error = error;
+                if is_stale() {
+                    return PostHealthSyncOutcome::Stale;
+                }
+                if attempt < policy.sync_attempts {
+                    log::warn!("runtime state sync attempt {attempt} failed: {last_error}; retrying");
+                    if !policy.sync_delay.is_zero() {
+                        tokio::time::sleep(policy.sync_delay).await;
+                    }
+                }
+            }
+        }
+    }
+
+    PostHealthSyncOutcome::SyncExhausted {
+        attempts: policy.sync_attempts,
+        last_error,
+    }
+}
+
+fn log_post_health_outcome(outcome: PostHealthSyncOutcome) {
+    match outcome {
+        PostHealthSyncOutcome::Synced { attempts } => {
+            log::info!("runtime state synced after {attempts} attempt(s)");
+        }
+        PostHealthSyncOutcome::Stale => {
+            log::debug!("runtime state sync aborted because sidecar generation changed");
+        }
+        PostHealthSyncOutcome::ReadyTimedOut => {
+            log::warn!("mini-backend did not report ready before sync timeout; skipping ready state");
+        }
+        PostHealthSyncOutcome::SyncExhausted {
+            attempts,
+            last_error,
+        } => {
+            log::warn!("runtime state sync gave up after {attempts} attempts: {last_error}");
+        }
+    }
 }
 
 fn terminate_unhealthy_child(store: &MiniBackendSidecarStore) {
@@ -614,6 +766,7 @@ fn terminate_unhealthy_child(store: &MiniBackendSidecarStore) {
 
 pub fn stop_mini_backend<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let store = app.state::<MiniBackendSidecarStore>();
+    let _ = store.invalidate_generation();
     store.mark_expected_stop();
     store.set_session_secret(None)?;
     store.set_active_local_api_url(None)?;

@@ -43,6 +43,49 @@ WEBGPU_PROVIDER = "WebGpuExecutionProvider"
 OPENVINO_PROVIDER = "OpenVINOExecutionProvider"
 _OPENVINO_GPU_PREFIX = "GPU"
 _OPENVINO_CPU_DEVICE = "CPU"
+GENERIC_FALLBACK_REASON = "gpu_runtime_fallback_to_cpu"
+ALLOWED_FALLBACK_REASONS: frozenset[str] = frozenset(
+    {
+        "onnx_cuda_provider_unavailable",
+        "onnx_cuda_legacy_provider_unavailable",
+        "onnx_tensorrt_provider_unavailable",
+        "onnx_rocm_provider_unavailable",
+        "openvino_provider_unavailable",
+        "openvino_gpu_unavailable",
+        "openvino_runtime_unavailable",
+        "coreml_only_for_onnx",
+        "onnx_directml_provider_unavailable",
+        "onnx_directml_fallback_to_webgpu",
+        "onnx_provider_unavailable",
+        "runtime_warmup_fallback_to_cpu",
+        "gpu_native_crash_to_cpu",
+        "cuda_arch_unsupported_to_cpu",
+        "cuda_properties_unreadable_to_cpu",
+        "nvidia_driver_too_old_to_cpu",
+        "dll_verify_failed_to_cpu",
+        "gpu_runtime_probe_failed_to_cpu",
+        "gpu_probe_timeout_to_cpu",
+        "gpu_probe_unverified_to_cpu",
+        "gpu_probe_invalid_output_to_cpu",
+        "gpu_probe_onnx_failed_to_cpu",
+        "gpu_probe_onnx_unverified_to_cpu",
+        "gpu_probe_torch_failed_to_cpu",
+        "gpu_probe_reverification_required",
+        GENERIC_FALLBACK_REASON,
+    }
+)
+
+
+def sanitize_fallback_reason(value: str | None) -> str | None:
+    """Return a known structured reason code from the allowlist, never raw stderr or free text."""
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip()
+    if not normalized:
+        return None
+    if normalized in ALLOWED_FALLBACK_REASONS:
+        return normalized
+    return GENERIC_FALLBACK_REASON
 _OPENVINO_GPU_TARGET_RE = re.compile(r"^GPU(?:\.[0-9]+)?$")
 
 
@@ -718,7 +761,7 @@ def _build_device_info(
     system_ram_gb = facade._detect_system_ram_gb()
 
     if requested_profile == "cpu":
-        fallback_reason = (os.getenv("KOMA_RUNTIME_FALLBACK_REASON") or "").strip() or None
+        fallback_reason = sanitize_fallback_reason(os.getenv("KOMA_RUNTIME_FALLBACK_REASON"))
         return DeviceInfo(
             name="CPU (forced)" if forced_profile == "cpu" else "CPU",
             has_gpu=False,
@@ -1064,6 +1107,13 @@ def _build_device_info(
             resolved_name = verified.device_name or generic_name
             resolved_vram_gb = None
 
+    fallback_reason = sanitize_fallback_reason(fallback_reason)
+    effective_active_profile: str | None = None
+    if not profile_has_gpu:
+        effective_active_profile = "cpu"
+    elif requested_profile == "nvidia-tensorrt" and selected_provider == "CUDAExecutionProvider":
+        effective_active_profile = "nvidia-cuda"
+
     return DeviceInfo(
         name=resolved_name,
         has_gpu=profile_has_gpu,
@@ -1082,6 +1132,7 @@ def _build_device_info(
         selection_compute_capability=selection_compute_capability,
         torch_gpu_available=torch_gpu_available,
         onnx_gpu_available=onnx_gpu_available,
+        active_profile=effective_active_profile,
     )
 
 
@@ -1282,10 +1333,25 @@ def accelerator_identity() -> str:
     )
 
 
+def _resolve_active_profile(device_info: DeviceInfo) -> str:
+    explicit = getattr(device_info, "active_profile", None)
+    if isinstance(explicit, str):
+        normalized = explicit.strip().lower()
+        if normalized in VALID_ACCELERATION_PROFILES:
+            return normalized
+    requested = (getattr(device_info, "acceleration_profile", None) or "cpu").strip().lower()
+    if not device_info.has_gpu:
+        return "cpu"
+    if requested == "nvidia-tensorrt" and device_info.onnx_provider == "CUDAExecutionProvider":
+        return "nvidia-cuda"
+    return requested
+
+
 def build_device_payload(
     device_info: DeviceInfo,
 ) -> dict[str, str | bool | float | None | list[str]]:
     available_providers = list(device_info.available_onnx_providers)
+    fallback_reason = sanitize_fallback_reason(device_info.fallback_reason)
     payload: dict[str, str | bool | float | None | list[str]] = {
         "name": device_info.name,
         "has_gpu": device_info.has_gpu,
@@ -1293,7 +1359,7 @@ def build_device_payload(
         "available_providers": available_providers,
         "vram_gb": device_info.vram_gb,
         "profile": device_info.acceleration_profile,
-        "fallback_reason": device_info.fallback_reason,
+        "fallback_reason": fallback_reason,
         "supported_model_families": list(device_info.supported_model_families),
         "nvidia_cuda_available": "CUDAExecutionProvider" in available_providers,
         "nvidia_tensorrt_available": "TensorrtExecutionProvider" in available_providers,
@@ -1302,6 +1368,15 @@ def build_device_payload(
         "windows_directml_available": DIRECTML_PROVIDER in available_providers,
         "webgpu_available": any(is_webgpu_provider(p) for p in available_providers),
     }
+    active_profile = _resolve_active_profile(device_info)
+    if active_profile != device_info.acceleration_profile:
+        payload["active_profile"] = active_profile
+    torch_gpu_available = getattr(device_info, "torch_gpu_available", None)
+    if torch_gpu_available is not None:
+        payload["torch_gpu_available"] = bool(torch_gpu_available)
+    onnx_gpu_available = getattr(device_info, "onnx_gpu_available", None)
+    if onnx_gpu_available is not None:
+        payload["onnx_gpu_available"] = bool(onnx_gpu_available)
     system_ram_gb = getattr(device_info, "system_ram_gb", None)
     if system_ram_gb is not None:
         payload["system_ram_gb"] = system_ram_gb

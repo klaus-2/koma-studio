@@ -467,3 +467,206 @@ fn ready_confirmed_requires_the_full_probe() {
     store.clear_forced_cpu_fallback().expect("clear");
     assert_eq!(store.forced_cpu_fallback(), None);
 }
+
+#[tokio::test]
+async fn post_health_reconciliation_retries_503_until_success_and_never_marks_ready_on_timeout() {
+    use crate::sidecar::mini_backend::{
+        PostHealthSyncOutcome, PostHealthSyncPolicy, run_post_health_reconciliation,
+    };
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    let ready_calls = AtomicU32::new(0);
+    let on_ready_calls = AtomicU32::new(0);
+    let sync_calls = AtomicU32::new(0);
+
+    let outcome = run_post_health_reconciliation(
+        PostHealthSyncPolicy {
+            ready_attempts: 5,
+            ready_delay: Duration::ZERO,
+            sync_attempts: 5,
+            sync_delay: Duration::ZERO,
+        },
+        || false,
+        || {
+            let n = ready_calls.fetch_add(1, Ordering::SeqCst);
+            async move { n >= 2 }
+        },
+        || {
+            on_ready_calls.fetch_add(1, Ordering::SeqCst);
+        },
+        || {
+            let n = sync_calls.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if n < 2 {
+                    Err("device info request returned HTTP 503".to_string())
+                } else {
+                    Ok(())
+                }
+            }
+        },
+    )
+    .await;
+
+    assert_eq!(outcome, PostHealthSyncOutcome::Synced { attempts: 3 });
+    assert_eq!(ready_calls.load(Ordering::SeqCst), 3);
+    assert_eq!(on_ready_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(sync_calls.load(Ordering::SeqCst), 3);
+
+    // Never marks ready or syncs if /ready never succeeds.
+    let timeout_on_ready = AtomicU32::new(0);
+    let timeout_sync = AtomicU32::new(0);
+    let timeout_outcome = run_post_health_reconciliation(
+        PostHealthSyncPolicy {
+            ready_attempts: 3,
+            ready_delay: Duration::ZERO,
+            sync_attempts: 3,
+            sync_delay: Duration::ZERO,
+        },
+        || false,
+        || async { false },
+        || {
+            timeout_on_ready.fetch_add(1, Ordering::SeqCst);
+        },
+        || {
+            timeout_sync.fetch_add(1, Ordering::SeqCst);
+            async { Ok(()) }
+        },
+    )
+    .await;
+
+    assert_eq!(timeout_outcome, PostHealthSyncOutcome::ReadyTimedOut);
+    assert_eq!(timeout_on_ready.load(Ordering::SeqCst), 0);
+    assert_eq!(timeout_sync.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn post_health_reconciliation_ignores_stale_generation_after_restart() {
+    use crate::sidecar::mini_backend::{
+        PostHealthSyncOutcome, PostHealthSyncPolicy, run_post_health_reconciliation,
+    };
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    let store = MiniBackendSidecarStore::default();
+    let gen1 = store.record_spawn().expect("gen1");
+    let on_ready_calls = AtomicU32::new(0);
+
+    // Generation advances while /ready is in flight: on_ready must NOT fire.
+    let outcome_during_ready = run_post_health_reconciliation(
+        PostHealthSyncPolicy {
+            ready_attempts: 3,
+            ready_delay: Duration::ZERO,
+            sync_attempts: 3,
+            sync_delay: Duration::ZERO,
+        },
+        || !store.is_current_generation(gen1),
+        || {
+            let _ = store.record_spawn();
+            async { true }
+        },
+        || {
+            on_ready_calls.fetch_add(1, Ordering::SeqCst);
+        },
+        || async { Ok(()) },
+    )
+    .await;
+
+    assert_eq!(outcome_during_ready, PostHealthSyncOutcome::Stale);
+    assert_eq!(on_ready_calls.load(Ordering::SeqCst), 0);
+
+    // Generation advances while /device/info sync is in flight: returns Stale.
+    let gen2 = store.record_spawn().expect("gen2");
+    let outcome_during_sync = run_post_health_reconciliation(
+        PostHealthSyncPolicy {
+            ready_attempts: 3,
+            ready_delay: Duration::ZERO,
+            sync_attempts: 3,
+            sync_delay: Duration::ZERO,
+        },
+        || !store.is_current_generation(gen2),
+        || async { true },
+        || {},
+        || {
+            let _ = store.record_spawn();
+            async { Ok(()) }
+        },
+    )
+    .await;
+
+    assert_eq!(outcome_during_sync, PostHealthSyncOutcome::Stale);
+}
+
+#[tokio::test]
+async fn post_health_reconciliation_reports_exhaustion_without_false_success() {
+    use crate::sidecar::mini_backend::{
+        PostHealthSyncOutcome, PostHealthSyncPolicy, run_post_health_reconciliation,
+    };
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    let sync_calls = AtomicU32::new(0);
+    let outcome = run_post_health_reconciliation(
+        PostHealthSyncPolicy {
+            ready_attempts: 2,
+            ready_delay: Duration::ZERO,
+            sync_attempts: 4,
+            sync_delay: Duration::ZERO,
+        },
+        || false,
+        || async { true },
+        || {},
+        || {
+            sync_calls.fetch_add(1, Ordering::SeqCst);
+            async { Err("device info request returned HTTP 503".to_string()) }
+        },
+    )
+    .await;
+
+    assert_eq!(
+        outcome,
+        PostHealthSyncOutcome::SyncExhausted {
+            attempts: 4,
+            last_error: "device info request returned HTTP 503".to_string(),
+        }
+    );
+    assert_eq!(sync_calls.load(Ordering::SeqCst), 4);
+}
+
+#[tokio::test]
+async fn dev_reuse_reconciliation_discards_stale_response_after_restart() {
+    use crate::sidecar::mini_backend::{
+        PostHealthSyncOutcome, PostHealthSyncPolicy, begin_dev_reuse_generation,
+        run_post_health_reconciliation,
+    };
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    let store = MiniBackendSidecarStore::default();
+    let reuse_gen = begin_dev_reuse_generation(&store).expect("dev reuse generation");
+    assert!(store.health_confirmed());
+    assert!(!store.ready_confirmed());
+    assert!(store.is_current_generation(reuse_gen));
+
+    let on_ready_calls = AtomicU32::new(0);
+    let outcome = run_post_health_reconciliation(
+        PostHealthSyncPolicy {
+            ready_attempts: 3,
+            ready_delay: Duration::ZERO,
+            sync_attempts: 3,
+            sync_delay: Duration::ZERO,
+        },
+        || !store.is_current_generation(reuse_gen),
+        || async { true },
+        || {
+            on_ready_calls.fetch_add(1, Ordering::SeqCst);
+            let _ = store.mark_ready(now_millis());
+        },
+        || {
+            // Simulate a restart superseding the dev-reuse generation while /device/info is in flight.
+            let _ = store.invalidate_generation();
+            async { Ok(()) }
+        },
+    )
+    .await;
+
+    assert_eq!(outcome, PostHealthSyncOutcome::Stale);
+    assert_eq!(on_ready_calls.load(Ordering::SeqCst), 1);
+    assert!(!store.is_current_generation(reuse_gen));
+}

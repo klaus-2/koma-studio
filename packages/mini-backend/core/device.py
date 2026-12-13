@@ -134,6 +134,7 @@ from core.device_providers import (  # noqa: E402
     probe_openvino_targets,
     resolve_openvino_device_type,
     resolve_torch_device,
+    sanitize_fallback_reason,
     set_verified_gpu_capabilities,
     torch_device_cache_key,
     torch_device_ordinal,

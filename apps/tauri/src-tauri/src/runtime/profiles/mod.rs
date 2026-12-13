@@ -29,9 +29,10 @@ use super::shared::{
 };
 pub use super::shared::patch_runtime_state;
 use selection::{
-    ensure_manifest_schema_v2, format_runtime_fallback_reason, is_manifest_for_current_platform,
-    list_artifact_options, patch_resolving_profile, resolve_manifest_url, resolve_recommended_profile,
-    resolve_startup_profile, runtime_install_dir,
+    GENERIC_FALLBACK_REASON, ensure_manifest_schema_v2, format_runtime_status_message,
+    is_manifest_for_current_platform, list_artifact_options, patch_resolving_profile,
+    resolve_manifest_url, resolve_recommended_profile, resolve_startup_profile,
+    runtime_install_dir, sanitize_runtime_fallback_reason,
 };
 pub use selection::{
     ResolvedSelectedRuntimeBinary, normalize_profile_override, resolve_runtime_profile,
@@ -118,13 +119,127 @@ pub fn snapshot_runtime_state<R: Runtime>(
     Ok(guard.clone())
 }
 
-pub async fn sync_runtime_state_from_api<R: Runtime>(
+pub(crate) fn build_runtime_patch_from_device_payload(
+    current: &MiniBackendRuntimeState,
+    payload: &serde_json::Value,
+    forced_cpu_fallback: Option<&str>,
+) -> MiniBackendRuntimePatch {
+    let requested_from_payload = normalize_profile_override(
+        payload
+            .get("profile")
+            .and_then(|value| value.as_str())
+            .map(ToOwned::to_owned),
+    );
+    let active_from_payload = normalize_profile_override(
+        payload
+            .get("active_profile")
+            .and_then(|value| value.as_str())
+            .map(ToOwned::to_owned),
+    );
+    let has_gpu = payload.get("has_gpu").and_then(|value| value.as_bool());
+    let torch_gpu_available = payload
+        .get("torch_gpu_available")
+        .and_then(|value| value.as_bool());
+    let onnx_gpu_available = payload
+        .get("onnx_gpu_available")
+        .and_then(|value| value.as_bool());
+    let provider = payload
+        .get("provider")
+        .and_then(|value| value.as_str())
+        .map(str::trim);
+
+    let active_profile = if active_from_payload != "auto" {
+        active_from_payload
+    } else if has_gpu == Some(false) {
+        "cpu".to_string()
+    } else if requested_from_payload == "nvidia-tensorrt"
+        && has_gpu == Some(true)
+        && provider == Some("CUDAExecutionProvider")
+    {
+        "nvidia-cuda".to_string()
+    } else if requested_from_payload != "auto" {
+        requested_from_payload.clone()
+    } else {
+        current.active_profile.clone()
+    };
+
+    let payload_reason = sanitize_runtime_fallback_reason(
+        payload
+            .get("fallback_reason")
+            .and_then(|value| value.as_str()),
+    );
+    let supervisor_reason = sanitize_runtime_fallback_reason(forced_cpu_fallback);
+    let effective_reason = if active_profile == "cpu" {
+        payload_reason.or(supervisor_reason)
+    } else {
+        payload_reason
+    };
+
+    let requested_profile = if requested_from_payload != "auto"
+        && (requested_from_payload != "cpu" || effective_reason.is_none())
+    {
+        requested_from_payload
+    } else if current.requested_profile != "auto" && !current.requested_profile.is_empty() {
+        current.requested_profile.clone()
+    } else {
+        active_profile.clone()
+    };
+
+    let gpu_downgraded_to_cpu = active_profile == "cpu"
+        && requested_profile != "cpu"
+        && requested_profile != "auto";
+    let effective_reason = if gpu_downgraded_to_cpu {
+        effective_reason.or_else(|| Some(GENERIC_FALLBACK_REASON.to_string()))
+    } else {
+        effective_reason
+    };
+
+    let is_partial_onnx_fallback = active_profile != "cpu"
+        && has_gpu != Some(false)
+        && ((torch_gpu_available == Some(true) && onnx_gpu_available == Some(false))
+            || (torch_gpu_available.is_none()
+                && onnx_gpu_available.is_none()
+                && provider == Some("CPUExecutionProvider"))
+            || (active_profile == "apple-mps"
+                && effective_reason.as_deref() == Some("coreml_only_for_onnx")));
+    let is_total_fallback =
+        active_profile == "cpu" && (gpu_downgraded_to_cpu || effective_reason.is_some());
+    let status_message = format_runtime_status_message(
+        effective_reason.as_deref(),
+        &active_profile,
+        is_partial_onnx_fallback,
+    );
+
+    MiniBackendRuntimePatch {
+        requested_profile: Some(requested_profile),
+        active_profile: Some(active_profile),
+        last_error: Some(effective_reason),
+        gpu_name: Some(
+            payload
+                .get("name")
+                .and_then(|value| value.as_str())
+                .filter(|value| !value.trim().is_empty())
+                .map(|value| value.trim().to_string()),
+        ),
+        vram_gb: Some(payload.get("vram_gb").and_then(|value| value.as_f64())),
+        status: Some(if is_total_fallback {
+            "fallback".to_string()
+        } else {
+            "ready".to_string()
+        }),
+        status_message: Some(status_message),
+        ..Default::default()
+    }
+}
+
+pub async fn sync_runtime_state_from_api_for_generation<R: Runtime>(
     app: &AppHandle<R>,
     store: &MiniBackendRuntimeStore,
+    expected_generation: Option<u64>,
 ) -> Result<(), RuntimeError> {
     let config = build_runtime_config(app);
     let endpoint = format!("{}/device/info", config.local_api_url.trim_end_matches('/'));
-    let response = match crate::sidecar::mini_backend::with_local_api_session(
+    let response = crate::sidecar::mini_backend::with_local_api_session(
         app,
         reqwest::Client::builder()
             .no_proxy()
@@ -133,69 +248,35 @@ pub async fn sync_runtime_state_from_api<R: Runtime>(
             .get(endpoint),
     )
     .send()
-    .await
-    {
-        Ok(response) if response.status().is_success() => response,
-        _ => return Ok(()),
-    };
+    .await?;
+
+    if !response.status().is_success() {
+        return Err(RuntimeError::Message(format!(
+            "device info request returned HTTP {}",
+            response.status().as_u16()
+        )));
+    }
 
     let payload: serde_json::Value = response.json().await?;
-    let requested = normalize_profile_override(
-        payload
-            .get("profile")
-            .and_then(|value| value.as_str())
-            .map(ToOwned::to_owned),
-    );
-    let current = snapshot_runtime_state(app, store)?;
-    let raw_fallback_reason = payload
-        .get("fallback_reason")
-        .and_then(|value| value.as_str())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(ToOwned::to_owned);
-    let status_message = format_runtime_fallback_reason(raw_fallback_reason.as_deref());
-    let active_override = normalize_profile_override(
-        payload
-            .get("active_profile")
-            .and_then(|value| value.as_str())
-            .map(ToOwned::to_owned),
-    );
-    let active_profile = if active_override == "auto" {
-        normalize_profile_override(Some(requested.clone()))
-    } else {
-        active_override
-    };
-    let requested_profile = if requested == "auto"
-        || (raw_fallback_reason.is_some() && active_profile == "cpu")
+    let sidecar_store = app.state::<crate::sidecar::recovery::MiniBackendSidecarStore>();
+    if let Some(generation) = expected_generation
+        && !sidecar_store.is_current_generation(generation)
     {
-        current.requested_profile
-    } else {
-        requested
-    };
-    patch_runtime_state(
-        app,
-        store,
-        MiniBackendRuntimePatch {
-            requested_profile: Some(requested_profile),
-            active_profile: Some(active_profile),
-            last_error: Some(raw_fallback_reason),
-            gpu_name: Some(
-                payload
-                    .get("name")
-                    .and_then(|value| value.as_str())
-                    .filter(|value| !value.trim().is_empty())
-                    .map(|value| value.trim().to_string()),
-            ),
-            vram_gb: Some(payload.get("vram_gb").and_then(|value| value.as_f64())),
-            status: Some(if status_message.is_some() {
-                "fallback".to_string()
-            } else {
-                "ready".to_string()
-            }),
-            status_message: Some(status_message),
-            ..Default::default()
-        },
-    )?;
+        return Ok(());
+    }
+
+    let current = snapshot_runtime_state(app, store)?;
+    let forced_cpu_fallback = sidecar_store.forced_cpu_fallback();
+    let patch =
+        build_runtime_patch_from_device_payload(&current, &payload, forced_cpu_fallback.as_deref());
+
+    if let Some(generation) = expected_generation
+        && !sidecar_store.is_current_generation(generation)
+    {
+        return Ok(());
+    }
+
+    patch_runtime_state(app, store, patch)?;
     Ok(())
 }
 

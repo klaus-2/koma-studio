@@ -329,6 +329,89 @@ class RuntimeWarmupFallbackTests(unittest.IsolatedAsyncioTestCase):
             reset_cache.assert_called_once()
             clear_cache.assert_called_once()
 
+    async def test_switch_to_cpu_sanitizes_stderr_and_sensitive_paths(self) -> None:
+        for unsafe_reason in (
+            r"Traceback: C:\Users\secret\koma\onnxruntime_providers_cuda.dll",
+            "segfault",
+            "secret_token",
+        ):
+            with self.subTest(unsafe_reason=unsafe_reason):
+                with patch.dict(
+                    os.environ,
+                    {
+                        "MINI_BACKEND_ACCELERATION_PROFILE": "nvidia-cuda",
+                        "KOMA_RUNTIME_FALLBACK_REASON": "",
+                    },
+                    clear=False,
+                ):
+                    with (
+                        patch.object(mini_app, "reset_device_runtime_cache"),
+                        patch.object(mini_app, "clear_detector_cache"),
+                    ):
+                        mini_app._switch_to_cpu_profile(reason=unsafe_reason)
+
+                    self.assertEqual(os.environ["MINI_BACKEND_ACCELERATION_PROFILE"], "cpu")
+                    self.assertEqual(
+                        os.environ["KOMA_RUNTIME_FALLBACK_REASON"],
+                        "gpu_runtime_fallback_to_cpu",
+                    )
+
+    async def test_ready_stays_503_until_probe_completes_when_detector_warmup_disabled(self) -> None:
+        import asyncio
+        import httpx
+        from core.warmup_state import await_startup_warmup, set_startup_warmup_task, set_warmup_state
+
+        probe_gate = asyncio.Event()
+        probe_started = asyncio.Event()
+
+        def slow_ensure_profile(profile: str) -> str:
+            probe_started.set()
+            import time
+
+            deadline = time.monotonic() + 5.0
+            while not probe_gate.is_set() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            return "cpu"
+
+        set_startup_warmup_task(None)
+        set_warmup_state(status="idle", profile=None, elapsed_s=None, error=None)
+        try:
+            with patch.dict(
+                os.environ,
+                {
+                    "MINI_BACKEND_WARMUP_DETECTOR": "0",
+                    "MINI_BACKEND_ACCELERATION_PROFILE": "nvidia-cuda",
+                },
+                clear=False,
+            ):
+                with (
+                    patch.object(mini_app, "_ensure_profile_runtime", side_effect=slow_ensure_profile),
+                    patch.object(mini_app, "run_startup_sweep", return_value=None),
+                ):
+                    async with mini_app.app.router.lifespan_context(mini_app.app):
+                        async with httpx.AsyncClient(
+                            transport=httpx.ASGITransport(app=mini_app.app),
+                            base_url="http://127.0.0.1:8001",
+                        ) as client:
+                            early_ready = await client.get("/ready")
+                            self.assertEqual(early_ready.status_code, 503)
+                            self.assertEqual(early_ready.json()["ready"], False)
+
+                            await asyncio.wait_for(probe_started.wait(), timeout=2.0)
+                            still_warming = await client.get("/ready")
+                            self.assertEqual(still_warming.status_code, 503)
+
+                            probe_gate.set()
+                            await await_startup_warmup()
+
+                            ready_res = await client.get("/ready")
+                            self.assertEqual(ready_res.status_code, 200)
+                            self.assertEqual(ready_res.json()["ready"], True)
+                            self.assertEqual(ready_res.json()["warmup"]["status"], "skipped")
+        finally:
+            set_startup_warmup_task(None)
+            set_warmup_state(status="idle", profile=None, elapsed_s=None, error=None)
+
 
 if __name__ == "__main__":
     unittest.main()
