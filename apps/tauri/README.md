@@ -78,7 +78,7 @@ keyboard shortcuts, Discord Rich Presence, and hybrid OTA UI/backend + Zstd delt
 
 - **[Bun](https://bun.sh) ≥ 1.4**: the only supported package manager and script runner
 - **Node.js ≥ 22.18**: used by the build scripts under `scripts/`
-- **Rust ≥ 1.89** + the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS
+- **Rust ≥ 1.94** + the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS
 - **Python 3.11+**: for the mini-backend sidecar (CI runs 3.12)
 - A GPU is optional; everything falls back to CPU (slower)
 

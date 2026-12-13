@@ -77,7 +77,7 @@ ModelScope、GitHub リリース）から必要に応じてダウンロードさ
 
 - **[Bun](https://bun.sh) ≥ 1.4**：唯一サポートされるパッケージマネージャー兼スクリプトランナー
 - **Node.js ≥ 22.18**：`scripts/` 配下のビルドスクリプトで使用
-- **Rust ≥ 1.89** と OS ごとの [Tauri 2 の前提条件](https://v2.tauri.app/start/prerequisites/)
+- **Rust ≥ 1.94** と OS ごとの [Tauri 2 の前提条件](https://v2.tauri.app/start/prerequisites/)
 - **Python 3.11+** — mini-backend サイドカー用 (CI は 3.12 を使用)
 - GPU は任意です。すべて CPU にフォールバックします（低速）
 

@@ -77,7 +77,7 @@ atalhos de teclado, Discord Rich Presence e atualizador híbrido OTA/Zstd.
 
 - **[Bun](https://bun.sh) ≥ 1.4**: único gerenciador de pacotes e executor de scripts suportado
 - **Node.js ≥ 22.18**: usado pelos scripts em `scripts/`
-- **Rust ≥ 1.89** + os [pré-requisitos do Tauri 2](https://v2.tauri.app/start/prerequisites/)
+- **Rust ≥ 1.94** + os [pré-requisitos do Tauri 2](https://v2.tauri.app/start/prerequisites/)
 - **Python 3.11+** — para o sidecar mini-backend (a CI usa 3.12)
 - GPU é opcional; tudo tem fallback para CPU (mais lento)
 
