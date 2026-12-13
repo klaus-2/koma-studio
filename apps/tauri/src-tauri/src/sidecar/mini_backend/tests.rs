@@ -313,3 +313,439 @@ fn parses_listening_handshake_from_stdout() {
     );
     assert_eq!(parse_listening_port("INFO: Started server process"), None);
 }
+
+#[test]
+fn startup_gate_handles_available_busy_cancelled_failed_and_err_atomically() {
+    use crate::runtime::profiles::{
+        MiniBackendRuntimeStore, StartupRuntimeOutcome, apply_runtime_patch_if_idle,
+    };
+
+    let store = MiniBackendRuntimeStore::default();
+    let apply_on_store = |build: RuntimePatchBuilder| {
+        apply_runtime_patch_if_idle(&store, build)
+            .map(|applied| applied.is_some())
+            .map_err(|error| error.to_string())
+    };
+
+    assert_eq!(
+        apply_startup_gate(Ok(StartupRuntimeOutcome::Available), apply_on_store).ok(),
+        Some(None)
+    );
+
+    // Concurrent install active => apply_startup_gate must never overwrite progress,
+    // even if a Failed/Err/Cancelled outcome arrives concurrently.
+    let active_guard = store.try_begin_install(None).expect("acquire install");
+    {
+        let mut guard = store.state.lock().unwrap();
+        guard.status = "downloading".to_string();
+        guard.status_message = Some("Downloading 55%".to_string());
+    }
+    for outcome in [
+        Ok(StartupRuntimeOutcome::Busy),
+        Ok(StartupRuntimeOutcome::Failed {
+            reason: "offline".to_string(),
+        }),
+        Err("network error".to_string()),
+    ] {
+        let res = apply_startup_gate(outcome, apply_on_store)
+            .expect("concurrent install returns NoRuntime without error");
+        assert_eq!(res, Some(StartOutcome::NoRuntime));
+        let guard = store.state.lock().unwrap();
+        assert_eq!(guard.status, "downloading");
+        assert_eq!(guard.status_message.as_deref(), Some("Downloading 55%"));
+    }
+    drop(active_guard);
+
+    // Cancelled without active install => idle + preserved cancelled diagnostic.
+    let cancelled = apply_startup_gate(
+        Ok(StartupRuntimeOutcome::Cancelled {
+            reason: "Runtime installation cancelled.".to_string(),
+        }),
+        apply_on_store,
+    )
+    .expect("cancelled returns NoRuntime");
+    assert_eq!(cancelled, Some(StartOutcome::NoRuntime));
+    {
+        let guard = store.state.lock().unwrap();
+        assert_eq!(guard.status, "idle");
+        assert_eq!(guard.source, NO_RUNTIME_INSTALLED_SOURCE);
+        assert_eq!(
+            guard.last_error.as_deref(),
+            Some("Runtime installation cancelled.")
+        );
+        assert!(guard.progress.is_none());
+    }
+
+    // Err with secrets/uppercase URL => sanitized error preserved (never ignored).
+    let errored = apply_startup_gate(
+        Err("manifest error at HTTPS://user:pw@Host.Invalid/m.json?token=secret password: p1".to_string()),
+        apply_on_store,
+    )
+    .expect("err returns NoRuntime with diagnostic");
+    assert_eq!(errored, Some(StartOutcome::NoRuntime));
+    let guard = store.state.lock().unwrap();
+    assert_eq!(guard.status, "error");
+    assert_eq!(guard.source, NO_RUNTIME_INSTALLED_SOURCE);
+    let err = guard.last_error.as_deref().expect("sanitized error preserved");
+    assert!(err.contains("https://host.invalid/m.json"));
+    assert!(!err.contains("user:pw"));
+    assert!(!err.contains("token=secret"));
+    assert!(!err.contains("p1"));
+    assert!(guard.progress.is_none());
+}
+
+#[test]
+fn non_spawnable_command_preserves_diagnostics_skips_active_install_and_propagates_poison() {
+    use super::command_spec::MiniBackendCommandSpec;
+    use crate::runtime::profiles::{MiniBackendRuntimeStore, apply_runtime_patch_if_idle};
+    use std::path::PathBuf;
+
+    let make_spec = |source: &str, program: &str| MiniBackendCommandSpec {
+        program: PathBuf::from(program),
+        args: Vec::new(),
+        cwd: PathBuf::from("."),
+        requested_profile: "nvidia-cuda".to_string(),
+        profile: "cpu".to_string(),
+        source: source.to_string(),
+        install_dir: None,
+        version: None,
+        use_sidecar: false,
+        extra_env: Vec::new(),
+    };
+
+    let store = MiniBackendRuntimeStore::default();
+    let apply_on_store = |build: RuntimePatchBuilder| {
+        apply_runtime_patch_if_idle(&store, build)
+            .map(|applied| applied.is_some())
+            .map_err(|error| error.to_string())
+    };
+
+    // Valid spawnable command => returns None (proceed to spawn).
+    let valid_spec = make_spec("downloaded-runtime", "/runtimes/cpu/python");
+    assert_eq!(
+        handle_non_spawnable_command(&valid_spec, apply_on_store).ok(),
+        Some(None)
+    );
+
+    // Empty program path even with non-no-runtime source => refused without spawning.
+    let empty_program_spec = make_spec("downloaded-runtime", "");
+    assert_eq!(
+        handle_non_spawnable_command(&empty_program_spec, apply_on_store).ok(),
+        Some(Some(StartOutcome::NoRuntime))
+    );
+
+    // Active install => leaves downloading progress untouched.
+    let active_guard = store.try_begin_install(None).expect("acquire install");
+    {
+        let mut guard = store.state.lock().unwrap();
+        guard.status = "downloading".to_string();
+        guard.last_error = None;
+    }
+    let no_runtime_spec = make_spec(NO_RUNTIME_INSTALLED_SOURCE, "");
+    assert_eq!(
+        handle_non_spawnable_command(&no_runtime_spec, apply_on_store).ok(),
+        Some(Some(StartOutcome::NoRuntime))
+    );
+    assert_eq!(store.state.lock().unwrap().status, "downloading");
+    drop(active_guard);
+
+    // Prior error diagnostic => preserved (never wiped to idle/None).
+    {
+        let mut guard = store.state.lock().unwrap();
+        guard.status = "error".to_string();
+        guard.last_error = Some("Failed to read runtime manifest: offline".to_string());
+        guard.status_message = Some("Failed to read runtime manifest: offline".to_string());
+    }
+    assert_eq!(
+        handle_non_spawnable_command(&no_runtime_spec, apply_on_store).ok(),
+        Some(Some(StartOutcome::NoRuntime))
+    );
+    {
+        let guard = store.state.lock().unwrap();
+        assert_eq!(guard.status, "error");
+        assert_eq!(guard.source, NO_RUNTIME_INSTALLED_SOURCE);
+        assert_eq!(
+            guard.last_error.as_deref(),
+            Some("Failed to read runtime manifest: offline")
+        );
+    }
+
+    // Prior cancellation diagnostic => keeps idle status and preserves cancellation notice.
+    {
+        let mut guard = store.state.lock().unwrap();
+        guard.status = "idle".to_string();
+        guard.last_error = Some("Runtime installation cancelled.".to_string());
+        guard.status_message = Some("Runtime installation cancelled.".to_string());
+    }
+    assert_eq!(
+        handle_non_spawnable_command(&no_runtime_spec, apply_on_store).ok(),
+        Some(Some(StartOutcome::NoRuntime))
+    );
+    {
+        let guard = store.state.lock().unwrap();
+        assert_eq!(guard.status, "idle");
+        assert_eq!(
+            guard.last_error.as_deref(),
+            Some("Runtime installation cancelled.")
+        );
+    }
+
+    // Snapshot / lock error must be propagated explicitly (never swallowed with .ok() into idle).
+    let poisoned = handle_non_spawnable_command(&no_runtime_spec, |_| {
+        Err("runtime state lock poisoned".to_string())
+    });
+    assert!(poisoned.is_err());
+}
+
+#[test]
+fn startup_failures_leave_sidecar_store_restart_budget_intact() {
+    use std::path::PathBuf;
+
+    use crate::runtime::profiles::{
+        MiniBackendRuntimeStore, StartupRuntimeOutcome, apply_runtime_patch_if_idle,
+    };
+    use crate::sidecar::failure_report::RestartDecision;
+
+    let runtime_store = MiniBackendRuntimeStore::default();
+    let sidecar_store = MiniBackendSidecarStore::default();
+    let make_spec = |source: &str, program: &str| command_spec::MiniBackendCommandSpec {
+        program: PathBuf::from(program),
+        args: vec![],
+        cwd: PathBuf::from("."),
+        use_sidecar: false,
+        requested_profile: "auto".to_string(),
+        profile: "cpu".to_string(),
+        source: source.to_string(),
+        install_dir: None,
+        version: None,
+        extra_env: vec![],
+    };
+
+    // Run startup install failure, cancellation, busy, error, and no-runtime command through the
+    // real launch sequence wired to the SAME `sidecar_store` restart-budget evaluator.
+    let cases = [
+        (
+            Some(Ok(StartupRuntimeOutcome::Failed {
+                reason: "offline".to_string(),
+            })),
+            make_spec("downloaded-runtime", "python"),
+        ),
+        (
+            Some(Ok(StartupRuntimeOutcome::Cancelled {
+                reason: "Runtime installation cancelled.".to_string(),
+            })),
+            make_spec("downloaded-runtime", "python"),
+        ),
+        (
+            Some(Ok(StartupRuntimeOutcome::Busy)),
+            make_spec("downloaded-runtime", "python"),
+        ),
+        (
+            Some(Err("manifest integrity error".to_string())),
+            make_spec("downloaded-runtime", "python"),
+        ),
+        (
+            Some(Ok(StartupRuntimeOutcome::Available)),
+            make_spec(NO_RUNTIME_INSTALLED_SOURCE, ""),
+        ),
+    ];
+
+    for (startup_result, spec) in cases {
+        let outcome = tauri::async_runtime::block_on(run_start_launch_sequence(
+            startup_result,
+            &runtime_store,
+            |build| {
+                apply_runtime_patch_if_idle(&runtime_store, build)
+                    .map(|applied| applied.is_some())
+                    .map_err(|error| error.to_string())
+            },
+            || async { Ok(spec) },
+            |_| async {
+                panic!("startup failure/no-runtime cases must never reach spawn");
+                #[allow(unreachable_code)]
+                Ok::<_, SpawnStepError>((make_spec("downloaded-runtime", "python"), ()))
+            },
+            |trigger| sidecar_store.evaluate_restart(1_000, trigger).is_ok(),
+        ))
+        .expect("startup gate / no-runtime returns Ok(Err(NoRuntime)) without failing");
+        assert_eq!(outcome.err(), Some(StartOutcome::NoRuntime));
+    }
+
+    // Because `sidecar_store` was wired directly into `run_start_launch_sequence`, its restart
+    // budget is still at attempt 0 — the first real sidecar failure starts at attempt 1.
+    let first_real = sidecar_store
+        .evaluate_restart(2_000, RestartTrigger::HealthTimeout)
+        .expect("evaluate real sidecar restart policy");
+    assert!(
+        matches!(first_real, RestartDecision::Restart { attempt: 1, .. }),
+        "startup install failures must not consume sidecar crash budget; got {first_real:?}"
+    );
+
+    // Control check: a genuine spawn failure routed through the SAME `run_start_launch_sequence`
+    // consumes 1 restart attempt from the coupled `MiniBackendSidecarStore`.
+    let control_store = MiniBackendSidecarStore::default();
+    let spawn_err = tauri::async_runtime::block_on(run_start_launch_sequence(
+        Some(Ok(StartupRuntimeOutcome::Available)),
+        &runtime_store,
+        |build| {
+            apply_runtime_patch_if_idle(&runtime_store, build)
+                .map(|applied| applied.is_some())
+                .map_err(|error| error.to_string())
+        },
+        || async { Ok(make_spec("downloaded-runtime", "python")) },
+        |_| async { Err::<(_, ()), SpawnStepError>(SpawnStepError::SpawnFailed("os error 2".into())) },
+        |trigger| control_store.evaluate_restart(1_000, trigger).is_ok(),
+    ))
+    .expect_err("real spawn failure must return StartFailure");
+    assert!(spawn_err.already_folded);
+    let after_spawn_err = control_store
+        .evaluate_restart(2_000, RestartTrigger::HealthTimeout)
+        .expect("evaluate restart policy after spawn error");
+    assert!(
+        matches!(after_spawn_err, RestartDecision::Restart { attempt: 2, .. }),
+        "genuine spawn failure must consume 1 crash-budget attempt on the coupled store; got {after_spawn_err:?}"
+    );
+}
+
+#[test]
+fn concurrent_install_during_resolve_command_skips_spawn_and_preserves_progress() {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+
+    use crate::runtime::profiles::{
+        MiniBackendRuntimeStore, StartupRuntimeOutcome, apply_runtime_patch_if_idle,
+    };
+
+    let runtime_store = MiniBackendRuntimeStore::default();
+    let valid_spec = command_spec::MiniBackendCommandSpec {
+        program: PathBuf::from("python"),
+        args: vec![],
+        cwd: PathBuf::from("."),
+        use_sidecar: false,
+        requested_profile: "nvidia-cuda".to_string(),
+        profile: "cpu".to_string(),
+        source: "downloaded-runtime".to_string(),
+        install_dir: Some(PathBuf::from("/runtimes/cpu")),
+        version: Some("1.0.0".to_string()),
+        extra_env: vec![],
+    };
+
+    let concurrent_guard = RefCell::new(None);
+    let outcome = tauri::async_runtime::block_on(run_start_launch_sequence(
+        Some(Ok(StartupRuntimeOutcome::Available)),
+        &runtime_store,
+        |build| {
+            apply_runtime_patch_if_idle(&runtime_store, build)
+                .map(|applied| applied.is_some())
+                .map_err(|error| error.to_string())
+        },
+        || async {
+            let acquired = runtime_store
+                .try_begin_install(None)
+                .expect("manual install starts during resolve_command");
+            {
+                let mut guard = runtime_store.state.lock().unwrap();
+                guard.status = "downloading".to_string();
+                guard.status_message = Some("Downloading 45%".to_string());
+                guard.last_error = Some("retrying part 2".to_string());
+            }
+            *concurrent_guard.borrow_mut() = Some(acquired);
+            Ok(valid_spec.clone())
+        },
+        |_| async {
+            panic!("must not prepare or spawn sidecar after concurrent install starts");
+            #[allow(unreachable_code)]
+            Ok::<_, SpawnStepError>((valid_spec.clone(), ()))
+        },
+        |_| panic!("must not fold sidecar failure when skipped for concurrent install"),
+    ))
+    .expect("concurrent install during resolve_command returns NoRuntime");
+
+    assert_eq!(outcome.err(), Some(StartOutcome::NoRuntime));
+
+    // Also verify the pre-spawn starting patch itself cannot overwrite active install progress.
+    let patch = build_starting_runtime_patch(&valid_spec, "cpu", None);
+    let applied = apply_runtime_patch_if_idle(&runtime_store, move |_| Some(patch))
+        .expect("idle check succeeds");
+    assert!(applied.is_none());
+
+    let guard = runtime_store.state.lock().unwrap();
+    assert_eq!(guard.status, "downloading");
+    assert_eq!(guard.status_message.as_deref(), Some("Downloading 45%"));
+    assert_eq!(guard.last_error.as_deref(), Some("retrying part 2"));
+    drop(guard);
+    drop(concurrent_guard);
+}
+
+#[test]
+fn starting_prior_runtime_preserves_last_error_when_cpu_fallback_is_none() {
+    use std::path::PathBuf;
+
+    use crate::runtime::profiles::{MiniBackendRuntimeStore, apply_runtime_patch_if_idle};
+
+    let runtime_store = MiniBackendRuntimeStore::default();
+    let prior_spec = command_spec::MiniBackendCommandSpec {
+        program: PathBuf::from("python"),
+        args: vec![],
+        cwd: PathBuf::from("."),
+        use_sidecar: false,
+        requested_profile: "nvidia-cuda".to_string(),
+        profile: "cpu".to_string(),
+        source: "downloaded-runtime".to_string(),
+        install_dir: Some(PathBuf::from("/runtimes/v1/1.0.0/cpu")),
+        version: Some("engine-v1-1.0.0".to_string()),
+        extra_env: vec![],
+    };
+
+    // Case 1: prior runtime reused after install failure, with cpu_fallback_reason = None.
+    {
+        let mut guard = runtime_store.state.lock().unwrap();
+        guard.status = "ready".to_string();
+        guard.active_profile = "cpu".to_string();
+        guard.source = "downloaded-runtime".to_string();
+        guard.last_error = Some("Failed to read runtime manifest: offline".to_string());
+    }
+    let patch = build_starting_runtime_patch(&prior_spec, "cpu", None);
+    assert!(patch.last_error.is_none());
+    let updated = apply_runtime_patch_if_idle(&runtime_store, move |_| Some(patch))
+        .expect("apply starting patch")
+        .expect("patch applied while idle");
+    assert_eq!(updated.status, "checking");
+    assert_eq!(
+        updated.status_message.as_deref(),
+        Some("Starting downloaded runtime.")
+    );
+    assert_eq!(
+        updated.last_error.as_deref(),
+        Some("Failed to read runtime manifest: offline")
+    );
+
+    // Case 2: prior runtime reused after user cancellation, with cpu_fallback_reason = None.
+    {
+        let mut guard = runtime_store.state.lock().unwrap();
+        guard.last_error = Some("Runtime installation cancelled.".to_string());
+    }
+    let cancel_patch = build_starting_runtime_patch(&prior_spec, "cpu", None);
+    let updated_cancel = apply_runtime_patch_if_idle(&runtime_store, move |_| Some(cancel_patch))
+        .expect("apply starting patch after cancel")
+        .expect("patch applied while idle");
+    assert_eq!(
+        updated_cancel.last_error.as_deref(),
+        Some("Runtime installation cancelled.")
+    );
+
+    // Case 3: explicit forced CPU fallback reason DOES update last_error.
+    let fallback_patch = build_starting_runtime_patch(
+        &prior_spec,
+        "cpu",
+        Some("Forced CPU fallback after repeated GPU crashes."),
+    );
+    let updated_fallback =
+        apply_runtime_patch_if_idle(&runtime_store, move |_| Some(fallback_patch))
+            .expect("apply fallback patch")
+            .expect("patch applied while idle");
+    assert_eq!(
+        updated_fallback.last_error.as_deref(),
+        Some("Forced CPU fallback after repeated GPU crashes.")
+    );
+}

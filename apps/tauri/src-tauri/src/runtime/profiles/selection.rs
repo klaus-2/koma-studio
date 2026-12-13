@@ -125,12 +125,6 @@ pub fn resolve_selected_runtime_binary<R: Runtime>(
     }))
 }
 
-pub fn resolve_selected_runtime_binary_path<R: Runtime>(
-    app: &AppHandle<R>,
-) -> Result<Option<PathBuf>, RuntimeError> {
-    Ok(resolve_selected_runtime_binary(app)?.map(|resolved| resolved.program))
-}
-
 pub fn runtime_install_dir<R: Runtime>(
     app: &AppHandle<R>,
     version: &str,
