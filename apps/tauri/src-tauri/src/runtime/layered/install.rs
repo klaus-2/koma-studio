@@ -7,7 +7,6 @@ use std::{
 };
 
 use base64::Engine;
-use futures_util::StreamExt;
 use sha2::{Digest, Sha256, Sha512};
 use tauri::{AppHandle, Runtime};
 
@@ -18,16 +17,22 @@ use crate::runtime::manifest_trust::{
 use crate::runtime::shared::{
     MiniBackendRuntimeArtifactOption, MiniBackendRuntimePatch, MiniBackendRuntimeSelection,
     MiniBackendRuntimeStore, RUNTIME_DOWNLOAD_RETRY_COUNT, RuntimeError, artifact_profile_order,
-    ensure_private_download_cache_dir, ensure_runtime_disk_space,
-    estimate_runtime_install_required_bytes, existing_download_bytes, is_retryable_error,
-    is_retryable_status, node_arch, node_platform, now_millis, patch_runtime_state,
-    prepare_runtime_download_cache_dir, progress_snapshot, resolve_artifacts_url,
-    resolve_runtime_transfer_timeout, sha512_base64_file, write_runtime_selection,
+    ensure_runtime_disk_space, estimate_runtime_install_required_bytes, is_retryable_status,
+    node_arch, node_platform, now_millis, patch_runtime_state, prepare_runtime_download_cache_dir,
+    resolve_artifacts_url, sha512_base64_file, write_runtime_selection,
 };
 
+#[path = "download.rs"]
+mod download;
 #[path = "engine_stage.rs"]
 mod engine_stage;
 
+use self::download::remove_file_logged;
+pub(crate) use self::download::download_file_with_resume;
+#[cfg(test)]
+pub(crate) use self::download::{
+    download_file_with_resume_with_client, download_once_with_resume_with_client,
+};
 use self::engine_stage::extract_layered_engine_parts;
 use super::{
     manifest::{
@@ -45,9 +50,6 @@ use super::{
 };
 
 pub(crate) use super::reconcile::reconcile_startup_overlay;
-
-const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(100);
-const CHUNK_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(crate) enum LayeredManifestFetch {
     Found(String, Box<LayeredRuntimeManifest>),
@@ -173,212 +175,6 @@ fn ensure_layered_profile_targets(manifest: &LayeredRuntimeManifest) -> Result<(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn download_file_with_resume<R: Runtime>(
-    app: &AppHandle<R>,
-    store: &MiniBackendRuntimeStore,
-    profile: &str,
-    file_label: &str,
-    url: &str,
-    output_path: &Path,
-    expected_size: u64,
-    completed_bytes: u64,
-    total_bytes: u64,
-) -> Result<(), RuntimeError> {
-    let max_attempts = RUNTIME_DOWNLOAD_RETRY_COUNT + 1;
-    for attempt in 1..=max_attempts {
-        if store.is_cancelled() {
-            return Err(RuntimeError::Message(
-                "Runtime installation cancelled.".to_string(),
-            ));
-        }
-        let existing = existing_download_bytes(output_path, expected_size)?;
-        patch_runtime_state(
-            app,
-            store,
-            MiniBackendRuntimePatch {
-                status: Some("downloading".to_string()),
-                status_message: Some(Some(if existing > 0 {
-                    format!(
-                        "Resuming {profile} runtime part {file_label} ({attempt}/{max_attempts})."
-                    )
-                } else {
-                    format!(
-                        "Downloading {profile} runtime part {file_label} ({attempt}/{max_attempts})."
-                    )
-                })),
-                last_error: Some(None),
-                attempt: Some(attempt),
-                max_attempts: Some(max_attempts),
-                progress: Some(Some(progress_snapshot(
-                    completed_bytes + existing,
-                    total_bytes,
-                    0.0,
-                ))),
-                ..Default::default()
-            },
-        )?;
-
-        match download_once_with_resume(
-            app,
-            store,
-            url,
-            output_path,
-            expected_size,
-            completed_bytes,
-            total_bytes,
-        )
-        .await
-        {
-            Ok(()) => return Ok(()),
-            Err(error) => {
-                if attempt >= max_attempts || !is_retryable_error(&error) {
-                    return Err(error);
-                }
-                patch_runtime_state(
-                    app,
-                    store,
-                    MiniBackendRuntimePatch {
-                        last_error: Some(Some(error.to_string())),
-                        attempt: Some(attempt + 1),
-                        max_attempts: Some(max_attempts),
-                        ..Default::default()
-                    },
-                )?;
-                tokio::time::sleep(Duration::from_millis(1_000 * u64::from(attempt))).await;
-            }
-        }
-    }
-    Err(RuntimeError::Message(
-        "Runtime download failed.".to_string(),
-    ))
-}
-
-async fn download_once_with_resume<R: Runtime>(
-    app: &AppHandle<R>,
-    store: &MiniBackendRuntimeStore,
-    archive_url: &str,
-    output_path: &Path,
-    expected_size: u64,
-    completed_bytes: u64,
-    total_bytes: u64,
-) -> Result<(), RuntimeError> {
-    let client = crate::security::cert_pinning::pinned_http_client(
-        app,
-        resolve_runtime_transfer_timeout(expected_size),
-    )
-    .map_err(|error| RuntimeError::Message(error.to_string()))?;
-    download_once_with_resume_with_client(
-        &client,
-        archive_url,
-        output_path,
-        expected_size,
-        || store.is_cancelled(),
-        |transferred, speed| {
-            patch_runtime_state(
-                app,
-                store,
-                MiniBackendRuntimePatch {
-                    status: Some("downloading".to_string()),
-                    progress: Some(Some(progress_snapshot(
-                        completed_bytes + transferred,
-                        total_bytes,
-                        speed,
-                    ))),
-                    last_error: Some(None),
-                    ..Default::default()
-                },
-            )?;
-            Ok(())
-        },
-    )
-    .await
-}
-
-pub(crate) async fn download_once_with_resume_with_client<C, F>(
-    client: &reqwest::Client,
-    archive_url: &str,
-    output_path: &Path,
-    expected_size: u64,
-    mut is_cancelled: C,
-    mut on_progress: F,
-) -> Result<(), RuntimeError>
-where
-    C: FnMut() -> bool,
-    F: FnMut(u64, f64) -> Result<(), RuntimeError>,
-{
-    use std::io::Write;
-
-    if let Some(parent) = output_path.parent() {
-        ensure_private_download_cache_dir(parent)?;
-    }
-    if let Ok(meta) = fs::symlink_metadata(output_path)
-        && meta.file_type().is_symlink()
-    {
-        return Err(RuntimeError::Integrity(format!(
-            "refusing symlinked runtime download staging file: {}",
-            output_path.display()
-        )));
-    }
-    let mut request = client
-        .get(archive_url)
-        .timeout(resolve_runtime_transfer_timeout(expected_size));
-    let existing = existing_download_bytes(output_path, expected_size)?;
-    if existing > 0 {
-        request = request.header(reqwest::header::RANGE, format!("bytes={existing}-"));
-    }
-    let response = request.send().await?;
-    if !response.status().is_success() {
-        return Err(RuntimeError::Message(format!("HTTP {}", response.status())));
-    }
-    let can_append = existing > 0 && response.status() == reqwest::StatusCode::PARTIAL_CONTENT;
-    if existing > 0 && !can_append {
-        fs::remove_file(output_path)?;
-    }
-    let file = fs::OpenOptions::new()
-        .create(true)
-        .append(can_append)
-        .write(true)
-        .truncate(!can_append)
-        .open(output_path)?;
-    let mut writer = std::io::BufWriter::with_capacity(256 * 1024, file);
-
-    let started_at = now_millis();
-    let mut transferred = if can_append { existing } else { 0 };
-    let mut session_bytes: u64 = 0;
-    let mut last_emit = Instant::now();
-    let mut stream = response.bytes_stream();
-
-    while let Some(chunk_res) = tokio::time::timeout(CHUNK_IDLE_TIMEOUT, stream.next())
-        .await
-        .map_err(|_| RuntimeError::Message("HTTP 408 download chunk timed out after 30s.".into()))?
-    {
-        if is_cancelled() {
-            writer.flush()?;
-            return Err(RuntimeError::Message(
-                "Runtime installation cancelled.".to_string(),
-            ));
-        }
-        let chunk = chunk_res?;
-        writer.write_all(&chunk)?;
-        let len = chunk.len() as u64;
-        transferred += len;
-        session_bytes += len;
-
-        if last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL {
-            last_emit = Instant::now();
-            let elapsed = ((now_millis().saturating_sub(started_at)).max(1) as f64) / 1000.0;
-            let speed = (session_bytes as f64 / elapsed).round();
-            on_progress(transferred, speed)?;
-        }
-    }
-    writer.flush()?;
-    let elapsed = ((now_millis().saturating_sub(started_at)).max(1) as f64) / 1000.0;
-    let speed = (session_bytes as f64 / elapsed).round();
-    on_progress(transferred, speed)?;
-    Ok(())
-}
-
 const CHECKSUM_BUF_BYTES: usize = 256 * 1024;
 
 fn verify_part_checksum(path: &Path, part: &LayeredArtifactPart) -> Result<(), RuntimeError> {
@@ -424,6 +220,77 @@ fn verify_part_checksum(path: &Path, part: &LayeredArtifactPart) -> Result<(), R
         }
     }
     Ok(())
+}
+
+fn verify_downloaded_part_or_purge(
+    path: &Path,
+    part: &LayeredArtifactPart,
+) -> Result<(), RuntimeError> {
+    let actual_len = fs::metadata(path)?.len();
+    if part.size > 0 && actual_len != part.size {
+        remove_file_logged(path, "purge runtime part with mismatched size");
+        return Err(RuntimeError::Integrity(format!(
+            "Runtime part size mismatch for {}: expected {} bytes, got {} bytes",
+            part.file, part.size, actual_len
+        )));
+    }
+    if let Err(error) = verify_part_checksum(path, part) {
+        if matches!(error, RuntimeError::Integrity(_)) {
+            remove_file_logged(path, "purge runtime part with invalid digest");
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_and_extract_overlay_or_purge(
+    archive_path: &Path,
+    expected_size: u64,
+    expected_sha256: &str,
+    expected_sha512: &str,
+    runtimes_root: &Path,
+    overlay_hash: &str,
+    entry: &str,
+    required_files: &[String],
+    file_label: &str,
+) -> Result<PathBuf, RuntimeError> {
+    let result = (|| -> Result<PathBuf, RuntimeError> {
+        let actual_len = fs::metadata(archive_path)?.len();
+        if expected_size > 0 && actual_len != expected_size {
+            return Err(RuntimeError::Integrity(format!(
+                "Backend overlay size mismatch for {file_label}: expected {expected_size} bytes, got {actual_len} bytes"
+            )));
+        }
+        validate_digest_pair(expected_sha256, expected_sha512, "backend overlay")?;
+        let expected_sha512 = expected_sha512.trim();
+        if !expected_sha512.is_empty() && sha512_base64_file(archive_path)? != expected_sha512 {
+            return Err(RuntimeError::Integrity(format!(
+                "Backend overlay sha512 mismatch: {file_label}"
+            )));
+        }
+        extract_verified_overlay_atomic(
+            archive_path,
+            expected_sha256,
+            runtimes_root,
+            overlay_hash,
+            entry,
+            required_files,
+        )
+    })();
+
+    match result {
+        Ok(installed_dir) => {
+            remove_file_logged(archive_path, "cleanup extracted backend overlay archive");
+            Ok(installed_dir)
+        }
+        Err(error) => {
+            if matches!(error, RuntimeError::Integrity(_)) {
+                remove_file_logged(archive_path, "purge corrupt backend overlay archive");
+            }
+            Err(error)
+        }
+    }
 }
 
 pub(crate) struct OverlayProgressWindow {
@@ -479,6 +346,7 @@ pub(crate) async fn ensure_remote_overlay_installed<R: Runtime>(
     }
 
     let archive_clone = archive_path.clone();
+    let expected_size = overlay.size;
     let expected_sha256 = overlay.sha256.clone();
     let expected_sha512 = overlay.sha512.clone();
     let root_clone = runtimes_root.to_path_buf();
@@ -488,22 +356,17 @@ pub(crate) async fn ensure_remote_overlay_installed<R: Runtime>(
     let file_clone = overlay.file.clone();
 
     tokio::task::spawn_blocking(move || {
-        validate_digest_pair(&expected_sha256, &expected_sha512, "backend overlay")?;
-        let expected_sha512 = expected_sha512.trim();
-        if !expected_sha512.is_empty() && sha512_base64_file(&archive_clone)? != expected_sha512 {
-            return Err(RuntimeError::Integrity(format!(
-                "Backend overlay sha512 mismatch: {file_clone}"
-            )));
-        }
-        extract_verified_overlay_atomic(
+        verify_and_extract_overlay_or_purge(
             &archive_clone,
+            expected_size,
             &expected_sha256,
+            &expected_sha512,
             &root_clone,
             &hash_clone,
             &entry_clone,
             &req_clone,
+            &file_clone,
         )?;
-        let _ = fs::remove_file(&archive_clone);
         Ok::<(), RuntimeError>(())
     })
     .await
@@ -688,7 +551,7 @@ pub(crate) async fn install_layered_runtime_from_manifest<R: Runtime>(
                 let part_check_path = part_path.clone();
                 let part_clone = part.clone();
                 tokio::task::spawn_blocking(move || {
-                    verify_part_checksum(&part_check_path, &part_clone)
+                    verify_downloaded_part_or_purge(&part_check_path, &part_clone)
                 })
                 .await
                 .map_err(|error| RuntimeError::Message(error.to_string()))??;

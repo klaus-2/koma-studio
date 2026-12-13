@@ -1,6 +1,10 @@
-use std::io::{Read, Write};
+use std::io::Write;
 
 use super::*;
+use super::download::tests::{
+    ScriptedHttpServer, fetch_outer, no_proxy_client, serve_range_or_full, test_retry_config,
+    write_200, write_206, write_416,
+};
 use super::engine_stage::extract_layered_engine_parts;
 use crate::runtime::layered::manifest::LayeredEngineProfileRecord;
 use crate::runtime::layered::overlay::extract_verified_overlay_atomic;
@@ -346,99 +350,38 @@ fn engine_extraction_rolls_back_staging_on_checksum_or_archive_failure() {
 async fn local_archive_download_resumes_falls_back_and_handles_cancel_and_http_errors() {
     let dir = tempfile::tempdir().unwrap();
     let payload = b"layered-engine-part-bytes-0123456789";
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
+    let expected = payload.len() as u64;
     let body = payload.to_vec();
-    std::thread::spawn(move || {
-        for _ in 0..4 {
-            let Ok((mut stream, _)) = listener.accept() else {
-                break;
-            };
+    let server = ScriptedHttpServer::spawn(3, move |_idx, req, stream| {
+        if req.path.contains("missing") {
             stream
-                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                 .unwrap();
-            let mut collected = Vec::new();
-            let mut buf = [0_u8; 512];
-            loop {
-                let read = stream.read(&mut buf).unwrap();
-                if read == 0 {
-                    break;
-                }
-                collected.extend_from_slice(&buf[..read]);
-                if collected.windows(4).any(|window| window == b"\r\n\r\n") {
-                    break;
-                }
-            }
-            let header = String::from_utf8_lossy(&collected);
-            let path = header
-                .lines()
-                .next()
-                .and_then(|line| line.split_whitespace().nth(1))
-                .unwrap_or("/");
-            if path.contains("missing") {
-                stream
-                    .write_all(
-                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                    )
-                    .unwrap();
-                continue;
-            }
-            let start = if path.contains("no-range") {
-                0
-            } else {
-                header
-                    .lines()
-                    .find_map(|line| {
-                        let (name, value) = line.split_once(':')?;
-                        if !name.eq_ignore_ascii_case("range") {
-                            return None;
-                        }
-                        value
-                            .trim()
-                            .strip_prefix("bytes=")?
-                            .split('-')
-                            .next()?
-                            .parse::<usize>()
-                            .ok()
-                    })
-                    .unwrap_or(0)
-            };
-            let slice = &body[start.min(body.len())..];
-            let response = if start > 0 {
-                format!(
-                    "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{}/{}\r\nConnection: close\r\n\r\n",
-                    slice.len(),
-                    body.len() - 1,
-                    body.len()
-                )
-            } else {
-                format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    slice.len()
-                )
-            };
-            stream.write_all(response.as_bytes()).unwrap();
-            stream.write_all(slice).unwrap();
+        } else if req.path.contains("no-range") {
+            write_200(stream, &body);
+        } else {
+            serve_range_or_full(req, &body, stream);
         }
     });
+    let client = no_proxy_client();
 
-    let client = reqwest::Client::new();
-    let expected = payload.len() as u64;
-
-    // 1. HTTP 206 resume from an existing partial file.
+    // 1. HTTP 206 resume from an existing partial file through the outer production loop.
     let resumed = dir.path().join("resumed.tar.zst");
     fs::write(&resumed, &payload[..8]).unwrap();
     let mut final_transferred = 0_u64;
-    download_once_with_resume_with_client(
+    download_file_with_resume_with_client(
         &client,
-        &format!("http://{address}/engine.part0.tar.zst"),
+        &server.url("/engine.part0.tar.zst"),
         &resumed,
         expected,
+        test_retry_config(),
         || false,
+        |_, _| Ok(()),
         |transferred, _| {
             final_transferred = transferred;
             Ok(())
         },
+        |_, _| Ok(()),
     )
     .await
     .unwrap();
@@ -446,45 +389,588 @@ async fn local_archive_download_resumes_falls_back_and_handles_cancel_and_http_e
     assert_eq!(final_transferred, expected);
 
     // 2. HTTP 200 fallback replaces stale partial bytes cleanly.
-    let truncated = dir.path().join("fallback.tar.zst");
-    fs::write(&truncated, b"STALE123").unwrap();
-    download_once_with_resume_with_client(
-        &client,
-        &format!("http://{address}/no-range.tar.zst"),
-        &truncated,
-        expected,
-        || false,
-        |_, _| Ok(()),
-    )
-    .await
-    .unwrap();
-    assert_eq!(fs::read(&truncated).unwrap(), payload);
+    let restarted = dir.path().join("fallback.tar.zst");
+    fs::write(&restarted, b"STALE123").unwrap();
+    fetch_outer(&client, &server.url("/no-range.tar.zst"), &restarted, expected)
+        .await
+        .unwrap();
+    assert_eq!(fs::read(&restarted).unwrap(), payload);
 
-    // 3. HTTP 404 fails closed.
+    // 3. HTTP 404 fails closed without retrying.
     let missing = dir.path().join("missing.tar.zst");
-    let err = download_once_with_resume_with_client(
-        &client,
-        &format!("http://{address}/missing.tar.zst"),
-        &missing,
-        expected,
-        || false,
-        |_, _| Ok(()),
-    )
-    .await
-    .unwrap_err();
+    let err = fetch_outer(&client, &server.url("/missing.tar.zst"), &missing, expected)
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("HTTP 404"));
 
-    // 4. Cancellation aborts mid-stream.
+    // 4. Pre-cancelled outer loop aborts immediately without touching disk or issuing requests.
     let cancelled = dir.path().join("cancelled.tar.zst");
-    let cancel_err = download_once_with_resume_with_client(
+    fs::write(&cancelled, &payload[..8]).unwrap();
+    let cancel_err = fetch_outer_cancel(
         &client,
-        &format!("http://{address}/engine.part0.tar.zst"),
+        &server.url("/engine.part0.tar.zst"),
         &cancelled,
         expected,
         || true,
-        |_, _| Ok(()),
     )
     .await
     .unwrap_err();
     assert!(cancel_err.to_string().contains("cancelled"));
+    assert_eq!(fs::read(&cancelled).unwrap(), &payload[..8]);
+
+    let reqs = server.finish();
+    assert_eq!(reqs.len(), 3);
+    assert_eq!(reqs[0].single_range(), Some("bytes=8-"));
+    assert_eq!(reqs[1].single_range(), Some("bytes=8-"));
+    assert_eq!(reqs[2].single_range(), None);
+}
+
+#[tokio::test]
+async fn http_206_incoherent_range_fails_closed_and_bounded_fallback_recovers() {
+    let dir = tempfile::tempdir().unwrap();
+    let payload = b"layered-engine-part-bytes-0123456789";
+    let expected = payload.len() as u64;
+    let client = no_proxy_client();
+
+    // 1. Repeated bad 206 (shifted start) rejects append, stops after 1 bounded fallback (2 reqs).
+    let body_a = payload.to_vec();
+    let server_fail = ScriptedHttpServer::spawn(2, move |_idx, _req, stream| {
+        write_206(stream, 0, body_a.len() - 1, body_a.len(), &body_a);
+    });
+    let bad_path = dir.path().join("bad-206.tar.zst");
+    fs::write(&bad_path, &payload[..8]).unwrap();
+    let err = fetch_outer(&client, &server_fail.url("/bad-206.tar.zst"), &bad_path, expected)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RuntimeError::Integrity(_)));
+    assert!(!bad_path.exists());
+    let reqs = server_fail.finish();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(reqs[0].single_range(), Some("bytes=8-"));
+    assert_eq!(reqs[1].single_range(), None);
+
+    // 2. Invalid 206 on ranged request recovers via 1 bounded non-ranged 200 OK retry.
+    let body_b = payload.to_vec();
+    let server_recover = ScriptedHttpServer::spawn(2, move |idx, req, stream| {
+        if idx == 0 {
+            write_206(stream, 12, body_b.len() - 1, body_b.len(), &body_b[12..]);
+        } else {
+            serve_range_or_full(req, &body_b, stream);
+        }
+    });
+    let recover_path = dir.path().join("recover-206.tar.zst");
+    fs::write(&recover_path, b"STALE123").unwrap();
+    fetch_outer(&client, &server_recover.url("/recover-206.tar.zst"), &recover_path, expected)
+        .await
+        .unwrap();
+    assert_eq!(fs::read(&recover_path).unwrap(), payload);
+    let rec_reqs = server_recover.finish();
+    assert_eq!(rec_reqs.len(), 2);
+    assert_eq!(rec_reqs[0].single_range(), Some("bytes=8-"));
+    assert_eq!(rec_reqs[1].single_range(), None);
+}
+
+#[tokio::test]
+async fn http_416_allows_single_full_retry_and_stops_without_looping() {
+    let dir = tempfile::tempdir().unwrap();
+    let payload = b"layered-engine-part-bytes-0123456789";
+    let expected = payload.len() as u64;
+    let client = no_proxy_client();
+
+    // 1. 416 on ranged request -> discards partial and succeeds on single 200 OK full retry.
+    let body_ok = payload.to_vec();
+    let server_ok = ScriptedHttpServer::spawn(2, move |idx, req, stream| {
+        if idx == 0 {
+            write_416(stream, body_ok.len());
+        } else {
+            serve_range_or_full(req, &body_ok, stream);
+        }
+    });
+    let recovered = dir.path().join("416-recover.tar.zst");
+    fs::write(&recovered, b"STALE_PARTIAL").unwrap();
+    fetch_outer(&client, &server_ok.url("/416-recover.tar.zst"), &recovered, expected)
+        .await
+        .unwrap();
+    assert_eq!(fs::read(&recovered).unwrap(), payload);
+    let ok_reqs = server_ok.finish();
+    assert_eq!(ok_reqs.len(), 2);
+    assert_eq!(ok_reqs[0].single_range(), Some("bytes=13-"));
+    assert_eq!(ok_reqs[1].single_range(), None);
+
+    // 2. Repeated 416 -> stops after bounded 1 fallback (2 requests total, no outer retry).
+    let server_loop = ScriptedHttpServer::spawn(2, move |_idx, _req, stream| {
+        write_416(stream, payload.len());
+    });
+    let stuck = dir.path().join("416-stuck.tar.zst");
+    fs::write(&stuck, b"PARTIAL!").unwrap();
+    let err = fetch_outer(&client, &server_loop.url("/416-stuck.tar.zst"), &stuck, expected)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RuntimeError::Integrity(_)));
+    assert!(!stuck.exists());
+    let loop_reqs = server_loop.finish();
+    assert_eq!(loop_reqs.len(), 2);
+    assert_eq!(loop_reqs[0].single_range(), Some("bytes=8-"));
+    assert_eq!(loop_reqs[1].single_range(), None);
+}
+
+async fn fetch_outer_cancel<C: FnMut() -> bool>(
+    client: &reqwest::Client,
+    url: &str,
+    path: &Path,
+    expected: u64,
+    is_cancelled: C,
+) -> Result<(), RuntimeError> {
+    download_file_with_resume_with_client(
+        client, url, path, expected, test_retry_config(), is_cancelled,
+        |_, _| Ok(()), |_, _| Ok(()), |_, _| Ok(()),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn full_fallback_limit_is_cumulative_across_outer_retries() {
+    let dir = tempfile::tempdir().unwrap();
+    let payload = b"layered-engine-part-bytes-0123456789";
+    let expected = payload.len() as u64;
+    let client = no_proxy_client();
+
+    // 1 & 2: Fallback makes partial progress (12 bytes) then drops TCP -> outer retry 2 resumes
+    // from byte 12 and hits 416 / invalid 206 again -> fails closed (3 reqs, no 2nd fallback).
+    for (label, send_416) in [("416-after-12b", true), ("206-after-12b", false)] {
+        let body = payload.to_vec();
+        let server = ScriptedHttpServer::spawn(3, move |idx, _req, stream| match idx {
+            0 | 2 if send_416 => write_416(stream, body.len()),
+            0 | 2 => write_206(stream, 0, body.len() - 1, body.len(), &body),
+            1 => {
+                let hdr = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                stream.write_all(hdr.as_bytes()).unwrap();
+                stream.write_all(&body[..12]).unwrap();
+            }
+            other => panic!("unexpected extra fallback request {other} in {label}"),
+        });
+        let path = dir.path().join(format!("cumul-{label}.tar.zst"));
+        fs::write(&path, b"STALE123").unwrap();
+        let err = fetch_outer(&client, &server.url(&format!("/{label}")), &path, expected)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, RuntimeError::Integrity(_)), "case {label}");
+        let reqs = server.finish();
+        assert_eq!(reqs.len(), 3, "case {label}");
+        assert_eq!(reqs[0].single_range(), Some("bytes=8-"));
+        assert_eq!(reqs[1].single_range(), None);
+        assert_eq!(reqs[2].single_range(), Some("bytes=12-"));
+    }
+
+    // 3 & 4: Fallback fails BEFORE writing any byte (0-byte drop after 200 headers leaving
+    // existing == 0, and immediate TCP drop before headers) -> outer loop MUST fail closed
+    // without issuing a 2nd full fallback (strictly 2 requests total).
+    for (label, send_200_headers) in [("zero-bytes-after-headers", true), ("drop-before-headers", false)] {
+        let body = payload.to_vec();
+        let server = ScriptedHttpServer::spawn(2, move |idx, _req, stream| match idx {
+            0 => write_416(stream, body.len()),
+            1 => {
+                if send_200_headers {
+                    let hdr = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    stream.write_all(hdr.as_bytes()).unwrap();
+                }
+                // Drop stream immediately without sending any body bytes.
+            }
+            other => panic!("unexpected 2nd fallback request {other} in {label}"),
+        });
+        let path = dir.path().join(format!("cumul-{label}.tar.zst"));
+        fs::write(&path, b"STALE123").unwrap();
+        let err = fetch_outer(&client, &server.url(&format!("/{label}")), &path, expected)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, RuntimeError::Integrity(_)), "case {label}");
+        let reqs = server.finish();
+        assert_eq!(reqs.len(), 2, "must not retry 2nd full fallback in {label}");
+        assert_eq!(reqs[0].single_range(), Some("bytes=8-"));
+        assert_eq!(reqs[1].single_range(), None);
+    }
+}
+
+#[tokio::test]
+async fn duplicate_headers_are_rejected_over_http_and_range_never_duplicates() {
+    let dir = tempfile::tempdir().unwrap();
+    let payload = b"layered-engine-part-bytes-0123456789";
+    let expected = payload.len() as u64;
+    let client = no_proxy_client();
+
+    let body = payload.to_vec();
+    let server = ScriptedHttpServer::spawn(3, move |idx, req, stream| match req.path.as_str() {
+        // Duplicate Content-Range on 206 -> treated as invalid 206 -> bounded 200 OK fallback succeeds
+        "/dup-cr" if idx == 0 => {
+            let slice = &body[8..];
+            let hdr = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 8-{}/{}\r\nContent-Range: bytes 8-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len() - 1,
+                body.len(),
+                body.len() - 1,
+                body.len(),
+                slice.len()
+            );
+            stream.write_all(hdr.as_bytes()).unwrap();
+            stream.write_all(slice).unwrap();
+        }
+        "/dup-cr" => serve_range_or_full(req, &body, stream),
+        // Duplicate Content-Length on 200 -> rejected immediately with Integrity
+        "/dup-cl" => {
+            let hdr = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len(),
+                body.len()
+            );
+            stream.write_all(hdr.as_bytes()).unwrap();
+            let _ = stream.write_all(&body);
+        }
+        other => panic!("unexpected path {other}"),
+    });
+
+    let p_cr = dir.path().join("dup-cr.tar.zst");
+    fs::write(&p_cr, b"STALE123").unwrap();
+    fetch_outer(&client, &server.url("/dup-cr"), &p_cr, expected)
+        .await
+        .unwrap();
+    assert_eq!(fs::read(&p_cr).unwrap(), payload);
+
+    let p_cl = dir.path().join("dup-cl.tar.zst");
+    let err = fetch_outer(&client, &server.url("/dup-cl"), &p_cl, expected)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RuntimeError::Integrity(_)));
+    assert!(!p_cl.exists());
+
+    let reqs = server.finish();
+    assert_eq!(reqs.len(), 3);
+    assert_eq!(reqs[0].ranges, vec!["bytes=8-".to_string()]);
+    assert!(reqs[1].ranges.is_empty());
+    assert!(reqs[2].ranges.is_empty());
+}
+
+#[tokio::test]
+async fn truncation_and_excess_bytes_fail_closed_for_200_and_206() {
+    let dir = tempfile::tempdir().unwrap();
+    let payload = b"layered-engine-part-bytes-0123456789";
+    let expected = payload.len() as u64;
+    let client = no_proxy_client();
+    let body = payload.to_vec();
+
+    let server = ScriptedHttpServer::spawn(6, move |_idx, req, stream| match req.path.as_str() {
+        "/trunc-cl" => stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nabcd").unwrap(),
+        "/trunc-stream" => stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nabcd").unwrap(),
+        "/trunc-206" => {
+            let hdr = format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 8-{}/{}\r\nConnection: close\r\n\r\n", body.len() - 1, body.len());
+            stream.write_all(hdr.as_bytes()).unwrap();
+            stream.write_all(&body[8..13]).unwrap();
+        }
+        "/excess-cl" => {
+            let extra = vec![b'X'; body.len() + 8];
+            let hdr = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", extra.len());
+            stream.write_all(hdr.as_bytes()).unwrap();
+            let _ = stream.write_all(&extra);
+        }
+        "/excess-stream" => {
+            stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n").unwrap();
+            let _ = stream.write_all(&vec![b'Y'; body.len() + 12]);
+        }
+        "/excess-206" => {
+            let hdr = format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 8-{}/{}\r\nConnection: close\r\n\r\n", body.len() - 1, body.len());
+            stream.write_all(hdr.as_bytes()).unwrap();
+            let _ = stream.write_all(&vec![b'Z'; body.len()]);
+        }
+        other => panic!("unexpected path {other}"),
+    });
+
+    for (endpoint, seed_partial, must_keep_partial) in [
+        ("/trunc-cl", true, true),
+        ("/trunc-stream", true, false),
+        ("/trunc-206", true, false),
+        ("/excess-cl", false, false),
+        ("/excess-stream", false, false),
+        ("/excess-206", true, false),
+    ] {
+        let path = dir.path().join(format!("{}.tar.zst", &endpoint[1..]));
+        if seed_partial {
+            fs::write(&path, &payload[..8]).unwrap();
+        }
+        let err = fetch_outer(&client, &server.url(endpoint), &path, expected)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, RuntimeError::Integrity(_)), "case {endpoint}");
+        if must_keep_partial {
+            assert_eq!(fs::read(&path).unwrap(), &payload[..8]);
+        } else {
+            assert!(!path.exists(), "corrupt file must be purged for {endpoint}");
+        }
+    }
+    assert_eq!(server.finish().len(), 6);
+}
+
+#[tokio::test]
+async fn cancellation_preserves_partial_on_416_invalid_206_and_during_full_fallback() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let payload = b"0123456789abcdef-cancel-and-resume-payload-end-9876543210";
+    let expected = payload.len() as u64;
+    let client = no_proxy_client();
+
+    // 1 & 2: Cancel arrives while awaiting 416 or invalid 206 -> MUST preserve existing partial
+    // and exit without purging or issuing a fallback request.
+    for (label, send_416) in [("416", true), ("bad-206", false)] {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let srv_cancel = Arc::clone(&cancelled);
+        let body = payload.to_vec();
+        let server = ScriptedHttpServer::spawn(1, move |_idx, _req, stream| {
+            srv_cancel.store(true, Ordering::SeqCst);
+            if send_416 {
+                write_416(stream, body.len());
+            } else {
+                write_206(stream, 0, body.len() - 1, body.len(), &body);
+            }
+        });
+        let path = dir.path().join(format!("cancel-before-purge-{label}.tar.zst"));
+        fs::write(&path, &payload[..8]).unwrap();
+        let chk = Arc::clone(&cancelled);
+        let err = fetch_outer_cancel(&client, &server.url(&format!("/{label}")), &path, expected, move || {
+            chk.load(Ordering::SeqCst)
+        })
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("cancelled"), "case {label}");
+        assert_eq!(fs::read(&path).unwrap(), &payload[..8], "partial lost on {label}");
+        assert_eq!(server.finish().len(), 1, "must not issue fallback after cancel on {label}");
+    }
+
+    // 3: Cancel arrives WHILE AWAITING HEADERS of the full fallback (after 416) -> partial MUST
+    // still exist during header wait and remain preserved on cancel without overwriting disk.
+    let (entered_tx, entered_rx) = mpsc::channel::<()>();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let cancelled_hdr = Arc::new(AtomicBool::new(false));
+    let body_hdr = payload.to_vec();
+    let server_hdr = ScriptedHttpServer::spawn(2, move |idx, _req, stream| match idx {
+        0 => write_416(stream, body_hdr.len()),
+        1 => {
+            let _ = entered_tx.send(());
+            let _ = release_rx.recv_timeout(std::time::Duration::from_secs(5));
+            write_200(stream, &body_hdr);
+        }
+        other => panic!("unexpected req {other}"),
+    });
+    let hdr_path = dir.path().join("cancel-fallback-headers.tar.zst");
+    fs::write(&hdr_path, &payload[..8]).unwrap();
+    let wait_path = hdr_path.clone();
+    let wait_cancel = Arc::clone(&cancelled_hdr);
+    let expected_prefix = payload[..8].to_vec();
+    let waiter = std::thread::spawn(move || {
+        entered_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            fs::read(&wait_path).unwrap(),
+            expected_prefix,
+            "partial must not be purged before fallback headers arrive"
+        );
+        wait_cancel.store(true, Ordering::SeqCst);
+        let _ = release_tx.send(());
+    });
+    let chk_hdr = Arc::clone(&cancelled_hdr);
+    let err = fetch_outer_cancel(&client, &server_hdr.url("/cancel-fb-hdr"), &hdr_path, expected, move || {
+        chk_hdr.load(Ordering::SeqCst)
+    })
+    .await
+    .unwrap_err();
+    waiter.join().unwrap();
+    assert!(err.to_string().contains("cancelled"));
+    assert_eq!(fs::read(&hdr_path).unwrap(), &payload[..8]);
+    let hdr_reqs = server_hdr.finish();
+    assert_eq!(hdr_reqs.len(), 2);
+    assert_eq!(hdr_reqs[0].single_range(), Some("bytes=8-"));
+    assert_eq!(hdr_reqs[1].single_range(), None);
+
+    // 4: Cancel mid-stream DURING full fallback (after 416) -> flushes valid prefix downloaded
+    // during fallback without retrying, and next call resumes cleanly via 206.
+    let (cancel_tx, cancel_rx) = mpsc::channel::<()>();
+    let in_fallback = Arc::new(AtomicBool::new(false));
+    let srv_fb = Arc::clone(&in_fallback);
+    let body = payload.to_vec();
+    let server = ScriptedHttpServer::spawn(3, move |idx, req, stream| match idx {
+        0 => write_416(stream, body.len()),
+        1 => {
+            srv_fb.store(true, Ordering::SeqCst);
+            let hdr = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(hdr.as_bytes()).unwrap();
+            stream.write_all(&body[..16]).unwrap();
+            stream.flush().unwrap();
+            let _ = cancel_rx.recv_timeout(std::time::Duration::from_secs(5));
+        }
+        2 => serve_range_or_full(req, &body, stream),
+        other => panic!("unexpected req {other}"),
+    });
+
+    let target = dir.path().join("cancel-during-fallback.tar.zst");
+    fs::write(&target, b"STALE123").unwrap();
+    let fb_checks = Arc::new(AtomicUsize::new(0));
+    let checks_clone = Arc::clone(&fb_checks);
+    let chk_fb = Arc::clone(&in_fallback);
+    let tx_clone = cancel_tx.clone();
+    let err = fetch_outer_cancel(&client, &server.url("/cancel-fallback.tar.zst"), &target, expected, move || {
+        if !chk_fb.load(Ordering::SeqCst) {
+            return false;
+        }
+        let n = checks_clone.fetch_add(1, Ordering::SeqCst) + 1;
+        if n >= 5 {
+            let _ = tx_clone.send(());
+            true
+        } else {
+            false
+        }
+    })
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("cancelled"));
+
+    let partial = fs::read(&target).unwrap();
+    assert!(!partial.is_empty() && partial.len() < payload.len());
+    assert!(payload.starts_with(&partial));
+
+    fetch_outer(&client, &server.url("/cancel-fallback.tar.zst"), &target, expected)
+        .await
+        .unwrap();
+    assert_eq!(fs::read(&target).unwrap(), payload);
+    let reqs = server.finish();
+    assert_eq!(reqs.len(), 3);
+    assert_eq!(reqs[0].single_range(), Some("bytes=8-"));
+    assert_eq!(reqs[1].single_range(), None);
+    assert_eq!(reqs[2].single_range(), Some(format!("bytes={}-", partial.len()).as_str()));
+}
+
+#[tokio::test]
+async fn engine_and_overlay_digest_failure_rolls_back_and_recovers_on_second_attempt() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let cache = root.join("cache");
+    fs::create_dir_all(&cache).unwrap();
+
+    let active_engine = root.join("engines").join("v1-1.2.0").join("cpu");
+    fs::create_dir_all(active_engine.join("python")).unwrap();
+    fs::write(active_engine.join("python").join("python.exe"), b"previous-engine").unwrap();
+    let (prev_overlay_src, prev_overlay_sha) = overlay_archive(root, "prev-overlay.tar.zst", "app.py");
+    let active_overlay = extract_verified_overlay_atomic(
+        &prev_overlay_src, &prev_overlay_sha, root, "hash-prev", "app.py", &[],
+    )
+    .unwrap();
+
+    let next_engine_src = root.join("next-engine-src.tar.zst");
+    write_tar_zst(&next_engine_src, &[("python/python.exe", b"next-engine")]);
+    let engine_bytes = fs::read(&next_engine_src).unwrap();
+    let engine_part = LayeredArtifactPart {
+        file: "engine.part0.tar.zst".to_string(),
+        url: "http://127.0.0.1/engine.part0.tar.zst".to_string(),
+        size: engine_bytes.len() as u64,
+        sha256: hex::encode(Sha256::digest(&engine_bytes)),
+        sha512: base64::engine::general_purpose::STANDARD.encode(Sha512::digest(&engine_bytes)),
+    };
+
+    let next_overlay_src = root.join("next-overlay-src.tar.zst");
+    let assets = br#"{"models":{"osd":{"assets":[{"path":"osd.onnx","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","size":128}]}}}"#;
+    write_tar_zst(
+        &next_overlay_src,
+        &[
+            ("app.py", b"# next overlay\n"),
+            ("overlay-manifest.json", br#"{"appVersion":"1.6.0"}"#),
+            ("models/manifests/model-assets.json", assets),
+        ],
+    );
+    let overlay_bytes = fs::read(&next_overlay_src).unwrap();
+    let overlay_sha256 = hex::encode(Sha256::digest(&overlay_bytes));
+    let overlay_sha512 =
+        base64::engine::general_purpose::STANDARD.encode(Sha512::digest(&overlay_bytes));
+
+    let srv_engine = engine_bytes.clone();
+    let srv_overlay = overlay_bytes.clone();
+    let server = ScriptedHttpServer::spawn(4, move |_idx, req, stream| match req.path.as_str() {
+        "/engine.part0.tar.zst" => serve_range_or_full(req, &srv_engine, stream),
+        "/overlay.tar.zst" => serve_range_or_full(req, &srv_overlay, stream),
+        other => panic!("unexpected request path {other}"),
+    });
+    let client = no_proxy_client();
+
+    // Engine Attempt 1 -> corrupted partial fails SHA-256 -> purged, active engine preserved
+    let engine_cache = cache.join("engine.part0.tar.zst");
+    fs::write(&engine_cache, b"CORRUPT!").unwrap();
+    fetch_outer(&client, &server.url("/engine.part0.tar.zst"), &engine_cache, engine_part.size)
+        .await
+        .unwrap();
+    assert!(matches!(
+        verify_downloaded_part_or_purge(&engine_cache, &engine_part),
+        Err(RuntimeError::Integrity(_))
+    ));
+    assert!(!engine_cache.exists());
+    assert_eq!(
+        fs::read(active_engine.join("python").join("python.exe")).unwrap(),
+        b"previous-engine"
+    );
+
+    // Engine Attempt 2 -> clean full download passes digest -> activates via two-phase swap
+    fetch_outer(&client, &server.url("/engine.part0.tar.zst"), &engine_cache, engine_part.size)
+        .await
+        .unwrap();
+    verify_downloaded_part_or_purge(&engine_cache, &engine_part).unwrap();
+    let engine_staging = PathBuf::from(format!("{}.tmp", active_engine.to_string_lossy()));
+    extract_layered_engine_parts(&[engine_cache], &engine_staging, Path::new("python/python.exe")).unwrap();
+    swap_dir_two_phase(&engine_staging, &active_engine).unwrap();
+    assert_eq!(fs::read(active_engine.join("python/python.exe")).unwrap(), b"next-engine");
+
+    // Overlay Attempt 1 -> corrupted partial fails digest -> purged, active overlay preserved
+    let overlay_cache = cache.join("overlay.tar.zst");
+    let verify_overlay = || {
+        verify_and_extract_overlay_or_purge(
+            &overlay_cache,
+            overlay_bytes.len() as u64,
+            &overlay_sha256,
+            &overlay_sha512,
+            root,
+            "hash-next",
+            "app.py",
+            &[],
+            "overlay.tar.zst",
+        )
+    };
+    fs::write(&overlay_cache, b"BADPREFX").unwrap();
+    fetch_outer(&client, &server.url("/overlay.tar.zst"), &overlay_cache, overlay_bytes.len() as u64)
+        .await
+        .unwrap();
+    assert!(matches!(verify_overlay(), Err(RuntimeError::Integrity(_))));
+    assert!(!overlay_cache.exists());
+    assert!(!root.join("overlays").join("hash-next").exists());
+    assert_eq!(fs::read_to_string(active_overlay.join("app.py")).unwrap(), "# app\n");
+
+    // Overlay Attempt 2 -> clean full download passes digest -> activates atomically
+    fetch_outer(&client, &server.url("/overlay.tar.zst"), &overlay_cache, overlay_bytes.len() as u64)
+        .await
+        .unwrap();
+    let next_overlay = verify_overlay().unwrap();
+    assert!(!overlay_cache.exists());
+    assert_eq!(fs::read_to_string(next_overlay.join("app.py")).unwrap(), "# next overlay\n");
+
+    let reqs = server.finish();
+    assert_eq!(reqs.len(), 4);
+    assert_eq!(reqs[0].single_range(), Some("bytes=8-"));
+    assert_eq!(reqs[1].single_range(), None);
+    assert_eq!(reqs[2].single_range(), Some("bytes=8-"));
+    assert_eq!(reqs[3].single_range(), None);
 }
