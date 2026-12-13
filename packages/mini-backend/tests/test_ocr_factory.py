@@ -718,6 +718,93 @@ class OCRFactoryTests(unittest.TestCase):
         self.assertIsNot(eng_cuda_a, eng_hip)
         self.assertEqual(built_profiles, ["nvidia-cuda", "amd-rocm"])
 
+    def test_pororo_cpu_opt_out_without_device_info_skips_hardware_detection(self) -> None:
+        ocr_factory.clear_ocr_cache()
+        self.addCleanup(ocr_factory.clear_ocr_cache)
+        with (
+            patch.object(ocr_factory, "get_device_info", side_effect=AssertionError("GPU detection")),
+            patch.object(ocr_factory, "_model_is_implemented", return_value=True),
+        ):
+            explicit = ocr_factory.get_ocr_engine("ko", has_gpu=False, model_key="pororo")
+            automatic = ocr_factory.get_ocr_engine("ko", has_gpu=False, model_key="auto")
+        self.assertIs(explicit, automatic)
+        self.assertIsInstance(explicit, ocr_factory.PororoOCREngine)
+        self.assertEqual(explicit._resolve_target_device(), "cpu")
+
+    def test_pororo_factory_propagates_device_info_and_separates_cache_targets(self) -> None:
+        ocr_factory.clear_ocr_cache()
+        self.addCleanup(ocr_factory.clear_ocr_cache)
+
+        cuda_0 = ocr_factory.DeviceInfo(
+            name="RTX 0",
+            has_gpu=True,
+            onnx_provider="CUDAExecutionProvider",
+            available_onnx_providers=("CUDAExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=8.0,
+            ordinal=0,
+            acceleration_profile="nvidia-cuda",
+            torch_gpu_available=True,
+            onnx_gpu_available=True,
+        )
+        cuda_1 = ocr_factory.DeviceInfo(
+            name="RTX 1",
+            has_gpu=True,
+            onnx_provider="CUDAExecutionProvider",
+            available_onnx_providers=("CUDAExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=12.0,
+            ordinal=1,
+            acceleration_profile="nvidia-cuda",
+            torch_gpu_available=True,
+            onnx_gpu_available=True,
+        )
+        dml_0 = ocr_factory.DeviceInfo(
+            name="RX 6800",
+            has_gpu=True,
+            onnx_provider="DmlExecutionProvider",
+            available_onnx_providers=("DmlExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=16.0,
+            ordinal=0,
+            acceleration_profile="windows-directml",
+            torch_gpu_available=False,
+            onnx_gpu_available=True,
+        )
+
+        created: list[tuple[str, bool, ocr_factory.DeviceInfo | None]] = []
+
+        class _FakePororoEngine:
+            def __init__(
+                self,
+                language: str = "ko",
+                use_gpu: bool = False,
+                device_info: ocr_factory.DeviceInfo | None = None,
+            ) -> None:
+                created.append((language, use_gpu, device_info))
+
+        with (
+            patch.object(ocr_factory, "_model_is_implemented", return_value=True),
+            patch.object(ocr_factory, "PororoOCREngine", side_effect=_FakePororoEngine),
+        ):
+            eng_cpu = ocr_factory.get_ocr_engine("ko", has_gpu=False, model_key="pororo", device_info=cuda_0)
+            eng_dml = ocr_factory.get_ocr_engine("ko", has_gpu=True, model_key="pororo", device_info=dml_0)
+            eng_cuda_0_a = ocr_factory.get_ocr_engine("ko", has_gpu=True, model_key="pororo", device_info=cuda_0)
+            eng_cuda_0_b = ocr_factory.get_ocr_engine("ko", has_gpu=True, model_key="pororo", device_info=cuda_0)
+            eng_cuda_1 = ocr_factory.get_ocr_engine("ko", has_gpu=True, model_key="pororo", device_info=cuda_1)
+
+        self.assertIs(eng_cuda_0_a, eng_cuda_0_b)
+        self.assertIsNot(eng_cpu, eng_cuda_0_a)
+        self.assertIsNot(eng_cuda_0_a, eng_cuda_1)
+        self.assertIsNot(eng_dml, eng_cuda_0_a)
+        self.assertEqual(
+            [(lang, use_gpu, info.acceleration_profile if info else None, info.ordinal if info else None)
+             for lang, use_gpu, info in created],
+            [
+                ("ko", False, "cpu", None),
+                ("ko", False, "windows-directml", 0),
+                ("ko", True, "nvidia-cuda", 0),
+                ("ko", True, "nvidia-cuda", 1),
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

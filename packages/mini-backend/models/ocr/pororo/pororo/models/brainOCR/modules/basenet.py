@@ -5,8 +5,6 @@ import torch.nn as nn
 import torch.nn.init as init
 from torchvision import models
 
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
 
 def init_weights(modules):
     for m in modules:

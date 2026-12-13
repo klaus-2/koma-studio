@@ -5,6 +5,7 @@ from functools import partial
 from importlib.util import find_spec
 
 from core.device import (
+    CPU_PROVIDER,
     DeviceInfo,
     FrozenOnnxProviderSpec,
     OnnxProviderSpec,
@@ -349,7 +350,11 @@ def _build_ocr_engine(model_key: str, device_info: DeviceInfo, language: str) ->
             resolve_engine=partial(_resolve_engine_for_router, device_info=device_info),
         )
     if model_key == "pororo":
-        return PororoOCREngine(language="ko")
+        return PororoOCREngine(
+            language="ko",
+            use_gpu=torch_use_gpu,
+            device_info=device_info,
+        )
     if model_key == "paddleocr_en_v5":
         model_dir = resolve_paddleocr_model_dir("paddleocr_en_v5")
         return PPOCRV5EnglishRecEngine(providers=providers, model_dir=model_dir)
@@ -376,7 +381,17 @@ def get_ocr_engine(
     model_key: str | None = None,
     device_info: DeviceInfo | None = None,
 ) -> BaseOCR:
-    device_info = device_info or get_device_info()
+    if device_info is None:
+        device_info = get_device_info() if has_gpu else DeviceInfo(
+            name="CPU",
+            has_gpu=False,
+            onnx_provider=CPU_PROVIDER,
+            available_onnx_providers=(CPU_PROVIDER,),
+            vram_gb=None,
+            torch_gpu_available=False,
+            onnx_gpu_available=False,
+            fallback_reason="gpu_disabled_for_ocr_stage",
+        )
     if not has_gpu and device_info.has_gpu:
         device_info = build_cpu_device_info(
             device_info, fallback_reason="gpu_disabled_for_ocr_stage"

@@ -7,6 +7,7 @@ from typing import Protocol, cast
 import numpy as np
 from numpy.typing import NDArray
 
+from core.device import DeviceInfo, resolve_torch_device
 from models.errors import ModelNotInstalledError
 from models.ocr.base_ocr import RegionCropOCR, RgbArray
 from models.onnx_utils import translate_inference_error
@@ -21,10 +22,31 @@ class PororoOCREngine(RegionCropOCR):
     key = "pororo"
     name = "Pororo OCR (Korean)"
 
-    def __init__(self, language: str = "ko") -> None:
+    def __init__(
+        self,
+        language: str = "ko",
+        use_gpu: bool = False,
+        device_info: DeviceInfo | None = None,
+    ) -> None:
         self._language = language or "ko"
+        self._use_gpu = use_gpu
+        self._device_info = device_info
         self._lock = threading.Lock()
         self._model: _PororoModel | None = None
+
+    def _resolve_target_device(self) -> str:
+        torch_mod = None
+        if self._use_gpu:
+            import torch as torch_mod  # noqa: PLC0415
+
+        return resolve_torch_device(
+            self._device_info,
+            prefer_cpu=not self._use_gpu,
+            allow_cuda=True,
+            allow_hip=True,
+            allow_mps=True,
+            torch_module=torch_mod,
+        )
 
     def _ensure_model(self) -> _PororoModel:
         model = self._model
@@ -34,13 +56,19 @@ class PororoOCREngine(RegionCropOCR):
             if self._model is None:
                 from models.ocr.pororo.main import PororoOcr
 
+                target_device = self._resolve_target_device()
                 try:
-                    self._model = cast(_PororoModel, PororoOcr(lang=self._language))
+                    self._model = cast(
+                        _PororoModel,
+                        PororoOcr(lang=self._language, device=target_device),
+                    )
                 except RuntimeError as exc:
-                    raise ModelNotInstalledError(
-                        "Pororo OCR models are not installed locally. "
-                        "Install the model in the Model Manager before using it."
-                    ) from exc
+                    if str(exc).startswith("Pororo OCR models are not installed"):
+                        raise ModelNotInstalledError(
+                            "Pororo OCR models are not installed locally. "
+                            "Install the model in the Model Manager before using it."
+                        ) from exc
+                    raise translate_inference_error(exc, model_key=self.key) from exc
             return self._model
 
     def _recognize_crop(self, crop: RgbArray, language: str) -> tuple[str, float]:

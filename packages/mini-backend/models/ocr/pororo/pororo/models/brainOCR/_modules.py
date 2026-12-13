@@ -7,8 +7,6 @@ import torch.nn.functional as F
 import torch.nn.init as init
 from torchvision import models
 
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
 
 def init_weights(modules):
     for m in modules:
@@ -607,8 +605,13 @@ class GridGenerator(nn.Module):
         batch_size = batch_C_prime.size(0)
         batch_inv_delta_C = self.inv_delta_C.repeat(batch_size, 1, 1)
         batch_P_hat = self.P_hat.repeat(batch_size, 1, 1)
+        zeros = torch.zeros(
+            (batch_size, 3, 2),
+            dtype=batch_C_prime.dtype,
+            device=batch_C_prime.device,
+        )
         batch_C_prime_with_zeros = torch.cat(
-            (batch_C_prime, torch.zeros(batch_size, 3, 2).float().to(device)),
+            (batch_C_prime, zeros),
             dim=1)  # batch_size x F+3 x 2
         batch_T = torch.bmm(
             batch_inv_delta_C,

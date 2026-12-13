@@ -200,13 +200,13 @@ def get_text(image_list, recognizer, converter, opt2val: dict):
     img_list = [item[1] for item in image_list]
     AlignCollate_normal = AlignCollate(imgH, imgW, adjust_contrast)
     test_data = ListDataset(img_list)
+    # Automatic pinning probes CUDA independently of the selected OCR device.
     test_loader = torch.utils.data.DataLoader(
         test_data,
         batch_size=batch_size,
         shuffle=False,
         num_workers=n_workers,
         collate_fn=AlignCollate_normal,
-        pin_memory=True,
     )
 
     # predict first round
@@ -226,7 +226,6 @@ def get_text(image_list, recognizer, converter, opt2val: dict):
             shuffle=False,
             num_workers=n_workers,
             collate_fn=AlignCollate_contrast,
-            pin_memory=True,
         )
         result2 = recognizer_predict(recognizer, converter, test_loader,
                                      opt2val)
