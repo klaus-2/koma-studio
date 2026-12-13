@@ -1,15 +1,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from functools import partial
 from importlib.util import find_spec
 
 from core.device import (
     DeviceInfo,
+    FrozenOnnxProviderSpec,
     OnnxProviderSpec,
     build_cpu_device_info,
+    freeze_provider_specs,
     get_device_info,
     get_provider_specs,
     register_gpu_cache_releaser,
+    resolve_torch_device,
+    torch_device_cache_key,
 )
 from core.engine_idle import register_idle_cache
 from core.languages import normalize_language_code
@@ -186,7 +191,7 @@ def _model_is_implemented(model_key: str, meta: Mapping[str, Any]) -> bool:
 
 
 def _resolve_engine_for_router(
-    language: str, has_gpu: bool, model_key: str | None
+    language: str, has_gpu: bool, model_key: str | None, *, device_info: DeviceInfo | None = None
 ) -> tuple[str, BaseOCR]:
     if model_key is None:
         selected = _resolve_auto_model(language, has_gpu)
@@ -196,12 +201,31 @@ def _resolve_engine_for_router(
             model_key, {**meta, "_runtime_language": language}
         )
         selected = model_key if implemented else None
-    if not selected:
-        return "", get_ocr_engine(language, has_gpu=has_gpu, model_key=model_key)
-    return selected, get_ocr_engine(language, has_gpu=has_gpu, model_key=selected)
+    return selected or "", get_ocr_engine(
+        language, has_gpu=has_gpu, model_key=selected or model_key, device_info=device_info
+    )
 
 
-_OCR_CACHE: LruEngineCache[tuple[str, str, str], BaseOCR] = LruEngineCache(6, exempt_mru=False)
+type _OcrCacheKey = tuple[str, tuple[FrozenOnnxProviderSpec, ...], str, str]
+
+_OCR_CACHE: LruEngineCache[_OcrCacheKey, BaseOCR] = LruEngineCache(6, exempt_mru=False)
+
+_TORCH_OCR_MODELS: frozenset[str] = frozenset(
+    {
+        "paddleocr_vl_manga",
+        "glm_ocr_onnx",
+        "paddleocr_vl_1_5",
+        "paddleocr_vl_1_6",
+        "got_ocr2",
+        "qwen2_5_vl_3b",
+        "qwen3_vl_4b",
+        "mangalmm",
+        "rolmocr",
+        "hayai_ocr_v2_7",
+        "easyocr",
+        "pororo",
+    }
+)
 
 
 
@@ -217,15 +241,33 @@ def _resolve_auto_model(language: str, has_gpu: bool) -> str | None:
     return None
 
 
-def _cache_key(model_key: str, device_info: DeviceInfo, language: str) -> tuple[str, str, str]:
-    provider = device_info.onnx_provider or ("CUDA" if device_info.has_gpu else "CPU")
+def _effective_device_for_model(model_key: str, device_info: DeviceInfo) -> DeviceInfo:
+    meta = OCR_MODELS.get(model_key)
+    if meta is not None and meta.get("device") == "cpu" and device_info.has_gpu:
+        return build_cpu_device_info(device_info, fallback_reason="model_cpu_only")
+    return device_info
+
+
+def _effective_torch_target(model_key: str, device_info: DeviceInfo) -> str:
+    if model_key in _TORCH_OCR_MODELS:
+        return resolve_torch_device(device_info)
+    if model_key == "hunyuan_ocr_1_5_gguf":
+        return "gguf_gpu" if device_info.has_gpu else "cpu"
+    if model_key == OSD_ROUTER_MODEL_ID:
+        return resolve_torch_device(device_info)
+    return "cpu"
+
+
+def _cache_key(model_key: str, device_info: DeviceInfo, language: str) -> _OcrCacheKey:
+    effective_device = _effective_device_for_model(model_key, device_info)
+    frozen_providers = freeze_provider_specs(_plain_providers(effective_device))
+    target = _effective_torch_target(model_key, effective_device)
+    torch_target = torch_device_cache_key(effective_device, target)
     if model_key in {"easyocr", "pororo"}:
-        return (
-            model_key,
-            provider,
-            normalize_language_code(language, default="en", allow_auto=False),
-        )
-    return model_key, provider, "multi"
+        language_key = normalize_language_code(language, default="en", allow_auto=False)
+    else:
+        language_key = "multi"
+    return (model_key, frozen_providers, torch_target, language_key)
 
 
 def _plain_providers(device: DeviceInfo) -> list[OnnxProviderSpec]:
@@ -233,7 +275,9 @@ def _plain_providers(device: DeviceInfo) -> list[OnnxProviderSpec]:
 
 
 def _build_ocr_engine(model_key: str, device_info: DeviceInfo, language: str) -> BaseOCR:
+    device_info = _effective_device_for_model(model_key, device_info)
     providers = _plain_providers(device_info)
+    torch_use_gpu = _effective_torch_target(model_key, device_info) != "cpu"
 
     if model_key == "manga_ocr":
         model_dir = resolve_manga_ocr_model_dir()
@@ -243,10 +287,18 @@ def _build_ocr_engine(model_key: str, device_info: DeviceInfo, language: str) ->
         return MeikiOcrEngine(providers=providers, model_dir=model_dir)
     if model_key == "paddleocr_vl_manga":
         model_dir = resolve_paddleocr_vl_manga_model_dir()
-        return PaddleOcrVlMangaEngine(model_dir=model_dir, use_gpu=device_info.has_gpu)
+        return PaddleOcrVlMangaEngine(
+            model_dir=model_dir,
+            use_gpu=torch_use_gpu,
+            device_info=device_info,
+        )
     if model_key == "glm_ocr_onnx":
         model_dir = resolve_glm_ocr_onnx_model_dir()
-        return GlmOcrOnnxEngine(model_dir=model_dir, use_gpu=device_info.has_gpu)
+        return GlmOcrOnnxEngine(
+            model_dir=model_dir,
+            use_gpu=torch_use_gpu,
+            device_info=device_info,
+        )
     if model_key in {"paddleocr_vl_1_5", "paddleocr_vl_1_6"}:
         model_dir = resolve_transformers_vlm_model_dir(model_key)
         return TransformersVlmOcrEngine(
@@ -254,7 +306,8 @@ def _build_ocr_engine(model_key: str, device_info: DeviceInfo, language: str) ->
             name=str(OCR_MODELS[model_key]["name"]),
             model_dir=model_dir or "",
             max_new_tokens=128,
-            use_gpu=device_info.has_gpu,
+            use_gpu=torch_use_gpu,
+            device_info=device_info,
         )
     if model_key in {"got_ocr2", "qwen2_5_vl_3b", "qwen3_vl_4b", "mangalmm", "rolmocr"}:
         model_dir = resolve_transformers_vlm_model_dir(model_key)
@@ -263,12 +316,14 @@ def _build_ocr_engine(model_key: str, device_info: DeviceInfo, language: str) ->
             name=str(OCR_MODELS[model_key]["name"]),
             model_dir=model_dir or "",
             max_new_tokens=384 if model_key == "got_ocr2" else 256,
-            use_gpu=device_info.has_gpu,
+            use_gpu=torch_use_gpu,
+            device_info=device_info,
         )
     if model_key == "hayai_ocr_v2_7":
         return HayaiOcrEngine(
             model_dir=resolve_hayai_model_dir(),
-            use_gpu=device_info.has_gpu,
+            use_gpu=torch_use_gpu,
+            device_info=device_info,
             on_invalidate=clear_ocr_cache,
         )
     if model_key == "baberu_ocr_v1_2":
@@ -291,7 +346,7 @@ def _build_ocr_engine(model_key: str, device_info: DeviceInfo, language: str) ->
         return OsdScriptRouterOcrEngine(
             model_dir=resolve_model_dir(OSD_ROUTER_MODEL_ID),
             use_gpu=device_info.has_gpu,
-            resolve_engine=_resolve_engine_for_router,
+            resolve_engine=partial(_resolve_engine_for_router, device_info=device_info),
         )
     if model_key == "pororo":
         return PororoOCREngine(language="ko")
@@ -306,7 +361,11 @@ def _build_ocr_engine(model_key: str, device_info: DeviceInfo, language: str) ->
         return PPOCRV5ChineseRecEngine(providers=providers, model_dir=model_dir)
     if model_key == "easyocr":
         languages = resolve_easyocr_languages_for_source(language)
-        return EasyOCREngine(languages=languages, use_gpu=device_info.has_gpu)
+        return EasyOCREngine(
+            languages=languages,
+            use_gpu=torch_use_gpu,
+            device_info=device_info,
+        )
     model_dir = resolve_paddleocr_model_dir("paddleocr")
     return PPOCRV5RecEngine(providers=providers, model_dir=model_dir)
 
@@ -322,7 +381,7 @@ def get_ocr_engine(
         device_info = build_cpu_device_info(
             device_info, fallback_reason="gpu_disabled_for_ocr_stage"
         )
-    effective_gpu = device_info.has_gpu or has_gpu
+    effective_gpu = device_info.has_gpu
 
     requested_key = (model_key or "").strip().lower()
     if requested_key in {"", "auto", "default"}:

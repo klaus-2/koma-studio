@@ -19,7 +19,7 @@ import numpy.typing as npt
 from PIL import Image
 
 from core.cancellation import raise_if_cancelled
-from core.device import OnnxProviderSpec
+from core.device import DeviceInfo, OnnxProviderSpec, resolve_torch_device
 from core.models_store import resolve_model_dir
 from models.detection.base_detector import BaseDetector, TextDetection
 from models.detection.font.classify import classify_text_regions
@@ -69,10 +69,28 @@ class PPDocLayoutV3Detector(BaseDetector):
         confidence_threshold: float | None = None,
         nms_threshold: float | None = None,
         providers: Sequence[OnnxProviderSpec] | None = None,
+        device_info: DeviceInfo | None = None,
+        prefer_cpu: bool | None = None,
     ) -> None:
         self._confidence = _DEFAULT_CONFIDENCE if confidence_threshold is None else confidence_threshold
         self._nms_iou = _DEFAULT_NMS_IOU if nms_threshold is None else nms_threshold
-        self._prefer_cpu = bool(providers) and providers[0] == _CPU_PROVIDER
+        first_provider = (
+            (providers[0] if isinstance(providers[0], str) else providers[0][0])
+            if providers
+            else None
+        )
+        if prefer_cpu is not None:
+            self._prefer_cpu = bool(prefer_cpu)
+        elif device_info is not None:
+            # When ONNX itself has no GPU provider (e.g. Torch-only CUDA/MPS),
+            # CPUExecutionProvider reflects ONNX unavailability, not an explicit
+            # CPU opt-out for this Torch detector.
+            self._prefer_cpu = (
+                first_provider == _CPU_PROVIDER and bool(device_info.onnx_gpu_available)
+            )
+        else:
+            self._prefer_cpu = first_provider == _CPU_PROVIDER
+        self._device_info = device_info
         self._runtime: _Runtime | None = None
         self._load_lock = threading.Lock()
 
@@ -107,8 +125,15 @@ class PPDocLayoutV3Detector(BaseDetector):
                 "Install the model via the Model Manager."
             )
 
-        device = "cuda" if torch.cuda.is_available() and not self._prefer_cpu else "cpu"
-        logger.info("Loading PP-DocLayoutV3 from %s", model_dir)
+        device = resolve_torch_device(
+            self._device_info,
+            prefer_cpu=self._prefer_cpu,
+            allow_cuda=True,
+            allow_hip=True,
+            allow_mps=True,
+            torch_module=torch,
+        )
+        logger.info("Loading PP-DocLayoutV3 from %s on %s", model_dir, device)
         try:
             processor = AutoImageProcessor.from_pretrained(model_dir, local_files_only=True)
             model = AutoModelForObjectDetection.from_pretrained(

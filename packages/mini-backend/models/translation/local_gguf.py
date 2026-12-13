@@ -11,7 +11,12 @@ from pathlib import Path
 from typing import Protocol, cast
 
 from core.cancellation import ExecutionCancelledError, raise_if_cancelled
-from core.device import get_device_info, is_low_vram_gpu, release_onnx_gpu_memory
+from core.device import (
+    _resolve_forced_profile,
+    get_device_info,
+    is_low_vram_gpu,
+    release_onnx_gpu_memory,
+)
 from core.languages import get_language_label
 from core.llama_runtime import ensure_llama_cpp_ready
 from core.threads import INTRA_OP_THREADS_ENV, env_thread_limit
@@ -303,6 +308,7 @@ class GGUFLocalTranslator(LocalTranslatorBase):
         model_dir: str | Path | None = None,
         *,
         on_invalidate: Callable[[], None] | None = None,
+        prefer_cpu: bool = False,
     ) -> None:
         config = GGUF_MODEL_CONFIGS.get(model_key) or load_custom_gguf_configs().get(
             model_key
@@ -315,6 +321,7 @@ class GGUFLocalTranslator(LocalTranslatorBase):
         self._config = config
         self._llm: _ChatModel | None = None
         self._on_invalidate = on_invalidate
+        self._prefer_cpu = prefer_cpu
 
     def _invalidate_peer_caches(self) -> Callable[[], None]:
         """Own-cache clearer to exclude from ONNX GPU eviction."""
@@ -332,7 +339,16 @@ class GGUFLocalTranslator(LocalTranslatorBase):
                 self.key, request.source_language, request.target_language
             )
 
+    def _effective_n_gpu_layers(self) -> int:
+        if self._prefer_cpu or self._config.n_gpu_layers == 0:
+            return 0
+        if _resolve_forced_profile() == "cpu":
+            return 0
+        return self._config.n_gpu_layers
+
     def _effective_n_ctx(self) -> int:
+        if self._effective_n_gpu_layers() == 0:
+            return self._config.n_ctx
         if self._config.n_ctx > 2048 and is_low_vram_gpu(get_device_info()):
             return 2048
         return self._config.n_ctx
@@ -341,7 +357,8 @@ class GGUFLocalTranslator(LocalTranslatorBase):
         self, gguf_path: Path, n_threads: int | None
     ) -> _ChatModel:
         raise_if_cancelled()
-        llama_mod = ensure_llama_cpp_ready(prefer_gpu=self._config.n_gpu_layers != 0)
+        requested_gpu_layers = self._effective_n_gpu_layers()
+        llama_mod = ensure_llama_cpp_ready(prefer_gpu=requested_gpu_layers != 0)
         Llama = llama_mod.Llama
         effective_n_ctx = self._effective_n_ctx()
 
@@ -371,11 +388,11 @@ class GGUFLocalTranslator(LocalTranslatorBase):
             )
 
         try:
-            return _create(self._config.n_gpu_layers)
+            return _create(requested_gpu_layers)
         except ExecutionCancelledError:
             raise
         except Exception:  # noqa: BLE001
-            if self._config.n_gpu_layers == 0:
+            if requested_gpu_layers == 0:
                 raise
             logger.warning(
                 "translation.gguf.llama_cpp_gpu_retry_cpu",
@@ -394,20 +411,21 @@ class GGUFLocalTranslator(LocalTranslatorBase):
             candidate = self.model_dir / self._config.mmproj_file
             if candidate.is_file():
                 mmproj_path = candidate
-        if self._config.n_gpu_layers != 0:
+        requested_gpu_layers = self._effective_n_gpu_layers()
+        if requested_gpu_layers != 0:
             release_onnx_gpu_memory(exclude=(self._invalidate_peer_caches(),))
         try:
             return LlamaServerChatModel(
                 binary_path=binary_path,
                 model_path=gguf_path,
                 n_ctx=self._config.n_ctx,
-                n_gpu_layers=self._config.n_gpu_layers,
+                n_gpu_layers=requested_gpu_layers,
                 n_threads=n_threads,
                 cpu_moe=self._config.cpu_moe,
                 mmproj_path=mmproj_path,
             )
         except LocalModelError:
-            if self._config.n_gpu_layers == 0:
+            if requested_gpu_layers == 0:
                 raise
             logger.warning(
                 "translation.gguf.llama_server_gpu_retry_cpu",

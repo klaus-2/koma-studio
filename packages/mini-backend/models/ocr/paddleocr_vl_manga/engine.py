@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Final
 
+from core.device import DeviceInfo
 from models.ocr.common import ModelsRootNotConfiguredError
 from models.ocr.paddleocr_vl_manga.storage import (
     PADDLEOCR_VL_MANGA_MODEL_ID,
@@ -23,6 +24,7 @@ class PaddleOcrVlMangaEngine(TransformersVlmOcrEngine):
         max_new_tokens: int = 512,
         *,
         use_gpu: bool | None = None,
+        device_info: DeviceInfo | None = None,
     ) -> None:
         resolved = (
             Path(model_dir).expanduser().resolve()
@@ -38,4 +40,5 @@ class PaddleOcrVlMangaEngine(TransformersVlmOcrEngine):
             max_new_tokens=max_new_tokens,
             profile=_PROFILE,
             use_gpu=use_gpu,
+            device_info=device_info,
         )

@@ -669,3 +669,117 @@ class LLMChunkingTests(unittest.TestCase):
 
         self.assertEqual(len(results), 1)
         self.assertLess(yielded, 32)
+
+    def test_gguf_respects_forced_cpu_and_zero_layers_and_keeps_own_gpu_retry(self) -> None:
+        from dataclasses import replace
+
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        model_dir = Path(tmp_dir.name)
+        (model_dir / "LFM2-350M-ENJP-MT-Q4_0.gguf").write_bytes(b"GGUF")
+
+        # 1. Forced CPU via env forces prefer_gpu=False, n_gpu_layers=0, and skips ONNX eviction.
+        for env_key, env_val in (
+            ("MINI_BACKEND_ACCELERATION_PROFILE", "cpu"),
+            ("MINI_BACKEND_FORCE_DEVICE", "cpu"),
+        ):
+            with self.subTest(env=f"{env_key}={env_val}"):
+                recorded_llama: list[dict[str, object]] = []
+                recorded_prefer: list[bool] = []
+
+                class _FakeLlama:
+                    def __init__(self, **kwargs: object) -> None:
+                        recorded_llama.append(kwargs)
+
+                    def create_chat_completion(self, **kwargs: object) -> object:
+                        return {"choices": [{"message": {"content": ""}}]}
+
+                fake_mod = types.ModuleType("llama_cpp")
+                fake_mod.Llama = _FakeLlama  # type: ignore[attr-defined]
+
+                def _fake_ready(*, prefer_gpu: bool = True) -> types.ModuleType:
+                    recorded_prefer.append(prefer_gpu)
+                    return fake_mod
+
+                translator = GGUFLocalTranslator("lfm2_350m_enjp_mt", model_dir=model_dir)
+                clean_env = {
+                    k: v
+                    for k, v in os.environ.items()
+                    if k not in {"MINI_BACKEND_ACCELERATION_PROFILE", "MINI_BACKEND_FORCE_DEVICE", "KOMA_GGUF_BACKEND", "KOMA_LLAMA_SERVER_URL"}
+                }
+                clean_env[env_key] = env_val
+                with (
+                    patch.dict(os.environ, clean_env, clear=True),
+                    patch("models.translation.local_gguf.ensure_llama_cpp_ready", side_effect=_fake_ready),
+                    patch("models.translation.local_gguf.release_onnx_gpu_memory") as evict_mock,
+                ):
+                    translator._ensure_runtime()
+
+                self.assertEqual(recorded_prefer, [False])
+                self.assertEqual(recorded_llama[0]["n_gpu_layers"], 0)
+                evict_mock.assert_not_called()
+
+        # 2. Zero layers configured never retries GPU and passes prefer_gpu=False.
+        zero_translator = GGUFLocalTranslator("lfm2_350m_enjp_mt", model_dir=model_dir)
+        zero_translator._config = replace(zero_translator._config, n_gpu_layers=0)
+        zero_attempts: list[int] = []
+
+        class _FailingZeroLlama:
+            def __init__(self, **kwargs: object) -> None:
+                zero_attempts.append(int(kwargs["n_gpu_layers"]))  # type: ignore[arg-type]
+                raise RuntimeError("cpu load failed")
+
+        fake_zero_mod = types.ModuleType("llama_cpp")
+        fake_zero_mod.Llama = _FailingZeroLlama  # type: ignore[attr-defined]
+        clean_auto_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in {"MINI_BACKEND_ACCELERATION_PROFILE", "MINI_BACKEND_FORCE_DEVICE", "KOMA_GGUF_BACKEND", "KOMA_LLAMA_SERVER_URL"}
+        }
+        with (
+            patch.dict(os.environ, clean_auto_env, clear=True),
+            patch("models.translation.local_gguf.ensure_llama_cpp_ready", return_value=fake_zero_mod) as ready_mock,
+        ):
+            with self.assertRaises(LocalModelError):
+                zero_translator._ensure_runtime()
+        ready_mock.assert_called_once_with(prefer_gpu=False)
+        self.assertEqual(zero_attempts, [0])
+
+        # 3. Non-forced profile does NOT let ONNX CPU-only status block llama.cpp GPU + retry.
+        retry_attempts: list[int] = []
+
+        class _RetryLlama:
+            def __init__(self, **kwargs: object) -> None:
+                ngl = int(kwargs["n_gpu_layers"])  # type: ignore[arg-type]
+                retry_attempts.append(ngl)
+                if ngl != 0:
+                    raise RuntimeError("vulkan init failed")
+
+            def create_chat_completion(self, **kwargs: object) -> object:
+                return {"choices": [{"message": {"content": ""}}]}
+
+        fake_retry_mod = types.ModuleType("llama_cpp")
+        fake_retry_mod.Llama = _RetryLlama  # type: ignore[attr-defined]
+        from core.device import DeviceInfo
+
+        onnx_cpu_only = DeviceInfo(
+            name="CPU",
+            has_gpu=False,
+            onnx_provider="CPUExecutionProvider",
+            available_onnx_providers=("CPUExecutionProvider",),
+            vram_gb=None,
+            acceleration_profile="cpu",
+            torch_gpu_available=False,
+            onnx_gpu_available=False,
+        )
+        retry_translator = GGUFLocalTranslator("lfm2_350m_enjp_mt", model_dir=model_dir)
+        with (
+            patch.dict(os.environ, clean_auto_env, clear=True),
+            patch("models.translation.local_gguf.get_device_info", return_value=onnx_cpu_only),
+            patch("models.translation.local_gguf.ensure_llama_cpp_ready", return_value=fake_retry_mod) as ready_mock,
+            patch("models.translation.local_gguf.release_onnx_gpu_memory"),
+        ):
+            retry_translator._ensure_runtime()
+
+        ready_mock.assert_called_once_with(prefer_gpu=True)
+        self.assertEqual(retry_attempts, [-1, 0])

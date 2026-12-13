@@ -14,6 +14,8 @@ from core.device import (
     get_device_info,
     get_provider_specs,
     register_gpu_cache_releaser,
+    resolve_torch_device,
+    torch_device_cache_key,
     OnnxProviderSpec,
     freeze_provider_specs,
     FrozenOnnxProviderSpec,
@@ -55,6 +57,7 @@ type FallbackReason = Literal["unknown_model", "not_implemented", "not_installed
 type CacheKey = tuple[
     str,
     tuple[FrozenOnnxProviderSpec, ...],
+    str,
     float | None,
     float | None,
 ]
@@ -180,6 +183,8 @@ def _build_pp_doclayout_detector(
         confidence_threshold=confidence,
         nms_threshold=nms_threshold,
         providers=_plain_providers(device_info),
+        device_info=device_info,
+        prefer_cpu=not device_info.has_gpu,
     )
 
 
@@ -457,9 +462,15 @@ def get_detector(
     if builder is None:
         raise DetectionModelNotInstalledError(resolution.spec.key)
 
+    torch_target = (
+        resolve_torch_device(device, prefer_cpu=resolution.spec.device == "cpu")
+        if resolution.spec.key == "pp_doclayout_v3"
+        else "cpu"
+    )
     cache_key: CacheKey = (
         resolution.spec.key,
         freeze_provider_specs(providers),
+        torch_device_cache_key(device, torch_target),
         thresholds.confidence,
         thresholds.nms_threshold,
     )

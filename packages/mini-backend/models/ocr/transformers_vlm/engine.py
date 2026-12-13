@@ -14,7 +14,13 @@ from core.cancellation import (
     get_current_cancel_event,
     raise_if_cancelled,
 )
-from core.device import get_device_info, release_gpu_memory
+from core.device import (
+    DeviceInfo,
+    get_device_info,
+    release_gpu_memory,
+    resolve_torch_device,
+    torch_device_ordinal,
+)
 from models.errors import GpuOutOfMemoryError
 from models.ocr.base_ocr import BaseOCR, OCRInputRegion, OCRTextResult
 from models.ocr.common import (
@@ -165,6 +171,7 @@ class TransformersVlmOcrEngine(BaseOCR):
         max_new_tokens: int = 256,
         profile: VlmProfile | None = None,
         use_gpu: bool | None = None,
+        device_info: DeviceInfo | None = None,
     ) -> None:
         self.key = key
         self.name = name
@@ -172,6 +179,7 @@ class TransformersVlmOcrEngine(BaseOCR):
         self.max_new_tokens: int = max(_MIN_NEW_TOKENS, max_new_tokens)
         self.profile: VlmProfile = profile or VLM_PROFILES.get(key, _DEFAULT_PROFILE)
         self._use_gpu = use_gpu
+        self._device_info = device_info
         self._runtime: LazyRuntime[_LoadedRuntime] = LazyRuntime(self._load_runtime)
         self._generate_lock = threading.Lock()
         self._device_decision_reason: str | None = None
@@ -191,13 +199,22 @@ class TransformersVlmOcrEngine(BaseOCR):
         if not self.model_dir.is_dir():
             raise ModelFilesMissingError(self.model_dir, ("config.json",))
 
-        use_gpu = self._use_gpu if self._use_gpu is not None else get_device_info().has_gpu
-        device = "cuda" if use_gpu and torch.cuda.is_available() else "cpu"
+        prefer_cpu = self._use_gpu is False
+        info = self._device_info if self._device_info is not None else get_device_info()
+        device = resolve_torch_device(
+            info,
+            prefer_cpu=prefer_cpu,
+            allow_cuda=True,
+            allow_hip=True,
+            allow_mps=True,
+            torch_module=torch,
+        )
         device_decision_reason: str | None = None
         required_vram_bytes = transformers_vlm_min_vram_bytes(self.key)
-        if device == "cuda" and required_vram_bytes is not None:
+        ordinal = torch_device_ordinal(device)
+        if ordinal is not None and required_vram_bytes is not None:
             try:
-                free_vram_bytes, total_vram_bytes = torch.cuda.mem_get_info()
+                free_vram_bytes, total_vram_bytes = torch.cuda.mem_get_info(ordinal)
             except Exception:
                 logger.warning("vlm_vram_probe_failed", extra={"engine": self.key})
             else:
@@ -216,7 +233,7 @@ class TransformersVlmOcrEngine(BaseOCR):
                         },
                     )
         self._device_decision_reason = device_decision_reason
-        dtype = torch.float16 if device == "cuda" else torch.float32
+        dtype = torch.float16 if device != "cpu" else torch.float32
 
         processor = cast(
             VlmProcessor,

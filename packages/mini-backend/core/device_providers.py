@@ -1311,6 +1311,108 @@ def build_device_payload(
     return payload
 
 
+def torch_device_ordinal(device: str) -> int | None:
+    """Return the CUDA/HIP ordinal for ``device``, or ``None`` for CPU/MPS."""
+    normalized = device.strip().lower()
+    if normalized == "cuda":
+        return 0
+    if normalized.startswith("cuda:"):
+        suffix = normalized.split(":", 1)[1]
+        if suffix.isdigit():
+            return int(suffix)
+    return None
+
+
+def torch_device_cache_key(device_info: DeviceInfo, target: str) -> str:
+    """Torch uses the same cuda:N spelling for HIP and CUDA devices."""
+    if device_info.acceleration_profile == "amd-rocm" and torch_device_ordinal(target) is not None:
+        return f"rocm:{target}"
+    return target
+
+
+def resolve_torch_device(
+    device_info: DeviceInfo | None = None,
+    *,
+    prefer_cpu: bool = False,
+    allow_cuda: bool = True,
+    allow_hip: bool = True,
+    allow_mps: bool = True,
+    torch_module: Any = None,
+) -> str:
+    """Resolve the effective Torch device string for a model/stage.
+
+    Respects stage-level CPU opt-out/retry, validated capability flags on
+    ``DeviceInfo``, per-model backend support (CUDA/HIP/MPS), and the selected
+    ordinal (returning ``cuda:<ordinal>`` so worker threads stay pinned to the
+    same device). Never falls back to GPU via ``is_available()`` when CPU is
+    requested or the active profile has no Torch GPU (e.g. DirectML/OpenVINO).
+    """
+    if prefer_cpu:
+        return "cpu"
+
+    info = device_info if device_info is not None else _facade().get_device_info()
+    if not info.has_gpu or info.torch_gpu_available is False:
+        return "cpu"
+
+    profile = info.acceleration_profile
+    if profile in {"cpu", "windows-directml", "intel-openvino"}:
+        return "cpu"
+
+    if profile == "apple-mps":
+        if not allow_mps:
+            return "cpu"
+        if torch_module is not None:
+            mps_backend = getattr(getattr(torch_module, "backends", None), "mps", None)
+            is_avail = getattr(mps_backend, "is_available", None)
+            if not callable(is_avail) or not is_avail():
+                return "cpu"
+        return "mps"
+
+    if profile == "amd-rocm":
+        if not allow_hip:
+            return "cpu"
+        if torch_module is not None:
+            version = _torch_version_module(torch_module)
+            if version is not None and not getattr(version, "hip", None) and getattr(version, "cuda", None):
+                return "cpu"
+            cuda = getattr(torch_module, "cuda", None)
+            is_avail = getattr(cuda, "is_available", None)
+            if not callable(is_avail) or not is_avail():
+                return "cpu"
+            if info.ordinal is not None:
+                count_getter = getattr(cuda, "device_count", None)
+                if callable(count_getter):
+                    try:
+                        if int(count_getter()) <= info.ordinal:
+                            return "cpu"
+                    except Exception:  # noqa: BLE001
+                        return "cpu"
+        return f"cuda:{info.ordinal}" if info.ordinal is not None else "cuda"
+
+    if profile in {"nvidia-cuda", "nvidia-tensorrt", "nvidia-cuda-legacy"}:
+        if not allow_cuda:
+            return "cpu"
+        if torch_module is not None:
+            version = _torch_version_module(torch_module)
+            if version is not None and getattr(version, "hip", None):
+                return "cpu"
+            cuda = getattr(torch_module, "cuda", None)
+            is_avail = getattr(cuda, "is_available", None)
+            if not callable(is_avail) or not is_avail():
+                return "cpu"
+            if info.ordinal is not None:
+                count_getter = getattr(cuda, "device_count", None)
+                if callable(count_getter):
+                    try:
+                        if int(count_getter()) <= info.ordinal:
+                            return "cpu"
+                    except Exception:  # noqa: BLE001
+                        return "cpu"
+        return f"cuda:{info.ordinal}" if info.ordinal is not None else "cuda"
+
+    return "cpu"
+
+
 def build_cpu_device_info(
     device_info: DeviceInfo | None = None,
     *,
@@ -1330,4 +1432,6 @@ def build_cpu_device_info(
         fallback_reason=fallback_reason,
         supported_model_families=current.supported_model_families,
         system_ram_gb=getattr(current, "system_ram_gb", None),
+        torch_gpu_available=False,
+        onnx_gpu_available=False,
     )

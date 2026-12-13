@@ -180,54 +180,91 @@ def _loaded_runtime(model: _StubModel) -> _LoadedRuntime:
 
 
 class DeviceDecisionTests(unittest.TestCase):
-    def _load(self, free_bytes: int) -> tuple[TransformersVlmOcrEngine, _StubModel, _LoadedRuntime]:
+    @staticmethod
+    def _cuda_device(ordinal: int = 0) -> DeviceInfo:
+        return DeviceInfo(
+            name=f"RTX {ordinal}",
+            has_gpu=True,
+            onnx_provider="CUDAExecutionProvider",
+            available_onnx_providers=("CUDAExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=16.0,
+            ordinal=ordinal,
+            acceleration_profile="nvidia-cuda",
+            torch_gpu_available=True,
+            onnx_gpu_available=True,
+        )
+
+    def _load(
+        self, free_bytes: int, *, ordinal: int = 0
+    ) -> tuple[TransformersVlmOcrEngine, _StubModel, _LoadedRuntime, list[int]]:
         temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(temp_dir.cleanup)
         engine = TransformersVlmOcrEngine(
-            key="got_ocr2", name="GOT-OCR2", model_dir=temp_dir.name, use_gpu=True
+            key="got_ocr2",
+            name="GOT-OCR2",
+            model_dir=temp_dir.name,
+            use_gpu=True,
+            device_info=self._cuda_device(ordinal),
         )
         model = _StubModel()
+        probed_ordinals: list[int] = []
+
+        def _fake_mem_get_info(device: int = 0) -> tuple[int, int]:
+            probed_ordinals.append(int(device))
+            return (free_bytes, 16 * 1024**3)
+
         with (
             patch.object(engine, "_instantiate_model", return_value=model),
             patch("transformers.AutoProcessor.from_pretrained", return_value=_StubProcessor()),
             patch.object(torch.cuda, "is_available", return_value=True),
-            patch.object(
-                torch.cuda, "mem_get_info", return_value=(free_bytes, 16 * 1024**3)
-            ),
+            patch.object(torch.cuda, "device_count", return_value=max(2, ordinal + 1)),
+            patch.object(torch.cuda, "mem_get_info", side_effect=_fake_mem_get_info),
         ):
             runtime = engine._runtime.get()
-        return engine, model, runtime
+        return engine, model, runtime, probed_ordinals
 
     def test_free_vram_below_declared_requirement_chooses_cpu(self) -> None:
-        engine, model, runtime = self._load(GOT_OCR2_MIN_VRAM_BYTES - 1)
+        engine, model, runtime, probed_ordinals = self._load(GOT_OCR2_MIN_VRAM_BYTES - 1, ordinal=1)
 
+        self.assertEqual(probed_ordinals, [1])
         self.assertEqual(runtime.device, "cpu")
         self.assertEqual(model.device, "cpu")
         self.assertEqual(engine.device_decision_reason, "vram_to_cpu")
 
     def test_free_vram_above_declared_requirement_keeps_cuda(self) -> None:
-        engine, model, runtime = self._load(GOT_OCR2_MIN_VRAM_BYTES + 1024**3)
+        engine, model, runtime, probed_ordinals = self._load(
+            GOT_OCR2_MIN_VRAM_BYTES + 1024**3, ordinal=1
+        )
 
-        self.assertEqual(runtime.device, "cuda")
-        self.assertEqual(model.device, "cuda")
+        self.assertEqual(probed_ordinals, [1])
+        self.assertEqual(runtime.device, "cuda:1")
+        self.assertEqual(model.device, "cuda:1")
         self.assertIsNone(engine.device_decision_reason)
 
     def test_probe_failure_keeps_the_gpu_choice(self) -> None:
         temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(temp_dir.cleanup)
         engine = TransformersVlmOcrEngine(
-            key="got_ocr2", name="GOT-OCR2", model_dir=temp_dir.name, use_gpu=True
+            key="got_ocr2",
+            name="GOT-OCR2",
+            model_dir=temp_dir.name,
+            use_gpu=True,
+            device_info=self._cuda_device(0),
         )
         model = _StubModel()
         with (
             patch.object(engine, "_instantiate_model", return_value=model),
             patch("transformers.AutoProcessor.from_pretrained", return_value=_StubProcessor()),
             patch.object(torch.cuda, "is_available", return_value=True),
-            patch.object(torch.cuda, "mem_get_info", side_effect=RuntimeError("driver gone")),
+            patch.object(torch.cuda, "device_count", return_value=1),
+            patch.object(
+                torch.cuda, "mem_get_info", side_effect=RuntimeError("driver gone")
+            ) as probe,
         ):
             runtime = engine._runtime.get()
 
-        self.assertEqual(runtime.device, "cuda")
+        probe.assert_called_once_with(0)
+        self.assertEqual(runtime.device, "cuda:0")
         self.assertIsNone(engine.device_decision_reason)
 
     def test_undeclared_model_skips_the_probe(self) -> None:
@@ -236,18 +273,23 @@ class DeviceDecisionTests(unittest.TestCase):
         # Every managed transformers-VLM now declares min_vram (plan 3.1), so
         # the skip path is exercised with a key outside the declaration map.
         engine = TransformersVlmOcrEngine(
-            key="undeclared_vlm", name="Undeclared", model_dir=temp_dir.name, use_gpu=True
+            key="undeclared_vlm",
+            name="Undeclared",
+            model_dir=temp_dir.name,
+            use_gpu=True,
+            device_info=self._cuda_device(0),
         )
         model = _StubModel()
         with (
             patch.object(engine, "_instantiate_model", return_value=model),
             patch("transformers.AutoProcessor.from_pretrained", return_value=_StubProcessor()),
             patch.object(torch.cuda, "is_available", return_value=True),
+            patch.object(torch.cuda, "device_count", return_value=1),
             patch.object(torch.cuda, "mem_get_info") as probe,
         ):
             runtime = engine._runtime.get()
 
-        self.assertEqual(runtime.device, "cuda")
+        self.assertEqual(runtime.device, "cuda:0")
         self.assertIsNone(engine.device_decision_reason)
         probe.assert_not_called()
 

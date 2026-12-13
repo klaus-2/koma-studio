@@ -3,7 +3,13 @@ from __future__ import annotations
 import logging
 from typing import Final, TypedDict
 
-from core.device import register_gpu_cache_releaser
+from core.device import (
+    DeviceInfo,
+    get_device_info,
+    register_gpu_cache_releaser,
+    resolve_torch_device,
+    torch_device_cache_key,
+)
 from core.engine_idle import register_idle_cache
 from core.models_store import model_is_installed
 from models.engine_cache import LruEngineCache
@@ -36,7 +42,7 @@ class LocalImageEditOption(TypedDict):
     default_guidance_scale: float
 
 
-_ENGINE_CACHE: Final[LruEngineCache[str, LocalImageEditEngine]] = LruEngineCache(
+_ENGINE_CACHE: Final[LruEngineCache[tuple[str, str], LocalImageEditEngine]] = LruEngineCache(
     max_size=1, exempt_mru=False
 )
 register_idle_cache("image_edit", _ENGINE_CACHE)
@@ -54,13 +60,26 @@ def get_local_image_edit_cache_size() -> int:
     return len(_ENGINE_CACHE)
 
 
-def get_local_image_edit_engine(model_key: str) -> LocalImageEditEngine:
+def get_local_image_edit_engine(
+    model_key: str,
+    *,
+    device_info: DeviceInfo | None = None,
+    prefer_cpu: bool = False,
+) -> LocalImageEditEngine:
     model_id = extract_local_image_edit_model_id(model_key)
     if model_id is None:
         raise ValueError(f"Unsupported local image-edit model: {model_key!r}")
+    resolved_device = device_info if device_info is not None else get_device_info()
+    target = resolve_torch_device(resolved_device, prefer_cpu=prefer_cpu)
+    cache_key = (model_id, torch_device_cache_key(resolved_device, target))
     return _ENGINE_CACHE.get_or_build(
-        model_id,
-        lambda: LocalImageEditEngine(model_id, on_invalidate=clear_image_edit_cache),
+        cache_key,
+        lambda: LocalImageEditEngine(
+            model_id,
+            on_invalidate=clear_image_edit_cache,
+            device_info=resolved_device,
+            prefer_cpu=prefer_cpu,
+        ),
     )
 
 

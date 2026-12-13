@@ -8,7 +8,15 @@ from typing import Any
 from PIL import Image
 
 from core.cancellation import raise_if_cancelled
-from core.device import get_device_info, is_low_vram_gpu, release_gpu_memory, release_onnx_gpu_memory
+from core.device import (
+    DeviceInfo,
+    get_device_info,
+    is_low_vram_gpu,
+    release_gpu_memory,
+    release_onnx_gpu_memory,
+    resolve_torch_device,
+    torch_device_ordinal,
+)
 from models.ocr.base_ocr import BaseOCR, OCRInputRegion, OCRTextResult
 from models.ocr.common import LazyRuntime, ModelFilesMissingError, RuntimeDependencyMissingError, build_result, missing_files
 from models.ocr.hayai.storage import HAYAI_FILES, HAYAI_MODEL_ID, resolve_hayai_model_dir
@@ -25,6 +33,7 @@ class HayaiOcrEngine(BaseOCR):
         *,
         model_dir: str | Path | None = None,
         use_gpu: bool = True,
+        device_info: DeviceInfo | None = None,
         on_invalidate: Callable[[], None] | None = None,
     ) -> None:
         resolved = Path(model_dir).expanduser().resolve() if model_dir is not None else resolve_hayai_model_dir()
@@ -32,6 +41,7 @@ class HayaiOcrEngine(BaseOCR):
             raise RuntimeError("KOMA_MODELS_ROOT is not configured for hayai_ocr_v2_7.")
         self.model_dir = resolved
         self.use_gpu = use_gpu
+        self._device_info = device_info
         self._on_invalidate = on_invalidate
         self._runtime: LazyRuntime[tuple[Any, Any, Any, str, Any, bool, int]] = LazyRuntime(self._load_runtime)
 
@@ -51,22 +61,42 @@ class HayaiOcrEngine(BaseOCR):
         if missing:
             raise ModelFilesMissingError(self.model_dir, missing)
 
-        device = "cuda" if (self.use_gpu and torch.cuda.is_available()) else "cpu"
+        info = self._device_info if self._device_info is not None else get_device_info()
+        device = resolve_torch_device(
+            info,
+            prefer_cpu=not self.use_gpu,
+            allow_cuda=True,
+            allow_hip=True,
+            allow_mps=True,
+            torch_module=torch,
+        )
         dtype = torch.float32
         use_cuda_graph = False
         effective_batch = self.batch_size
-        if device == "cuda":
+        ordinal = torch_device_ordinal(device)
+        if device != "cpu":
             clearer = self._invalidate_peer_caches()
             release_onnx_gpu_memory(exclude=(clearer,) if clearer is not None else ())
-            low_vram = is_low_vram_gpu(get_device_info())
-            major = 7
-            try:
-                major, _ = torch.cuda.get_device_capability(0)
-            except Exception:  # noqa: BLE001
+            low_vram = is_low_vram_gpu(info)
+            is_hip = info.acceleration_profile == "amd-rocm" or bool(
+                getattr(getattr(torch, "version", None), "hip", None)
+            )
+            if ordinal is not None and not is_hip:
                 major = 7
-            if major >= 7 and not low_vram:
+                try:
+                    major, _ = torch.cuda.get_device_capability(ordinal)
+                except Exception:  # noqa: BLE001
+                    major = 7
+                if major >= 7 and not low_vram:
+                    dtype = torch.float16
+                    use_cuda_graph = True
+                else:
+                    dtype = torch.float32
+                    use_cuda_graph = False
+                    effective_batch = 2
+            elif not low_vram:
                 dtype = torch.float16
-                use_cuda_graph = True
+                use_cuda_graph = False
             else:
                 dtype = torch.float32
                 use_cuda_graph = False

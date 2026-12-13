@@ -13,7 +13,13 @@ from core.cancellation import (
     get_current_cancel_event,
     raise_if_cancelled,
 )
-from core.device import release_gpu_memory
+from core.device import (
+    DeviceInfo,
+    get_device_info,
+    release_gpu_memory,
+    resolve_torch_device,
+    torch_device_ordinal,
+)
 from models.engine_cache import lease_cached_engine
 from models.errors import GpuOutOfMemoryError, InferenceError
 from models.execution import run_inference
@@ -271,10 +277,10 @@ def _restore_edited_image(
     return rgb
 
 
-def _detect_free_vram_bytes(torch_mod: Any) -> int | None:
+def _detect_free_vram_bytes(torch_mod: Any, ordinal: int = 0) -> int | None:
     try:
         if torch_mod.cuda.is_available():
-            free_bytes, _total_bytes = torch_mod.cuda.mem_get_info(0)
+            free_bytes, _total_bytes = torch_mod.cuda.mem_get_info(ordinal)
             return int(free_bytes)
     except Exception:  # noqa: BLE001
         return None
@@ -284,21 +290,38 @@ def _detect_free_vram_bytes(torch_mod: Any) -> int | None:
 def _select_device_and_dtype(
     torch_mod: Any,
     spec: LocalImageEditModelSpec,
+    *,
+    device_info: DeviceInfo | None = None,
+    prefer_cpu: bool = False,
 ) -> tuple[str, Any, int | None]:
-    if torch_mod.cuda.is_available():
-        free_vram = _detect_free_vram_bytes(torch_mod)
+    info = device_info if device_info is not None else get_device_info()
+    device = resolve_torch_device(
+        info,
+        prefer_cpu=prefer_cpu,
+        allow_cuda=True,
+        allow_hip=True,
+        allow_mps=True,
+        torch_module=torch_mod,
+    )
+    ordinal = torch_device_ordinal(device)
+    if ordinal is not None:
+        free_vram = _detect_free_vram_bytes(torch_mod, ordinal)
         if spec.pipeline_kind in {"sd15_instruct_pix2pix", "sd15_instruct_pix2pix_lcm"}:
-            return "cuda", torch_mod.float16, free_vram
+            return device, torch_mod.float16, free_vram
         bf16_ok = False
         try:
-            bf16_ok = bool(torch_mod.cuda.is_bf16_supported())
+            cuda_device_ctx = getattr(torch_mod.cuda, "device", None)
+            if callable(cuda_device_ctx):
+                with cuda_device_ctx(ordinal):
+                    bf16_ok = bool(torch_mod.cuda.is_bf16_supported())
+            else:
+                bf16_ok = bool(torch_mod.cuda.is_bf16_supported())
         except Exception:  # noqa: BLE001
             bf16_ok = False
         dtype = torch_mod.bfloat16 if bf16_ok else torch_mod.float16
-        return "cuda", dtype, free_vram
+        return device, dtype, free_vram
 
-    mps = getattr(getattr(torch_mod, "backends", None), "mps", None)
-    if mps is not None and mps.is_available():
+    if device == "mps":
         return "mps", torch_mod.float16, None
 
     return "cpu", torch_mod.float32, None
@@ -333,6 +356,21 @@ def _format_exception_detail(exc: BaseException) -> str:
     return exc_name
 
 
+def _enable_cpu_offload(fn: Callable[..., None], ordinal: int) -> None:
+    try:
+        parameters = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        parameters = {}
+    if "gpu_id" in parameters:
+        fn(gpu_id=ordinal)
+    elif "device" in parameters:
+        fn(device=f"cuda:{ordinal}")
+    elif ordinal == 0:
+        fn()
+    else:
+        raise LocalImageEditError(f"CPU offload cannot select cuda:{ordinal} on this pipeline.")
+
+
 def _apply_memory_optimizations(
     pipe: Any,
     *,
@@ -349,7 +387,8 @@ def _apply_memory_optimizations(
         ),
     )
 
-    if device != "cuda":
+    ordinal = torch_device_ordinal(device)
+    if ordinal is None:
         to_fn = getattr(pipe, "to", None)
         if callable(to_fn):
             to_fn(device)
@@ -379,7 +418,7 @@ def _apply_memory_optimizations(
             if callable(group_offload):
                 torch_device_fn = getattr(torch_mod, "device", None)
                 onload_device = (
-                    torch_device_fn("cuda") if callable(torch_device_fn) else "cuda"
+                    torch_device_fn(device) if callable(torch_device_fn) else device
                 )
                 offload_device = (
                     torch_device_fn("cpu") if callable(torch_device_fn) else "cpu"
@@ -394,13 +433,13 @@ def _apply_memory_optimizations(
         if not is_gguf:
             seq_offload = getattr(pipe, "enable_sequential_cpu_offload", None)
             if callable(seq_offload):
-                seq_offload()
+                _enable_cpu_offload(seq_offload, ordinal)
                 return
 
     if free_vram_bytes is None or free_gb < (spec.min_vram_gb + 4):
         model_offload = getattr(pipe, "enable_model_cpu_offload", None)
         if callable(model_offload):
-            model_offload()
+            _enable_cpu_offload(model_offload, ordinal)
             return
 
     if spec.pipeline_kind in {"sd15_instruct_pix2pix", "sd15_instruct_pix2pix_lcm", "sdxl_instruct_pix2pix"} and (
@@ -412,7 +451,7 @@ def _apply_memory_optimizations(
 
     to_fn = getattr(pipe, "to", None)
     if callable(to_fn):
-        to_fn("cuda")
+        to_fn(device)
 
 
 _PRECOMPUTED_PROMPT_FILES: tuple[str, ...] = (
@@ -456,6 +495,8 @@ def _load_diffusers_pipeline(
     model_dir: Path,
     *,
     skip_text_encoder: bool = False,
+    device_info: DeviceInfo | None = None,
+    prefer_cpu: bool = False,
 ) -> tuple[Any, Any, str]:
     try:
         import torch  # noqa: PLC0415
@@ -475,7 +516,12 @@ def _load_diffusers_pipeline(
         raise ModelFilesMissingError(model_dir, missing)
 
     release_gpu_memory(force=True)
-    device, dtype, free_vram = _select_device_and_dtype(torch, spec)
+    device, dtype, free_vram = _select_device_and_dtype(
+        torch,
+        spec,
+        device_info=device_info,
+        prefer_cpu=prefer_cpu,
+    )
     kind = spec.pipeline_kind
 
     try:
@@ -612,11 +658,15 @@ class LocalImageEditEngine:
         model_id: str,
         *,
         on_invalidate: Callable[[], None] | None = None,
+        device_info: DeviceInfo | None = None,
+        prefer_cpu: bool = False,
     ) -> None:
         spec = get_local_image_edit_spec(model_id)
         if spec is None:
             raise ValueError(f"Unsupported local image-edit model: {model_id!r}")
         self.spec: LocalImageEditModelSpec = spec
+        self._device_info = device_info
+        self._prefer_cpu = prefer_cpu
         self._runtime: LazyRuntime[tuple[Any, Any, str]] = LazyRuntime(self._build_runtime)
         self._clean_runtime: LazyRuntime[tuple[Any, Any, str]] = LazyRuntime(
             self._build_clean_runtime
@@ -635,7 +685,12 @@ class LocalImageEditEngine:
             raise LocalImageEditError(
                 f"KOMA_MODELS_ROOT is not configured for local model '{self.spec.key}'."
             )
-        return _load_diffusers_pipeline(self.spec, model_dir)
+        return _load_diffusers_pipeline(
+            self.spec,
+            model_dir,
+            device_info=self._device_info,
+            prefer_cpu=self._prefer_cpu,
+        )
 
     def _build_clean_runtime(self) -> tuple[Any, Any, str]:
         model_dir = resolve_local_image_edit_model_dir(self.spec.key)
@@ -643,7 +698,13 @@ class LocalImageEditEngine:
             raise LocalImageEditError(
                 f"KOMA_MODELS_ROOT is not configured for local model '{self.spec.key}'."
             )
-        return _load_diffusers_pipeline(self.spec, model_dir, skip_text_encoder=True)
+        return _load_diffusers_pipeline(
+            self.spec,
+            model_dir,
+            skip_text_encoder=True,
+            device_info=self._device_info,
+            prefer_cpu=self._prefer_cpu,
+        )
 
     def close(self) -> None:
         self._runtime = LazyRuntime(self._build_runtime)
@@ -804,7 +865,12 @@ class LocalImageEditEngine:
 
         if embeds_path is not None:
             pipe, torch_mod, device = self._clean_runtime.get()
-            dtype = _select_device_and_dtype(torch_mod, self.spec)[1]
+            dtype = _select_device_and_dtype(
+                torch_mod,
+                self.spec,
+                device_info=self._device_info,
+                prefer_cpu=self._prefer_cpu,
+            )[1]
             prompt_embeds = _load_precomputed_prompt_embeds(
                 embeds_path, device=device, dtype=dtype
             )
