@@ -15,12 +15,17 @@ from typing import TYPE_CHECKING, Final, Literal
 
 from core.cancellation import ExecutionCancelledError
 from core.device import DeviceInfo
-from core.runtime_errors import is_insufficient_memory_error
+from core.runtime_errors import (
+    is_gpu_runtime_fallback_error,
+    is_insufficient_memory_error,
+)
 from models.execution import InferenceBusyError
 from models.geometry import BBox
 from models.inpainting.base_inpainter import InpaintConfig
 from models.inpainting.factory import get_inpainter
 from services.device_fallback import (
+    GPU_OOM_FALLBACK_REASON,
+    GPU_OOM_REASON,
     CpuFallbackFailedError,
     ExecutionFailedError,
     run_with_cpu_fallback,
@@ -40,7 +45,11 @@ logger = logging.getLogger(__name__)
 STAGE: Final = "inpaint"
 SOLID_FILL_STRATEGY_LABEL: Final = "solid-fill"
 
-type FallbackKind = Literal["gpu_oom_to_cpu"]
+type FallbackKind = Literal[
+    "gpu_oom_to_cpu",
+    "gpu_runtime_error_to_cpu",
+    "onnx_ep_fallback_to_cpu",
+] | str
 
 
 class InpaintError(Exception):
@@ -66,10 +75,22 @@ class GpuOutOfMemoryError(InpaintError):
 
 
 class InpaintFallbackFailedError(InpaintError):
-    def __init__(self, *, gpu_error: GpuOutOfMemoryError, cpu_error: InpaintError) -> None:
-        super().__init__(f"GPU out of memory and CPU fallback failed: {cpu_error}")
+    def __init__(
+        self,
+        *,
+        gpu_error: BaseException,
+        cpu_error: InpaintError,
+        fallback_reason: str = GPU_OOM_REASON,
+    ) -> None:
+        reason_label = (
+            "GPU out of memory"
+            if fallback_reason == GPU_OOM_REASON
+            else f"GPU failure ({fallback_reason})"
+        )
+        super().__init__(f"{reason_label} and CPU fallback failed: {cpu_error}")
         self.gpu_error = gpu_error
         self.cpu_error = cpu_error
+        self.fallback_reason = fallback_reason
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,9 +279,15 @@ async def _inpaint_with_cpu_fallback(
             stage=STAGE,
         )
     except CpuFallbackFailedError as exc:
+        gpu_error: BaseException = (
+            _as_gpu_oom(exc.gpu_error)
+            if exc.fallback_reason == GPU_OOM_REASON
+            else exc.gpu_error
+        )
         raise InpaintFallbackFailedError(
-            gpu_error=_as_gpu_oom(exc.gpu_error),
+            gpu_error=gpu_error,
             cpu_error=_as_inpaint_error(exc.cpu_error),
+            fallback_reason=exc.fallback_reason,
         ) from exc
     except ExecutionFailedError as exc:
         raise _as_inpaint_error(exc.original) from exc
@@ -268,7 +295,11 @@ async def _inpaint_with_cpu_fallback(
     return _Execution(
         image_rgb=outcome.result[0],
         model_key=outcome.result[1],
-        fallback="gpu_oom_to_cpu" if outcome.fell_back_to_cpu else None,
+        fallback=(
+            (outcome.fallback_reason or GPU_OOM_FALLBACK_REASON)
+            if outcome.fell_back_to_cpu
+            else None
+        ),
     )
 
 
@@ -298,6 +329,8 @@ async def _run_inpainter(
     except Exception as exc:  # noqa: BLE001
         if is_insufficient_memory_error(exc):
             raise GpuOutOfMemoryError(exc) from exc
+        if is_gpu_runtime_fallback_error(exc):
+            raise
         if isinstance(exc, RuntimeError):
             raise InpaintInvalidRequestError(str(exc)) from exc
         raise InpaintRuntimeError(f"Inpainting failed: {exc}") from exc

@@ -1,8 +1,27 @@
 from __future__ import annotations
 
-from typing import Literal
+import sys
+from collections.abc import Iterator
+from enum import StrEnum
+from typing import Final, Literal
 
 from typing_extensions import TypedDict
+
+from models.errors import GpuOutOfMemoryError
+
+
+class GpuRuntimeFallbackError(RuntimeError):
+    """Typed device-runtime failure eligible for a single CPU fallback retry."""
+
+    def __init__(self, message: str, *, code: str = "GPU_RUNTIME_ERROR") -> None:
+        super().__init__(message)
+        self.code = code
+
+
+_MEMORY_ERROR_CODES: Final[frozenset[str]] = frozenset({"INSUFFICIENT_VRAM"})
+_GPU_RUNTIME_FALLBACK_ERROR_CODES: Final[frozenset[str]] = frozenset(
+    {"GPU_RUNTIME_ERROR", "GPU_DEVICE_ERROR", "ONNX_EP_FAIL"}
+)
 
 
 _MEMORY_ERROR_PATTERNS = (
@@ -47,29 +66,109 @@ class RuntimeErrorDetail(TypedDict):
     log_path: str | None
 
 
-def flatten_exception_message(error: BaseException) -> str:
-    messages: list[str] = []
+def iter_exception_chain(error: BaseException) -> Iterator[BaseException]:
     seen: set[int] = set()
     current: BaseException | None = error
     while current is not None and id(current) not in seen:
         seen.add(id(current))
+        yield current
+        if current.__cause__ is not None:
+            current = current.__cause__
+        elif current.__suppress_context__:
+            current = None
+        else:
+            current = current.__context__
+
+
+_iter_exception_chain = iter_exception_chain
+
+
+def _error_code_of(error: BaseException) -> str | None:
+    for attr in ("code", "error_code"):
+        value = getattr(error, attr, None)
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
+def _is_loaded_torch_oom(error: BaseException) -> bool:
+    torch_mod = sys.modules.get("torch")
+    if torch_mod is None:
+        return False
+    oom_types: list[type[BaseException]] = []
+    top_oom = getattr(torch_mod, "OutOfMemoryError", None)
+    if isinstance(top_oom, type) and issubclass(top_oom, BaseException):
+        oom_types.append(top_oom)
+    cuda_mod = getattr(torch_mod, "cuda", None)
+    cuda_oom = getattr(cuda_mod, "OutOfMemoryError", None) if cuda_mod is not None else None
+    if isinstance(cuda_oom, type) and issubclass(cuda_oom, BaseException):
+        oom_types.append(cuda_oom)
+    return bool(oom_types) and isinstance(error, tuple(oom_types))
+
+
+def _is_loaded_ort_ep_fail(error: BaseException) -> bool:
+    ort_state = sys.modules.get("onnxruntime.capi.onnxruntime_pybind11_state")
+    if ort_state is None:
+        return False
+    ep_fail = getattr(ort_state, "EPFail", None)
+    return isinstance(ep_fail, type) and issubclass(ep_fail, BaseException) and isinstance(error, ep_fail)
+
+
+def flatten_exception_message(error: BaseException) -> str:
+    messages: list[str] = []
+    for current in _iter_exception_chain(error):
         message = str(current).strip()
         if message and message not in messages:
             messages.append(message)
-        current = current.__cause__ or current.__context__
     return " | ".join(messages)
 
 
-def is_insufficient_memory_error(error: BaseException) -> bool:
-    if isinstance(error, MemoryError):
-        return True
+class GpuFallbackClassification(StrEnum):
+    """Mutually exclusive GPU fallback classification for a runtime exception."""
+
+    NONE = "none"
+    OOM = "oom"
+    RUNTIME = "runtime"
+
+
+def _classify_typed_gpu_error(error: BaseException) -> GpuFallbackClassification:
+    """Classify by explicit exception type or error code before any text heuristic."""
+    for current in _iter_exception_chain(error):
+        if isinstance(current, (MemoryError, GpuOutOfMemoryError)):
+            return GpuFallbackClassification.OOM
+        if _is_loaded_torch_oom(current):
+            return GpuFallbackClassification.OOM
+        code = _error_code_of(current)
+        if code in _MEMORY_ERROR_CODES:
+            return GpuFallbackClassification.OOM
+        if isinstance(current, GpuRuntimeFallbackError):
+            return GpuFallbackClassification.RUNTIME
+        if _is_loaded_ort_ep_fail(current):
+            return GpuFallbackClassification.RUNTIME
+        if code in _GPU_RUNTIME_FALLBACK_ERROR_CODES:
+            return GpuFallbackClassification.RUNTIME
+    return GpuFallbackClassification.NONE
+
+
+def classify_gpu_fallback_error(error: BaseException) -> GpuFallbackClassification:
+    """Classify a failure for CPU fallback with typed/coded errors taking precedence over text."""
+    typed = _classify_typed_gpu_error(error)
+    if typed is not GpuFallbackClassification.NONE:
+        return typed
     message = flatten_exception_message(error).lower()
-    return any(pattern in message for pattern in _MEMORY_ERROR_PATTERNS)
+    if any(pattern in message for pattern in _MEMORY_ERROR_PATTERNS):
+        return GpuFallbackClassification.OOM
+    if any(pattern in message for pattern in _GPU_RUNTIME_FALLBACK_PATTERNS):
+        return GpuFallbackClassification.RUNTIME
+    return GpuFallbackClassification.NONE
+
+
+def is_insufficient_memory_error(error: BaseException) -> bool:
+    return classify_gpu_fallback_error(error) is GpuFallbackClassification.OOM
 
 
 def is_gpu_runtime_fallback_error(error: BaseException) -> bool:
-    message = flatten_exception_message(error).lower()
-    return any(pattern in message for pattern in _GPU_RUNTIME_FALLBACK_PATTERNS)
+    return classify_gpu_fallback_error(error) is GpuFallbackClassification.RUNTIME
 
 
 def build_runtime_error_detail(

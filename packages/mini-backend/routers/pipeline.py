@@ -52,6 +52,7 @@ from pipelines.batch.orchestrator import (
 from pipelines.batch.progress import get_batch_progress_registry
 from pipelines.batch.stages import CleanSettings
 from schemas.pipeline_batch import BatchStageConfig
+from services.device_fallback import resolve_use_gpu
 
 __all__ = ["clear_font_style_detector", "router"]
 
@@ -388,10 +389,10 @@ async def pipeline_batch(  # noqa: PLR0913
             ),
         ),
         gpu=GpuFlags(
-            detect=device.has_gpu if use_gpu_detect is None else use_gpu_detect,
-            ocr=device.has_gpu if use_gpu_ocr is None else use_gpu_ocr,
-            segment=device.has_gpu if use_gpu_segment is None else use_gpu_segment,
-            clean=device.has_gpu if use_gpu_clean is None else use_gpu_clean,
+            detect=resolve_use_gpu(device, use_gpu_detect),
+            ocr=resolve_use_gpu(device, use_gpu_ocr),
+            segment=resolve_use_gpu(device, use_gpu_segment),
+            clean=resolve_use_gpu(device, use_gpu_clean),
         ),
         batch_id=resolved_batch_id,
         requested_concurrency=requested_concurrency,

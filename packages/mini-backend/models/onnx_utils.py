@@ -9,10 +9,13 @@ keep their historical signatures for the OCR engine consumers.
 from __future__ import annotations
 
 import importlib
+import inspect
 import logging
 import threading
 import weakref
-from collections.abc import Callable, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -23,6 +26,7 @@ from core.device import (
     OnnxProviderSpec,
     prepare_onnx_session_options,
 )
+from core.runtime_errors import iter_exception_chain
 from core.threads import (
     INTER_OP_THREADS_ENV,
     INTRA_OP_THREADS_ENV,
@@ -51,6 +55,10 @@ logger = logging.getLogger(__name__)
 
 _LIVE_ONNX_SESSIONS: weakref.WeakSet[ort.InferenceSession] = weakref.WeakSet()
 _LIVE_ONNX_SESSIONS_LOCK = threading.Lock()
+_SESSION_PROVIDER_REPORTS: weakref.WeakKeyDictionary[object, SessionProviderReport] = (
+    weakref.WeakKeyDictionary()
+)
+_SESSION_PROVIDER_REPORTS_LOCK = threading.Lock()
 
 
 def _session_provider_order(session: object) -> tuple[str, ...]:
@@ -69,22 +77,195 @@ def _session_provider_names(session: object) -> set[str]:
     return set(_session_provider_order(session))
 
 
+_INSTRUMENTED_SESSION_CLASSES: weakref.WeakKeyDictionary[type, type] = (
+    weakref.WeakKeyDictionary()
+)
+_INSTRUMENTED_SESSION_CLASSES_LOCK = threading.Lock()
+
+
+def _run_with_reconciliation(
+    session: object,
+    run_fn: Callable[..., Sequence[object]],
+    requested_providers: tuple[str, ...] | None,
+    args: tuple[object, ...],
+    kwargs: dict[str, object],
+) -> Sequence[object]:
+    caught: BaseException | None = None
+    try:
+        return run_fn(*args, **kwargs)
+    except BaseException as exc:
+        caught = exc
+        raise
+    finally:
+        if requested_providers is not None:
+            _reconcile_session_report(session, requested_providers, error=caught)
+
+
+def _get_instrumented_session_class(base_cls: type) -> type:
+    if getattr(base_cls, "_koma_instrumented_session_cls", False):
+        return base_cls
+    with _INSTRUMENTED_SESSION_CLASSES_LOCK:
+        cached = _INSTRUMENTED_SESSION_CLASSES.get(base_cls)
+        if cached is not None:
+            return cached
+
+        class _InstrumentedSession(base_cls):  # type: ignore[valid-type, misc]
+            _koma_instrumented_session_cls = True
+
+            def run(self, *args: object, **kwargs: object) -> Sequence[object]:
+                lock = getattr(self, "_koma_run_lock", None)
+                requested = getattr(self, "_koma_requested_providers", None)
+                if lock is not None:
+                    with lock:
+                        return _run_with_reconciliation(
+                            self, super().run, requested, args, kwargs
+                        )
+                return _run_with_reconciliation(
+                    self, super().run, requested, args, kwargs
+                )
+
+        _InstrumentedSession.__name__ = base_cls.__name__
+        _InstrumentedSession.__qualname__ = base_cls.__qualname__
+        _InstrumentedSession.__module__ = base_cls.__module__
+        _INSTRUMENTED_SESSION_CLASSES[base_cls] = _InstrumentedSession
+        return _InstrumentedSession
+
+
 class _SerializedRunSession:
-    """Thin proxy that serializes ``run`` when a session forbids patching ``run`` in place."""
+    """Thin proxy that serializes ``run`` (and its provider reconciliation) when a session forbids in-place hooks."""
 
-    __slots__ = ("_session", "_koma_run_lock", "__weakref__")
+    __slots__ = ("_session", "_koma_run_lock", "_requested_providers", "__weakref__")
 
-    def __init__(self, session: object, lock: threading.Lock) -> None:
+    def __init__(
+        self,
+        session: object,
+        lock: threading.Lock,
+        requested_providers: tuple[str, ...] | None = None,
+    ) -> None:
         self._session = session
         self._koma_run_lock = lock
+        self._requested_providers = requested_providers
 
     def run(self, *args: object, **kwargs: object) -> Sequence[object]:
         run_fn = cast(Callable[..., Sequence[object]], getattr(self._session, "run"))
         with self._koma_run_lock:
-            return run_fn(*args, **kwargs)
+            return _run_with_reconciliation(
+                self, run_fn, self._requested_providers, args, kwargs
+            )
 
     def __getattr__(self, name: str) -> object:
         return getattr(self._session, name)
+
+
+class _ObservedRunSession:
+    """Thin proxy that reconciles effective providers after ``run`` without creating a reference cycle."""
+
+    __slots__ = ("_session", "_requested_providers", "__weakref__")
+
+    def __init__(
+        self,
+        session: object,
+        requested_providers: tuple[str, ...],
+    ) -> None:
+        self._session = session
+        self._requested_providers = requested_providers
+
+    def run(self, *args: object, **kwargs: object) -> Sequence[object]:
+        run_fn = cast(Callable[..., Sequence[object]], getattr(self._session, "run"))
+        return _run_with_reconciliation(
+            self, run_fn, self._requested_providers, args, kwargs
+        )
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._session, name)
+
+
+def _can_swap_session_class(session: object) -> bool:
+    cls = type(session)
+    if not inspect.isfunction(getattr(cls, "run", None)):
+        return False
+    instance_dict = getattr(session, "__dict__", None)
+    if not isinstance(instance_dict, dict):
+        return False
+    return "run" not in instance_dict
+
+
+def _install_run_hooks(
+    session: object,
+    *,
+    serialize: bool,
+    requested_providers: Sequence[OnnxProviderSpec] | None,
+) -> object:
+    """Install cycle-free DirectML serialization and/or provider observation on ``session.run``."""
+    requested_tuple = (
+        tuple(_provider_name(spec) for spec in requested_providers)
+        if requested_providers is not None
+        else None
+    )
+    if requested_tuple == ():
+        requested_tuple = None
+    if not serialize and requested_tuple is None:
+        return session
+
+    if isinstance(session, _SerializedRunSession):
+        if requested_tuple is not None and session._requested_providers is None:
+            session._requested_providers = requested_tuple
+        return session
+    if isinstance(session, _ObservedRunSession):
+        if serialize:
+            return _SerializedRunSession(
+                session._session,
+                threading.Lock(),
+                session._requested_providers or requested_tuple,
+            )
+        return session
+
+    original_run = getattr(session, "run", None)
+    if not callable(original_run):
+        return session
+
+    lock = getattr(session, "_koma_run_lock", None) if serialize else None
+    if serialize and lock is None:
+        lock = threading.Lock()
+
+    if _can_swap_session_class(session):
+        set_lock = False
+        set_requested = False
+        try:
+            if serialize and getattr(session, "_koma_run_lock", None) is None:
+                setattr(session, "_koma_run_lock", lock)
+                set_lock = True
+            if (
+                requested_tuple is not None
+                and getattr(session, "_koma_requested_providers", None) is None
+            ):
+                setattr(session, "_koma_requested_providers", requested_tuple)
+                set_requested = True
+            session.__class__ = _get_instrumented_session_class(type(session))  # type: ignore[assignment]
+            return session
+        except (AttributeError, TypeError):
+            if set_lock:
+                delattr(session, "_koma_run_lock")
+            if set_requested:
+                delattr(session, "_koma_requested_providers")
+
+    if serialize:
+        assert lock is not None
+        return _SerializedRunSession(session, lock, requested_tuple)
+    assert requested_tuple is not None
+    return _ObservedRunSession(session, requested_tuple)
+
+
+def _install_run_observer(
+    session: object,
+    requested_providers: Sequence[OnnxProviderSpec],
+) -> object:
+    """Reconcile and record effective providers around every ``session.run`` call."""
+    return _install_run_hooks(
+        session,
+        serialize=False,
+        requested_providers=requested_providers,
+    )
 
 
 def _install_run_exclusion(session: object) -> object:
@@ -126,10 +307,17 @@ def _install_run_exclusion(session: object) -> object:
     return session
 
 
-def _track_onnx_session(session: ort.InferenceSession) -> ort.InferenceSession:
-    tracked: object = session
-    if DIRECTML_PROVIDER in _session_provider_names(session):
-        tracked = _install_run_exclusion(session)
+def _track_onnx_session(
+    session: ort.InferenceSession,
+    *,
+    requested_providers: Sequence[OnnxProviderSpec] | None = None,
+) -> ort.InferenceSession:
+    uses_directml = DIRECTML_PROVIDER in _session_provider_names(session)
+    tracked: object = _install_run_hooks(
+        session,
+        serialize=uses_directml,
+        requested_providers=requested_providers,
+    )
     try:
         with _LIVE_ONNX_SESSIONS_LOCK:
             _LIVE_ONNX_SESSIONS.add(cast(ort.InferenceSession, tracked))
@@ -461,11 +649,214 @@ class SessionProviderReport:
     requested_providers: tuple[str, ...]
     active_providers: tuple[str, ...]
     unavailable_providers: tuple[str, ...]
+    session_id: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderReportsSummary:
+    status: SessionProviderStatus | None
+    active_providers: tuple[str, ...]
+    unavailable_providers: tuple[str, ...]
+
+
+class _ProviderReportCollector:
+    """Thread-safe, task-scoped collector for executed ONNX session provider reports."""
+
+    __slots__ = ("_lock", "_reports", "_failed_entries", "_parent")
+
+    def __init__(self, parent: _ProviderReportCollector | None = None) -> None:
+        self._lock = threading.Lock()
+        self._reports: list[SessionProviderReport] = []
+        self._failed_entries: list[tuple[BaseException | None, SessionProviderReport]] = []
+        self._parent = parent
+
+    def record(
+        self,
+        report: SessionProviderReport,
+        *,
+        failed: bool = False,
+        error: BaseException | None = None,
+    ) -> None:
+        with self._lock:
+            self._reports.append(report)
+            if failed or error is not None:
+                self._failed_entries.append((error, report))
+        if self._parent is not None:
+            self._parent.record(report, failed=failed, error=error)
+
+    def snapshot(self) -> tuple[SessionProviderReport, ...]:
+        with self._lock:
+            return tuple(self._reports)
+
+    def failed_snapshot(self) -> tuple[SessionProviderReport, ...]:
+        with self._lock:
+            return tuple(report for _, report in self._failed_entries)
+
+    def failed_report_for_exception(
+        self, error: BaseException
+    ) -> SessionProviderReport | None:
+        """Return the failed session report causally linked to ``error``, respecting ``__suppress_context__``."""
+        with self._lock:
+            entries = tuple(self._failed_entries)
+        if not entries:
+            return None
+        for current in iter_exception_chain(error):
+            for recorded_error, report in reversed(entries):
+                if recorded_error is current:
+                    return report
+        return None
+
+
+_ACTIVE_PROVIDER_COLLECTOR: ContextVar[_ProviderReportCollector | None] = ContextVar(
+    "koma_active_onnx_provider_collector",
+    default=None,
+)
+
+
+@contextmanager
+def capture_onnx_provider_reports() -> Iterator[_ProviderReportCollector]:
+    """Capture executed ONNX session provider reports within the current async task/thread."""
+    parent = _ACTIVE_PROVIDER_COLLECTOR.get()
+    collector = _ProviderReportCollector(parent=parent)
+    token = _ACTIVE_PROVIDER_COLLECTOR.set(collector)
+    try:
+        yield collector
+    finally:
+        _ACTIVE_PROVIDER_COLLECTOR.reset(token)
+
+
+def record_session_provider_report(
+    report: SessionProviderReport,
+    *,
+    failed: bool = False,
+    error: BaseException | None = None,
+) -> None:
+    collector = _ACTIVE_PROVIDER_COLLECTOR.get()
+    if collector is not None:
+        collector.record(report, failed=failed, error=error)
+
+
+def _store_session_provider_report(
+    session: object, report: SessionProviderReport
+) -> None:
+    try:
+        with _SESSION_PROVIDER_REPORTS_LOCK:
+            _SESSION_PROVIDER_REPORTS[session] = report
+    except TypeError:
+        pass
+
+
+def get_session_provider_report(session: object) -> SessionProviderReport | None:
+    try:
+        with _SESSION_PROVIDER_REPORTS_LOCK:
+            return _SESSION_PROVIDER_REPORTS.get(session)
+    except TypeError:
+        return None
+
+
+def _reconcile_session_report(
+    session: object,
+    requested_providers: Sequence[OnnxProviderSpec],
+    *,
+    failed: bool = False,
+    error: BaseException | None = None,
+) -> SessionProviderReport | None:
+    """Re-inspect a session's active EPs after ``run``, update its stored report, and record execution.
+
+    Observation failures (e.g. ``get_providers()`` raising on a disposed session) are logged
+    and never replace the return value or exception of ``run()``.
+    """
+    is_failed = failed or error is not None
+    try:
+        report = inspect_session_providers(
+            requested_providers,
+            session,
+            session_id=id(session),
+        )
+        if report is None:
+            return None
+        previous = get_session_provider_report(session)
+        _store_session_provider_report(session, report)
+        if previous is not None and (
+            previous.status is not report.status
+            or previous.active_providers != report.active_providers
+        ):
+            logger.warning(
+                "onnx.session_provider_changed",
+                extra={
+                    "previous_status": previous.status.value,
+                    "provider_status": report.status.value,
+                    "requested_providers": list(report.requested_providers),
+                    "previous_active_providers": list(previous.active_providers),
+                    "active_providers": list(report.active_providers),
+                    "unavailable_providers": list(report.unavailable_providers),
+                },
+            )
+        record_session_provider_report(report, failed=is_failed, error=error)
+        return report
+    except Exception:  # noqa: BLE001 — observer must never mask run() result or exception
+        logger.warning(
+            "onnx.session_provider_reconcile_failed",
+            extra={
+                "requested_providers": [
+                    _provider_name(spec) for spec in requested_providers
+                ],
+                "run_failed": is_failed,
+            },
+            exc_info=True,
+        )
+        return None
+
+
+def summarize_provider_reports(
+    reports: Sequence[SessionProviderReport],
+) -> ProviderReportsSummary:
+    """Aggregate one or more executed session provider reports into a coherent stage summary."""
+    if not reports:
+        return ProviderReportsSummary(
+            status=None,
+            active_providers=(),
+            unavailable_providers=(),
+        )
+    active: list[str] = []
+    raw_unavailable: list[str] = []
+    any_fallback = False
+    any_degraded = False
+    for report in reports:
+        if report.status is SessionProviderStatus.FALLBACK_TO_CPU:
+            any_fallback = True
+        elif report.status is SessionProviderStatus.DEGRADED_GPU:
+            any_degraded = True
+        for name in report.active_providers:
+            if name not in active:
+                active.append(name)
+        for name in report.unavailable_providers:
+            if name not in raw_unavailable:
+                raw_unavailable.append(name)
+
+    active_set = set(active)
+    unavailable = tuple(name for name in raw_unavailable if name not in active_set)
+    has_active_gpu = any(name != _CPU_PROVIDER for name in active)
+
+    if any_fallback and not has_active_gpu:
+        status = SessionProviderStatus.FALLBACK_TO_CPU
+    elif any_fallback or any_degraded:
+        status = SessionProviderStatus.DEGRADED_GPU
+    else:
+        status = SessionProviderStatus.MATCHED
+
+    return ProviderReportsSummary(
+        status=status,
+        active_providers=tuple(active),
+        unavailable_providers=unavailable,
+    )
 
 
 def inspect_session_providers(
     requested: Sequence[OnnxProviderSpec],
     session: object,
+    *,
+    session_id: int | None = None,
 ) -> SessionProviderReport | None:
     """Classify whether requested EPs stayed active, degraded to another GPU EP, or fell back to CPU."""
     get_providers = getattr(session, "get_providers", None)
@@ -490,6 +881,7 @@ def inspect_session_providers(
         requested_providers=requested_names,
         active_providers=active_names,
         unavailable_providers=unavailable,
+        session_id=id(session) if session_id is None else session_id,
     )
 
 
@@ -520,10 +912,11 @@ def _log_session_created(
     load_path: str,
     requested: Sequence[OnnxProviderSpec],
     session: object,
-) -> None:
-    report = inspect_session_providers(requested, session)
+) -> SessionProviderReport | None:
+    report = inspect_session_providers(requested, session, session_id=id(session))
     if report is None:
-        return
+        return None
+    _store_session_provider_report(session, report)
     payload = {
         "model_path": model_path,
         "graph_cache_hit": load_path != model_path,
@@ -540,6 +933,7 @@ def _log_session_created(
                 "unavailable_providers": list(report.unavailable_providers),
             },
         )
+    return report
 
 
 def create_session_with_trt_fallback(
@@ -599,7 +993,7 @@ def create_session_with_trt_fallback(
             providers=list(providers),
         )
         _settle_graph_cache(graph_cache_file, providers, session)
-        session = _track_onnx_session(session)
+        session = _track_onnx_session(session, requested_providers=providers)
         _log_session_created(model_path, load_path, providers, session)
         return session
     except Exception as exc:
@@ -622,7 +1016,7 @@ def create_session_with_trt_fallback(
                     sess_options=resolved_options,
                     providers=list(providers),
                 )
-                session = _track_onnx_session(session)
+                session = _track_onnx_session(session, requested_providers=providers)
                 _log_session_created(model_path, model_path, providers, session)
                 return session
             except Exception as retry_exc:
@@ -649,7 +1043,7 @@ def create_session_with_trt_fallback(
                 sess_options=resolved_options,
                 providers=degraded,
             )
-            session = _track_onnx_session(session)
+            session = _track_onnx_session(session, requested_providers=providers)
             _log_session_created(model_path, model_path, providers, session)
             return session
         except Exception as retry_exc:

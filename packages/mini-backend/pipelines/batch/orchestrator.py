@@ -37,11 +37,17 @@ from schemas.pipeline_batch import (
     BatchStageConfig,
 )
 from core.device import get_device_info, is_low_vram_gpu
+from models.onnx_utils import SessionProviderStatus
 from models.translation.factory import (
     DEFAULT_TRANSLATION_MODEL,
     is_local_translation_engine_key,
 )
-from services.device_fallback import ExecutionOutcome, run_with_cpu_fallback
+from services.device_fallback import (
+    GPU_OOM_FALLBACK_REASON,
+    ExecutionOutcome,
+    resolve_use_gpu,
+    run_with_cpu_fallback,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -161,6 +167,8 @@ class _ImageState:
     segment_payload: StagePayload | None = None
     clean_payload: StagePayload | None = None
     fell_back_stages: dict[StageName, str] = field(default_factory=dict)
+    stage_provider_status: dict[StageName, str] = field(default_factory=dict)
+    stage_active_providers: dict[StageName, tuple[str, ...]] = field(default_factory=dict)
     stage_timings: dict[str, float] = field(default_factory=dict)
     cleaned: CleanedImage | None = None
     completed_without_work: list[str] = field(default_factory=list)
@@ -478,6 +486,8 @@ class BatchOrchestrator:
         ``fell_back_to_cpu`` plus ``fallback_reason`` on the stage payload and
         emitting the batch-scoped ``batch.gpu_oom_fallback`` event."""
         self._progress.item_stage(state.task.index, state.task.filename, stage)
+        effective_use_gpu = resolve_use_gpu(self._device, use_gpu)
+
         async def _execute() -> ExecutionOutcome[T]:
             return await self._timed_stage(
                 state,
@@ -485,23 +495,65 @@ class BatchOrchestrator:
                 lambda: run_with_cpu_fallback(
                     lambda _device, stage_use_gpu: run(stage_use_gpu),
                     device=self._device,
-                    use_gpu=use_gpu,
+                    use_gpu=effective_use_gpu,
                     stage=stage,
                 ),
             )
 
-        if use_gpu and is_low_vram_gpu(self._device):
+        if effective_use_gpu and is_low_vram_gpu(self._device):
             async with self._gpu_lease:
                 execution = await _execute()
         else:
             execution = await _execute()
+        if execution.provider_status is not None:
+            state.stage_provider_status[stage] = execution.provider_status.value
+        if execution.active_providers:
+            state.stage_active_providers[stage] = execution.active_providers
         if execution.fell_back_to_cpu:
-            state.fell_back_stages[stage] = "gpu_oom_to_cpu"
+            reason = execution.fallback_reason or GPU_OOM_FALLBACK_REASON
+            state.fell_back_stages[stage] = reason
             logger.warning(
-                "batch.gpu_oom_fallback",
-                extra={"stage": stage, "image_index": state.task.index},
+                "batch.gpu_oom_fallback"
+                if reason == GPU_OOM_FALLBACK_REASON
+                else "batch.cpu_fallback",
+                extra={
+                    "stage": stage,
+                    "image_index": state.task.index,
+                    "reason": reason,
+                    "provider_status": (
+                        execution.provider_status.value
+                        if execution.provider_status is not None
+                        else None
+                    ),
+                },
+            )
+        elif execution.provider_status is SessionProviderStatus.DEGRADED_GPU:
+            logger.warning(
+                "batch.gpu_provider_degraded",
+                extra={
+                    "stage": stage,
+                    "image_index": state.task.index,
+                    "active_providers": list(execution.active_providers),
+                    "unavailable_providers": list(execution.unavailable_providers),
+                },
             )
         return execution
+
+    @staticmethod
+    def _record_stage_output_state(
+        state: _ImageState,
+        stage: StageName,
+        *,
+        fallback_reason: str | None,
+        provider_status: str | None,
+        active_providers: tuple[str, ...],
+    ) -> None:
+        if fallback_reason is not None and stage not in state.fell_back_stages:
+            state.fell_back_stages[stage] = fallback_reason
+        if provider_status is not None and stage not in state.stage_provider_status:
+            state.stage_provider_status[stage] = provider_status
+        if active_providers and stage not in state.stage_active_providers:
+            state.stage_active_providers[stage] = active_providers
 
     def _emit_stage_ready(
         self,
@@ -573,6 +625,13 @@ class BatchOrchestrator:
                         ),
                     )
                     out = execution.result
+                    self._record_stage_output_state(
+                        state,
+                        "detect",
+                        fallback_reason=out.fallback_reason,
+                        provider_status=out.provider_status,
+                        active_providers=out.active_providers,
+                    )
                     await asyncio.to_thread(enrich_regions_with_font_style, image, out.regions)
                     state.detected = out.regions
                     state.detect_payload = {
@@ -611,8 +670,13 @@ class BatchOrchestrator:
 
                         execution = await self._run_gpu_stage(state, "ocr", cfg.gpu.ocr, run_ocr)
                         out = execution.result
-                        if out.fallback_reason is not None:
-                            state.fell_back_stages["ocr"] = out.fallback_reason
+                        self._record_stage_output_state(
+                            state,
+                            "ocr",
+                            fallback_reason=out.fallback_reason,
+                            provider_status=out.provider_status,
+                            active_providers=out.active_providers,
+                        )
                         state.ocr = out.regions
                         state.ocr_payload = {
                             "regions_count": len(out.regions),
@@ -747,6 +811,13 @@ class BatchOrchestrator:
                 state, "segment", cfg.gpu.segment, run_segment
             )
             out = execution.result
+            self._record_stage_output_state(
+                state,
+                "segment",
+                fallback_reason=out.fallback_reason,
+                provider_status=out.provider_status,
+                active_providers=out.active_providers,
+            )
         except Exception as exc:  # noqa: BLE001 — per-stage fault isolation
             state.fail_from("segment", exc)
             return
@@ -806,6 +877,13 @@ class BatchOrchestrator:
                 run_clean,
             )
             result = execution.result
+            self._record_stage_output_state(
+                state,
+                "clean",
+                fallback_reason=result.fallback_reason,
+                provider_status=result.provider_status,
+                active_providers=result.active_providers,
+            )
         except Exception as exc:  # noqa: BLE001 — per-stage fault isolation
             state.fail_from("clean", exc)
             return
@@ -845,14 +923,20 @@ class BatchOrchestrator:
         ) -> StagePayload | None:
             if payload is None:
                 return None
+            extra: StagePayload = {}
+            provider_status = state.stage_provider_status.get(stage)
+            if provider_status is not None:
+                extra["provider_status"] = provider_status
+            active_providers = state.stage_active_providers.get(stage)
+            if active_providers:
+                extra["active_providers"] = list(active_providers)
             reason = state.fell_back_stages.get(stage)
-            if reason is None:
+            if reason is not None:
+                extra["fell_back_to_cpu"] = True
+                extra["fallback_reason"] = reason
+            if not extra:
                 return payload
-            return {
-                **payload,
-                "fell_back_to_cpu": True,
-                "fallback_reason": reason,
-            }
+            return {**payload, **extra}
 
         stage_timings: dict[str, float] | None = None
         if state.stage_timings:

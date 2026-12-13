@@ -37,6 +37,7 @@ from schemas.inpainting import (
     InpaintRegionsForm,
 )
 from services.inpainting_execution import (
+    GpuOutOfMemoryError,
     InpaintError,
     InpaintFallbackFailedError,
     InpaintInvalidRequestError,
@@ -96,10 +97,15 @@ async def _read_mask(upload: UploadFile, *, target_shape: tuple[int, int]) -> Ma
 
 def _to_http_error(exc: InpaintError, *, model_key: str | None) -> HTTPException:
     if isinstance(exc, InpaintFallbackFailedError):
+        raw_gpu_error = (
+            exc.gpu_error.original
+            if isinstance(exc.gpu_error, GpuOutOfMemoryError)
+            else exc.gpu_error
+        )
         return HTTPException(
             status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=build_runtime_error_detail(
-                error=exc.gpu_error.original,
+                error=raw_gpu_error,
                 stage=STAGE,
                 model_key=model_key,
                 used_gpu=True,

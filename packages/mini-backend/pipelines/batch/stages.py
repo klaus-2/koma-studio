@@ -72,7 +72,13 @@ from pipelines.batch.records import (
     optional_rgb,
     optional_str,
 )
-from services.device_fallback import should_skip_gpu_release
+from models.onnx_utils import (
+    SessionProviderReport,
+    SessionProviderStatus,
+    capture_onnx_provider_reports,
+    summarize_provider_reports,
+)
+from services.device_fallback import ONNX_EP_CPU_FALLBACK_REASON, should_skip_gpu_release
 from utils.detection_fallback import detect_with_fallbacks
 from utils.image_codec import ImageDecodeError, decode_pil
 from utils.inpaint_heuristics import (
@@ -91,6 +97,8 @@ class StageOutput[T]:
     model_used: str
     regions: list[T]
     fallback_reason: str | None = None
+    provider_status: str | None = None
+    active_providers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +116,23 @@ class CleanStageResult:
     model_used: str
     png: bytes
     hd_strategy: str
+    fallback_reason: str | None = None
+    provider_status: str | None = None
+    active_providers: tuple[str, ...] = ()
+
+
+def _stage_provider_outcome(
+    reports: Sequence[SessionProviderReport], *, has_gpu: bool
+) -> tuple[str | None, str | None, tuple[str, ...]]:
+    summary = summarize_provider_reports(reports)
+    if summary.status is None:
+        return None, None, ()
+    fallback_reason = (
+        ONNX_EP_CPU_FALLBACK_REASON
+        if has_gpu and summary.status is SessionProviderStatus.FALLBACK_TO_CPU
+        else None
+    )
+    return fallback_reason, summary.status.value, summary.active_providers
 
 
 async def open_rgb_image(image_bytes: bytes) -> Image.Image:
@@ -229,17 +254,21 @@ async def run_detect_stage(
     from core.warmup_state import await_startup_warmup
 
     await await_startup_warmup()
-    detector = await asyncio.to_thread(
-        get_detector, task="text", has_gpu=has_gpu, model_key=resolved_model
-    )
-    try:
-        detections, variant = await detect_with_fallbacks(
-            image,
-            cast("Callable[[Image.Image], Awaitable[Sequence[TextDetection]]]", detector.detect),
+    with capture_onnx_provider_reports() as provider_reports:
+        detector = await asyncio.to_thread(
+            get_detector, task="text", has_gpu=has_gpu, model_key=resolved_model
         )
-    finally:
-        if not should_skip_gpu_release():
-            release_gpu_memory()
+        try:
+            detections, variant = await detect_with_fallbacks(
+                image,
+                cast("Callable[[Image.Image], Awaitable[Sequence[TextDetection]]]", detector.detect),
+            )
+        finally:
+            if not should_skip_gpu_release():
+                release_gpu_memory()
+    fallback_reason, provider_status, active_providers = _stage_provider_outcome(
+        provider_reports.snapshot(), has_gpu=has_gpu
+    )
     records = [
         detection_to_record(det, index, resolved_model)
         for index, det in enumerate(detections, start=1)
@@ -252,7 +281,13 @@ async def run_detect_stage(
         records=records,
         model_used=model_used,
     )
-    return StageOutput(model_used=model_used, regions=records)
+    return StageOutput(
+        model_used=model_used,
+        regions=records,
+        fallback_reason=fallback_reason,
+        provider_status=provider_status,
+        active_providers=active_providers,
+    )
 
 
 async def run_ocr_stage(
@@ -279,23 +314,29 @@ async def run_ocr_stage(
     if not resolved_seeds:
         return StageOutput(model_used=model_key or "", regions=[])
 
-    result = await run_cached_ocr(
-        CachedOcrRequest(
-            image=image,
-            image_bytes=image_bytes,
-            language=source_language,
-            model_key=model_key,
-            has_gpu=has_gpu,
-            seeds=tuple(resolved_seeds),
-            device_info=device_info,
-            cancellation_event=cancellation_event,
-            bypass_cache=bypass_cache,
+    with capture_onnx_provider_reports() as provider_reports:
+        result = await run_cached_ocr(
+            CachedOcrRequest(
+                image=image,
+                image_bytes=image_bytes,
+                language=source_language,
+                model_key=model_key,
+                has_gpu=has_gpu,
+                seeds=tuple(resolved_seeds),
+                device_info=device_info,
+                cancellation_event=cancellation_event,
+                bypass_cache=bypass_cache,
+            )
         )
+    onnx_fallback_reason, provider_status, active_providers = _stage_provider_outcome(
+        provider_reports.snapshot(), has_gpu=has_gpu
     )
     return StageOutput(
         model_used=result.engine_key,
         regions=list(result.records),
-        fallback_reason=result.device_decision,
+        fallback_reason=result.device_decision or onnx_fallback_reason,
+        provider_status=provider_status,
+        active_providers=active_providers,
     )
 
 
@@ -415,25 +456,29 @@ async def run_segment_stage(
             return StageOutput(model_used=cached.engine_key, regions=records)
     if has_gpu and should_evict_gpu_caches(get_device_info()):
         release_inpainting_gpu_cache_if_loaded()
-    segmenter = await asyncio.to_thread(
-        get_segmenter, has_gpu=has_gpu, model_key=model_key
-    )
-    inputs = [
-        SegmentInputRegion(
-            id=seed["id"],
-            bbox=(seed["bbox"][0], seed["bbox"][1], seed["bbox"][2], seed["bbox"][3]),
-            source=seed["source"],
-            detector_model_key=seed["detector_model_key"],
-            ocr_model_key=seed["ocr_model_key"],
-            translator_model_key=seed["translator_model_key"],
+    with capture_onnx_provider_reports() as provider_reports:
+        segmenter = await asyncio.to_thread(
+            get_segmenter, has_gpu=has_gpu, model_key=model_key
         )
-        for seed in seeds
-    ]
-    try:
-        results = await segmenter.segment(image_bytes=image_bytes, regions=inputs)
-    finally:
-        if not should_skip_gpu_release():
-            release_gpu_memory()
+        inputs = [
+            SegmentInputRegion(
+                id=seed["id"],
+                bbox=(seed["bbox"][0], seed["bbox"][1], seed["bbox"][2], seed["bbox"][3]),
+                source=seed["source"],
+                detector_model_key=seed["detector_model_key"],
+                ocr_model_key=seed["ocr_model_key"],
+                translator_model_key=seed["translator_model_key"],
+            )
+            for seed in seeds
+        ]
+        try:
+            results = await segmenter.segment(image_bytes=image_bytes, regions=inputs)
+        finally:
+            if not should_skip_gpu_release():
+                release_gpu_memory()
+    fallback_reason, provider_status, active_providers = _stage_provider_outcome(
+        provider_reports.snapshot(), has_gpu=has_gpu
+    )
     records = [
         SegmentRecord(
             id=result.id,
@@ -456,7 +501,13 @@ async def run_segment_stage(
             records=records,
             engine_key=segmenter.key,
         )
-    return StageOutput(model_used=segmenter.key, regions=records)
+    return StageOutput(
+        model_used=segmenter.key,
+        regions=records,
+        fallback_reason=fallback_reason,
+        provider_status=provider_status,
+        active_providers=active_providers,
+    )
 
 
 def mask_regions_from_records(records: Sequence[Mapping[str, object]]) -> list[MaskRegion]:
@@ -640,26 +691,30 @@ async def run_clean_stage(
         job_rgb, job_mask = await asyncio.to_thread(
             _resize_for_inpaint, job_rgb, job_mask, plan
         )
-    inpainter = await asyncio.to_thread(
-        get_inpainter,
-        has_gpu=has_gpu,
-        image_complexity="auto",
-        model_key=settings.model_key,
-    )
-    try:
-        inpainted = await inpainter.inpaint(
-            job_rgb,
-            job_mask,
-            InpaintConfig(
-                hd_strategy=HDStrategy.from_value(prepared.hd_strategy),
-                hd_strategy_resize_limit=settings.hd_strategy_resize_limit,
-                hd_strategy_crop_margin=settings.hd_strategy_crop_margin,
-                hd_strategy_crop_trigger_size=settings.hd_strategy_crop_trigger_size,
-            ),
+    with capture_onnx_provider_reports() as provider_reports:
+        inpainter = await asyncio.to_thread(
+            get_inpainter,
+            has_gpu=has_gpu,
+            image_complexity="auto",
+            model_key=settings.model_key,
         )
-    finally:
-        if not should_skip_gpu_release():
-            release_gpu_memory()
+        try:
+            inpainted = await inpainter.inpaint(
+                job_rgb,
+                job_mask,
+                InpaintConfig(
+                    hd_strategy=HDStrategy.from_value(prepared.hd_strategy),
+                    hd_strategy_resize_limit=settings.hd_strategy_resize_limit,
+                    hd_strategy_crop_margin=settings.hd_strategy_crop_margin,
+                    hd_strategy_crop_trigger_size=settings.hd_strategy_crop_trigger_size,
+                ),
+            )
+        finally:
+            if not should_skip_gpu_release():
+                release_gpu_memory()
+    fallback_reason, provider_status, active_providers = _stage_provider_outcome(
+        provider_reports.snapshot(), has_gpu=has_gpu
+    )
     output_rgb = cast(RGBArray, inpainted)
     if plan is not None and plan.downscaled:
         output_rgb = await asyncio.to_thread(
@@ -674,4 +729,11 @@ async def run_clean_stage(
         model_used=model_used,
         hd_strategy=prepared.hd_strategy,
     )
-    return CleanStageResult(model_used, png, prepared.hd_strategy)
+    return CleanStageResult(
+        model_used,
+        png,
+        prepared.hd_strategy,
+        fallback_reason=fallback_reason,
+        provider_status=provider_status,
+        active_providers=active_providers,
+    )

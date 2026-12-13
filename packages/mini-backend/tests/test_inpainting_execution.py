@@ -133,3 +133,76 @@ async def test_heuristic_short_circuits_model(
         device=_Device(True),
     )
     assert outcome.hd_strategy_label == "solid-fill"
+
+
+@pytest.mark.anyio
+async def test_silent_onnx_cpu_fallback_propagates_real_reason_header(
+    monkeypatch: pytest.MonkeyPatch, image: np.ndarray, mask: np.ndarray
+) -> None:
+    """P1-1: Silent ORT CPU fallback must report onnx_ep_fallback_to_cpu, not gpu_oom_to_cpu."""
+    from models import onnx_utils
+
+    class CpuOnlySession:
+        def get_providers(self) -> list[str]:
+            return ["CPUExecutionProvider"]
+
+        def run(self, _outputs: object, _inputs: object) -> list[object]:
+            return ["ok"]
+
+    class SilentFallbackInpainter:
+        key = "lama"
+
+        async def inpaint(self, img, m, cfg):  # noqa: ANN001
+            del m, cfg
+            session = onnx_utils.create_session_with_trt_fallback(
+                "lama.onnx",
+                ["CUDAExecutionProvider", "CPUExecutionProvider"],
+                session_factory=lambda *_args, **_kwargs: CpuOnlySession(),
+            )
+            session.run(None, {})
+            return img
+
+    monkeypatch.setattr(execution, "get_inpainter", lambda **_: SilentFallbackInpainter())
+    outcome = await execution.inpaint_masked_image(
+        rgb_image=image, mask=mask, options=InpaintOptions(), device=_Device(True)
+    )
+    assert outcome.fallback == "onnx_ep_fallback_to_cpu"
+    assert outcome.headers(mask_dilation=5)["X-Koma-Execution-Fallback"] == "onnx_ep_fallback_to_cpu"
+
+
+@pytest.mark.anyio
+async def test_gpu_runtime_fallback_error_propagates_reason_and_preserves_gpu_error_on_double_failure(
+    monkeypatch: pytest.MonkeyPatch, image: np.ndarray, mask: np.ndarray
+) -> None:
+    """P1-1: GpuRuntimeFallbackError must propagate gpu_runtime_error_to_cpu on success
+    and preserve the original GPU error (not wrap as GpuOutOfMemoryError) on double failure."""
+    from core.runtime_errors import GpuRuntimeFallbackError
+    from routers.inpainting import _to_http_error
+
+    gpu_err = GpuRuntimeFallbackError("EP execution crashed", code="GPU_DEVICE_ERROR")
+
+    def fake_get_inpainter_recover(*, has_gpu: bool, **_: object) -> _Inpainter:
+        return _Inpainter("lama", gpu_err if has_gpu else None)
+
+    monkeypatch.setattr(execution, "get_inpainter", fake_get_inpainter_recover)
+    outcome = await execution.inpaint_masked_image(
+        rgb_image=image, mask=mask, options=InpaintOptions(), device=_Device(True)
+    )
+    assert outcome.fallback == "gpu_runtime_error_to_cpu"
+    assert outcome.headers(mask_dilation=5)["X-Koma-Execution-Fallback"] == "gpu_runtime_error_to_cpu"
+
+    def fake_get_inpainter_double_fail(*, has_gpu: bool, **_: object) -> _Inpainter:
+        return _Inpainter("lama", gpu_err if has_gpu else ValueError("cpu crash"))
+
+    monkeypatch.setattr(execution, "get_inpainter", fake_get_inpainter_double_fail)
+    with pytest.raises(execution.InpaintFallbackFailedError) as info:
+        await execution.inpaint_masked_image(
+            rgb_image=image, mask=mask, options=InpaintOptions(), device=_Device(True)
+        )
+    assert info.value.gpu_error is gpu_err
+    assert not isinstance(info.value.gpu_error, execution.GpuOutOfMemoryError)
+    assert info.value.fallback_reason == "gpu_runtime_error_to_cpu"
+    http_exc = _to_http_error(info.value, model_key="lama")
+    assert isinstance(http_exc.detail, dict)
+    assert http_exc.detail["code"] == "RUNTIME_ERROR"
+    assert "EP execution crashed" in http_exc.detail["raw_detail"]

@@ -36,7 +36,7 @@ try:
         build_neighbor_image_translation_context,
         resolve_item_status,
     )
-    from pipelines.batch.records import OCRRecord, TranslationRecord
+    from pipelines.batch.records import DetectionRecord, OCRRecord, TranslationRecord
     from pipelines.batch.stages import (
         CleanSettings,
         CleanStageResult,
@@ -63,9 +63,9 @@ def _spool(payload: bytes) -> Path:
     return Path(handle.name)
 
 
-def _png_bytes() -> bytes:
+def _png_bytes(color: tuple[int, int, int] = (255, 255, 255)) -> bytes:
     buffer = BytesIO()
-    Image.new("RGB", (8, 8), (255, 255, 255)).save(buffer, format="PNG")
+    Image.new("RGB", (8, 8), color).save(buffer, format="PNG")
     return buffer.getvalue()
 
 
@@ -927,6 +927,220 @@ class LowVramStageEvictionTests(unittest.TestCase):
         self.assertIsInstance(digest, str)
         self.assertGreater(len(digest), 0)
         self.assertTrue(callable(getattr(pipeline_router, "should_evict_gpu_caches", None)))
+
+    def test_parallel_pages_do_not_mix_fallback_reasons_or_provider_status(self) -> None:
+        from models import onnx_utils
+
+        class CpuOnlySession:
+            def get_providers(self) -> list[str]:
+                return ["CPUExecutionProvider"]
+
+            def run(self, _outputs: object, _inputs: object) -> list[object]:
+                return ["ok"]
+
+        entered = asyncio.Event()
+        both_in = 0
+        calls_by_page: dict[str, list[bool]] = {"oom": [], "silent": []}
+
+        async def fake_detect(**kwargs: object) -> StageOutput[DetectionRecord]:
+            nonlocal both_in
+            image = kwargs["image"]
+            has_gpu = cast(bool, kwargs["has_gpu"])
+            # Distinguish the two pages by pixel color: (10, 0, 0) vs (20, 0, 0).
+            tag = "oom" if image.getpixel((0, 0))[0] == 10 else "silent"
+            calls_by_page[tag].append(has_gpu)
+            if has_gpu:
+                both_in += 1
+                if both_in == 2:
+                    entered.set()
+                await asyncio.wait_for(entered.wait(), timeout=2.0)
+            if tag == "oom":
+                if has_gpu:
+                    raise MemoryError("CUDA out of memory")
+                return StageOutput("det-cpu", [])
+            session = onnx_utils.create_session_with_trt_fallback(
+                "det.onnx",
+                ["CUDAExecutionProvider", "CPUExecutionProvider"],
+                session_factory=lambda *_args, **_kwargs: CpuOnlySession(),
+            )
+            session.run(None, {})
+            return StageOutput("det-silent", [])
+
+        fake_device = SimpleNamespace(
+            name="Test GPU",
+            has_gpu=True,
+            onnx_provider="CUDAExecutionProvider",
+            available_onnx_providers=("CUDAExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=12.0,
+            acceleration_profile="nvidia-cuda",
+            fallback_reason=None,
+            supported_model_families=("detection",),
+        )
+        cfg = dataclasses.replace(
+            _config(neighbor=False),
+            concurrency=2,
+            stages=BatchStageConfig(
+                detect=True, ocr=False, translation=False, segment=False, clean=False
+            ),
+            gpu=GpuFlags(detect=True, ocr=False, segment=False, clean=False),
+        )
+        p0 = _png_bytes(color=(10, 0, 0))
+        p1 = _png_bytes(color=(20, 0, 0))
+        tasks = [
+            BatchImageTask(0, "p0.png", str(_spool(p0))),
+            BatchImageTask(1, "p1.png", str(_spool(p1))),
+        ]
+        with (
+            patch.object(orchestrator, "get_device_info", return_value=fake_device),
+            patch.object(stages, "run_detect_stage", fake_detect),
+        ):
+            outcome = _run(BatchOrchestrator(cfg, asyncio.Event()).run(tasks))
+
+        r0, r1 = outcome.report.results[0], outcome.report.results[1]
+        self.assertEqual(r0.status, "success")
+        self.assertEqual(r1.status, "success")
+        assert r0.detect is not None and r1.detect is not None
+        self.assertIs(r0.detect.get("fell_back_to_cpu"), True)
+        self.assertEqual(r0.detect.get("fallback_reason"), "gpu_oom_to_cpu")
+        self.assertIs(r1.detect.get("fell_back_to_cpu"), True)
+        self.assertEqual(r1.detect.get("fallback_reason"), "onnx_ep_fallback_to_cpu")
+        self.assertEqual(r1.detect.get("provider_status"), "fallback_to_cpu")
+        self.assertEqual(r1.detect.get("active_providers"), ["CPUExecutionProvider"])
+        self.assertEqual(calls_by_page["oom"], [True, False])
+        self.assertEqual(calls_by_page["silent"], [True])
+
+    def test_trt_degradation_and_next_stage_stays_accelerated_after_stage_fallback(self) -> None:
+        from models import onnx_utils
+
+        class CudaSession:
+            def get_providers(self) -> list[str]:
+                return ["CUDAExecutionProvider", "CPUExecutionProvider"]
+
+            def run(self, _outputs: object, _inputs: object) -> list[object]:
+                return ["ok"]
+
+        detect_calls: list[bool] = []
+        ocr_calls: list[bool] = []
+
+        async def fake_detect(**kwargs: object) -> StageOutput[DetectionRecord]:
+            has_gpu = cast(bool, kwargs["has_gpu"])
+            detect_calls.append(has_gpu)
+            if has_gpu:
+                raise MemoryError("CUDA out of memory")
+            return StageOutput(
+                "det-cpu",
+                [
+                    DetectionRecord(
+                        id="d1",
+                        bbox=[0, 0, 4, 4],
+                        score=0.95,
+                        label="text",
+                        source="model",
+                        model_key="det-cpu",
+                    )
+                ],
+            )
+
+        async def fake_ocr(**kwargs: object) -> StageOutput[OCRRecord]:
+            has_gpu = cast(bool, kwargs["has_gpu"])
+            ocr_calls.append(has_gpu)
+            session = onnx_utils.create_session_with_trt_fallback(
+                "ocr.onnx",
+                ["TensorrtExecutionProvider", "CUDAExecutionProvider", "CPUExecutionProvider"],
+                session_factory=lambda *_args, **_kwargs: CudaSession(),
+            )
+            session.run(None, {})
+            return StageOutput("ocr-gpu", [_ocr("d1", "hello")])
+
+        fake_device = SimpleNamespace(
+            name="Test GPU",
+            has_gpu=True,
+            onnx_provider="CUDAExecutionProvider",
+            available_onnx_providers=("CUDAExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=12.0,
+            acceleration_profile="nvidia-cuda",
+            fallback_reason=None,
+            supported_model_families=("detection", "ocr"),
+        )
+        cfg = dataclasses.replace(
+            _config(neighbor=False),
+            stages=BatchStageConfig(
+                detect=True, ocr=True, translation=False, segment=False, clean=False
+            ),
+            gpu=GpuFlags(detect=True, ocr=True, segment=False, clean=False),
+        )
+        tasks = [BatchImageTask(0, "p0.png", str(_spool(_png_bytes())))]
+        with (
+            patch.object(orchestrator, "get_device_info", return_value=fake_device),
+            patch.object(stages, "run_detect_stage", fake_detect),
+            patch.object(stages, "run_ocr_stage", fake_ocr),
+        ):
+            outcome = _run(BatchOrchestrator(cfg, asyncio.Event()).run(tasks))
+
+        res = outcome.report.results[0]
+        self.assertEqual(res.status, "success")
+        assert res.detect is not None and res.ocr is not None
+        # Detect fell back to CPU on OOM
+        self.assertEqual(detect_calls, [True, False])
+        self.assertIs(res.detect.get("fell_back_to_cpu"), True)
+        self.assertEqual(res.detect.get("fallback_reason"), "gpu_oom_to_cpu")
+        # Next stage (OCR) still ran accelerated on GPU (degraded TRT -> CUDA, NOT CPU fallback)
+        self.assertEqual(ocr_calls, [True])
+        self.assertNotIn("fell_back_to_cpu", res.ocr)
+        self.assertEqual(res.ocr.get("provider_status"), "degraded_gpu")
+        self.assertEqual(
+            res.ocr.get("active_providers"),
+            ["CUDAExecutionProvider", "CPUExecutionProvider"],
+        )
+
+    def test_global_cpu_profile_ignores_batch_gpu_request_on_ram_oom(self) -> None:
+        """P0-3: With global CPU profile (has_gpu=False) and batch requesting GPU,
+        _run_gpu_stage must run once with has_gpu=False, preserve MemoryError, and
+        never release caches or report gpu_oom_to_cpu."""
+        detect_calls: list[bool] = []
+        releasers: list[str] = []
+
+        async def fake_detect(**kwargs: object) -> StageOutput[DetectionRecord]:
+            detect_calls.append(cast(bool, kwargs["has_gpu"]))
+            raise MemoryError("host RAM exhausted")
+
+        cpu_device = SimpleNamespace(
+            name="CPU",
+            has_gpu=False,
+            onnx_provider="CPUExecutionProvider",
+            available_onnx_providers=("CPUExecutionProvider",),
+            vram_gb=None,
+            acceleration_profile="cpu",
+            fallback_reason=None,
+            supported_model_families=("detection",),
+        )
+        cfg = dataclasses.replace(
+            _config(neighbor=False),
+            stages=BatchStageConfig(
+                detect=True, ocr=False, translation=False, segment=False, clean=False
+            ),
+            gpu=GpuFlags(detect=True, ocr=False, segment=False, clean=False),
+        )
+        tasks = [BatchImageTask(0, "p0.png", str(_spool(_png_bytes())))]
+        from services import device_fallback
+
+        with (
+            patch.object(orchestrator, "get_device_info", return_value=cpu_device),
+            patch.object(stages, "run_detect_stage", fake_detect),
+            patch.object(
+                device_fallback,
+                "run_oom_transition_releasers",
+                side_effect=lambda: releasers.append("oom"),
+            ),
+        ):
+            outcome = _run(BatchOrchestrator(cfg, asyncio.Event()).run(tasks))
+
+        res = outcome.report.results[0]
+        self.assertEqual(res.status, "failed")
+        self.assertEqual(detect_calls, [False])
+        self.assertEqual(releasers, [])
+        self.assertEqual(len(res.errors), 1)
+        self.assertIn("host RAM exhausted", res.errors[0].message)
 
 
 if __name__ == "__main__":
