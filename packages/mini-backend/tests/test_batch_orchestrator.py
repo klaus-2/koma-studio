@@ -25,6 +25,7 @@ from _import_guard import optional_import_error
 
 IMPORT_ERROR: Exception | None = None
 try:
+    from core.device import DeviceInfo
     from pipelines import detection_seeds
     from pipelines.batch import archive as archive_module, orchestrator, stages
     from pipelines.batch.archive import REPORT_FILENAME, build_batch_archive
@@ -532,33 +533,44 @@ class BatchOrchestratorTests(unittest.TestCase):
                 raise MemoryError("CUDA error: out of memory")
             return StageOutput("det-cpu", [])
 
-        original_detect = stages.run_detect_stage
-        stages.run_detect_stage = fake_detect
-        try:
-            png = _png_bytes()
-            tasks = [BatchImageTask(0, "a.png", str(_spool(png)))]
-            config = dataclasses.replace(
-                _config(neighbor=False),
-                stages=BatchStageConfig(
-                    detect=True, ocr=False, translation=False, segment=False, clean=False
-                ),
-                gpu=GpuFlags(detect=True, ocr=False, segment=False, clean=False),
-            )
-            with self.assertLogs("pipelines.batch.orchestrator", level="WARNING") as logs:
-                outcome = _run(BatchOrchestrator(config, asyncio.Event()).run(tasks))
+        cuda_device = DeviceInfo(
+            name="Test CUDA GPU",
+            has_gpu=True,
+            onnx_provider="CUDAExecutionProvider",
+            available_onnx_providers=("CUDAExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=12.0,
+            acceleration_profile="nvidia-cuda",
+            fallback_reason=None,
+            torch_gpu_available=True,
+            onnx_gpu_available=True,
+            active_profile="nvidia-cuda",
+        )
+        png = _png_bytes()
+        tasks = [BatchImageTask(0, "a.png", str(_spool(png)))]
+        config = dataclasses.replace(
+            _config(neighbor=False),
+            stages=BatchStageConfig(
+                detect=True, ocr=False, translation=False, segment=False, clean=False
+            ),
+            gpu=GpuFlags(detect=True, ocr=False, segment=False, clean=False),
+        )
+        with (
+            patch.object(orchestrator, "get_device_info", return_value=cuda_device),
+            patch.object(stages, "run_detect_stage", fake_detect),
+            self.assertLogs("pipelines.batch.orchestrator", level="WARNING") as logs,
+        ):
+            outcome = _run(BatchOrchestrator(config, asyncio.Event()).run(tasks))
 
-            result = outcome.report.results[0]
-            self.assertEqual(result.status, "success")
-            detect_payload = result.detect
-            self.assertIsNotNone(detect_payload)
-            self.assertIs(detect_payload.get("fell_back_to_cpu"), True)
-            self.assertEqual(detect_payload.get("fallback_reason"), "gpu_oom_to_cpu")
-            self.assertTrue(
-                any("batch.gpu_oom_fallback" in message for message in logs.output)
-            )
-            self.assertEqual(calls, [True, False])
-        finally:
-            stages.run_detect_stage = original_detect
+        result = outcome.report.results[0]
+        self.assertEqual(result.status, "success")
+        detect_payload = result.detect
+        self.assertIsNotNone(detect_payload)
+        self.assertIs(detect_payload.get("fell_back_to_cpu"), True)
+        self.assertEqual(detect_payload.get("fallback_reason"), "gpu_oom_to_cpu")
+        self.assertTrue(
+            any("batch.gpu_oom_fallback" in message for message in logs.output)
+        )
+        self.assertEqual(calls, [True, False])
 
     def test_stage_timings_populated_on_success_and_absent_without_stages(self) -> None:
         async def fake_ocr(**kwargs: object):
