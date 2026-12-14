@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sys
 import tempfile
 import threading
@@ -380,10 +381,25 @@ class HfDownloadReliabilityTests(unittest.TestCase):
 
     def test_parallel_meta_resumes_only_unfinished_slices_after_cancel(self) -> None:
         cancel_flag = threading.Event()
-        first_slice_done = threading.Event()
+        first_slice_persisted = threading.Event()
+        phase1_done = threading.Event()
+        allow_upper = threading.Event()
         requested_ranges: list[str] = []
         req_lock = threading.Lock()
-        block_upper = True
+        original_write_parallel_meta = hf_download._write_parallel_meta
+
+        def write_parallel_meta_and_signal(path: Path, payload: dict[str, object]) -> None:
+            original_write_parallel_meta(path, payload)
+            ranges = payload.get("ranges")
+            if isinstance(ranges, list) and any(
+                isinstance(item, list)
+                and len(item) == 3
+                and item[0] == 0
+                and item[1] == 65535
+                and item[2] is True
+                for item in ranges
+            ):
+                first_slice_persisted.set()
 
         class CancelHalfwayRangeHandler(BaseHTTPRequestHandler):
             def log_message(self, format: str, *args: object) -> None:
@@ -396,23 +412,23 @@ class HfDownloadReliabilityTests(unittest.TestCase):
                 start_text, end_text = range_header.removeprefix("bytes=").split("-", 1)
                 start = int(start_text)
                 end = min(int(end_text) if end_text else len(PAYLOAD) - 1, len(PAYLOAD) - 1)
+                should_block = not allow_upper.is_set() and start >= len(PAYLOAD) // 2
                 self.send_response(206)
                 self.send_header("Content-Range", f"bytes {start}-{end}/{len(PAYLOAD)}")
                 self.send_header("Content-Length", str(end - start + 1))
                 self.send_header("ETag", '"asset-v1"')
                 self.end_headers()
-                if block_upper and start >= len(PAYLOAD) // 2:
-                    first_slice_done.wait(timeout=2.0)
+                if should_block:
+                    if not first_slice_persisted.wait(timeout=5.0):
+                        return
                     cancel_flag.set()
-                    time.sleep(0.35)
+                    phase1_done.wait(timeout=5.0)
                     return
                 try:
                     self.wfile.write(PAYLOAD[start : end + 1])
                     self.wfile.flush()
                 except OSError:
                     return
-                if start == 0 and end > 0:
-                    first_slice_done.set()
 
         class TrackingBridge:
             def __init__(self) -> None:
@@ -443,17 +459,37 @@ class HfDownloadReliabilityTests(unittest.TestCase):
                 try:
                     with (
                         patch.object(hf_download, "_PARALLEL_TEST_THRESHOLD_BYTES", 128 * 1024),
+                        patch.object(
+                            hf_download,
+                            "_write_parallel_meta",
+                            side_effect=write_parallel_meta_and_signal,
+                        ),
                         self.assertRaises(DownloadCancelled),
                     ):
                         download_file(server.url, target, expected_size=len(PAYLOAD), expected_sha256=DIGEST)
                 finally:
+                    phase1_done.set()
                     progress_bridge_var.reset(token)
 
                 meta_path = target.with_suffix(".bin.part.meta")
+                self.assertTrue(first_slice_persisted.is_set())
                 self.assertTrue(meta_path.is_file())
-                block_upper = False
+                saved_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                saved_ranges = saved_meta["ranges"]
+                self.assertIn([0, 65535, True], saved_ranges)
+                completed_ranges = {
+                    f"bytes={start}-{end}" for start, end, is_done in saved_ranges if is_done
+                }
+                pending_ranges = {
+                    f"bytes={start}-{end}" for start, end, is_done in saved_ranges if not is_done
+                }
+                self.assertIn("bytes=0-65535", completed_ranges)
+                self.assertTrue(pending_ranges)
+
+                allow_upper.set()
                 cancel_flag.clear()
-                requested_ranges.clear()
+                with req_lock:
+                    requested_ranges.clear()
 
                 bridge2 = TrackingBridge()
                 token = progress_bridge_var.set(bridge2)
@@ -463,11 +499,19 @@ class HfDownloadReliabilityTests(unittest.TestCase):
                 finally:
                     progress_bridge_var.reset(token)
 
+                with req_lock:
+                    resumed_requests = list(requested_ranges)
+                resumed_slices = [rng for rng in resumed_requests if rng != "bytes=0-0"]
                 self.assertEqual(target.read_bytes(), PAYLOAD)
                 self.assertFalse(meta_path.exists())
-                self.assertNotIn("bytes=0-65535", requested_ranges)
+                self.assertNotIn("bytes=0-65535", resumed_requests)
+                self.assertEqual(set(resumed_slices), pending_ranges)
+                self.assertEqual(len(resumed_slices), len(pending_ranges))
+                self.assertTrue(completed_ranges.isdisjoint(resumed_slices))
                 self.assertEqual(bridge2.bytes_total, len(PAYLOAD))
         finally:
+            first_slice_persisted.set()
+            phase1_done.set()
             server.close()
 
     def test_parallel_to_serial_fallback_preserves_exact_progress_continuity(self) -> None:
