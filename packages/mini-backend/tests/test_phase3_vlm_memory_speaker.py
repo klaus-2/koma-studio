@@ -5,9 +5,11 @@ import json
 import os
 import sys
 import tempfile
+import types
 import unittest
 from io import BytesIO
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 from PIL import Image
@@ -187,6 +189,186 @@ class Phase3VlmMemorySpeakerTests(unittest.TestCase):
             format_speaker_tag("Jinshi", "he/him", "formal"),
             "[Speaker: Jinshi (he/him/formal)]",
         )
+
+    @staticmethod
+    def _sample_speaker_ilp_inputs() -> tuple[list[CharacterDetection], list[CharacterProfile]]:
+        profiles = [
+            CharacterProfile(
+                id="c1",
+                name="Maomao",
+                pronouns="she/her",
+                register="informal",
+                embedding=np.array([1.0, 0.0], dtype=np.float32),
+            ),
+            CharacterProfile(
+                id="c2",
+                name="Jinshi",
+                pronouns="he/him",
+                register="formal",
+                embedding=np.array([0.0, 1.0], dtype=np.float32),
+            ),
+        ]
+        detections = [
+            CharacterDetection(
+                page_index=0,
+                detection_id="d1",
+                bbox=(10, 10, 80, 120),
+                embedding=np.array([0.95, 0.05], dtype=np.float32),
+            ),
+            CharacterDetection(
+                page_index=0,
+                detection_id="d2",
+                bbox=(200, 10, 280, 120),
+                embedding=np.array([0.75, 0.65], dtype=np.float32),
+            ),
+        ]
+        return detections, profiles
+
+    def test_speaker_ilp_selects_legacy_pulp_cbc_when_available(self) -> None:
+        detections, profiles = self._sample_speaker_ilp_inputs()
+        solved_with: list[object] = []
+
+        class FakeSolver:
+            def __init__(self, *, msg: bool = False) -> None:
+                self.msg = msg
+
+            def available(self) -> bool:
+                return True
+
+        class FakeVar:
+            def __init__(self, name: str, *, cat: str) -> None:
+                self.name = name
+                self.cat = cat
+
+            def __rmul__(self, other: float) -> tuple[float, FakeVar]:
+                return (other, self)
+
+        class FakeExpr:
+            def __init__(self, terms: list[object]) -> None:
+                self.terms = terms
+
+            def __le__(self, bound: int) -> tuple[list[object], int]:
+                return (self.terms, bound)
+
+        class FakeProblem:
+            def __init__(self, name: str, sense: int) -> None:
+                self.name = name
+                self.sense = sense
+                self.items: list[object] = []
+
+            def __iadd__(self, item: object) -> FakeProblem:
+                self.items.append(item)
+                return self
+
+            def solve(self, solver: object) -> int:
+                solved_with.append(solver)
+                return 1
+
+        fake_pulp = types.SimpleNamespace(
+            LpMaximize=-1,
+            LpProblem=FakeProblem,
+            LpVariable=FakeVar,
+            lpSum=lambda terms: FakeExpr(list(terms)),
+            PULP_CBC_CMD=FakeSolver,
+            value=lambda var: 1.0 if var.name in {"x_0_0", "x_1_1"} else 0.0,
+        )
+
+        with (
+            mock.patch.dict(sys.modules, {"pulp": fake_pulp}),
+            mock.patch(
+                "pipelines.speaker_attribution._solve_with_scipy_milp",
+                side_effect=AssertionError("SciPy fallback should not run when legacy CBC is available"),
+            ),
+        ):
+            char_map = solve_chapter_character_ilp(detections, profiles, min_similarity=0.35)
+
+        self.assertEqual(len(solved_with), 1)
+        self.assertIsInstance(solved_with[0], FakeSolver)
+        self.assertEqual(char_map["d1"].id, "c1")
+        self.assertEqual(char_map["d2"].id, "c2")
+
+    def test_speaker_ilp_falls_back_to_scipy_when_pulp_or_cbc_unavailable(self) -> None:
+        detections, profiles = self._sample_speaker_ilp_inputs()
+
+        class UnavailableSolver:
+            def __init__(self, *, msg: bool = False) -> None:
+                self.msg = msg
+
+            def available(self) -> bool:
+                return False
+
+        def fail_lp_variable(*_args: object, **_kwargs: object) -> None:
+            raise AssertionError("LpVariable must not be built when CBC is unavailable")
+
+        fake_pulp_no_cbc = types.SimpleNamespace(
+            PULP_CBC_CMD=UnavailableSolver,
+            LpVariable=fail_lp_variable,
+        )
+
+        for label, pulp_entry in (
+            ("cbc_unavailable", fake_pulp_no_cbc),
+            ("pulp_missing", None),
+        ):
+            with self.subTest(case=label):
+                with mock.patch.dict(sys.modules, {"pulp": pulp_entry}):
+                    char_map = solve_chapter_character_ilp(detections, profiles, min_similarity=0.35)
+                self.assertEqual(char_map["d1"].id, "c1")
+                self.assertEqual(char_map["d2"].id, "c2")
+
+    def test_speaker_ilp_propagates_legacy_pulp_solver_errors(self) -> None:
+        detections, profiles = self._sample_speaker_ilp_inputs()
+
+        class AvailableSolver:
+            def __init__(self, *, msg: bool = False) -> None:
+                self.msg = msg
+
+            def available(self) -> bool:
+                return True
+
+        class FakeVar:
+            def __init__(self, name: str, *, cat: str) -> None:
+                self.name = name
+                self.cat = cat
+
+            def __rmul__(self, other: float) -> tuple[float, FakeVar]:
+                return (other, self)
+
+        class FakeExpr:
+            def __init__(self, terms: list[object]) -> None:
+                self.terms = terms
+
+            def __le__(self, bound: int) -> tuple[list[object], int]:
+                return (self.terms, bound)
+
+        class FailingProblem:
+            def __init__(self, name: str, sense: int) -> None:
+                self.name = name
+                self.sense = sense
+
+            def __iadd__(self, _item: object) -> FailingProblem:
+                return self
+
+            def solve(self, _solver: object) -> int:
+                raise RuntimeError("cbc solver failed")
+
+        fake_pulp = types.SimpleNamespace(
+            LpMaximize=-1,
+            LpProblem=FailingProblem,
+            LpVariable=FakeVar,
+            lpSum=lambda terms: FakeExpr(list(terms)),
+            PULP_CBC_CMD=AvailableSolver,
+            value=lambda _var: 0.0,
+        )
+
+        with (
+            mock.patch.dict(sys.modules, {"pulp": fake_pulp}),
+            mock.patch(
+                "pipelines.speaker_attribution._solve_with_scipy_milp",
+                side_effect=AssertionError("SciPy fallback must not swallow solver errors"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "cbc solver failed"),
+        ):
+            solve_chapter_character_ilp(detections, profiles, min_similarity=0.35)
 
 
 if __name__ == "__main__":

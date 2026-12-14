@@ -103,11 +103,33 @@ def _solve_with_scipy_milp(
     return assigned
 
 
+def _get_legacy_pulp_cbc_solver() -> object | None:
+    try:
+        import pulp
+    except ImportError:
+        return None
+
+    solver_cls = getattr(pulp, "PULP_CBC_CMD", None)
+    if not callable(solver_cls):
+        return None
+
+    solver = solver_cls(msg=False)
+    available = getattr(solver, "available", None)
+    if not callable(available) or not available():
+        return None
+    return solver
+
+
 def _solve_with_pulp(
     scores: NDArray[np.float64],
     detections: Sequence[CharacterDetection],
+    *,
+    solver: object | None = None,
 ) -> dict[str, int]:
     import pulp
+
+    if solver is None:
+        solver = pulp.PULP_CBC_CMD(msg=False)
 
     num_det, num_prof = scores.shape
     prob = pulp.LpProblem("speaker_ilp", pulp.LpMaximize)
@@ -131,7 +153,7 @@ def _solve_with_pulp(
         for c in range(num_prof):
             prob += pulp.lpSum(x[(d, c)] for d in page_dets) <= 1
 
-    prob.solve(pulp.PULP_CBC_CMD(msg=False))
+    prob.solve(solver)
     assigned: dict[str, int] = {}
     for d_idx, det in enumerate(detections):
         for c_idx in range(num_prof):
@@ -162,11 +184,10 @@ def solve_chapter_character_ilp(
             if sim >= min_similarity:
                 scores[d_idx, c_idx] = sim
 
-    try:
-        import pulp  # noqa: F401
-
-        choice = _solve_with_pulp(scores, detections)
-    except ImportError:
+    pulp_solver = _get_legacy_pulp_cbc_solver()
+    if pulp_solver is not None:
+        choice = _solve_with_pulp(scores, detections, solver=pulp_solver)
+    else:
         choice = _solve_with_scipy_milp(scores, detections)
 
     return {
