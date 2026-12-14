@@ -47,6 +47,7 @@ class RuntimeWarmupFallbackTests(unittest.IsolatedAsyncioTestCase):
             clear=False,
         ):
             with (
+                patch("core.app_runtime_warmup.verify_profile_dlls", return_value=(True, [])),
                 patch.object(
                     mini_app,
                     "get_device_info",
@@ -64,6 +65,11 @@ class RuntimeWarmupFallbackTests(unittest.IsolatedAsyncioTestCase):
                 await mini_app.warmup_text_detection_model()
 
             self.assertEqual(os.environ["MINI_BACKEND_ACCELERATION_PROFILE"], "cpu")
+            self.assertEqual(
+                os.environ["KOMA_RUNTIME_FALLBACK_REASON"], "runtime_warmup_fallback_to_cpu"
+            )
+            detector_gpu.detect.assert_awaited_once()
+            detector_cpu.detect.assert_awaited_once()
             reset_cache.assert_called_once()
             clear_cache.assert_called_once()
             # The desktop shell raises its CPU-fallback banner by matching this
@@ -88,6 +94,7 @@ class RuntimeWarmupFallbackTests(unittest.IsolatedAsyncioTestCase):
             clear=False,
         ):
             with (
+                patch("core.app_runtime_warmup.verify_profile_dlls", return_value=(True, [])),
                 patch.object(
                     mini_app,
                     "_run_detector_smoke_test",
@@ -115,6 +122,7 @@ class RuntimeWarmupFallbackTests(unittest.IsolatedAsyncioTestCase):
             clear=False,
         ):
             with (
+                patch("core.app_runtime_warmup.verify_profile_dlls", return_value=(True, [])),
                 patch.object(
                     mini_app,
                     "_run_detector_smoke_test",
@@ -148,6 +156,7 @@ class RuntimeWarmupFallbackTests(unittest.IsolatedAsyncioTestCase):
             clear=False,
         ):
             with (
+                patch("core.app_runtime_warmup.verify_profile_dlls", return_value=(True, [])),
                 patch.object(mini_app, "probe_gpu_runtime", return_value=failed_probe),
                 patch.object(mini_app, "reset_device_runtime_cache"),
                 patch.object(mini_app, "clear_detector_cache"),
