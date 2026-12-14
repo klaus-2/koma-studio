@@ -7,6 +7,7 @@ sweeper cycle runs via ``_sweep_once`` and the clock is mocked.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from pathlib import Path
 import sys
@@ -138,26 +139,53 @@ async def test_sweeper_loop_survives_failing_cycles(
 ) -> None:
     monkeypatch.setenv("MINI_BACKEND_ENGINE_IDLE_TIMEOUT_SECONDS", "600")
     get_config.cache_clear()
+    _reset_sweep_state(monkeypatch)
     try:
         cycles: list[int] = []
+        two_failed_cycles = asyncio.Event()
+        real_sweep_once = engine_idle._sweep_once
 
         def failing_evict(idle_seconds: float) -> dict[str, int]:
             cycles.append(1)
             raise RuntimeError("boom")
 
-        with mock.patch.object(
-            engine_idle, "evict_idle_engines", side_effect=failing_evict
+        async def tracked_sweep_once() -> None:
+            await real_sweep_once()
+            if engine_idle.get_last_sweep_status().consecutive_failures >= 2:
+                two_failed_cycles.set()
+
+        with (
+            mock.patch.object(
+                engine_idle, "evict_idle_engines", side_effect=failing_evict
+            ),
+            mock.patch.object(
+                engine_idle, "_sweep_once", side_effect=tracked_sweep_once
+            ),
         ):
             task = asyncio.create_task(
                 engine_idle.idle_sweeper_loop(poll_interval_seconds=0.01)
             )
-            await asyncio.sleep(0.05)
-            assert not task.done()
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
+            task.add_done_callback(lambda _t: two_failed_cycles.set())
+            try:
+                await asyncio.wait_for(two_failed_cycles.wait(), timeout=5.0)
+                assert not task.done(), (
+                    "sweeper loop exited early: "
+                    f"{None if task.cancelled() else task.exception()!r}"
+                )
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await asyncio.wait_for(task, timeout=5.0)
+            finally:
+                if not task.done():
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
 
+        status = engine_idle.get_last_sweep_status()
         assert len(cycles) >= 2
+        assert status.ok is False
+        assert status.error == "RuntimeError: boom"
+        assert status.consecutive_failures >= 2
     finally:
         get_config.cache_clear()
 
