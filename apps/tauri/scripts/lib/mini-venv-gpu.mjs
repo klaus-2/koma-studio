@@ -81,4 +81,4 @@ export const isPackageInstalled = ({ pythonPath, name, spawnSync }) => {
 };
 
 /** Maintained CUDA wheel index for torch on Windows (Pascal-era GPUs included). */
-export const TORCH_CUDA_INDEX_URL = "https://download.pytorch.org/whl/cu124";
+export const TORCH_CUDA_INDEX_URL = "https://download.pytorch.org/whl/cu130";

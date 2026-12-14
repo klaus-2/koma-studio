@@ -111,7 +111,7 @@ describe("withoutTorchLines", () => {
 
 describe("TORCH_CUDA_INDEX_URL", () => {
     it("points at the PyTorch CUDA wheel index", () => {
-        expect(TORCH_CUDA_INDEX_URL).toBe("https://download.pytorch.org/whl/cu124");
+        expect(TORCH_CUDA_INDEX_URL).toBe("https://download.pytorch.org/whl/cu130");
     });
 
     it("matches the backend provisioner's index (single source of truth)", () => {
