@@ -756,7 +756,7 @@ export const RECOGNIZE_TEXT_MODELS_REGISTRY: TranslationModel[] = [
       gpu: false,
       vramMin: "0",
       ramMin: "4GB RAM",
-      diskSpace: "90MB",
+      diskSpace: "73.67MB",
     },
     speed: "ok",
     downloadUrl: "https://huggingface.co/bert-base-uncased/resolve/main/config.json",
