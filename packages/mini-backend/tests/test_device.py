@@ -19,19 +19,17 @@ from core import device as device_module
 
 class DeviceInfoTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._previous_profile = os.environ.get("MINI_BACKEND_ACCELERATION_PROFILE")
+        env = patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
         os.environ.pop("MINI_BACKEND_ACCELERATION_PROFILE", None)
-        device_module.get_device_info.cache_clear()
-        device_module._detect_onnx_providers.cache_clear()
+        os.environ.pop("MINI_BACKEND_FORCE_DEVICE", None)
+        os.environ.pop("KOMA_RUNTIME_FALLBACK_REASON", None)
+        device_module.reset_device_runtime_cache()
+        self.addCleanup(device_module.reset_device_runtime_cache)
 
-    def tearDown(self) -> None:
-        if self._previous_profile is None:
-            os.environ.pop("MINI_BACKEND_ACCELERATION_PROFILE", None)
-        else:
-            os.environ["MINI_BACKEND_ACCELERATION_PROFILE"] = self._previous_profile
-        device_module.get_device_info.cache_clear()
-        device_module._detect_onnx_providers.cache_clear()
-
+    @patch("platform.machine", return_value="x86_64")
+    @patch("platform.system", return_value="Linux")
     @patch.object(
         device_module, "_detect_torch_device", return_value=(False, "CPU", None)
     )
@@ -244,6 +242,8 @@ class DeviceInfoTests(unittest.TestCase):
         self.assertEqual(info.acceleration_profile, "nvidia-cuda")
         self.assertEqual(info.onnx_provider, "CUDAExecutionProvider")
 
+    @patch("platform.machine", return_value="x86_64")
+    @patch("platform.system", return_value="Linux")
     @patch.object(
         device_module, "_detect_torch_device", return_value=(False, "CPU", None)
     )
@@ -294,6 +294,8 @@ class DeviceInfoTests(unittest.TestCase):
             [("OpenVINOExecutionProvider", {"device_type": "GPU"}), "CPUExecutionProvider"],
         )
 
+    @patch("platform.machine", return_value="AMD64")
+    @patch("platform.system", return_value="Windows")
     @patch.object(device_module, "_probe_fallback_vram_gb", return_value=8.0)
     @patch.object(
         device_module,
@@ -1055,6 +1057,8 @@ class GpuMemoryLeaseTests(unittest.TestCase):
 
     def test_get_device_info_uses_dxgi_nvml_fallback_when_torch_vram_none(self) -> None:
         with (
+            patch("platform.system", return_value="Windows"),
+            patch("platform.machine", return_value="AMD64"),
             patch.object(
                 device_module,
                 "_detect_torch_device",
@@ -1806,6 +1810,8 @@ class OpenVinoAndDirectMlParityTests(unittest.TestCase):
 
     def test_openvino_auto_profile_skips_cpu_only_wheel(self) -> None:
         with (
+            patch("platform.system", return_value="Linux"),
+            patch("platform.machine", return_value="x86_64"),
             patch.object(device_module, "_detect_torch_device", return_value=(False, "CPU", None)),
             patch.object(
                 device_module,
@@ -1918,6 +1924,8 @@ class OpenVinoAndDirectMlParityTests(unittest.TestCase):
 
     def test_openvino_auto_profile_skips_absent_plugin(self) -> None:
         with (
+            patch("platform.system", return_value="Linux"),
+            patch("platform.machine", return_value="x86_64"),
             patch.object(device_module, "_detect_torch_device", return_value=(False, "CPU", None)),
             patch.object(
                 device_module,
@@ -1996,6 +2004,8 @@ class OpenVinoAndDirectMlParityTests(unittest.TestCase):
 
     def test_webgpu_auto_profile_uses_runtime_provider_spelling(self) -> None:
         with (
+            patch("platform.system", return_value="Windows"),
+            patch("platform.machine", return_value="AMD64"),
             patch.object(device_module, "_detect_torch_device", return_value=(False, "CPU", None)),
             patch.object(device_module, "_probe_dxgi_adapters", return_value=()) as dxgi_probe,
             patch.object(

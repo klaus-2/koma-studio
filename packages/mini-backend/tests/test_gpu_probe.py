@@ -673,22 +673,28 @@ class GpuProbeTests(unittest.TestCase):
     def test_fallback_reason_env_is_read_for_cpu_device_info(self) -> None:
         import core.device as device
 
-        previous = os.environ.get("KOMA_RUNTIME_FALLBACK_REASON")
-        try:
-            os.environ["KOMA_RUNTIME_FALLBACK_REASON"] = "cuda_arch_unsupported_to_cpu"
-            device.get_device_info.cache_clear()
-            with (
-                patch.object(device, "_detect_onnx_providers", return_value=(("CPUExecutionProvider",), False)),
-                patch.object(device, "_detect_torch_device", return_value=(False, "CPU", None)),
-            ):
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "MINI_BACKEND_ACCELERATION_PROFILE": "cpu",
+                    "KOMA_RUNTIME_FALLBACK_REASON": "cuda_arch_unsupported_to_cpu",
+                },
+            ),
+            patch.object(
+                device,
+                "_detect_onnx_providers",
+                return_value=(("CPUExecutionProvider",), False),
+            ),
+            patch.object(device, "_detect_torch_device", return_value=(False, "CPU", None)),
+        ):
+            device.reset_device_runtime_cache()
+            try:
                 info = device.get_device_info()
-            self.assertEqual(info.fallback_reason, "cuda_arch_unsupported_to_cpu")
-        finally:
-            device.get_device_info.cache_clear()
-            if previous is None:
-                os.environ.pop("KOMA_RUNTIME_FALLBACK_REASON", None)
-            else:
-                os.environ["KOMA_RUNTIME_FALLBACK_REASON"] = previous
+            finally:
+                device.reset_device_runtime_cache()
+        self.assertEqual(info.acceleration_profile, "cpu")
+        self.assertEqual(info.fallback_reason, "cuda_arch_unsupported_to_cpu")
 
     def test_apple_mps_does_not_skip_subprocess(self) -> None:
         import json
