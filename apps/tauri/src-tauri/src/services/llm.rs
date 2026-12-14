@@ -297,11 +297,11 @@ async fn load_scope(app: &AppHandle, scope: &ProfileScope) -> AppResult<StoredPr
         });
     };
 
-    if let Ok(mut stored) = serde_json::from_value::<StoredProfiles>(value.clone()) {
-        if stored.version == 2 {
-            sanitize_stored_profiles(&mut stored);
-            return Ok(stored);
-        }
+    if let Ok(mut stored) = serde_json::from_value::<StoredProfiles>(value.clone())
+        && stored.version == 2
+    {
+        sanitize_stored_profiles(&mut stored);
+        return Ok(stored);
     }
 
     migrate_legacy_profiles(scope, path, value).await

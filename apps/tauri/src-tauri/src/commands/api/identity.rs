@@ -47,10 +47,10 @@ pub async fn machine_fingerprint(app: AppHandle) -> AppResult<MachineFingerprint
 /// migrating them would invalidate every deployed device registration).
 pub fn resolve_hardware_id<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
     let cache = read_legacy_identity_cache(app)?;
-    if let Some(value) = cache.get("hardwareId").and_then(Value::as_str) {
-        if !value.trim().is_empty() {
-            return Ok(value.to_string());
-        }
+    if let Some(value) = cache.get("hardwareId").and_then(Value::as_str)
+        && !value.trim().is_empty()
+    {
+        return Ok(value.to_string());
     }
 
     let machine_source = machine_uid::get().unwrap_or_default();
@@ -65,10 +65,10 @@ pub fn resolve_hardware_id<R: Runtime>(app: &AppHandle<R>) -> Result<String, Str
 
 pub fn resolve_mac_fingerprint<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
     let cache = read_legacy_identity_cache(app)?;
-    if let Some(cached) = cache.get("macFingerprint").and_then(Value::as_str) {
-        if !cached.trim().is_empty() {
-            return Ok(cached.to_string());
-        }
+    if let Some(cached) = cache.get("macFingerprint").and_then(Value::as_str)
+        && !cached.trim().is_empty()
+    {
+        return Ok(cached.to_string());
     }
 
     let source = std::env::var("COMPUTERNAME")

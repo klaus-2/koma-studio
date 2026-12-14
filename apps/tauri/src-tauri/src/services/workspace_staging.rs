@@ -419,10 +419,10 @@ pub fn sweep_workspace_staging(
         if active_paths.contains(&path) {
             continue;
         }
-        if let Ok(canonical) = fs::canonicalize(&path) {
-            if active_paths.contains(&canonical) {
-                continue;
-            }
+        if let Ok(canonical) = fs::canonicalize(&path)
+            && active_paths.contains(&canonical)
+        {
+            continue;
         }
         if age >= min_age {
             evictable.push((path, modified, len));

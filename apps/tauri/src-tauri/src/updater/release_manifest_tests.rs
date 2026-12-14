@@ -51,18 +51,16 @@ fn blake2b_512(input: &[u8]) -> [u8; 64] {
     block[..tail.len()].copy_from_slice(tail);
     blake2b_compress(&mut state, &block, offset + tail.len() as u64, true);
     let mut out = [0_u8; 64];
-    for (slot, word) in out.chunks_exact_mut(8).zip(state) {
-        slot.copy_from_slice(&word.to_le_bytes());
+    for (slot, word) in out.as_chunks_mut::<8>().0.iter_mut().zip(state) {
+        *slot = word.to_le_bytes();
     }
     out
 }
 
 fn blake2b_compress(state: &mut [u64; 8], block: &[u8], count: u64, last: bool) {
     let mut message = [0_u64; 16];
-    for (slot, chunk) in message.iter_mut().zip(block.chunks_exact(8)) {
-        let mut bytes = [0_u8; 8];
-        bytes.copy_from_slice(chunk);
-        *slot = u64::from_le_bytes(bytes);
+    for (slot, chunk) in message.iter_mut().zip(block.as_chunks::<8>().0) {
+        *slot = u64::from_le_bytes(*chunk);
     }
     let mut vector = [0_u64; 16];
     vector[..8].copy_from_slice(state);

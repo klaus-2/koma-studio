@@ -110,10 +110,10 @@ fn is_public_domain(domain: &str) -> bool {
 }
 
 pub(super) fn insert_url_host(hosts: &mut HashSet<String>, raw_url: &str) {
-    if let Ok(parsed) = parse_https_url(raw_url) {
-        if let Some(host) = parsed.host_str() {
-            hosts.insert(normalize_host(host));
-        }
+    if let Ok(parsed) = parse_https_url(raw_url)
+        && let Some(host) = parsed.host_str()
+    {
+        hosts.insert(normalize_host(host));
     }
 }
 

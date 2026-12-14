@@ -61,10 +61,10 @@ pub async fn blogger_save_config<R: Runtime>(
     if let Some(value) = string_or_empty(&payload, "refreshToken") {
         secrets.refresh_token = value;
     }
-    if legacy.is_some() && secrets.is_empty() {
-        if let Some(legacy_secrets) = legacy {
-            secrets = legacy_secrets;
-        }
+    if secrets.is_empty()
+        && let Some(legacy_secrets) = legacy
+    {
+        secrets = legacy_secrets;
     }
 
     write_secrets(secrets.clone()).await?;

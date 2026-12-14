@@ -363,13 +363,13 @@ pub fn parse_checksum_from_header_value(raw: &str) -> Option<String> {
             .unwrap_or_default()
             .trim_matches(':');
 
-        if !base64_candidate.is_empty() {
-            if let Ok(decoded) = STANDARD.decode(base64_candidate) {
-                if decoded.len() == 32 {
-                    return Some(hex::encode(decoded));
-                }
-            }
-        }    }
+        if !base64_candidate.is_empty()
+            && let Ok(decoded) = STANDARD.decode(base64_candidate)
+            && decoded.len() == 32
+        {
+            return Some(hex::encode(decoded));
+        }
+    }
 
     let lower = normalized.to_ascii_lowercase();
     let bytes = lower.as_bytes();

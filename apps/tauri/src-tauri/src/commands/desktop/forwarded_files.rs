@@ -34,10 +34,10 @@ pub(crate) fn stage_first_launch_paths(args: impl IntoIterator<Item = String>) {
     if paths.is_empty() {
         return;
     }
-    if let Ok(mut staged) = STAGED_FIRST_LAUNCH_PATHS.lock() {
-        if staged.is_none() {
-            *staged = Some(paths);
-        }
+    if let Ok(mut staged) = STAGED_FIRST_LAUNCH_PATHS.lock()
+        && staged.is_none()
+    {
+        *staged = Some(paths);
     }
 }
 

@@ -253,7 +253,7 @@ mod screen_capture {
             return Err("Failed to read pixels from the screen.".to_owned());
         }
 
-        for pixel in pixels.chunks_exact_mut(4) {
+        for pixel in pixels.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
             pixel[3] = 0xFF;
         }

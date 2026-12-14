@@ -442,10 +442,10 @@ async fn load_stored_config(app: &AppHandle) -> AppResult<StoredImgurConfig> {
         return Ok(default_config());
     };
 
-    if let Ok(config) = serde_json::from_value::<StoredImgurConfig>(raw.clone()) {
-        if config.version == 2 {
-            return Ok(normalize_stored_config(config));
-        }
+    if let Ok(config) = serde_json::from_value::<StoredImgurConfig>(raw.clone())
+        && config.version == 2
+    {
+        return Ok(normalize_stored_config(config));
     }
 
     migrate_legacy_config(app, path, raw).await
@@ -658,10 +658,10 @@ async fn read_rate_ledger(app: &AppHandle) -> AppResult<RateLedger> {
         });
     };
 
-    if let Ok(ledger) = serde_json::from_value::<RateLedger>(value.clone()) {
-        if ledger.version == 1 {
-            return Ok(ledger);
-        }
+    if let Ok(ledger) = serde_json::from_value::<RateLedger>(value.clone())
+        && ledger.version == 1
+    {
+        return Ok(ledger);
     }
 
     let records = value

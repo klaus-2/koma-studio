@@ -45,10 +45,10 @@ pub fn format_deep_link_for_log(value: &str) -> String {
 fn normalize_deep_link_argument(raw: &str) -> Option<String> {
     let raw = raw.trim().trim_matches('"');
 
-    if let Some(candidate) = candidate_from_argument(raw) {
-        if let Some(validated) = validate_deep_link(&candidate) {
-            return Some(validated.canonical_url);
-        }
+    if let Some(candidate) = candidate_from_argument(raw)
+        && let Some(validated) = validate_deep_link(&candidate)
+    {
+        return Some(validated.canonical_url);
     }
 
     let decoded = percent_decode_str(raw).decode_utf8().ok()?;

@@ -440,10 +440,11 @@ impl PresenceWorker {
                 self.current = None;
                 self.pending = None;
                 self.last_sent = None;
-                if self.enabled && self.transport.is_connected() {
-                    if let Err(error) = self.transport.clear_activity() {
-                        self.on_transport_error("clear activity", &error);
-                    }
+                if self.enabled
+                    && self.transport.is_connected()
+                    && let Err(error) = self.transport.clear_activity()
+                {
+                    self.on_transport_error("clear activity", &error);
                 }
             }
         }

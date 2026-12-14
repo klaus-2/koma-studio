@@ -400,10 +400,9 @@ impl ModelDownloadStore {
             .queue
             .iter()
             .position(|queued| queued.model.id == model_id)
+            && let Some(queued) = state.queue.remove(index)
         {
-            if let Some(queued) = state.queue.remove(index) {
-                return CancellationTarget::Queued(queued.model.id);
-            }
+            return CancellationTarget::Queued(queued.model.id);
         }
 
         if let Some(active) = state

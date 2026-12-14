@@ -393,20 +393,20 @@ pub async fn download_and_install(
             "ready" => {
                 observer(ModelServiceEvent::Verifying);
 
-                if let Ok(Some(report)) = context.backend.self_test(&model.id).await {
-                    if !report.ok {
-                        let reason = report
-                            .failure_reason
-                            .unwrap_or_else(|| "Model self-test failed.".to_string());
-                        let root = context.root.clone();
-                        let model = model.clone();
-                        let reason_clone = reason.clone();
-                        let _ = tokio::task::spawn_blocking(move || {
-                            storage::mark_incomplete_with_reason(&root, &model, &reason_clone)
-                        })
-                        .await;
-                        return Err(DownloadTaskError::from(AppError::Integrity(reason)));
-                    }
+                if let Ok(Some(report)) = context.backend.self_test(&model.id).await
+                    && !report.ok
+                {
+                    let reason = report
+                        .failure_reason
+                        .unwrap_or_else(|| "Model self-test failed.".to_string());
+                    let root = context.root.clone();
+                    let model = model.clone();
+                    let reason_clone = reason.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        storage::mark_incomplete_with_reason(&root, &model, &reason_clone)
+                    })
+                    .await;
+                    return Err(DownloadTaskError::from(AppError::Integrity(reason)));
                 }
 
                 let root = context.root.clone();

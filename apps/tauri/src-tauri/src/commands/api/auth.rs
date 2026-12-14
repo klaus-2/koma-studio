@@ -390,14 +390,14 @@ async fn session_api_fetch<R: Runtime>(
     require_session: bool,
     access_token: Option<String>,
 ) -> Result<ApiEnvelope, String> {
-    if require_session {
-        if let Err(error) = ensure_session_token(app, store).await {
-            return Ok(ApiEnvelope {
-                ok: false,
-                status: 0,
-                payload: Some(json!({ "error": error })),
-            });
-        }
+    if require_session
+        && let Err(error) = ensure_session_token(app, store).await
+    {
+        return Ok(ApiEnvelope {
+            ok: false,
+            status: 0,
+            payload: Some(json!({ "error": error })),
+        });
     }
 
     let target_url = string_api::api_url(app, AUTH_API_BASE, endpoint_path)?;

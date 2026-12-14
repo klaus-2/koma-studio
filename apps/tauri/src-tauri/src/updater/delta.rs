@@ -93,13 +93,13 @@ pub fn cache_verified_installer<R: Runtime>(
     if fs::create_dir_all(&cache_dir).is_err() {
         return;
     }
-    if fs::write(&target_path, bytes).is_ok() {
-        if let Ok(entries) = fs::read_dir(&cache_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path != target_path && path.is_file() {
-                    let _ = fs::remove_file(path);
-                }
+    if fs::write(&target_path, bytes).is_ok()
+        && let Ok(entries) = fs::read_dir(&cache_dir)
+    {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path != target_path && path.is_file() {
+                let _ = fs::remove_file(path);
             }
         }
     }

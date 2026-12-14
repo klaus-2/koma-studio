@@ -65,18 +65,17 @@ pub(crate) enum PythonPathPresence {
 }
 
 fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return true;
-        }
+        meta.file_type().is_symlink()
+            || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
     }
-    false
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
 }
 
 /// Validates minimum Unix permissions on an installed or staged Python binary
@@ -683,11 +682,11 @@ pub(crate) fn stage_probe_and_activate_engine(
         remove_staging_dir_logged(temp_extract_dir, "cleanup engine staging after cancel");
         return Err(RuntimeError::Message(CANCELLED_MESSAGE.to_string()));
     }
-    if let Some(parent) = engine_dir.parent() {
-        if let Err(error) = fs::create_dir_all(parent) {
-            remove_staging_dir_logged(temp_extract_dir, "rollback engine staging after parent mkdir");
-            return Err(error.into());
-        }
+    if let Some(parent) = engine_dir.parent()
+        && let Err(error) = fs::create_dir_all(parent)
+    {
+        remove_staging_dir_logged(temp_extract_dir, "rollback engine staging after parent mkdir");
+        return Err(error.into());
     }
     if let Err(error) = swap_dir_two_phase(temp_extract_dir, engine_dir) {
         remove_staging_dir_logged(temp_extract_dir, "rollback engine staging after swap error");

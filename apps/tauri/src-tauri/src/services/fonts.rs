@@ -591,10 +591,10 @@ fn file_stem(name: &str) -> String {
 }
 
 fn remove_if_exists(path: &Path) {
-    if let Err(error) = fs::remove_file(path) {
-        if error.kind() != std::io::ErrorKind::NotFound {
-            tracing::warn!(error_kind = ?error.kind(), "managed font cleanup failed");
-        }
+    if let Err(error) = fs::remove_file(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(error_kind = ?error.kind(), "managed font cleanup failed");
     }
 }
 

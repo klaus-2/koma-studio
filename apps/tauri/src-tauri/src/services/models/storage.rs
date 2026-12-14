@@ -317,24 +317,24 @@ pub fn import_onnx_model(
         }
 
         if let Err(error) = fs::rename(&staging, &target) {
-            if backup.exists() {
-                if let Err(rollback_error) = fs::rename(&backup, &target) {
-                    tracing::error!(
-                        error = %rollback_error,
-                        "ONNX installation rollback failed"
-                    );
-                }
+            if backup.exists()
+                && let Err(rollback_error) = fs::rename(&backup, &target)
+            {
+                tracing::error!(
+                    error = %rollback_error,
+                    "ONNX installation rollback failed"
+                );
             }
             return Err(error.into());
         }
 
-        if backup.exists() {
-            if let Err(error) = fs::remove_dir_all(&backup) {
-                tracing::warn!(
-                    error_kind = ?error.kind(),
-                    "old model backup cleanup was deferred"
-                );
-            }
+        if backup.exists()
+            && let Err(error) = fs::remove_dir_all(&backup)
+        {
+            tracing::warn!(
+                error_kind = ?error.kind(),
+                "old model backup cleanup was deferred"
+            );
         }
 
         Ok(DesktopInstalledModelRecord {
@@ -360,13 +360,14 @@ pub fn import_onnx_model(
     if operation.is_err() {
         remove_directory_if_exists(&staging);
 
-        if backup.exists() && !target.exists() {
-            if let Err(error) = fs::rename(&backup, &target) {
-                tracing::error!(
-                    error_kind = ?error.kind(),
-                    "ONNX backup restoration failed"
-                );
-            }
+        if backup.exists()
+            && !target.exists()
+            && let Err(error) = fs::rename(&backup, &target)
+        {
+            tracing::error!(
+                error_kind = ?error.kind(),
+                "ONNX backup restoration failed"
+            );
         }
     }
 
@@ -583,15 +584,14 @@ fn atomic_write_json<T: Serialize>(path: &Path, value: &T) -> AppResult<()> {
         Ok(())
     })();
 
-    if operation.is_err() {
-        if let Err(error) = fs::remove_file(&temporary) {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                tracing::warn!(
-                    error_kind = ?error.kind(),
-                    "temporary model manifest cleanup failed"
-                );
-            }
-        }
+    if operation.is_err()
+        && let Err(error) = fs::remove_file(&temporary)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(
+            error_kind = ?error.kind(),
+            "temporary model manifest cleanup failed"
+        );
     }
 
     operation
@@ -711,13 +711,13 @@ fn cleanup_stale_work_directories(root: &Path) -> AppResult<()> {
             .and_then(|modified| now.duration_since(modified).ok())
             .is_some_and(|age| age >= STALE_WORK_DIRECTORY_AGE);
 
-        if stale {
-            if let Err(error) = fs::remove_dir_all(entry.path()) {
-                tracing::warn!(
-                    error_kind = ?error.kind(),
-                    "stale model work directory cleanup failed"
-                );
-            }
+        if stale
+            && let Err(error) = fs::remove_dir_all(entry.path())
+        {
+            tracing::warn!(
+                error_kind = ?error.kind(),
+                "stale model work directory cleanup failed"
+            );
         }
     }
 
@@ -725,13 +725,13 @@ fn cleanup_stale_work_directories(root: &Path) -> AppResult<()> {
 }
 
 fn remove_directory_if_exists(path: &Path) {
-    if let Err(error) = fs::remove_dir_all(path) {
-        if error.kind() != std::io::ErrorKind::NotFound {
-            tracing::warn!(
-                error_kind = ?error.kind(),
-                "temporary model directory cleanup failed"
-            );
-        }
+    if let Err(error) = fs::remove_dir_all(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(
+            error_kind = ?error.kind(),
+            "temporary model directory cleanup failed"
+        );
     }
 }
 
