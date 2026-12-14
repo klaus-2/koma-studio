@@ -17,7 +17,7 @@ if str(MINI_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(MINI_BACKEND_DIR))
 
 from core.config import normalize_stage_model_key  # noqa: E402
-from core.device import release_onnx_gpu_memory  # noqa: E402
+from core.device import DeviceInfo, release_onnx_gpu_memory  # noqa: E402
 from models.errors import GpuOutOfMemoryError  # noqa: E402
 from models.image_edit import (  # noqa: E402
     LOCAL_IMAGE_EDIT_MODEL_IDS,
@@ -189,7 +189,7 @@ def test_engine_missing_diffusers_dependency_and_missing_files(
 ) -> None:
     monkeypatch.setenv("KOMA_MODELS_ROOT", str(tmp_path))
     monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(
-        cuda=SimpleNamespace(is_available=lambda: False),
+        cuda=SimpleNamespace(is_available=lambda: False, is_initialized=lambda: False),
         backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
         float32="float32",
     ))
@@ -222,6 +222,9 @@ def test_engine_inference_forwards_config_restores_size_and_maps_oom(
     _populate_dummy_model_files(tmp_path, "flux2_klein_4b_gguf_q4")
 
     recorded_kwargs: dict[str, Any] = {}
+    loaded_dtypes: list[Any] = []
+    loaded_pipes: list[Any] = []
+    device_info_calls = 0
     raise_oom = False
 
     class _FakeGenerator:
@@ -240,13 +243,15 @@ def test_engine_inference_forwards_config_restores_size_and_maps_oom(
         def __exit__(self, *_args: object) -> None:
             return None
 
+    cuda_cleanup_calls: list[str] = []
     fake_torch = SimpleNamespace(
         cuda=SimpleNamespace(
             is_available=lambda: True,
+            is_initialized=lambda: True,
             is_bf16_supported=lambda: True,
             mem_get_info=lambda _idx=0: (10 * 1024**3, 12 * 1024**3),
-            empty_cache=lambda: None,
-            ipc_collect=lambda: None,
+            empty_cache=lambda: cuda_cleanup_calls.append("empty_cache"),
+            ipc_collect=lambda: cuda_cleanup_calls.append("ipc_collect"),
         ),
         backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
         bfloat16="bfloat16",
@@ -257,6 +262,9 @@ def test_engine_inference_forwards_config_restores_size_and_maps_oom(
     )
 
     class _FakePipe:
+        def __init__(self) -> None:
+            self.model_offloaded = False
+
         def enable_vae_slicing(self) -> None:
             return None
 
@@ -264,7 +272,7 @@ def test_engine_inference_forwards_config_restores_size_and_maps_oom(
             return None
 
         def enable_model_cpu_offload(self) -> None:
-            return None
+            self.model_offloaded = True
 
         def __call__(
             self,
@@ -299,8 +307,11 @@ def test_engine_inference_forwards_config_restores_size_and_maps_oom(
 
     class _FakeKleinPipe:
         @classmethod
-        def from_pretrained(cls, _path: str, **_kwargs: Any) -> _FakePipe:
-            return _FakePipe()
+        def from_pretrained(cls, _path: str, **kwargs: Any) -> _FakePipe:
+            loaded_dtypes.append(kwargs.get("torch_dtype"))
+            pipe = _FakePipe()
+            loaded_pipes.append(pipe)
+            return pipe
 
     fake_diffusers = SimpleNamespace(
         GGUFQuantizationConfig=lambda compute_dtype: {"compute_dtype": compute_dtype},
@@ -308,8 +319,26 @@ def test_engine_inference_forwards_config_restores_size_and_maps_oom(
         Flux2KleinPipeline=_FakeKleinPipe,
     )
 
+    import models.image_edit.factory as image_edit_factory
+
+    def _fake_cuda_device_info() -> DeviceInfo:
+        nonlocal device_info_calls
+        device_info_calls += 1
+        return DeviceInfo(
+            name="Fake CUDA 12GB",
+            has_gpu=True,
+            onnx_provider="CUDAExecutionProvider",
+            available_onnx_providers=("CUDAExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=12.0,
+            ordinal=None,
+            acceleration_profile="nvidia-cuda",
+            torch_gpu_available=True,
+            onnx_gpu_available=True,
+        )
+
     monkeypatch.setitem(sys.modules, "torch", fake_torch)
     monkeypatch.setitem(sys.modules, "diffusers", fake_diffusers)
+    monkeypatch.setattr(image_edit_factory, "get_device_info", _fake_cuda_device_info)
 
     engine = get_local_image_edit_engine("local_image_edit:flux2_klein_4b_gguf_q4")
     assert get_local_image_edit_cache_size() == 1
@@ -326,7 +355,13 @@ def test_engine_inference_forwards_config_restores_size_and_maps_oom(
     assert recorded_kwargs["num_inference_steps"] == 6
     assert recorded_kwargs["guidance_scale"] == 1.5
     assert recorded_kwargs["seed"] == 77
+    assert device_info_calls >= 1
+    assert loaded_dtypes == ["bfloat16"]
+    assert loaded_pipes[-1].model_offloaded is True
+    assert "empty_cache" in cuda_cleanup_calls
+    assert "ipc_collect" in cuda_cleanup_calls
 
+    cuda_cleanup_calls.clear()
     raise_oom = True
     with pytest.raises(GpuOutOfMemoryError):
         engine.edit_image_sync(
@@ -334,9 +369,13 @@ def test_engine_inference_forwards_config_restores_size_and_maps_oom(
             mode="clean",
             regions=[],
         )
+    assert "empty_cache" in cuda_cleanup_calls
+    assert "ipc_collect" in cuda_cleanup_calls
 
+    cuda_cleanup_calls.clear()
     release_onnx_gpu_memory()
     assert get_local_image_edit_cache_size() == 0
+    assert cuda_cleanup_calls == ["empty_cache", "ipc_collect"]
 
 
 def test_flux2_klein_uses_precomputed_embeds_only_for_plain_clean(
@@ -366,11 +405,13 @@ def test_flux2_klein_uses_precomputed_embeds_only_for_plain_clean(
         def manual_seed(self, seed: int) -> _FakeGenerator:
             return self
 
+    cuda_cleanup_calls: list[str] = []
     fake_torch = SimpleNamespace(
         cuda=SimpleNamespace(
             is_available=lambda: False,
-            empty_cache=lambda: None,
-            ipc_collect=lambda: None,
+            is_initialized=lambda: False,
+            empty_cache=lambda: cuda_cleanup_calls.append("empty_cache"),
+            ipc_collect=lambda: cuda_cleanup_calls.append("ipc_collect"),
         ),
         backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
         float32="float32",
@@ -434,6 +475,7 @@ def test_flux2_klein_uses_precomputed_embeds_only_for_plain_clean(
     assert pipe_calls[-1]["prompt_embeds"] is None
     assert isinstance(pipe_calls[-1]["prompt"], str)
     clear_image_edit_cache()
+    assert cuda_cleanup_calls == []
 
 
 @pytest.mark.asyncio
@@ -616,23 +658,41 @@ def test_new_4gb_and_8gb_models_load_with_expected_schedulers_and_offload(
         QwenImageTransformer2DModel=SimpleNamespace(from_single_file=lambda *a, **kw: "qwen-tr"),
         QwenImageEditPlusPipeline=_FakeQwenPipeline,
     )
+    cuda_cleanup_calls: list[str] = []
     fake_torch = SimpleNamespace(
         cuda=SimpleNamespace(
             is_available=lambda: True,
+            is_initialized=lambda: True,
             is_bf16_supported=lambda: False,
             mem_get_info=lambda _idx=0: (4 * 1024**3, 4 * 1024**3),
-            empty_cache=lambda: None,
-            ipc_collect=lambda: None,
+            empty_cache=lambda: cuda_cleanup_calls.append("empty_cache"),
+            ipc_collect=lambda: cuda_cleanup_calls.append("ipc_collect"),
         ),
         device=lambda name: f"device:{name}",
         float16="float16",
         bfloat16="bfloat16",
         float32="float32",
     )
+    import models.image_edit.engine as engine_mod
+    from models.image_edit.engine import _load_diffusers_pipeline
+
     monkeypatch.setitem(sys.modules, "diffusers", fake_diffusers)
     monkeypatch.setitem(sys.modules, "torch", fake_torch)
-
-    from models.image_edit.engine import _load_diffusers_pipeline
+    monkeypatch.setattr(
+        engine_mod,
+        "get_device_info",
+        lambda: DeviceInfo(
+            name="Fake CUDA 4GB",
+            has_gpu=True,
+            onnx_provider="CUDAExecutionProvider",
+            available_onnx_providers=("CUDAExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=4.0,
+            ordinal=None,
+            acceleration_profile="nvidia-cuda",
+            torch_gpu_available=True,
+            onnx_gpu_available=True,
+        ),
+    )
 
     _populate_dummy_model_files(tmp_path, "magicbrush_lcm")
     pipe_lcm, _, _ = _load_diffusers_pipeline(LOCAL_IMAGE_EDIT_SPECS["magicbrush_lcm"], tmp_path / "magicbrush_lcm")
@@ -683,6 +743,8 @@ def test_new_4gb_and_8gb_models_load_with_expected_schedulers_and_offload(
     _populate_dummy_model_files(tmp_path, "longcat_image_edit_turbo")
     pipe_lc, _, _ = _load_diffusers_pipeline(LOCAL_IMAGE_EDIT_SPECS["longcat_image_edit_turbo"], tmp_path / "longcat_image_edit_turbo")
     assert pipe_lc.seq_offloaded is True
+    assert cuda_cleanup_calls.count("empty_cache") == 7
+    assert cuda_cleanup_calls.count("ipc_collect") == 7
 
 
 def test_longcat_aio_prompt_capped_and_error_detail_preserves_type(
@@ -701,11 +763,13 @@ def test_longcat_aio_prompt_capped_and_error_detail_preserves_type(
     monkeypatch.setenv("KOMA_MODELS_ROOT", str(tmp_path))
     _populate_dummy_model_files(tmp_path, "flux2_klein_4b_gguf_q2")
 
+    cuda_cleanup_calls: list[str] = []
     fake_torch = SimpleNamespace(
         cuda=SimpleNamespace(
             is_available=lambda: False,
-            empty_cache=lambda: None,
-            ipc_collect=lambda: None,
+            is_initialized=lambda: False,
+            empty_cache=lambda: cuda_cleanup_calls.append("empty_cache"),
+            ipc_collect=lambda: cuda_cleanup_calls.append("ipc_collect"),
         ),
         backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
         float32="float32",
@@ -727,6 +791,7 @@ def test_longcat_aio_prompt_capped_and_error_detail_preserves_type(
             LOCAL_IMAGE_EDIT_SPECS["flux2_klein_4b_gguf_q2"],
             tmp_path / "flux2_klein_4b_gguf_q2",
         )
+    assert cuda_cleanup_calls == []
 
 
 @pytest.mark.asyncio
