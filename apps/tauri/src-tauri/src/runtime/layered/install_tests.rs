@@ -197,6 +197,11 @@ fn list_layered_artifact_options_reports_order_sizes_installed_and_recommended()
     let cpu_python = cpu_dir.join("python").join("python.exe");
     fs::create_dir_all(cpu_python.parent().unwrap()).unwrap();
     fs::write(&cpu_python, b"fake-python").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&cpu_python, fs::Permissions::from_mode(0o755)).unwrap();
+    }
 
     let options = list_layered_artifact_options(dir.path(), &manifest, Some("nvidia-cuda"));
     assert_eq!(options.len(), 2);

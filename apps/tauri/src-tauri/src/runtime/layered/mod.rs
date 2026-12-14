@@ -1,3 +1,4 @@
+pub(crate) mod engine_stage;
 pub mod gc;
 pub mod install;
 pub mod manifest;
@@ -5,13 +6,17 @@ pub mod overlay;
 pub mod reconcile;
 pub mod tar_zst;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Runtime};
 
 use crate::runtime::shared::RuntimeError;
 
 use self::{
+    engine_stage::{
+        PythonPathPresence, PythonProbeConfig, inspect_python_executable_in_engine,
+        probe_python_binary_raw,
+    },
     manifest::{
         engine_install_dir, overlay_install_dir, read_layered_state, runtimes_root_dir,
         validate_safe_subpath, write_layered_state,
@@ -31,12 +36,16 @@ pub struct ActiveLayeredRuntime {
     pub overlay_dir: PathBuf,
 }
 
-pub fn resolve_active_layered_runtime<R: Runtime>(
-    app: &AppHandle<R>,
+fn resolve_active_layered_runtime_core<FSeed>(
+    runtimes_root: &Path,
     expected_profile: Option<&str>,
-) -> Result<Option<ActiveLayeredRuntime>, RuntimeError> {
-    let runtimes_root = runtimes_root_dir(app)?;
-    let Some(mut state) = read_layered_state(&runtimes_root)? else {
+    seed_bundled_overlay: FSeed,
+    probe_config: Option<&PythonProbeConfig>,
+) -> Result<Option<ActiveLayeredRuntime>, RuntimeError>
+where
+    FSeed: FnOnce() -> Result<Option<String>, RuntimeError>,
+{
+    let Some(mut state) = read_layered_state(runtimes_root)? else {
         return Ok(None);
     };
 
@@ -48,7 +57,7 @@ pub fn resolve_active_layered_runtime<R: Runtime>(
     }
 
     let engine_dir = engine_install_dir(
-        &runtimes_root,
+        runtimes_root,
         &state.engine_abi,
         &state.engine_version,
         &state.active_profile,
@@ -60,18 +69,27 @@ pub fn resolve_active_layered_runtime<R: Runtime>(
         return Ok(None);
     }
     let python_rel = validate_safe_subpath(&state.python_entry)?;
-    let python_bin = engine_dir.join(python_rel);
-    if !python_bin.is_file() {
-        return Ok(None);
+    let python_bin = match inspect_python_executable_in_engine(&engine_dir, &python_rel, true)? {
+        PythonPathPresence::Present(path) => path,
+        PythonPathPresence::Missing => return Ok(None),
+    };
+    if let Some(config) = probe_config {
+        probe_python_binary_raw(&engine_dir, &python_bin, config, || false)?;
     }
 
-    let mut overlay_dir = overlay_install_dir(&runtimes_root, &state.active_overlay_hash)?;
+    let mut overlay_dir = overlay_install_dir(runtimes_root, &state.active_overlay_hash)?;
     if !is_overlay_dir_valid(&overlay_dir, "app.py", &[]) {
-        if let Some(seeded_hash) = ensure_bundled_overlay_seeded(app, &runtimes_root)? {
-            let seeded_dir = overlay_install_dir(&runtimes_root, &seeded_hash)?;
+        if let Some(seeded_hash) = seed_bundled_overlay()? {
+            let seeded_dir = overlay_install_dir(runtimes_root, &seeded_hash)?;
             if is_overlay_dir_valid(&seeded_dir, "app.py", &[]) {
                 state.active_overlay_hash = seeded_hash;
-                let _ = write_layered_state(&runtimes_root, &state);
+                if let Err(error) = write_layered_state(runtimes_root, &state) {
+                    tracing::warn!(
+                        runtimes_root = %runtimes_root.display(),
+                        error = %error,
+                        "failed to persist seeded bundled overlay hash in layered-state.json"
+                    );
+                }
                 overlay_dir = seeded_dir;
             } else {
                 return Ok(None);
@@ -96,4 +114,52 @@ pub fn resolve_active_layered_runtime<R: Runtime>(
         engine_dir,
         overlay_dir,
     }))
+}
+
+pub(crate) fn resolve_active_layered_runtime_in<FSeed>(
+    runtimes_root: &Path,
+    expected_profile: Option<&str>,
+    seed_bundled_overlay: FSeed,
+    probe_config: &PythonProbeConfig,
+) -> Result<Option<ActiveLayeredRuntime>, RuntimeError>
+where
+    FSeed: FnOnce() -> Result<Option<String>, RuntimeError>,
+{
+    resolve_active_layered_runtime_core(
+        runtimes_root,
+        expected_profile,
+        seed_bundled_overlay,
+        Some(probe_config),
+    )
+}
+
+/// Fast metadata-only resolution (no subprocess probe, no overlay extraction).
+/// Used on post-cancellation rollback so cancelling an install returns
+/// immediately without spawning a 15-second probe.
+pub(crate) fn resolve_active_layered_runtime_without_probe_in(
+    runtimes_root: &Path,
+    expected_profile: Option<&str>,
+) -> Result<Option<ActiveLayeredRuntime>, RuntimeError> {
+    resolve_active_layered_runtime_core(runtimes_root, expected_profile, || Ok(None), None)
+}
+
+pub(crate) fn resolve_active_layered_runtime_without_probe<R: Runtime>(
+    app: &AppHandle<R>,
+    expected_profile: Option<&str>,
+) -> Result<Option<ActiveLayeredRuntime>, RuntimeError> {
+    let runtimes_root = runtimes_root_dir(app)?;
+    resolve_active_layered_runtime_without_probe_in(&runtimes_root, expected_profile)
+}
+
+pub fn resolve_active_layered_runtime<R: Runtime>(
+    app: &AppHandle<R>,
+    expected_profile: Option<&str>,
+) -> Result<Option<ActiveLayeredRuntime>, RuntimeError> {
+    let runtimes_root = runtimes_root_dir(app)?;
+    resolve_active_layered_runtime_in(
+        &runtimes_root,
+        expected_profile,
+        || ensure_bundled_overlay_seeded(app, &runtimes_root),
+        &PythonProbeConfig::default(),
+    )
 }
