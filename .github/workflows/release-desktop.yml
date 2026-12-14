@@ -258,7 +258,7 @@ jobs:
             platform: linux
             bundles: "appimage deb"
             artifact: koma-tauri-linux-x64
-          - os: macos-latest
+          - os: macos-15
             platform: mac
             bundles: "dmg app"
             artifact: koma-tauri-macos-arm64
@@ -276,7 +276,7 @@ jobs:
         if: matrix.platform == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf pkg-config
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf pkg-config xvfb xdotool
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -389,6 +389,45 @@ jobs:
           mkdir -p release-upload-bin
           tar -czf "release-upload-bin/KOMA-Studio_${VERSION}_aarch64.dSYM.tar.gz" \
             -C "$STAGE" koma-studio-v2.dSYM
+      - name: Smoke-test Windows package (offline launches, arch, overlay)
+        if: matrix.platform == 'win'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/release/smoke-desktop.mjs --mode offline --target binary --runs 2 --duration-sec 20 --evidence-file smoke-evidence/win-binary-offline.json
+      - name: Smoke-test Windows CPU runtime (online install -> cached offline reopen)
+        if: matrix.platform == 'win'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/release/smoke-desktop.mjs --mode online-cache --target binary --duration-sec 20 --online-timeout-sec 480 --evidence-file smoke-evidence/win-binary-online-cache.json
+      - name: Smoke-test Linux AppImage under Xvfb (extracted inspection, offline launches + online CPU cache)
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          xvfb-run -a node scripts/release/smoke-desktop.mjs --mode offline --target appimage --runs 2 --duration-sec 20 --evidence-file smoke-evidence/linux-appimage-offline.json
+          xvfb-run -a node scripts/release/smoke-desktop.mjs --mode online-cache --target appimage --duration-sec 20 --online-timeout-sec 480 --evidence-file smoke-evidence/linux-appimage-online-cache.json
+      - name: Smoke-test macOS mounted DMG .app (4 offline launches >=60s, arm64, overlay, otool, codesign)
+        if: matrix.platform == 'mac'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/release/smoke-desktop.mjs --mode offline --target dmg --runs 4 --duration-sec 60 --evidence-file smoke-evidence/mac-dmg-offline.json
+      - name: Smoke-test macOS CPU runtime from mounted DMG (online install -> cached offline reopen)
+        if: matrix.platform == 'mac'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/release/smoke-desktop.mjs --mode online-cache --target dmg --duration-sec 30 --online-timeout-sec 480 --evidence-file smoke-evidence/mac-dmg-online-cache.json
+      - name: Upload desktop smoke evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: koma-smoke-evidence-${{ matrix.platform }}
+          path: smoke-evidence/*
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Stage native installers & generate Zstd binary deltas
         shell: bash
         env:
@@ -406,19 +445,21 @@ jobs:
 
           const bundleDir = path.resolve("apps/tauri/src-tauri/target/release/bundle");
           const binOut = path.resolve("release-upload-bin");
+          const debOut = path.resolve("release-upload-deb");
           const metaOut = path.resolve("release-upload-meta");
           const prevDir = path.resolve("prev-release-bin");
           fs.mkdirSync(binOut, { recursive: true });
+          fs.mkdirSync(debOut, { recursive: true });
           fs.mkdirSync(metaOut, { recursive: true });
           fs.mkdirSync(prevDir, { recursive: true });
 
-          const copyMatches = (subDir, predicate) => {
+          const copyMatches = (subDir, predicate, targetDir = binOut) => {
             const dir = path.join(bundleDir, subDir);
             if (!fs.existsSync(dir)) return [];
             const copied = [];
             for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
               if (!entry.isFile() || !predicate(entry.name)) continue;
-              const dest = path.join(binOut, entry.name);
+              const dest = path.join(targetDir, entry.name);
               fs.copyFileSync(path.join(dir, entry.name), dest);
               copied.push(dest);
             }
@@ -454,7 +495,8 @@ jobs:
             }
           } else if (platform === "linux") {
             const appImages = copyMatches("appimage", (n) => n.endsWith(".AppImage"));
-            copyMatches("deb", (n) => n.endsWith(".deb"));
+            // Stage .deb separately so it is only attested and uploaded after clean-runner smoke-deb passes.
+            copyMatches("deb", (n) => n.endsWith(".deb"), debOut);
             if (appImages[0]) {
               deltaCandidates.push({
                 pattern: "*.AppImage",
@@ -565,5 +607,78 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: release-upload-bin/*
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload Linux .deb for clean-runner smoke verification
+        if: matrix.platform == 'linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: koma-linux-deb-staging
+          path: release-upload-deb/*.deb
+          if-no-files-found: error
+          retention-days: 1
+
+  smoke-deb:
+    name: Smoke-test Linux .deb (clean runner)
+    needs: [prepare, build-native]
+    if: needs.prepare.outputs.build_native == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@v8
+        with:
+          name: koma-linux-deb-staging
+          path: deb-staging
+      - name: Install Xvfb smoke display tools only (no -dev build deps)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xdotool
+      - name: Install .deb in clean runner and run desktop smoke under Xvfb
+        id: verify_deb
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t DEBS < <(find deb-staging -maxdepth 2 -type f -name '*.deb' | sort)
+          if [ "${#DEBS[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly 1 staged .deb package under deb-staging, found ${#DEBS[@]}: ${DEBS[*]:-(none)}"
+            exit 1
+          fi
+          DEB_FILE="$(realpath "${DEBS[0]}")"
+          echo "deb_file=$DEB_FILE" >> "$GITHUB_OUTPUT"
+          sudo apt-get install -y "$DEB_FILE"
+          xvfb-run -a node scripts/release/smoke-desktop.mjs --mode offline --target deb --deb "$DEB_FILE" --runs 2 --duration-sec 20 --evidence-file smoke-evidence/linux-deb-offline.json
+      - name: Upload Linux .deb smoke evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: koma-smoke-evidence-linux-deb
+          path: smoke-evidence/*
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Attest verified Linux .deb package
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ${{ steps.verify_deb.outputs.deb_file }}
+      - name: Upload verified Linux .deb to draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          DEB_FILE: ${{ steps.verify_deb.outputs.deb_file }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$DEB_FILE" ] || [ ! -f "$DEB_FILE" ]; then
+            echo "::error::Verified .deb file missing: ${DEB_FILE:-<empty>}"
+            exit 1
+          fi
+          gh release upload "$TAG" "$DEB_FILE" --clobber
+      - uses: actions/upload-artifact@v7
+        with:
+          name: koma-tauri-linux-x64-deb
+          path: ${{ steps.verify_deb.outputs.deb_file }}
           if-no-files-found: error
           retention-days: 14

@@ -56,6 +56,9 @@ jobs:
               - 'apps/tauri/tsconfig*.json'
               - 'apps/tauri/tests/**'
               - 'apps/tauri/e2e/**'
+              - 'scripts/release/**'
+              - '.github/workflows/ci.yml'
+              - '.github/workflows/release-desktop.yml'
             auth:
               - 'apps/auth-server/**'
               - 'packages/types/**'
@@ -70,6 +73,8 @@ jobs:
             python:
               - 'packages/mini-backend/**'
               - 'scripts/release/build-backend-overlay.mjs'
+              - 'scripts/release/build-engine-base.mjs'
+              - '.github/workflows/ci.yml'
             discord_bot:
               - 'apps/discord-support-bot/**'
             bug_report_server:
@@ -356,6 +361,58 @@ jobs:
       - name: Install mini-backend test dependencies
         run: python -m pip install -r packages/mini-backend/requirements-test.txt
       - name: Unit tests (Windows)
+        run: python -m pytest packages/mini-backend -q
+      - name: Offline manifest & static model checks
+        run: |
+          python packages/mini-backend/scripts/generate_model_asset_manifest.py --check-offline
+          python packages/mini-backend/scripts/validate_all_models.py --static
+
+  tauri-rust-macos:
+    name: Tauri Rust macOS arm64 (clippy · test · IPC #61)
+    needs: changes
+    if: ${{ needs.changes.outputs.tauri == 'true' }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/tauri/src-tauri -> target
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Sync bundled Python backend overlay resource
+        run: node scripts/release/build-backend-overlay.mjs --sync-tauri-resource
+      - name: Clippy
+        run: cargo clippy --locked --manifest-path apps/tauri/src-tauri/Cargo.toml --all-targets -- -D warnings
+      - name: Unit tests
+        run: cargo test --locked --manifest-path apps/tauri/src-tauri/Cargo.toml --lib
+      - name: WebKit IPC cancellation harness (#61)
+        run: cargo run --locked --release --manifest-path apps/tauri/src-tauri/Cargo.toml --example macos_ipc_cancel
+
+  mini-backend-macos:
+    name: Mini-backends macOS arm64 (Python)
+    needs: changes
+    if: ${{ needs.changes.outputs.python == 'true' }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packages/mini-backend/requirements.txt
+      - name: Byte-compile all sources
+        run: python -m compileall -q packages/mini-backend
+      - name: Install mini-backend macOS Apple Silicon dependencies
+        run: python -m pip install -r packages/mini-backend/requirements-macos-apple-silicon.txt
+      - name: Install mini-backend test dependencies
+        run: python -m pip install -r packages/mini-backend/requirements-test.txt
+      - name: Unit tests (macOS arm64)
         run: python -m pytest packages/mini-backend -q
       - name: Offline manifest & static model checks
         run: |
