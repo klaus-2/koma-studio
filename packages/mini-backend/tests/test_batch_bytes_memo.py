@@ -258,21 +258,33 @@ async def test_results_unchanged_by_memo(
 async def test_memo_released_after_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _count_reads(monkeypatch)
+    calls = _count_reads(monkeypatch)
     _stub_stages(monkeypatch, [])
-    observed: list[bytes | None] = []
+    png = _png_bytes()
+    states_by_index: dict[int, orchestrator._ImageState] = {}
+    populated_indices: set[int] = set()
     original_to_item = orchestrator.BatchOrchestrator._to_item_result
 
     def spy_to_item(
         self: BatchOrchestrator, state: orchestrator._ImageState
     ) -> object:
-        observed.append(state.bytes_memo)
+        states_by_index[state.task.index] = state
+        if state.bytes_memo == png:
+            populated_indices.add(state.task.index)
         return original_to_item(self, state)
 
     monkeypatch.setattr(orchestrator.BatchOrchestrator, "_to_item_result", spy_to_item)
 
-    await BatchOrchestrator(_config(neighbor=True), asyncio.Event()).run(
-        _tasks(2, _png_bytes())
+    outcome = await BatchOrchestrator(_config(neighbor=True), asyncio.Event()).run(
+        _tasks(2, png)
     )
 
-    assert observed == [None, None]
+    assert outcome.report.succeeded == 2
+    assert sorted(states_by_index) == [0, 1]
+    assert populated_indices == {0, 1}
+    assert {index: state.bytes_memo for index, state in states_by_index.items()} == {
+        0: None,
+        1: None,
+    }
+    assert sorted(calls[:2]) == ["page-0.png", "page-1.png"]
+    assert sorted(calls[2:]) == ["page-0.png", "page-1.png"]
