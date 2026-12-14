@@ -1,23 +1,35 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { buildBackendOverlay } from "./build-backend-overlay.mjs";
 import { createVerifiedZstdDelta } from "./build-delta.mjs";
 import {
+  LOCAL_API_SESSION_HEADER,
   PROFILES_BY_PLATFORM,
   buildRelocatedHealthEnv,
   computeEngineInputHash,
+  evaluateReadyResponse,
+  formatRelocatedSessionSmokeLog,
   isEngineLedgerCacheHit,
+  parseListeningEventLine,
   parsePackageValidationOutput,
   pruneEngineBloat,
+  redactSessionSecrets,
   runRelocatedPackageValidation,
+  runRelocatedSessionSmoke,
+  stopChildProcess,
+  validateDeviceInfoPayload,
   validateEngineProfiles,
+  validateHealthResponse,
 } from "./build-engine-base.mjs";
 import { computeContentTreeHash } from "./hash-tree.mjs";
 import { signMinisignWithVersion, verifyTauriMinisignFile } from "./minisign.mjs";
@@ -377,7 +389,29 @@ test("validateEngineProfiles rejects invalid, duplicate, and unpublished platfor
   );
 });
 
-test("buildRelocatedHealthEnv passes profile and disables physical GPU probe for packaging smoke", () => {
+test("buildRelocatedHealthEnv defaults to PORT=0, ephemeral secret, and disables physical GPU probe", () => {
+  const defaultEnv = buildRelocatedHealthEnv({
+    overlayDir: "/tmp/overlay",
+    profile: "cpu",
+    baseEnv: {
+      PATH: "/usr/bin",
+      KOMA_ALLOW_UNAUTHENTICATED_LOCAL_API: "1",
+      KOMA_RUNTIME_FALLBACK_REASON: "stale_reason",
+      MINI_BACKEND_FORCE_DEVICE: "gpu",
+    },
+  });
+  const secondEnv = buildRelocatedHealthEnv({
+    overlayDir: "/tmp/overlay",
+    profile: "cpu",
+    baseEnv: { PATH: "/usr/bin" },
+  });
+  assert.equal(defaultEnv.PORT, "0");
+  assert.equal(defaultEnv.KOMA_ALLOW_UNAUTHENTICATED_LOCAL_API, "0");
+  assert.equal(defaultEnv.KOMA_RUNTIME_FALLBACK_REASON, undefined);
+  assert.equal(defaultEnv.MINI_BACKEND_FORCE_DEVICE, undefined);
+  assert.ok(defaultEnv.KOMA_LOCAL_API_SESSION_SECRET.length >= 32);
+  assert.notEqual(defaultEnv.KOMA_LOCAL_API_SESSION_SECRET, secondEnv.KOMA_LOCAL_API_SESSION_SECRET);
+
   const env = buildRelocatedHealthEnv({
     overlayDir: "/tmp/overlay",
     port: 18888,
@@ -765,5 +799,902 @@ test("published matrix reconciles with CI workflow, dev catalog, and mini-backen
         ),
       ),
     /windows-directml/,
+  );
+});
+
+test("listening event parser and health/ready/device validators enforce session contracts", () => {
+  assert.equal(parseListeningEventLine('{"event":"listening","port":54321}'), 54321);
+  assert.equal(parseListeningEventLine('  {"event": "listening", "port": 8001}  '), 8001);
+  assert.equal(parseListeningEventLine('{"event":"listening","port":0}'), null);
+  assert.equal(parseListeningEventLine('{"event":"listening","port":70000}'), null);
+  assert.equal(parseListeningEventLine('{"event":"listening","port":"8001"}'), null);
+  assert.equal(parseListeningEventLine('{"event":"starting","port":8001}'), null);
+  assert.equal(parseListeningEventLine("INFO: Uvicorn running on http://127.0.0.1:8001"), null);
+
+  assert.deepEqual(validateHealthResponse({ status: 200, body: { healthy: true } }), { healthy: true });
+  assert.throws(() => validateHealthResponse({ status: 401, body: {} }), /rejected session credentials/);
+  assert.throws(() => validateHealthResponse({ status: 403, body: {} }), /rejected session credentials/);
+  assert.throws(() => validateHealthResponse({ status: 200, body: { ok: true } }), /wrong process/);
+
+  assert.deepEqual(
+    evaluateReadyResponse({
+      status: 503,
+      body: { ready: false, warmup: { status: "warming", profile: "cpu" } },
+    }),
+    { state: "retry", reason: "warming" },
+  );
+  assert.equal(
+    evaluateReadyResponse({
+      status: 200,
+      body: { ready: true, warmup: { status: "skipped", profile: "cpu" } },
+      allowSkipped: true,
+    }).state,
+    "ready",
+  );
+  assert.equal(
+    evaluateReadyResponse({
+      status: 200,
+      body: { ready: true, warmup: { status: "ready", profile: "cpu" } },
+      allowSkipped: false,
+    }).state,
+    "ready",
+  );
+  assert.throws(
+    () =>
+      evaluateReadyResponse({
+        status: 200,
+        body: { ready: true, warmup: { status: "skipped", profile: "cpu" } },
+        allowSkipped: false,
+      }),
+    /skipped/,
+  );
+  assert.throws(
+    () =>
+      evaluateReadyResponse({
+        status: 200,
+        body: { ready: true, warmup: { status: "idle", profile: "cpu" } },
+      }),
+    /idle/,
+  );
+  assert.throws(
+    () =>
+      evaluateReadyResponse({
+        status: 200,
+        body: { ready: true, warmup: { status: "failed", error: "ort init crashed" } },
+      }),
+    /ort init crashed/,
+  );
+  assert.throws(
+    () => evaluateReadyResponse({ status: 503, body: "<html>service unavailable</html>" }),
+    /unexpected HTTP 503/,
+  );
+  assert.throws(() => evaluateReadyResponse({ status: 403, body: {} }), /rejected session credentials/);
+
+  const cpuPayload = {
+    name: "CPU (forced)",
+    has_gpu: false,
+    provider: "CPUExecutionProvider",
+    available_providers: ["CPUExecutionProvider"],
+    profile: "cpu",
+    fallback_reason: null,
+  };
+  assert.equal(validateDeviceInfoPayload(cpuPayload, "cpu").profile, "cpu");
+  assert.throws(
+    () => validateDeviceInfoPayload({ ...cpuPayload, available_providers: ["CUDAExecutionProvider"] }, "cpu"),
+    /not listed in available_providers/,
+  );
+  assert.throws(
+    () => validateDeviceInfoPayload({ ...cpuPayload, fallback_reason: "onnx_cuda_provider_unavailable" }, "cpu"),
+    /unexpected fallback_reason/,
+  );
+
+  // Non-CPU engine on a headless runner: coherent CPU fallback reason is accepted; fatal DLL fallback is rejected.
+  assert.equal(
+    validateDeviceInfoPayload(
+      {
+        name: "NVIDIA CUDA",
+        has_gpu: false,
+        provider: "CPUExecutionProvider",
+        available_providers: ["CPUExecutionProvider"],
+        profile: "nvidia-cuda",
+        active_profile: "cpu",
+        fallback_reason: "onnx_cuda_provider_unavailable",
+      },
+      "nvidia-cuda",
+    ).fallback_reason,
+    "onnx_cuda_provider_unavailable",
+  );
+  // Coherent active GPU profiles and partial GPU (Apple MPS Torch + CPU ONNX / DirectML -> WebGPU).
+  assert.equal(
+    validateDeviceInfoPayload(
+      {
+        name: "NVIDIA RTX 4070",
+        has_gpu: true,
+        provider: "CUDAExecutionProvider",
+        available_providers: ["CUDAExecutionProvider", "CPUExecutionProvider"],
+        profile: "nvidia-cuda",
+        fallback_reason: null,
+      },
+      "nvidia-cuda",
+    ).provider,
+    "CUDAExecutionProvider",
+  );
+  assert.equal(
+    validateDeviceInfoPayload(
+      {
+        name: "Apple Silicon GPU",
+        has_gpu: true,
+        provider: "CPUExecutionProvider",
+        available_providers: ["CPUExecutionProvider"],
+        profile: "apple-mps",
+        fallback_reason: "coreml_only_for_onnx",
+      },
+      "apple-mps",
+    ).fallback_reason,
+    "coreml_only_for_onnx",
+  );
+  assert.equal(
+    validateDeviceInfoPayload(
+      {
+        name: "Windows GPU (WebGPU)",
+        has_gpu: true,
+        provider: "WebGpuExecutionProvider",
+        available_providers: ["WebGpuExecutionProvider", "CPUExecutionProvider"],
+        profile: "windows-directml",
+        fallback_reason: "onnx_directml_fallback_to_webgpu",
+      },
+      "windows-directml",
+    ).provider,
+    "WebGpuExecutionProvider",
+  );
+  assert.equal(
+    validateDeviceInfoPayload(
+      {
+        name: "NVIDIA RTX 4070",
+        has_gpu: true,
+        provider: "CUDAExecutionProvider",
+        available_providers: ["CUDAExecutionProvider", "CPUExecutionProvider"],
+        profile: "nvidia-tensorrt",
+        active_profile: "nvidia-cuda",
+        fallback_reason: "onnx_tensorrt_provider_unavailable",
+      },
+      "nvidia-tensorrt",
+    ).active_profile,
+    "nvidia-cuda",
+  );
+
+  // Contradictory GPU/CPU mixtures and provider-vs-fallback_reason contradictions must be rejected.
+  assert.throws(
+    () =>
+      validateDeviceInfoPayload(
+        {
+          name: "NVIDIA RTX 4070",
+          has_gpu: true,
+          provider: "CUDAExecutionProvider",
+          available_providers: ["CUDAExecutionProvider", "CPUExecutionProvider"],
+          profile: "nvidia-cuda",
+          fallback_reason: "onnx_cuda_provider_unavailable",
+        },
+        "nvidia-cuda",
+      ),
+    /contradictory fallback_reason="onnx_cuda_provider_unavailable" while primary GPU provider "CUDAExecutionProvider" is active/,
+  );
+  assert.throws(
+    () =>
+      validateDeviceInfoPayload(
+        {
+          name: "Windows GPU (DirectML)",
+          has_gpu: true,
+          provider: "DmlExecutionProvider",
+          available_providers: ["DmlExecutionProvider", "CPUExecutionProvider"],
+          profile: "windows-directml",
+          fallback_reason: "onnx_directml_provider_unavailable",
+        },
+        "windows-directml",
+      ),
+    /contradictory fallback_reason="onnx_directml_provider_unavailable"/,
+  );
+  assert.throws(
+    () =>
+      validateDeviceInfoPayload(
+        {
+          name: "Windows GPU (WebGPU)",
+          has_gpu: true,
+          provider: "WebGpuExecutionProvider",
+          available_providers: ["WebGpuExecutionProvider", "CPUExecutionProvider"],
+          profile: "windows-directml",
+          fallback_reason: "onnx_cuda_provider_unavailable",
+        },
+        "windows-directml",
+      ),
+    /incoherent fallback_reason/,
+  );
+  assert.throws(
+    () =>
+      validateDeviceInfoPayload(
+        {
+          name: "NVIDIA CUDA",
+          has_gpu: false,
+          provider: "CPUExecutionProvider",
+          available_providers: ["CPUExecutionProvider"],
+          profile: "nvidia-cuda",
+          active_profile: "cpu",
+          fallback_reason: "openvino_gpu_unavailable",
+        },
+        "nvidia-cuda",
+      ),
+    /incoherent CPU fallback_reason="openvino_gpu_unavailable"/,
+  );
+  assert.throws(
+    () =>
+      validateDeviceInfoPayload(
+        {
+          name: "NVIDIA CUDA",
+          has_gpu: false,
+          provider: "CPUExecutionProvider",
+          available_providers: ["CUDAExecutionProvider"],
+          profile: "nvidia-cuda",
+          active_profile: "cpu",
+          fallback_reason: "onnx_cuda_provider_unavailable",
+        },
+        "nvidia-cuda",
+      ),
+    /not listed in available_providers/,
+  );
+  assert.throws(
+    () =>
+      validateDeviceInfoPayload(
+        {
+          name: "NVIDIA RTX 4070",
+          has_gpu: true,
+          provider: "CUDAExecutionProvider",
+          available_providers: ["CUDAExecutionProvider", "CPUExecutionProvider"],
+          profile: "nvidia-cuda",
+          active_profile: "cpu",
+          fallback_reason: null,
+        },
+        "nvidia-cuda",
+      ),
+    /contradictory has_gpu=true with active_profile="cpu"/,
+  );
+  assert.throws(
+    () =>
+      validateDeviceInfoPayload(
+        {
+          name: "NVIDIA CUDA",
+          has_gpu: false,
+          provider: "CUDAExecutionProvider",
+          available_providers: ["CUDAExecutionProvider", "CPUExecutionProvider"],
+          profile: "nvidia-cuda",
+          active_profile: "cpu",
+          fallback_reason: "onnx_cuda_provider_unavailable",
+        },
+        "nvidia-cuda",
+      ),
+    /contradictory provider="CUDAExecutionProvider"/,
+  );
+  assert.throws(
+    () =>
+      validateDeviceInfoPayload(
+        {
+          name: "NVIDIA RTX 4070",
+          has_gpu: true,
+          provider: "CUDAExecutionProvider",
+          available_providers: ["CUDAExecutionProvider", "CPUExecutionProvider"],
+          profile: "nvidia-cuda",
+          active_profile: "windows-directml",
+          fallback_reason: null,
+        },
+        "nvidia-cuda",
+      ),
+    /contradictory active_profile="windows-directml"/,
+  );
+  assert.throws(
+    () =>
+      validateDeviceInfoPayload(
+        {
+          name: "Windows GPU (DirectML)",
+          has_gpu: true,
+          provider: "DmlExecutionProvider",
+          available_providers: ["DmlExecutionProvider", "CPUExecutionProvider"],
+          profile: "nvidia-cuda",
+          fallback_reason: null,
+        },
+        "nvidia-cuda",
+      ),
+    /incompatible GPU provider "DmlExecutionProvider"/,
+  );
+  assert.throws(
+    () =>
+      validateDeviceInfoPayload(
+        {
+          name: "NVIDIA CUDA",
+          has_gpu: false,
+          provider: "CPUExecutionProvider",
+          available_providers: ["CPUExecutionProvider"],
+          profile: "nvidia-cuda",
+          active_profile: "cpu",
+          fallback_reason: null,
+        },
+        "nvidia-cuda",
+      ),
+    /without a coherent fallback_reason/,
+  );
+  assert.throws(
+    () =>
+      validateDeviceInfoPayload(
+        {
+          name: "CPU",
+          has_gpu: false,
+          provider: "CPUExecutionProvider",
+          available_providers: ["CPUExecutionProvider"],
+          profile: "nvidia-cuda",
+          active_profile: "cpu",
+          fallback_reason: "dll_verify_failed_to_cpu",
+        },
+        "nvidia-cuda",
+      ),
+    /fatal runtime\/packaging fallback/,
+  );
+  assert.throws(
+    () => validateDeviceInfoPayload({ ...cpuPayload, profile: "cpu" }, "nvidia-cuda"),
+    /profile mismatch/,
+  );
+
+  // Arbitrary hex blobs (such as a reflected 64-char ephemeral secret) are rejected in fallback_reason.
+  const hexSecret = crypto.randomBytes(32).toString("hex");
+  assert.throws(
+    () =>
+      validateDeviceInfoPayload(
+        {
+          name: "NVIDIA CUDA",
+          has_gpu: false,
+          provider: "CPUExecutionProvider",
+          available_providers: ["CPUExecutionProvider"],
+          profile: "nvidia-cuda",
+          active_profile: "cpu",
+          fallback_reason: hexSecret,
+        },
+        "nvidia-cuda",
+      ),
+    /unknown or disallowed fallback_reason/,
+  );
+
+  // Redaction strips literal secret, session header, and env assignments — including in success logs.
+  const secret = "ephemeral-secret-token-9876543210";
+  const redacted = redactSessionSecrets(
+    `err=${secret} hdr x-koma-local-session: ${secret} json {"x-koma-local-session":"other-val"} env KOMA_LOCAL_API_SESSION_SECRET=${secret}`,
+    secret,
+  );
+  assert.equal(redacted.includes(secret), false);
+  assert.equal(redacted.includes("other-val"), false);
+  assert.match(redacted, /\[redacted\]/);
+
+  const smokeLog = formatRelocatedSessionSmokeLog(
+    {
+      profile: "nvidia-cuda",
+      validationLayer: "package",
+      hardwareValidated: false,
+      port: 54321,
+      ready: { warmup: { status: "skipped" } },
+      device: { provider: "CPUExecutionProvider", fallback_reason: hexSecret },
+    },
+    hexSecret,
+  );
+  assert.equal(smokeLog.includes(hexSecret), false, "success smoke log must redact reflected session secret");
+  assert.match(smokeLog, /fallback_reason=\[redacted\]/);
+});
+
+const isPidAlive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === "EPERM";
+  }
+};
+
+const writeFakeSessionServerScript = (dir, name, modeConfig) => {
+  const pidFile = path.join(dir, `${name}.pid`);
+  const readyCallsFile = path.join(dir, `${name}.ready-calls`);
+  const scriptPath = path.join(dir, `${name}.mjs`);
+  const source = `
+import fs from "node:fs";
+import http from "node:http";
+
+const cfg = ${JSON.stringify(modeConfig)};
+const pidFile = ${JSON.stringify(pidFile)};
+const readyCallsFile = ${JSON.stringify(readyCallsFile)};
+fs.writeFileSync(pidFile, String(process.pid), "utf8");
+
+if (cfg.mode === "premature-exit") {
+  process.stderr.write("fatal: missing native dependency\\n");
+  process.exit(cfg.exitCode ?? 42);
+}
+
+if (cfg.mode === "hang-no-listening") {
+  process.stdout.write("booting unrelated process...\\n");
+  setInterval(() => {}, 1000);
+} else {
+  const secret = process.env.KOMA_LOCAL_API_SESSION_SECRET || "";
+  const portEnv = Number(process.env.PORT ?? "-1");
+  let readyCalls = 0;
+
+  const server = http.createServer((req, res) => {
+    const provided = String(req.headers[${JSON.stringify(LOCAL_API_SESSION_HEADER)}] || "");
+    const sendJson = (status, body) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+
+    if (req.url === "/health") {
+      if (cfg.healthStatus && cfg.healthStatus !== 200) {
+        return sendJson(cfg.healthStatus, { error: "unauthorized" });
+      }
+      if (cfg.requireAuthOnHealth && provided !== secret) {
+        return sendJson(403, { error: "session_required" });
+      }
+      return sendJson(200, cfg.healthBody ?? { healthy: true });
+    }
+
+    if (req.url === "/ready") {
+      readyCalls += 1;
+      fs.writeFileSync(readyCallsFile, String(readyCalls), "utf8");
+      if (cfg.dropReadySocket) {
+        req.socket.destroy();
+        return;
+      }
+      if (cfg.leakSecretOnReady) {
+        process.stdout.write(\`stdout leak x-koma-local-session: \${secret}\\n\`);
+        process.stderr.write(\`stderr leak KOMA_LOCAL_API_SESSION_SECRET=\${secret}\\n\`);
+        return sendJson(200, {
+          ready: true,
+          warmup: {
+            status: "failed",
+            profile: cfg.profile ?? "cpu",
+            error: \`body leak \${secret} header x-koma-local-session: \${secret}\`,
+          },
+        });
+      }
+      if (cfg.requireAuthOnReady && provided !== secret) {
+        return sendJson(403, { error: "session_required" });
+      }
+      if (readyCalls <= (cfg.warmingCount ?? 0)) {
+        return sendJson(503, {
+          ready: false,
+          warmup: { status: "warming", profile: cfg.profile ?? "cpu", elapsed_s: null, error: null },
+        });
+      }
+      return sendJson(200, {
+        ready: true,
+        warmup: cfg.finalWarmup ?? { status: "skipped", profile: cfg.profile ?? "cpu", elapsed_s: 0.01, error: null },
+      });
+    }
+
+    if (req.url === "/device/info") {
+      if (!cfg.allowUnauthDevice && (!secret || provided !== secret)) {
+        return sendJson(403, { error: "session_required", code: "LOCAL_API_SESSION_REQUIRED" });
+      }
+      return sendJson(
+        200,
+        cfg.deviceBody ?? {
+          name: "CPU (forced)",
+          has_gpu: false,
+          provider: "CPUExecutionProvider",
+          available_providers: ["CPUExecutionProvider"],
+          vram_gb: null,
+          profile: cfg.profile ?? "cpu",
+          fallback_reason: null,
+        },
+      );
+    }
+
+    return sendJson(404, { error: "not_found" });
+  });
+
+  server.listen(portEnv, "127.0.0.1", () => {
+    const bound = server.address().port;
+    const payload = JSON.stringify({ event: "listening", port: bound }) + "\\n";
+    if (cfg.fragmentStdout) {
+      process.stdout.write("INFO: starting fake backend\\n");
+      const chunks = [payload.slice(0, 7), payload.slice(7, 19), payload.slice(19)];
+      let idx = 0;
+      const emitNext = () => {
+        if (idx >= chunks.length) return;
+        process.stdout.write(chunks[idx++]);
+        if (idx < chunks.length) setTimeout(emitNext, 15);
+      };
+      setTimeout(emitNext, 10);
+    } else {
+      process.stdout.write(payload);
+    }
+  });
+}
+`;
+  fs.writeFileSync(scriptPath, source, "utf8");
+  return { scriptPath, pidFile, readyCallsFile };
+};
+
+test("runRelocatedSessionSmoke handles PORT=0, fragmented listening stdout, transient 503 warmup, auth, and cleanup", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "koma-smoke-ok-"));
+  try {
+    const { scriptPath, pidFile } = writeFakeSessionServerScript(dir, "ok-server", {
+      fragmentStdout: true,
+      requireAuthOnHealth: true,
+      requireAuthOnReady: true,
+      warmingCount: 2,
+      profile: "cpu",
+    });
+    const sessionSecret = crypto.randomBytes(24).toString("hex");
+    const env = buildRelocatedHealthEnv({
+      overlayDir: dir,
+      port: 0,
+      profile: "cpu",
+      disableGpuProbe: true,
+      warmupDetector: false,
+      sessionSecret,
+    });
+    const result = await runRelocatedSessionSmoke({
+      command: process.execPath,
+      args: [scriptPath],
+      cwd: dir,
+      env,
+      profile: "cpu",
+      sessionSecret,
+      listeningTimeoutMs: 5_000,
+      healthTimeoutMs: 5_000,
+      readyTimeoutMs: 5_000,
+      pollIntervalMs: 25,
+    });
+    assert.equal(result.validationLayer, "package");
+    assert.equal(result.packageValidated, true);
+    assert.equal(result.hardwareValidated, false);
+    assert.ok(result.port > 0 && result.port <= 65535);
+    assert.equal(result.health.healthy, true);
+    assert.equal(result.ready.warmup.status, "skipped");
+    assert.equal(result.device.profile, "cpu");
+    assert.equal(result.device.fallback_reason, null);
+
+    const childPid = Number(fs.readFileSync(pidFile, "utf8").trim());
+    assert.equal(isPidAlive(childPid), false, "smoke runner must terminate child process in cleanup");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("runRelocatedSessionSmoke rejects auth failures, idle/failed warmup, wrong process, premature exit, and timeout with cleanup", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "koma-smoke-fail-"));
+  try {
+    const makeEnv = (secret, overrides = {}) =>
+      buildRelocatedHealthEnv({
+        overlayDir: dir,
+        port: 0,
+        profile: "cpu",
+        disableGpuProbe: true,
+        sessionSecret: secret,
+        ...overrides,
+      });
+
+    // Rejects fixed port or hardware probe enabled in package smoke.
+    const guardSecret = crypto.randomBytes(24).toString("hex");
+    await assert.rejects(
+      runRelocatedSessionSmoke({
+        command: process.execPath,
+        args: ["-e", ""],
+        cwd: dir,
+        env: makeEnv(guardSecret, { port: 18888 }),
+        profile: "cpu",
+        sessionSecret: guardSecret,
+      }),
+      /PORT=0/,
+    );
+    await assert.rejects(
+      runRelocatedSessionSmoke({
+        command: process.execPath,
+        args: ["-e", ""],
+        cwd: dir,
+        env: makeEnv(guardSecret, { disableGpuProbe: false }),
+        profile: "cpu",
+        sessionSecret: guardSecret,
+      }),
+      /HARDWARE_VALIDATED=false/,
+    );
+
+    const cases = [
+      { name: "health-401", cfg: { healthStatus: 401 }, pattern: /\/health rejected session credentials \(HTTP 401\)/ },
+      { name: "ready-idle", cfg: { finalWarmup: { status: "idle", profile: "cpu" } }, pattern: /warmup\.status="idle"/ },
+      {
+        name: "ready-failed",
+        cfg: { finalWarmup: { status: "failed", profile: "cpu", error: "detector init failed" } },
+        pattern: /detector init failed/,
+      },
+      {
+        name: "ready-timeout",
+        cfg: { warmingCount: 999 },
+        pattern: /\/ready timed out.*last_state=warming/,
+        readyTimeoutMs: 200,
+      },
+      { name: "device-unauth", cfg: { allowUnauthDevice: true }, pattern: /did not reject unauthenticated request/ },
+      {
+        name: "device-bad-profile",
+        cfg: {
+          deviceBody: {
+            name: "NVIDIA CUDA",
+            has_gpu: false,
+            provider: "CPUExecutionProvider",
+            available_providers: ["CPUExecutionProvider"],
+            profile: "nvidia-cuda",
+            active_profile: "cpu",
+            fallback_reason: "onnx_cuda_provider_unavailable",
+          },
+        },
+        pattern: /profile mismatch/,
+      },
+      { name: "premature", cfg: { mode: "premature-exit", exitCode: 17 }, pattern: /exited prematurely.*code=17.*missing native dependency/ },
+      { name: "timeout-hang", cfg: { mode: "hang-no-listening" }, pattern: /Timed out.*JSON listening event/, listeningTimeoutMs: 250 },
+    ];
+
+    for (const tc of cases) {
+      const { scriptPath, pidFile } = writeFakeSessionServerScript(dir, tc.name, tc.cfg);
+      const secret = crypto.randomBytes(24).toString("hex");
+      await assert.rejects(
+        runRelocatedSessionSmoke({
+          command: process.execPath,
+          args: [scriptPath],
+          cwd: dir,
+          env: makeEnv(secret),
+          profile: "cpu",
+          sessionSecret: secret,
+          listeningTimeoutMs: tc.listeningTimeoutMs ?? 4_000,
+          healthTimeoutMs: 2_000,
+          readyTimeoutMs: tc.readyTimeoutMs ?? 2_000,
+          pollIntervalMs: 25,
+        }),
+        tc.pattern,
+        `expected failure pattern for case ${tc.name}`,
+      );
+      if (fs.existsSync(pidFile)) {
+        const pid = Number(fs.readFileSync(pidFile, "utf8").trim());
+        assert.equal(isPidAlive(pid), false, `child process leaked after failed case ${tc.name}`);
+      }
+    }
+
+    // Wrong binary (ENOENT) fails immediately with spawn error.
+    const enoentSecret = crypto.randomBytes(24).toString("hex");
+    await assert.rejects(
+      runRelocatedSessionSmoke({
+        command: path.join(dir, "definitely-missing-python-binary"),
+        args: [],
+        cwd: dir,
+        env: makeEnv(enoentSecret),
+        profile: "cpu",
+        sessionSecret: enoentSecret,
+        listeningTimeoutMs: 2_000,
+      }),
+      /Failed to spawn relocated engine process/,
+    );
+
+    // /ready transport error fails immediately without retry (exactly 1 /ready attempt).
+    const transportCase = writeFakeSessionServerScript(dir, "ready-transport-drop", {
+      dropReadySocket: true,
+    });
+    const transportSecret = crypto.randomBytes(24).toString("hex");
+    await assert.rejects(
+      runRelocatedSessionSmoke({
+        command: process.execPath,
+        args: [transportCase.scriptPath],
+        cwd: dir,
+        env: makeEnv(transportSecret),
+        profile: "cpu",
+        sessionSecret: transportSecret,
+        listeningTimeoutMs: 4_000,
+        healthTimeoutMs: 2_000,
+        readyTimeoutMs: 4_000,
+        pollIntervalMs: 25,
+      }),
+      /\/ready transport error \(no retry outside HTTP 503 warming\)/,
+    );
+    assert.equal(
+      Number(fs.readFileSync(transportCase.readyCallsFile, "utf8").trim()),
+      1,
+      "/ready transport error must fail on first attempt without retrying",
+    );
+    assert.equal(isPidAlive(Number(fs.readFileSync(transportCase.pidFile, "utf8").trim())), false);
+
+    // Secret leaked in stdout, stderr, and HTTP error body is redacted from final diagnostic error.
+    const leakCase = writeFakeSessionServerScript(dir, "secret-leak", { leakSecretOnReady: true });
+    const leakSecret = `koma-super-secret-${crypto.randomBytes(16).toString("hex")}`;
+    let leakError = null;
+    try {
+      await runRelocatedSessionSmoke({
+        command: process.execPath,
+        args: [leakCase.scriptPath],
+        cwd: dir,
+        env: makeEnv(leakSecret),
+        profile: "cpu",
+        sessionSecret: leakSecret,
+        listeningTimeoutMs: 4_000,
+        healthTimeoutMs: 2_000,
+        readyTimeoutMs: 2_000,
+      });
+    } catch (error) {
+      leakError = error;
+    }
+    assert.ok(leakError instanceof Error, "expected failing smoke for secret-leak case");
+    assert.equal(leakError.message.includes(leakSecret), false, "ephemeral secret leaked in error diagnostics");
+    assert.match(leakError.message, /\[redacted\]/);
+    assert.equal(isPidAlive(Number(fs.readFileSync(leakCase.pidFile, "utf8").trim())), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("stopChildProcess and runRelocatedSessionSmoke surface SIGKILL-resistant cleanup failures and kill exceptions", async () => {
+  const makeStubChild = ({ killImpl }) => {
+    const stub = new EventEmitter();
+    stub.pid = 999_999;
+    stub.exitCode = null;
+    stub.signalCode = null;
+    stub.stdout = new PassThrough();
+    stub.stderr = new PassThrough();
+    stub.kill = killImpl;
+    return stub;
+  };
+
+  // Direct unit check: child ignores SIGKILL -> explicit timeout error.
+  const signals = [];
+  const stubbornChild = makeStubChild({
+    killImpl: (sig) => {
+      signals.push(sig ?? "default");
+      return true;
+    },
+  });
+  await assert.rejects(
+    stopChildProcess(stubbornChild, { graceMs: 25, killTimeoutMs: 40 }),
+    /Failed to terminate child process \(pid=999999\).*SIGKILL/,
+  );
+  assert.ok(signals.includes("SIGKILL"));
+
+  // Direct unit check: kill() throws non-ESRCH error -> propagated, never swallowed.
+  const epermChild = makeStubChild({
+    killImpl: () => {
+      const err = new Error("operation not permitted");
+      err.code = "EPERM";
+      throw err;
+    },
+  });
+  await assert.rejects(
+    stopChildProcess(epermChild, { graceMs: 25, killTimeoutMs: 40 }),
+    /Failed to terminate child process.*operation not permitted/,
+  );
+
+  // Full runRelocatedSessionSmoke with a real loopback HTTP server + SIGKILL-resistant stub child:
+  // even after /health, /ready, and /device/info pass, failed cleanup MUST fail the smoke.
+  const secret = crypto.randomBytes(24).toString("hex");
+  const server = http.createServer((req, res) => {
+    const provided = String(req.headers[LOCAL_API_SESSION_HEADER] || "");
+    const sendJson = (status, body) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+    if (req.url === "/health") return sendJson(200, { healthy: true });
+    if (req.url === "/ready") {
+      return sendJson(200, { ready: true, warmup: { status: "skipped", profile: "cpu", elapsed_s: 0, error: null } });
+    }
+    if (req.url === "/device/info") {
+      if (provided !== secret) return sendJson(403, { code: "LOCAL_API_SESSION_REQUIRED" });
+      return sendJson(200, {
+        name: "CPU (forced)",
+        has_gpu: false,
+        provider: "CPUExecutionProvider",
+        available_providers: ["CPUExecutionProvider"],
+        profile: "cpu",
+        fallback_reason: null,
+      });
+    }
+    return sendJson(404, {});
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  try {
+    const resistantChild = makeStubChild({ killImpl: () => true });
+    const env = buildRelocatedHealthEnv({
+      overlayDir: os.tmpdir(),
+      port: 0,
+      profile: "cpu",
+      disableGpuProbe: true,
+      sessionSecret: secret,
+    });
+    await assert.rejects(
+      runRelocatedSessionSmoke({
+        command: "stub-python",
+        args: [],
+        cwd: os.tmpdir(),
+        env,
+        profile: "cpu",
+        sessionSecret: secret,
+        cleanupGraceMs: 25,
+        cleanupKillTimeoutMs: 40,
+        spawnProcess: () => {
+          queueMicrotask(() => {
+            resistantChild.stdout.write(`${JSON.stringify({ event: "listening", port })}\n`);
+          });
+          return resistantChild;
+        },
+      }),
+      /Failed to terminate child process \(pid=999999\).*SIGKILL/,
+    );
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("runRelocatedSessionSmoke validates real mini-backend app.py end-to-end with PORT=0 and ephemeral session", async (t) => {
+  const pythonCmd = process.platform === "win32" ? "python" : "python3";
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const miniBackendDir = path.join(repoRoot, "packages", "mini-backend");
+  const importCheck = "import fastapi, uvicorn, psutil, onnxruntime, PIL";
+
+  const isolatedProbe = spawnSync(pythonCmd, ["-s", "-B", "-c", importCheck], {
+    encoding: "utf8",
+    env: { ...process.env, PYTHONNOUSERSITE: "1" },
+  });
+  let pythonPathValue = miniBackendDir;
+  if (isolatedProbe.status !== 0) {
+    const userSiteProbe = spawnSync(
+      pythonCmd,
+      ["-c", `${importCheck}; import site; print(site.getusersitepackages())`],
+      { encoding: "utf8" },
+    );
+    if (userSiteProbe.status !== 0) {
+      t.skip(`mini-backend runtime deps unavailable in ${pythonCmd}`);
+      return;
+    }
+    const userSite = userSiteProbe.stdout.trim().split(/\r?\n/).at(-1)?.trim();
+    if (userSite) {
+      pythonPathValue = `${miniBackendDir}${path.delimiter}${userSite}`;
+    }
+  }
+
+  const sessionSecret = crypto.randomBytes(32).toString("hex");
+  const env = buildRelocatedHealthEnv({
+    overlayDir: pythonPathValue,
+    port: 0,
+    profile: "cpu",
+    disableGpuProbe: true,
+    warmupDetector: false,
+    sessionSecret,
+  });
+
+  const result = await runRelocatedSessionSmoke({
+    command: pythonCmd,
+    args: ["-s", "-B", path.join(miniBackendDir, "app.py")],
+    cwd: miniBackendDir,
+    env,
+    profile: "cpu",
+    sessionSecret,
+    allowWarmupSkipped: true,
+    listeningTimeoutMs: 30_000,
+    healthTimeoutMs: 10_000,
+    readyTimeoutMs: 15_000,
+    pollIntervalMs: 100,
+  });
+
+  assert.equal(result.validationLayer, "package");
+  assert.equal(result.packageValidated, true);
+  assert.equal(result.hardwareValidated, false);
+  assert.ok(Number.isInteger(result.pid) && result.pid > 0);
+  assert.ok(result.port > 0 && result.port <= 65535);
+  assert.equal(result.health.healthy, true);
+  assert.equal(result.ready.ready, true);
+  assert.equal(result.ready.warmup.status, "skipped");
+  assert.equal(result.device.profile, "cpu");
+  assert.equal(result.device.has_gpu, false);
+  assert.equal(result.device.provider, "CPUExecutionProvider");
+  assert.equal(result.device.fallback_reason, null);
+  assert.equal(
+    isPidAlive(result.pid),
+    false,
+    `real mini-backend app.py process (pid=${result.pid}) must be terminated after smoke cleanup`,
   );
 });

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -243,22 +243,896 @@ const installStandalonePython = (stageEngineDir, pythonCacheDir) => {
   return path.join(stageEngineDir, resolvePythonEntryRelative());
 };
 
+export const LOCAL_API_SESSION_HEADER = "x-koma-local-session";
+const DEFAULT_LISTENING_TIMEOUT_MS = 90_000;
+const DEFAULT_HEALTH_TIMEOUT_MS = 15_000;
+const DEFAULT_READY_TIMEOUT_MS = 30_000;
+const DEFAULT_REQUEST_TIMEOUT_MS = 5_000;
+const DEFAULT_POLL_INTERVAL_MS = 200;
+const MAX_DIAGNOSTIC_OUTPUT_CHARS = 4_000;
+
+const DISALLOWED_SMOKE_FALLBACK_REASONS = new Set([
+  "dll_verify_failed_to_cpu",
+  "runtime_warmup_fallback_to_cpu",
+  "gpu_native_crash_to_cpu",
+  "gpu_runtime_fallback_to_cpu",
+  "cuda_arch_unsupported_to_cpu",
+  "cuda_properties_unreadable_to_cpu",
+  "nvidia_driver_too_old_to_cpu",
+  "gpu_runtime_probe_failed_to_cpu",
+  "gpu_probe_timeout_to_cpu",
+  "gpu_probe_unverified_to_cpu",
+  "gpu_probe_invalid_output_to_cpu",
+  "gpu_probe_onnx_failed_to_cpu",
+  "gpu_probe_onnx_unverified_to_cpu",
+  "gpu_probe_torch_failed_to_cpu",
+  "gpu_probe_reverification_required",
+]);
+const CPU_FALLBACK_REASONS_BY_PROFILE = Object.freeze({
+  "nvidia-cuda": ["onnx_cuda_provider_unavailable", "onnx_provider_unavailable"],
+  "nvidia-cuda-legacy": ["onnx_cuda_legacy_provider_unavailable", "onnx_provider_unavailable"],
+  "nvidia-tensorrt": [
+    "onnx_tensorrt_provider_unavailable",
+    "onnx_cuda_provider_unavailable",
+    "onnx_provider_unavailable",
+  ],
+  "windows-directml": ["onnx_directml_provider_unavailable", "onnx_provider_unavailable"],
+  "intel-openvino": [
+    "openvino_provider_unavailable",
+    "openvino_gpu_unavailable",
+    "openvino_runtime_unavailable",
+    "onnx_provider_unavailable",
+  ],
+  "apple-mps": ["coreml_only_for_onnx", "onnx_provider_unavailable"],
+  "amd-rocm": ["onnx_rocm_provider_unavailable", "onnx_provider_unavailable"],
+});
+const ALLOWED_SMOKE_FALLBACK_REASONS = new Set([
+  ...Object.values(CPU_FALLBACK_REASONS_BY_PROFILE).flat(),
+  "onnx_directml_fallback_to_webgpu",
+]);
+const EXPECTED_GPU_PROVIDERS_BY_PROFILE = Object.freeze({
+  "nvidia-cuda": ["CUDAExecutionProvider"],
+  "nvidia-cuda-legacy": ["CUDAExecutionProvider"],
+  "nvidia-tensorrt": ["TensorrtExecutionProvider", "CUDAExecutionProvider"],
+  "windows-directml": ["DmlExecutionProvider", "WebGpuExecutionProvider"],
+  "intel-openvino": ["OpenVINOExecutionProvider"],
+  "apple-mps": ["CoreMLExecutionProvider"],
+  "amd-rocm": ["ROCMExecutionProvider"],
+});
+
+export const redactSessionSecrets = (text, sessionSecret) => {
+  let sanitized = String(text ?? "");
+  if (typeof sessionSecret === "string" && sessionSecret.length > 0) {
+    sanitized = sanitized.replaceAll(sessionSecret, "[redacted]");
+  }
+  sanitized = sanitized.replace(
+    /("x-koma-local-session"\s*:\s*")([^"]*)(")/gi,
+    "$1[redacted]$3",
+  );
+  sanitized = sanitized.replace(
+    /(x-koma-local-session\s*[:=]\s*["']?)([^\s"',;}\]]+)/gi,
+    "$1[redacted]",
+  );
+  sanitized = sanitized.replace(
+    /(KOMA_LOCAL_API_SESSION_SECRET\s*[:=]\s*["']?)([^\s"',;}\]]+)/gi,
+    "$1[redacted]",
+  );
+  return sanitized;
+};
+
 export const buildRelocatedHealthEnv = ({
   overlayDir,
-  port,
+  port = 0,
   profile,
   baseEnv = process.env,
   disableGpuProbe = true,
-}) => ({
-  ...baseEnv,
-  PORT: String(port),
-  PYTHONNOUSERSITE: "1",
-  PYTHONPATH: overlayDir,
-  MINI_BACKEND_ACCELERATION_PROFILE: profile,
-  MINI_BACKEND_WARMUP_DETECTOR: "0",
-  MINI_BACKEND_GPU_PROBE: disableGpuProbe ? "0" : "1",
-  KOMA_LOCAL_API_SESSION_SECRET: "smoke-test-secret",
-});
+  warmupDetector = false,
+  sessionSecret = randomBytes(32).toString("hex"),
+}) => {
+  if (typeof sessionSecret !== "string" || sessionSecret.trim().length < 16) {
+    throw new Error("Relocated smoke sessionSecret must be a non-empty ephemeral secret (>= 16 chars).");
+  }
+  const env = {
+    ...baseEnv,
+    PORT: String(port),
+    PYTHONNOUSERSITE: "1",
+    PYTHONUTF8: "1",
+    PYTHONIOENCODING: "utf-8",
+    PYTHONPATH: overlayDir,
+    MINI_BACKEND_ACCELERATION_PROFILE: profile,
+    MINI_BACKEND_WARMUP_DETECTOR: warmupDetector ? "1" : "0",
+    MINI_BACKEND_GPU_PROBE: disableGpuProbe ? "0" : "1",
+    KOMA_LOCAL_API_SESSION_SECRET: sessionSecret,
+    KOMA_ALLOW_UNAUTHENTICATED_LOCAL_API: "0",
+  };
+  delete env.KOMA_RUNTIME_FALLBACK_REASON;
+  delete env.MINI_BACKEND_FORCE_DEVICE;
+  return env;
+};
+
+export const parseListeningEventLine = (rawLine) => {
+  const trimmed = String(rawLine ?? "").trim();
+  if (!trimmed.startsWith("{")) return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || parsed.event !== "listening") {
+    return null;
+  }
+  const { port } = parsed;
+  if (typeof port !== "number" || !Number.isInteger(port) || port <= 0 || port > 65535) {
+    return null;
+  }
+  return port;
+};
+
+const appendDiagnosticTail = (current, chunk) => {
+  const combined = `${current}${chunk}`;
+  if (combined.length <= MAX_DIAGNOSTIC_OUTPUT_CHARS) {
+    return combined;
+  }
+  return combined.slice(combined.length - MAX_DIAGNOSTIC_OUTPUT_CHARS);
+};
+
+const formatProcessDiagnostics = ({ stdout = "", stderr = "" }) => {
+  const parts = [];
+  if (stdout.trim()) parts.push(`stdout=${stdout.trim()}`);
+  if (stderr.trim()) parts.push(`stderr=${stderr.trim()}`);
+  return parts.length > 0 ? ` (${parts.join("; ")})` : "";
+};
+
+export const waitForListeningEvent = (
+  child,
+  { timeoutMs = DEFAULT_LISTENING_TIMEOUT_MS, getDiagnostics = () => "", sessionSecret } = {},
+) => {
+  const redact = (value) => redactSessionSecrets(value, sessionSecret);
+  if (!child || !child.stdout) {
+    return Promise.reject(new Error("Relocated engine child process does not expose a readable stdout pipe."));
+  }
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return Promise.reject(
+      new Error(
+        redact(
+          `Relocated engine exited prematurely before emitting listening event ` +
+            `(code=${child.exitCode}, signal=${child.signalCode})${getDiagnostics()}`,
+        ),
+      ),
+    );
+  }
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let lineBuffer = "";
+    let localStdoutTail = "";
+    let eofTimer = null;
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (eofTimer !== null) {
+        clearTimeout(eofTimer);
+        eofTimer = null;
+      }
+      child.stdout.off("data", onData);
+      child.stdout.off("end", onEnd);
+      child.off("error", onError);
+      child.off("exit", onExit);
+    };
+
+    const fail = (message) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      const extra = getDiagnostics() || formatProcessDiagnostics({ stdout: localStdoutTail });
+      reject(new Error(redact(`${message}${extra}`)));
+    };
+
+    const succeed = (port) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(port);
+    };
+
+    const onData = (chunk) => {
+      const text = chunk.toString("utf8");
+      localStdoutTail = appendDiagnosticTail(localStdoutTail, text);
+      lineBuffer += text;
+      const lines = lineBuffer.split(/\r?\n/);
+      lineBuffer = lines.pop() ?? "";
+      for (const line of lines) {
+        const port = parseListeningEventLine(line);
+        if (port !== null) {
+          succeed(port);
+          return;
+        }
+      }
+    };
+
+    const onEnd = () => {
+      if (lineBuffer.length > 0) {
+        const port = parseListeningEventLine(lineBuffer);
+        lineBuffer = "";
+        if (port !== null) {
+          succeed(port);
+          return;
+        }
+      }
+      eofTimer = setTimeout(() => {
+        fail("Relocated engine closed stdout before emitting JSON listening event");
+      }, 100);
+      eofTimer.unref?.();
+    };
+
+    const onError = (error) => {
+      fail(`Failed to spawn relocated engine process: ${error.message}`);
+    };
+
+    const onExit = (code, signal) => {
+      fail(
+        `Relocated engine exited prematurely before emitting listening event ` +
+          `(code=${code}, signal=${signal})`,
+      );
+    };
+
+    const timer = setTimeout(() => {
+      fail(`Timed out after ${timeoutMs}ms waiting for relocated engine JSON listening event`);
+    }, timeoutMs);
+    timer.unref?.();
+
+    child.stdout.on("data", onData);
+    child.stdout.on("end", onEnd);
+    child.once("error", onError);
+    child.once("exit", onExit);
+  });
+};
+
+export const validateHealthResponse = ({ status, body }) => {
+  if (status === 401 || status === 403) {
+    throw new Error(`Relocated engine /health rejected session credentials (HTTP ${status}).`);
+  }
+  if (status !== 200) {
+    throw new Error(`Relocated engine /health returned unexpected HTTP ${status}: ${JSON.stringify(body)}`);
+  }
+  if (!body || typeof body !== "object" || body.healthy !== true) {
+    throw new Error(
+      `Relocated engine /health returned unexpected payload (wrong process or unhealthy): ${JSON.stringify(body)}`,
+    );
+  }
+  return body;
+};
+
+export const evaluateReadyResponse = ({ status, body, allowSkipped = true }) => {
+  if (status === 401 || status === 403) {
+    throw new Error(`Relocated engine /ready rejected session credentials (HTTP ${status}).`);
+  }
+  if (status === 503) {
+    if (
+      body &&
+      typeof body === "object" &&
+      body.ready === false &&
+      body.warmup &&
+      typeof body.warmup === "object"
+    ) {
+      if (body.warmup.status === "warming") {
+        return { state: "retry", reason: "warming" };
+      }
+      if (body.warmup.status === "failed") {
+        throw new Error(
+          `Relocated engine /ready reported warmup failure (HTTP 503): ${body.warmup.error || "unknown error"}`,
+        );
+      }
+    }
+    throw new Error(
+      `Relocated engine /ready returned unexpected HTTP 503 payload (wrong process): ${JSON.stringify(body)}`,
+    );
+  }
+  if (status !== 200) {
+    throw new Error(`Relocated engine /ready returned unexpected HTTP ${status}: ${JSON.stringify(body)}`);
+  }
+  if (
+    !body ||
+    typeof body !== "object" ||
+    body.ready !== true ||
+    !body.warmup ||
+    typeof body.warmup !== "object"
+  ) {
+    throw new Error(
+      `Relocated engine /ready returned malformed payload (wrong process): ${JSON.stringify(body)}`,
+    );
+  }
+  const warmupStatus = body.warmup.status;
+  if (warmupStatus === "ready") {
+    return { state: "ready", body };
+  }
+  if (warmupStatus === "skipped") {
+    if (!allowSkipped) {
+      throw new Error('Relocated engine /ready reported warmup.status="skipped" while warmup was required.');
+    }
+    return { state: "ready", body };
+  }
+  if (warmupStatus === "idle") {
+    throw new Error('Relocated engine /ready reported warmup.status="idle" (startup warmup never ran).');
+  }
+  if (warmupStatus === "failed") {
+    throw new Error(
+      `Relocated engine /ready reported warmup.status="failed": ${body.warmup.error || "unknown error"}`,
+    );
+  }
+  if (warmupStatus === "warming") {
+    throw new Error('Relocated engine /ready returned HTTP 200 with ready=true while warmup.status="warming".');
+  }
+  throw new Error(
+    `Relocated engine /ready returned unknown warmup.status=${JSON.stringify(warmupStatus)}: ${JSON.stringify(body)}`,
+  );
+};
+
+export const validateDeviceInfoPayload = (payload, expectedProfile) => {
+  if (!payload || typeof payload !== "object") {
+    throw new Error(`Relocated engine /device/info returned non-object payload: ${JSON.stringify(payload)}`);
+  }
+  if (typeof payload.name !== "string" || payload.name.trim().length === 0) {
+    throw new Error(`Relocated engine /device/info missing non-empty device name: ${JSON.stringify(payload)}`);
+  }
+  if (typeof payload.has_gpu !== "boolean") {
+    throw new Error(`Relocated engine /device/info missing boolean has_gpu: ${JSON.stringify(payload)}`);
+  }
+  if (typeof payload.provider !== "string" || payload.provider.trim().length === 0) {
+    throw new Error(`Relocated engine /device/info missing non-empty provider: ${JSON.stringify(payload)}`);
+  }
+  if (
+    !Array.isArray(payload.available_providers) ||
+    payload.available_providers.length === 0 ||
+    !payload.available_providers.every((provider) => typeof provider === "string" && provider.length > 0)
+  ) {
+    throw new Error(
+      `Relocated engine /device/info missing valid available_providers list: ${JSON.stringify(payload)}`,
+    );
+  }
+  if (!payload.available_providers.includes(payload.provider)) {
+    throw new Error(
+      `Relocated engine /device/info reported active provider "${payload.provider}" ` +
+        `not listed in available_providers=${JSON.stringify(payload.available_providers)}.`,
+    );
+  }
+  if (payload.profile !== expectedProfile) {
+    throw new Error(
+      `Relocated engine /device/info profile mismatch: expected "${expectedProfile}", ` +
+        `got ${JSON.stringify(payload.profile)} (fallback_reason=${JSON.stringify(payload.fallback_reason ?? null)}).`,
+    );
+  }
+
+  const fallbackReason = payload.fallback_reason;
+  if (fallbackReason !== null) {
+    if (typeof fallbackReason !== "string") {
+      throw new Error(
+        `Relocated engine /device/info returned invalid fallback_reason: ${JSON.stringify(fallbackReason)}`,
+      );
+    }
+    if (DISALLOWED_SMOKE_FALLBACK_REASONS.has(fallbackReason)) {
+      throw new Error(
+        `Relocated engine /device/info reported fatal runtime/packaging fallback "${fallbackReason}" ` +
+          `for profile "${expectedProfile}".`,
+      );
+    }
+    if (!ALLOWED_SMOKE_FALLBACK_REASONS.has(fallbackReason)) {
+      throw new Error(
+        `Relocated engine /device/info returned unknown or disallowed fallback_reason: ${JSON.stringify(fallbackReason)}`,
+      );
+    }
+  }
+
+  if (
+    payload.active_profile !== undefined &&
+    (typeof payload.active_profile !== "string" || payload.active_profile.trim().length === 0)
+  ) {
+    throw new Error(
+      `Relocated engine /device/info returned invalid active_profile: ${JSON.stringify(payload.active_profile)}`,
+    );
+  }
+  const effectiveActiveProfile = payload.active_profile ?? payload.profile;
+
+  if (expectedProfile === "cpu") {
+    if (payload.has_gpu !== false) {
+      throw new Error(`Relocated engine /device/info reported has_gpu=true for cpu profile.`);
+    }
+    if (payload.provider !== "CPUExecutionProvider") {
+      throw new Error(
+        `Relocated engine /device/info reported provider="${payload.provider}" for cpu profile (expected CPUExecutionProvider).`,
+      );
+    }
+    if (fallbackReason !== null) {
+      throw new Error(
+        `Relocated engine /device/info reported unexpected fallback_reason="${fallbackReason}" for cpu profile.`,
+      );
+    }
+    if (effectiveActiveProfile !== "cpu") {
+      throw new Error(
+        `Relocated engine /device/info reported active_profile="${payload.active_profile}" for cpu profile.`,
+      );
+    }
+  } else if (effectiveActiveProfile === "cpu" || payload.has_gpu === false) {
+    if (payload.has_gpu !== false) {
+      throw new Error(
+        `Relocated engine /device/info reported contradictory has_gpu=true with active_profile="cpu" ` +
+          `for "${expectedProfile}" (provider=${JSON.stringify(payload.provider)}).`,
+      );
+    }
+    if (payload.provider !== "CPUExecutionProvider") {
+      throw new Error(
+        `Relocated engine /device/info reported contradictory provider="${payload.provider}" ` +
+          `with CPU execution for "${expectedProfile}" (has_gpu=${payload.has_gpu}, active_profile=${JSON.stringify(effectiveActiveProfile)}).`,
+      );
+    }
+    if (payload.active_profile !== "cpu") {
+      throw new Error(
+        `Relocated engine /device/info diverged to CPU for "${expectedProfile}" without active_profile="cpu" ` +
+          `(got ${JSON.stringify(payload.active_profile)}).`,
+      );
+    }
+    if (fallbackReason === null) {
+      throw new Error(
+        `Relocated engine /device/info reported CPU execution for "${expectedProfile}" without a coherent fallback_reason.`,
+      );
+    }
+    const allowedCpuFallbacks = CPU_FALLBACK_REASONS_BY_PROFILE[expectedProfile] ?? [];
+    if (!allowedCpuFallbacks.includes(fallbackReason)) {
+      throw new Error(
+        `Relocated engine /device/info reported incoherent CPU fallback_reason="${fallbackReason}" ` +
+          `for profile "${expectedProfile}" (expected ${allowedCpuFallbacks.join(" or ")}).`,
+      );
+    }
+  } else {
+    // Active GPU profile (has_gpu === true and effectiveActiveProfile !== "cpu").
+    if (payload.provider === "CPUExecutionProvider") {
+      if (effectiveActiveProfile !== expectedProfile) {
+        throw new Error(
+          `Relocated engine /device/info reported contradictory active_profile="${effectiveActiveProfile}" ` +
+            `for partial GPU profile "${expectedProfile}".`,
+        );
+      }
+      if (fallbackReason === null) {
+        throw new Error(
+          `Relocated engine /device/info reported partial GPU (provider=CPUExecutionProvider) for "${expectedProfile}" without fallback_reason.`,
+        );
+      }
+      const allowedCpuFallbacks = CPU_FALLBACK_REASONS_BY_PROFILE[expectedProfile] ?? [];
+      if (!allowedCpuFallbacks.includes(fallbackReason)) {
+        throw new Error(
+          `Relocated engine /device/info reported incoherent partial-GPU fallback_reason="${fallbackReason}" ` +
+            `for profile "${expectedProfile}" (expected ${allowedCpuFallbacks.join(" or ")}).`,
+        );
+      }
+    } else {
+      const allowedProviders = EXPECTED_GPU_PROVIDERS_BY_PROFILE[expectedProfile];
+      if (allowedProviders && !allowedProviders.includes(payload.provider)) {
+        throw new Error(
+          `Relocated engine /device/info reported incompatible GPU provider "${payload.provider}" ` +
+            `for profile "${expectedProfile}" (expected ${allowedProviders.join(" or ")}).`,
+        );
+      }
+      if (expectedProfile === "nvidia-tensorrt" && payload.provider === "CUDAExecutionProvider") {
+        if (effectiveActiveProfile !== "nvidia-cuda") {
+          throw new Error(
+            `Relocated engine /device/info degraded nvidia-tensorrt to CUDAExecutionProvider ` +
+              `without active_profile="nvidia-cuda" (got ${JSON.stringify(effectiveActiveProfile)}).`,
+          );
+        }
+        if (fallbackReason !== "onnx_tensorrt_provider_unavailable") {
+          throw new Error(
+            `Relocated engine /device/info degraded nvidia-tensorrt to CUDAExecutionProvider ` +
+              `with incoherent fallback_reason=${JSON.stringify(fallbackReason)} (expected "onnx_tensorrt_provider_unavailable").`,
+          );
+        }
+      } else if (expectedProfile === "windows-directml" && payload.provider === "WebGpuExecutionProvider") {
+        if (effectiveActiveProfile !== expectedProfile) {
+          throw new Error(
+            `Relocated engine /device/info reported contradictory active_profile="${effectiveActiveProfile}" ` +
+              `for active GPU provider "${payload.provider}" on profile "${expectedProfile}".`,
+          );
+        }
+        if (fallbackReason !== "onnx_directml_fallback_to_webgpu") {
+          throw new Error(
+            `Relocated engine /device/info degraded windows-directml to WebGpuExecutionProvider ` +
+              `with incoherent fallback_reason=${JSON.stringify(fallbackReason)} (expected "onnx_directml_fallback_to_webgpu").`,
+          );
+        }
+      } else {
+        if (effectiveActiveProfile !== expectedProfile) {
+          throw new Error(
+            `Relocated engine /device/info reported contradictory active_profile="${effectiveActiveProfile}" ` +
+              `for active GPU provider "${payload.provider}" on profile "${expectedProfile}".`,
+          );
+        }
+        if (fallbackReason !== null) {
+          throw new Error(
+            `Relocated engine /device/info reported contradictory fallback_reason="${fallbackReason}" ` +
+              `while primary GPU provider "${payload.provider}" is active for profile "${expectedProfile}".`,
+          );
+        }
+      }
+    }
+  }
+
+  return payload;
+};
+
+export const formatRelocatedSessionSmokeLog = (session, sessionSecret) =>
+  redactSessionSecrets(
+    `[release:engine] ${session.profile} relocated session smoke passed ` +
+      `(VALIDATION_LAYER=${session.validationLayer}, HARDWARE_VALIDATED=${session.hardwareValidated}, ` +
+      `port=${session.port}, warmup=${session.ready?.warmup?.status ?? "unknown"}, ` +
+      `provider=${session.device?.provider ?? "unknown"}, ` +
+      `fallback_reason=${session.device?.fallback_reason ?? "none"})`,
+    sessionSecret,
+  );
+
+const readJsonResponse = async (url, { headers = {}, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS } = {}) => {
+  const res = await fetch(url, {
+    headers,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const text = await res.text();
+  let body = null;
+  if (text.trim().length > 0) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = text.slice(0, 300);
+    }
+  }
+  return { status: res.status, body };
+};
+
+export const stopChildProcess = async (
+  child,
+  { isClosed = () => false, graceMs = 2_000, killTimeoutMs = 3_000 } = {},
+) => {
+  if (!child || !child.pid) return;
+  const isExited = () => isClosed() || child.exitCode !== null || child.signalCode !== null;
+  if (isExited()) {
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+    return;
+  }
+
+  const waitForClose = (timeoutMs) =>
+    new Promise((resolve) => {
+      if (isExited()) {
+        resolve(true);
+        return;
+      }
+      const onClose = () => {
+        clearTimeout(timer);
+        resolve(true);
+      };
+      const timer = setTimeout(() => {
+        child.off("close", onClose);
+        resolve(false);
+      }, timeoutMs);
+      timer.unref?.();
+      child.once("close", onClose);
+    });
+
+  const killErrors = [];
+  const sendSignal = (sig) => {
+    try {
+      return child.kill(sig);
+    } catch (error) {
+      if (error?.code === "ESRCH" || isExited()) {
+        return false;
+      }
+      killErrors.push(`${sig ?? "default"}: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
+    }
+  };
+
+  try {
+    const graceSig = process.platform === "win32" ? undefined : "SIGTERM";
+    const signalledGrace = sendSignal(graceSig);
+    const exitedGracefully = signalledGrace ? await waitForClose(graceMs) : isExited();
+    if (!exitedGracefully && !isExited()) {
+      const signalledKill = sendSignal("SIGKILL");
+      const exitedAfterKill = signalledKill ? await waitForClose(killTimeoutMs) : isExited();
+      if (!exitedAfterKill && !isExited()) {
+        const errorDetail = killErrors.length > 0 ? ` (kill errors: ${killErrors.join("; ")})` : "";
+        throw new Error(
+          `Failed to terminate child process (pid=${child.pid}) within ${killTimeoutMs}ms after SIGKILL${errorDetail}.`,
+        );
+      }
+    }
+    if (!isExited() && killErrors.length > 0) {
+      throw new Error(
+        `Failed to terminate child process (pid=${child.pid}): ${killErrors.join("; ")}.`,
+      );
+    }
+  } finally {
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+  }
+};
+
+const sleepMs = (ms) =>
+  new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+  });
+
+/**
+ * Validate a relocated engine process session end-to-end (PORT=0 -> JSON
+ * `listening` handshake -> authenticated `/health`, `/ready`, and `/device/info`).
+ *
+ * Scope boundary: this is PACKAGE validation (`validationLayer: "package"`,
+ * `hardwareValidated: false`), proving interpreter startup, overlay imports,
+ * session auth, warmup lifecycle, and device reporting with GPU probing disabled.
+ * Physical GPU hardware qualification is a separate step on target GPU hardware.
+ */
+export const runRelocatedSessionSmoke = async ({
+  command,
+  args,
+  cwd,
+  env,
+  profile,
+  platform = process.platform,
+  sessionSecret,
+  allowWarmupSkipped = true,
+  listeningTimeoutMs = DEFAULT_LISTENING_TIMEOUT_MS,
+  healthTimeoutMs = DEFAULT_HEALTH_TIMEOUT_MS,
+  readyTimeoutMs = DEFAULT_READY_TIMEOUT_MS,
+  requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+  pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
+  cleanupGraceMs = 2_000,
+  cleanupKillTimeoutMs = 3_000,
+  spawnProcess = spawn,
+}) => {
+  const validatedProfile = validateEngineProfile(profile, platform);
+  const resolvedSecret = sessionSecret ?? env?.KOMA_LOCAL_API_SESSION_SECRET;
+  if (typeof resolvedSecret !== "string" || resolvedSecret.trim().length < 16) {
+    throw new Error("runRelocatedSessionSmoke requires an ephemeral sessionSecret (>= 16 chars).");
+  }
+  if (String(env?.PORT ?? "") !== "0") {
+    throw new Error(
+      `runRelocatedSessionSmoke requires PORT=0 for dynamic port binding (got PORT=${JSON.stringify(env?.PORT)}).`,
+    );
+  }
+  if (String(env?.MINI_BACKEND_GPU_PROBE ?? "") !== "0") {
+    throw new Error(
+      "runRelocatedSessionSmoke is package-only validation and requires MINI_BACKEND_GPU_PROBE=0 (HARDWARE_VALIDATED=false).",
+    );
+  }
+
+  const redact = (value) => redactSessionSecrets(value, resolvedSecret);
+  const child = spawnProcess(command, args, {
+    cwd,
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+  let closed = false;
+  child.once("close", () => {
+    closed = true;
+  });
+
+  let stdoutTail = "";
+  let stderrTail = "";
+  child.stdout?.on("data", (chunk) => {
+    stdoutTail = appendDiagnosticTail(stdoutTail, chunk.toString("utf8"));
+  });
+  child.stderr?.on("data", (chunk) => {
+    stderrTail = appendDiagnosticTail(stderrTail, chunk.toString("utf8"));
+  });
+
+  const getDiagnostics = () => redact(formatProcessDiagnostics({ stdout: stdoutTail, stderr: stderrTail }));
+  const assertChildAlive = (phase) => {
+    if (closed || child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(
+        redact(
+          `Relocated engine exited prematurely during ${phase} ` +
+            `(code=${child.exitCode}, signal=${child.signalCode})${getDiagnostics()}`,
+        ),
+      );
+    }
+  };
+
+  const authHeaders = { [LOCAL_API_SESSION_HEADER]: resolvedSecret };
+  let primaryError = null;
+  let smokeResult = null;
+
+  try {
+    const port = await waitForListeningEvent(child, {
+      timeoutMs: listeningTimeoutMs,
+      getDiagnostics,
+      sessionSecret: resolvedSecret,
+    });
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // 1. Authenticated /health check (401/403 or wrong-process payload fail immediately).
+    const healthDeadline = Date.now() + healthTimeoutMs;
+    let health = null;
+    let lastHealthNetworkError = null;
+    while (Date.now() <= healthDeadline) {
+      assertChildAlive("/health");
+      try {
+        const res = await readJsonResponse(`${baseUrl}/health`, {
+          headers: authHeaders,
+          timeoutMs: requestTimeoutMs,
+        });
+        health = validateHealthResponse(res);
+        break;
+      } catch (error) {
+        if (error instanceof Error && error.message.startsWith("Relocated engine /health")) {
+          throw new Error(redact(`${error.message}${getDiagnostics()}`));
+        }
+        assertChildAlive("/health");
+        lastHealthNetworkError = error;
+      }
+      if (Date.now() >= healthDeadline) break;
+      await sleepMs(pollIntervalMs);
+    }
+    if (health === null) {
+      assertChildAlive("/health");
+      throw new Error(
+        redact(
+          `Relocated engine /health timed out after ${healthTimeoutMs}ms on port ${port}: ` +
+            `${lastHealthNetworkError instanceof Error ? lastHealthNetworkError.message : String(lastHealthNetworkError)}` +
+            `${getDiagnostics()}`,
+        ),
+      );
+    }
+
+    // 2. Authenticated /ready check: retries ONLY transient HTTP 503 warming;
+    //    transport errors and any other status/state fail immediately.
+    const readyDeadline = Date.now() + readyTimeoutMs;
+    let ready = null;
+    let lastReadyReason = "timeout";
+    while (Date.now() <= readyDeadline) {
+      assertChildAlive("/ready");
+      let res;
+      try {
+        res = await readJsonResponse(`${baseUrl}/ready`, {
+          headers: authHeaders,
+          timeoutMs: requestTimeoutMs,
+        });
+      } catch (error) {
+        assertChildAlive("/ready");
+        throw new Error(
+          redact(
+            `Relocated engine /ready transport error (no retry outside HTTP 503 warming): ` +
+              `${error instanceof Error ? error.message : String(error)}${getDiagnostics()}`,
+          ),
+        );
+      }
+      let evaluation;
+      try {
+        evaluation = evaluateReadyResponse({
+          status: res.status,
+          body: res.body,
+          allowSkipped: allowWarmupSkipped,
+        });
+      } catch (error) {
+        throw new Error(redact(`${error instanceof Error ? error.message : String(error)}${getDiagnostics()}`));
+      }
+      if (evaluation.state === "ready") {
+        ready = evaluation.body;
+        break;
+      }
+      lastReadyReason = evaluation.reason;
+      if (Date.now() >= readyDeadline) break;
+      await sleepMs(pollIntervalMs);
+    }
+    if (ready === null) {
+      assertChildAlive("/ready");
+      throw new Error(
+        redact(
+          `Relocated engine /ready timed out after ${readyTimeoutMs}ms on port ${port} ` +
+            `(last_state=${lastReadyReason})${getDiagnostics()}`,
+        ),
+      );
+    }
+
+    // 3. Enforce session auth on /device/info: unauthenticated requests MUST be rejected (401/403).
+    assertChildAlive("/device/info (unauthenticated check)");
+    let unauthDeviceRes;
+    try {
+      unauthDeviceRes = await readJsonResponse(`${baseUrl}/device/info`, {
+        timeoutMs: requestTimeoutMs,
+      });
+    } catch (error) {
+      assertChildAlive("/device/info (unauthenticated check)");
+      throw new Error(
+        redact(
+          `Relocated engine /device/info unauthenticated check failed: ` +
+            `${error instanceof Error ? error.message : String(error)}${getDiagnostics()}`,
+        ),
+      );
+    }
+    if (unauthDeviceRes.status !== 401 && unauthDeviceRes.status !== 403) {
+      throw new Error(
+        redact(
+          `Relocated engine /device/info did not reject unauthenticated request ` +
+            `(expected HTTP 401/403, got ${unauthDeviceRes.status})${getDiagnostics()}`,
+        ),
+      );
+    }
+
+    // 4. Authenticated /device/info check: validate profile & coherent fallback_reason.
+    assertChildAlive("/device/info");
+    let deviceRes;
+    try {
+      deviceRes = await readJsonResponse(`${baseUrl}/device/info`, {
+        headers: authHeaders,
+        timeoutMs: requestTimeoutMs,
+      });
+    } catch (error) {
+      assertChildAlive("/device/info");
+      throw new Error(
+        redact(
+          `Relocated engine /device/info request failed: ` +
+            `${error instanceof Error ? error.message : String(error)}${getDiagnostics()}`,
+        ),
+      );
+    }
+    if (deviceRes.status === 401 || deviceRes.status === 403) {
+      throw new Error(
+        redact(
+          `Relocated engine /device/info rejected valid session credentials (HTTP ${deviceRes.status})${getDiagnostics()}`,
+        ),
+      );
+    }
+    if (deviceRes.status !== 200) {
+      throw new Error(
+        redact(
+          `Relocated engine /device/info returned unexpected HTTP ${deviceRes.status}: ` +
+            `${JSON.stringify(deviceRes.body)}${getDiagnostics()}`,
+        ),
+      );
+    }
+    let device;
+    try {
+      device = validateDeviceInfoPayload(deviceRes.body, validatedProfile);
+    } catch (error) {
+      throw new Error(redact(`${error instanceof Error ? error.message : String(error)}${getDiagnostics()}`));
+    }
+
+    smokeResult = {
+      validationLayer: "package",
+      packageValidated: true,
+      hardwareValidated: false,
+      pid: child.pid ?? null,
+      profile: validatedProfile,
+      port,
+      health,
+      ready,
+      device,
+    };
+  } catch (error) {
+    primaryError = error instanceof Error ? error : new Error(String(error));
+  } finally {
+    try {
+      await stopChildProcess(child, {
+        isClosed: () => closed,
+        graceMs: cleanupGraceMs,
+        killTimeoutMs: cleanupKillTimeoutMs,
+      });
+    } catch (cleanupError) {
+      const cleanupMsg = redact(
+        cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
+      );
+      if (primaryError) {
+        primaryError = new Error(`${redact(primaryError.message)}; cleanup error: ${cleanupMsg}`);
+      } else {
+        primaryError = new Error(cleanupMsg);
+      }
+    }
+  }
+
+  if (primaryError) {
+    throw new Error(redact(primaryError.message));
+  }
+  return smokeResult;
+};
 
 export const parsePackageValidationOutput = (stdout) => {
   const parsed = {};
@@ -347,66 +1221,36 @@ const smokeRelocatedEngine = async ({
       throw new Error(`Relocated engine missing python entry: ${pythonBin}`);
     }
 
-    const port = 18800 + Math.floor(Math.random() * 90);
-    const child = spawn(pythonBin, ["-s", "-B", path.join(overlayDir, "app.py")], {
+    const sessionSecret = randomBytes(32).toString("hex");
+    const session = await runRelocatedSessionSmoke({
+      command: pythonBin,
+      args: ["-s", "-B", path.join(overlayDir, "app.py")],
       cwd: overlayDir,
       env: buildRelocatedHealthEnv({
         overlayDir,
-        port,
+        port: 0,
         profile: validatedProfile,
         disableGpuProbe: true,
+        warmupDetector: false,
+        sessionSecret,
       }),
-      stdio: ["ignore", "pipe", "pipe"],
+      profile: validatedProfile,
+      sessionSecret,
+      allowWarmupSkipped: true,
     });
+    console.log(formatRelocatedSessionSmokeLog(session, sessionSecret));
 
-    let stderr = "";
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk.toString();
+    const validation = runRelocatedPackageValidation({
+      pythonBin,
+      overlayDir,
+      profile: validatedProfile,
     });
-
-    try {
-      const deadline = Date.now() + 90_000;
-      let ok = false;
-      while (Date.now() < deadline) {
-        if (child.exitCode !== null) {
-          throw new Error(`Relocated engine exited prematurely (${child.exitCode}): ${stderr}`);
-        }
-        try {
-          const res = await fetch(`http://127.0.0.1:${port}/health`, {
-            signal: AbortSignal.timeout(2_000),
-          });
-          if (res.ok) {
-            ok = true;
-            break;
-          }
-        } catch {
-        }
-        await new Promise((resolve) => setTimeout(resolve, 500));
-      }
-      if (!ok) {
-        throw new Error(`Relocated engine /health timeout on port ${port}: ${stderr}`);
-      }
-
-      const validation = runRelocatedPackageValidation({
-        pythonBin,
-        overlayDir,
-        profile: validatedProfile,
-      });
-      console.log(
+    console.log(
+      redactSessionSecrets(
         `[release:engine] ${validatedProfile} package validation (package only; hardware probe disabled): ${validation.stdout}`,
-      );
-    } finally {
-      if (child.exitCode === null) {
-        await new Promise((resolve) => {
-          const timer = setTimeout(resolve, 5_000);
-          child.once("close", () => {
-            clearTimeout(timer);
-            resolve();
-          });
-          child.kill("SIGKILL");
-        });
-      }
-    }
+        sessionSecret,
+      ),
+    );
   } finally {
     try {
       fs.rmSync(smokeRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
