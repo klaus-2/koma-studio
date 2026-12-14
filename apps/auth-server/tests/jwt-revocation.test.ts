@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { mock, test } from "node:test";
+import { after, before, mock, test } from "node:test";
 import express, { type Request, type RequestHandler, type Response } from "express";
 import jwt from "jsonwebtoken";
 
@@ -36,6 +36,36 @@ const USER_ID = "user-1";
 const EMAIL = "reader@example.com";
 const SESSION_ID = "session-row-1";
 const SESSION_TOKEN = "raw-session-token";
+const TEST_ONLY_JWT_SECRET = "test-only-jwt-secret-do-not-use-in-prod";
+
+interface SavedJwtEnv {
+  jwtAlgorithm: typeof env.jwtAlgorithm;
+  jwtSecret: string;
+  jwtPreviousSecrets: string[];
+}
+
+let savedJwtEnv: SavedJwtEnv | undefined;
+
+before(() => {
+  savedJwtEnv = {
+    jwtAlgorithm: env.jwtAlgorithm,
+    jwtSecret: env.jwtSecret,
+    jwtPreviousSecrets: [...env.jwtPreviousSecrets],
+  };
+  env.jwtAlgorithm = "HS256";
+  env.jwtSecret = TEST_ONLY_JWT_SECRET;
+  env.jwtPreviousSecrets = [];
+});
+
+after(() => {
+  if (savedJwtEnv === undefined) {
+    return;
+  }
+  env.jwtAlgorithm = savedJwtEnv.jwtAlgorithm;
+  env.jwtSecret = savedJwtEnv.jwtSecret;
+  env.jwtPreviousSecrets = savedJwtEnv.jwtPreviousSecrets;
+  savedJwtEnv = undefined;
+});
 
 interface AuthTestResponse {
   status: number;
