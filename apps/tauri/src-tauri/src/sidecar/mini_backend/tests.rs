@@ -755,3 +755,219 @@ fn starting_prior_runtime_preserves_last_error_when_cpu_fallback_is_none() {
         Some("Forced CPU fallback after repeated GPU crashes.")
     );
 }
+
+#[test]
+fn sidecar_resource_env_unifies_root_ignores_cwd_when_packaged_and_supports_unicode_nested() {
+    use super::command_spec::{resolve_resources_dir_in, resolve_sidecar_resource_env_pairs_in};
+    use crate::runtime::layered::overlay::{
+        BUNDLED_OVERLAY_ARCHIVE_NAME, BUNDLED_OVERLAY_META_NAME, BundledOverlayLookup,
+        ResourceLocations, discover_bundled_overlay_in,
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let cwd = temp.path().join("cwd-conflitante");
+    fs::create_dir_all(cwd.join("resources").join("reference_images")).unwrap();
+    fs::write(cwd.join("resources").join(BUNDLED_OVERLAY_META_NAME), "{}").unwrap();
+    fs::write(cwd.join("resources").join(BUNDLED_OVERLAY_ARCHIVE_NAME), b"cwd").unwrap();
+
+    // Direct, standard, and nested layouts under Unicode resource_dir all resolve to the same root
+    // for BOTH overlay discovery and KOMA_APP_RESOURCES_DIR / KOMA_REFERENCE_IMAGES_DIR.
+    for (label, segments) in [
+        ("direct", &[][..]),
+        ("standard", &["resources"][..]),
+        ("nested", &["sub", "dir"][..]),
+    ] {
+        let res_dir = temp.path().join(format!("KŌMA Estúdio {label}")).join("Área de Recursos");
+        let pair_dir = segments.iter().fold(res_dir.clone(), |acc, seg| acc.join(seg));
+        fs::create_dir_all(pair_dir.join("reference_images")).unwrap();
+        fs::write(pair_dir.join(BUNDLED_OVERLAY_META_NAME), "{}").unwrap();
+        fs::write(pair_dir.join(BUNDLED_OVERLAY_ARCHIVE_NAME), b"bundle").unwrap();
+
+        let packaged = ResourceLocations {
+            resource_dir: Some(res_dir.clone()),
+            current_dir: Some(cwd.clone()),
+            is_dev: false,
+        };
+        let BundledOverlayLookup::Found(pair) = discover_bundled_overlay_in(&packaged) else {
+            panic!("expected overlay pair in {label}");
+        };
+        assert_eq!(pair.resources_root, pair_dir);
+        assert_eq!(resolve_resources_dir_in(&packaged), Some(pair_dir.clone()));
+
+        let envs = resolve_sidecar_resource_env_pairs_in(&packaged);
+        assert_eq!(
+            envs,
+            vec![
+                ("KOMA_APP_RESOURCES_DIR".to_string(), path_to_string(&pair_dir)),
+                (
+                    "KOMA_REFERENCE_IMAGES_DIR".to_string(),
+                    path_to_string(&pair_dir.join("reference_images"))
+                ),
+            ],
+            "sidecar env vars must match overlay root for {label}"
+        );
+    }
+
+    // Packaged with missing resource_dir MUST NOT fall back to CWD or relative "resources".
+    let packaged_missing = ResourceLocations {
+        resource_dir: None,
+        current_dir: Some(cwd.clone()),
+        is_dev: false,
+    };
+    assert_eq!(resolve_resources_dir_in(&packaged_missing), None);
+    assert!(resolve_sidecar_resource_env_pairs_in(&packaged_missing).is_empty());
+
+    // Dev build with no resource_dir MAY fall back to CWD/resources.
+    let dev_fallback = ResourceLocations {
+        resource_dir: None,
+        current_dir: Some(cwd.clone()),
+        is_dev: true,
+    };
+    assert_eq!(resolve_resources_dir_in(&dev_fallback), Some(cwd.join("resources")));
+}
+
+#[test]
+fn packaged_command_diagnoses_incomplete_layered_pairs_and_honors_validated_legacy_fallback() {
+    use super::command_spec::{
+        diagnose_incomplete_layered_runtime, resolve_packaged_command_with_diagnostics,
+    };
+    use crate::runtime::{
+        layered::manifest::{
+            LayeredStateLedger, engine_install_dir, overlay_install_dir, write_layered_state,
+        },
+        profiles::ResolvedSelectedRuntimeBinary,
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+
+    // Fresh root without layered-state.json has no incomplete-pair diagnostic.
+    assert!(diagnose_incomplete_layered_runtime(root).is_none());
+
+    let state = LayeredStateLedger {
+        schema_version: 3,
+        active_profile: "cpu".to_string(),
+        engine_abi: "v1".to_string(),
+        engine_version: "1.2.0".to_string(),
+        python_entry: "python/python.exe".to_string(),
+        active_overlay_hash: "ov171".to_string(),
+        overlay_app_version: "1.7.1".to_string(),
+        requirements_sha256: None,
+        updated_at: 100,
+    };
+    write_layered_state(root, &state).unwrap();
+
+    let engine_dir = engine_install_dir(root, "v1", "1.2.0", "cpu").unwrap();
+    let python_bin = engine_dir.join("python").join("python.exe");
+    let overlay_dir = overlay_install_dir(root, "ov171").unwrap();
+
+    // 1. Engine exists WITHOUT valid overlay -> clear diagnostic surfaces in packaged resolution.
+    fs::create_dir_all(python_bin.parent().unwrap()).unwrap();
+    fs::write(&python_bin, b"fake-python").unwrap();
+    let diag_no_overlay = diagnose_incomplete_layered_runtime(root)
+        .expect("engine without overlay must produce diagnostic");
+    assert!(diag_no_overlay.contains("engine Python binary exists"));
+    assert!(diag_no_overlay.contains("ov171"));
+    let err = resolve_packaged_command_with_diagnostics(
+        "cpu".into(),
+        None,
+        || Ok(None),
+        Some(diag_no_overlay.clone()),
+    )
+    .unwrap_err();
+    assert!(err.contains("Incomplete layered runtime"));
+
+    // 2. Valid overlay exists WITHOUT engine binary -> clear diagnostic.
+    fs::remove_file(&python_bin).unwrap();
+    fs::create_dir_all(overlay_dir.join("models/manifests")).unwrap();
+    fs::write(overlay_dir.join("app.py"), "# app").unwrap();
+    fs::write(overlay_dir.join("overlay-manifest.json"), r#"{"appVersion":"1.7.1"}"#).unwrap();
+    fs::write(
+        overlay_dir.join("models/manifests/model-assets.json"),
+        r#"{"models":{"osd":{"assets":[{"path":"osd.onnx","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","size":128}]}}}"#,
+    )
+    .unwrap();
+    let diag_no_engine = diagnose_incomplete_layered_runtime(root)
+        .expect("overlay without engine must produce diagnostic");
+    assert!(diag_no_engine.contains("overlay 'ov171' is present"));
+    assert!(diag_no_engine.contains("engine Python binary is missing"));
+
+    // 3. Validated legacy fallback still succeeds even if layered state is incomplete.
+    let legacy = resolve_packaged_command_with_diagnostics(
+        "cpu".into(),
+        None,
+        || {
+            Ok(Some(ResolvedSelectedRuntimeBinary {
+                program: root.join("legacy/mini-backend"),
+                profile: "cpu".into(),
+            }))
+        },
+        Some(diag_no_engine),
+    )
+    .unwrap();
+    assert_eq!(legacy.program, root.join("legacy/mini-backend"));
+
+    // 4. Complete pair (engine + valid overlay) clears the diagnostic.
+    fs::write(&python_bin, b"fake-python").unwrap();
+    assert!(diagnose_incomplete_layered_runtime(root).is_none());
+}
+
+#[test]
+fn sidecar_env_omits_symlinked_reference_images_for_valid_pair_and_fallback() {
+    use super::command_spec::resolve_sidecar_resource_env_pairs_in;
+    use crate::runtime::layered::overlay::{
+        BUNDLED_OVERLAY_ARCHIVE_NAME, BUNDLED_OVERLAY_META_NAME, REFERENCE_IMAGES_DIR_NAME,
+        ResourceLocations, validate_reference_images_dir,
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let outside_refs = temp.path().join("outside-refs");
+    fs::create_dir_all(&outside_refs).unwrap();
+
+    let link_dir = |link: &Path, target: &Path| {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(target, link).unwrap();
+    };
+
+    // (a) Valid overlay pair + external symlink `reference_images` -> KOMA_REFERENCE_IMAGES_DIR omitted.
+    let res_pair = temp.path().join("bundle-pair");
+    let pair_dir = res_pair.join("resources");
+    fs::create_dir_all(&pair_dir).unwrap();
+    fs::write(pair_dir.join(BUNDLED_OVERLAY_META_NAME), "{}").unwrap();
+    fs::write(pair_dir.join(BUNDLED_OVERLAY_ARCHIVE_NAME), b"bundle").unwrap();
+    link_dir(&pair_dir.join(REFERENCE_IMAGES_DIR_NAME), &outside_refs);
+
+    let loc_pair = ResourceLocations {
+        resource_dir: Some(res_pair),
+        current_dir: None,
+        is_dev: false,
+    };
+    assert!(validate_reference_images_dir(&pair_dir).is_err());
+    let envs_pair = resolve_sidecar_resource_env_pairs_in(&loc_pair);
+    assert_eq!(
+        envs_pair,
+        vec![("KOMA_APP_RESOURCES_DIR".to_string(), path_to_string(&pair_dir))],
+        "valid pair path must never export symlinked KOMA_REFERENCE_IMAGES_DIR"
+    );
+
+    // (b) Fallback `candidates.first()` (no overlay pair) + external symlink `reference_images` -> omitted.
+    let res_fb = temp.path().join("bundle-fallback");
+    let fb_dir = res_fb.join("resources");
+    fs::create_dir_all(&fb_dir).unwrap();
+    link_dir(&fb_dir.join(REFERENCE_IMAGES_DIR_NAME), &outside_refs);
+
+    let loc_fb = ResourceLocations {
+        resource_dir: Some(res_fb),
+        current_dir: None,
+        is_dev: false,
+    };
+    assert!(validate_reference_images_dir(&fb_dir).is_err());
+    let envs_fb = resolve_sidecar_resource_env_pairs_in(&loc_fb);
+    assert_eq!(
+        envs_fb,
+        vec![("KOMA_APP_RESOURCES_DIR".to_string(), path_to_string(&fb_dir))],
+        "candidates.first() fallback must never export symlinked KOMA_REFERENCE_IMAGES_DIR"
+    );
+}

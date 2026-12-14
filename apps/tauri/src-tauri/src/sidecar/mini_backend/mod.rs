@@ -40,7 +40,8 @@ mod tests;
 pub(crate) use command_spec::embedded_mini_backend_enabled;
 use command_spec::{
     NO_RUNTIME_INSTALLED_SOURCE, PROVISIONING_POLL_INTERVAL, PROVISIONING_WAIT,
-    mini_venv_provisioning, path_to_string, resolve_mini_backend_command, resolve_resources_dir,
+    mini_venv_provisioning, path_to_string, resolve_mini_backend_command,
+    resolve_sidecar_resource_env_pairs,
 };
 #[cfg(test)]
 use command_spec::{REQUIRED_SIDECAR_MODULES, mini_venv_can_serve};
@@ -512,8 +513,7 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
             .await
             .map_err(|error| SpawnStepError::PrepareFailed(StartFailure::raw(error.to_string())))?
             .map_err(|error| SpawnStepError::PrepareFailed(StartFailure::raw(error)))?;
-            let resources_dir = resolve_resources_dir(&app);
-            let reference_images_dir = resources_dir.join("reference_images");
+            let resource_env_pairs = resolve_sidecar_resource_env_pairs(&app);
 
             let allow_unauth =
                 env::var("KOMA_ALLOW_UNAUTHENTICATED_LOCAL_API").as_deref() == Ok("1");
@@ -576,16 +576,15 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
                 "KOMA_LOCAL_API_SESSION_SECRET",
                 session_secret.clone().unwrap_or_default(),
             )
-            .env("KOMA_APP_RESOURCES_DIR", path_to_string(&resources_dir))
-            .env(
-                "KOMA_REFERENCE_IMAGES_DIR",
-                path_to_string(&reference_images_dir),
-            )
             .env("KOMA_APP_DATA_DIR", path_to_string(&app_data_dir))
             .env("PYTHONUTF8", "1")
             .env("PYTHONIOENCODING", "utf-8")
             .env("MINI_BACKEND_ACCELERATION_PROFILE", &spawn_profile)
             .env("KOMA_APP_VERSION", app.package_info().version.to_string());
+
+            for (key, value) in &resource_env_pairs {
+                command = command.env(key, value);
+            }
 
             if let Some(reason) = &cpu_fallback_reason {
                 command = command.env("KOMA_RUNTIME_FALLBACK_REASON", reason);
@@ -725,10 +724,10 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
             && let Ok(Some(state)) = crate::runtime::layered::manifest::read_layered_state(&root)
         {
             let mut keep_overlays = vec![state.active_overlay_hash.clone()];
-            if let Ok(Some((meta, _))) =
-                crate::runtime::layered::overlay::read_bundled_overlay_metadata(&gc_app)
-            {
-                keep_overlays.push(meta.overlay_hash);
+            match crate::runtime::layered::overlay::read_bundled_overlay_metadata(&gc_app) {
+                Ok(Some((meta, _))) => keep_overlays.push(meta.overlay_hash),
+                Ok(None) => {}
+                Err(error) => log::warn!("mini-backend: skipping bundled overlay GC pin: {error}"),
             }
             let _ = crate::runtime::layered::gc::sweep_layered_runtimes(
                 &root,

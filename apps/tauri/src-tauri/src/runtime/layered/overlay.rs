@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -19,6 +20,8 @@ use super::tar_zst::{extract_tar_zst_file, sha256_hex_file};
 
 pub const BUNDLED_OVERLAY_ARCHIVE_NAME: &str = "koma-backend-overlay.tar.zst";
 pub const BUNDLED_OVERLAY_META_NAME: &str = "koma-backend-overlay.json";
+pub const REFERENCE_IMAGES_DIR_NAME: &str = "reference_images";
+const MAX_NESTED_RESOURCE_DEPTH: usize = 4;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -43,37 +46,445 @@ pub struct BundledOverlayMetadata {
     pub requirements_sha256: Option<String>,
 }
 
-pub fn find_bundled_overlay_pair<R: Runtime>(app: &AppHandle<R>) -> Option<(PathBuf, PathBuf)> {
-    let mut candidates = Vec::new();
-    if let Ok(res_dir) = app.path().resource_dir() {
-        candidates.push(res_dir.join("resources"));
-        candidates.push(res_dir);
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("resources"));
-        candidates.push(cwd.join("src-tauri").join("resources"));
-    }
-    for dir in candidates {
-        let meta = dir.join(BUNDLED_OVERLAY_META_NAME);
-        let archive = dir.join(BUNDLED_OVERLAY_ARCHIVE_NAME);
-        if meta.is_file() && archive.is_file() {
-            return Some((meta, archive));
+/// Filesystem anchors used to locate bundled overlay and auxiliary app resources.
+/// Mirrors `commands/desktop/config_sources.rs`: packaged builds (`!is_dev`)
+/// consult ONLY Tauri's `resource_dir`, never the process working directory.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResourceLocations {
+    pub resource_dir: Option<PathBuf>,
+    pub current_dir: Option<PathBuf>,
+    pub is_dev: bool,
+}
+
+impl ResourceLocations {
+    pub fn from_app<R: Runtime>(app: &AppHandle<R>) -> Self {
+        let resource_dir = match app.path().resource_dir() {
+            Ok(dir) => Some(dir),
+            Err(error) => {
+                tracing::warn!(error = %error, "failed to resolve Tauri resource_dir");
+                None
+            }
+        };
+        let current_dir = if cfg!(debug_assertions) {
+            match std::env::current_dir() {
+                Ok(dir) => Some(dir),
+                Err(error) => {
+                    tracing::warn!(
+                        error = %error,
+                        "failed to resolve current working directory in dev build"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        Self {
+            resource_dir,
+            current_dir,
+            is_dev: cfg!(debug_assertions),
         }
     }
-    None
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BundledOverlayPair {
+    pub resources_root: PathBuf,
+    pub meta_path: PathBuf,
+    pub archive_path: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BundledOverlayLookup {
+    Found(BundledOverlayPair),
+    Incomplete {
+        dir: PathBuf,
+        present: &'static str,
+        missing: &'static str,
+    },
+    NotFound,
+}
+
+fn push_unique_path(out: &mut Vec<PathBuf>, seen: &mut HashSet<PathBuf>, path: PathBuf) {
+    if seen.insert(path.clone()) {
+        out.push(path);
+    }
+}
+
+fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_non_symlink_path(path: &Path) -> bool {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => !is_symlink_or_reparse(&meta),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(error) => {
+            tracing::warn!(path = %path.display(), error = %error, "failed to inspect resource path");
+            false
+        }
+    }
+}
+
+fn is_real_dir_within_root(root: &Path, candidate: &Path) -> bool {
+    let root_meta = match fs::symlink_metadata(root) {
+        Ok(meta) => meta,
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(root = %root.display(), error = %error, "failed to stat resource root");
+            }
+            return false;
+        }
+    };
+    if is_symlink_or_reparse(&root_meta) || !root_meta.is_dir() {
+        if is_symlink_or_reparse(&root_meta) {
+            tracing::warn!(root = %root.display(), "refusing symlinked resource root");
+        }
+        return false;
+    }
+    let Ok(rel) = candidate.strip_prefix(root) else {
+        return false;
+    };
+    let mut current = root.to_path_buf();
+    for component in rel.components() {
+        match component {
+            std::path::Component::Normal(seg) => {
+                current.push(seg);
+                let meta = match fs::symlink_metadata(&current) {
+                    Ok(meta) => meta,
+                    Err(error) => {
+                        if error.kind() != std::io::ErrorKind::NotFound {
+                            tracing::warn!(path = %current.display(), error = %error, "failed to stat resource subdir");
+                        }
+                        return false;
+                    }
+                };
+                if is_symlink_or_reparse(&meta) || !meta.is_dir() {
+                    if is_symlink_or_reparse(&meta) {
+                        tracing::warn!(path = %current.display(), "refusing symlinked resource directory");
+                    }
+                    return false;
+                }
+            }
+            std::path::Component::CurDir => {}
+            _ => return false,
+        }
+    }
+    match (fs::canonicalize(root), fs::canonicalize(candidate)) {
+        (Ok(canon_root), Ok(canon_cand)) => canon_cand.starts_with(&canon_root),
+        (Err(error), _) | (_, Err(error)) => {
+            tracing::warn!(root = %root.display(), candidate = %candidate.display(), error = %error, "failed to canonicalize resource directory");
+            false
+        }
+    }
+}
+
+fn is_real_file_within_dir(dir: &Path, file_path: &Path) -> bool {
+    let meta = match fs::symlink_metadata(file_path) {
+        Ok(meta) => meta,
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(path = %file_path.display(), error = %error, "failed to stat bundled overlay file");
+            }
+            return false;
+        }
+    };
+    if is_symlink_or_reparse(&meta) || !meta.is_file() {
+        if is_symlink_or_reparse(&meta) {
+            tracing::warn!(path = %file_path.display(), "refusing symlinked bundled overlay file");
+        }
+        return false;
+    }
+    match (fs::canonicalize(dir), fs::canonicalize(file_path)) {
+        (Ok(canon_dir), Ok(canon_file)) => canon_file.starts_with(&canon_dir),
+        (Err(error), _) | (_, Err(error)) => {
+            tracing::warn!(dir = %dir.display(), path = %file_path.display(), error = %error, "failed to canonicalize bundled overlay file");
+            false
+        }
+    }
+}
+
+fn collect_nested_subdirs(
+    root_anchor: &Path,
+    current: &Path,
+    depth: usize,
+    out: &mut Vec<PathBuf>,
+    seen: &mut HashSet<PathBuf>,
+) {
+    if depth >= MAX_NESTED_RESOURCE_DEPTH {
+        return;
+    }
+    let entries = match fs::read_dir(current) {
+        Ok(entries) => entries,
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(dir = %current.display(), error = %error, "failed to list bundled resource directory");
+            }
+            return;
+        }
+    };
+    let mut subdirs = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry) => {
+                let path = entry.path();
+                if is_real_dir_within_root(root_anchor, &path) {
+                    subdirs.push(path);
+                }
+            }
+            Err(error) => {
+                tracing::warn!(dir = %current.display(), error = %error, "failed to read bundled resource directory entry");
+            }
+        }
+    }
+    subdirs.sort();
+    for dir in subdirs {
+        push_unique_path(out, seen, dir.clone());
+        collect_nested_subdirs(root_anchor, &dir, depth + 1, out, seen);
+    }
+}
+
+/// Candidate directories searched for bundled overlay and auxiliary resources,
+/// in strict precedence order:
+/// 1. `resource_dir/resources`, `resource_dir`, and nested subdirs of `resource_dir` (real dirs only).
+/// 2. ONLY in development (`locations.is_dev`), CWD fallbacks (`cwd/resources`,
+///    `cwd/src-tauri/resources`, `cwd/apps/tauri/src-tauri/resources`).
+pub fn candidate_resource_roots(locations: &ResourceLocations) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    let mut seen = HashSet::new();
+
+    if let Some(res_dir) = &locations.resource_dir
+        && is_real_dir_within_root(res_dir, res_dir)
+    {
+        let direct_resources = res_dir.join("resources");
+        if is_real_dir_within_root(res_dir, &direct_resources) {
+            push_unique_path(&mut candidates, &mut seen, direct_resources);
+        }
+        push_unique_path(&mut candidates, &mut seen, res_dir.clone());
+        collect_nested_subdirs(res_dir, res_dir, 0, &mut candidates, &mut seen);
+    }
+
+    if locations.is_dev
+        && let Some(cwd) = &locations.current_dir
+        && is_real_dir_within_root(cwd, cwd)
+    {
+        for candidate in [
+            cwd.join("resources"),
+            cwd.join("src-tauri").join("resources"),
+            cwd.join("apps")
+                .join("tauri")
+                .join("src-tauri")
+                .join("resources"),
+        ] {
+            if is_real_dir_within_root(cwd, &candidate) {
+                push_unique_path(&mut candidates, &mut seen, candidate);
+            }
+        }
+    }
+
+    candidates
+}
+
+pub fn discover_bundled_overlay_in(locations: &ResourceLocations) -> BundledOverlayLookup {
+    let mut first_incomplete: Option<(PathBuf, &'static str, &'static str)> = None;
+
+    for dir in candidate_resource_roots(locations) {
+        let meta = dir.join(BUNDLED_OVERLAY_META_NAME);
+        let archive = dir.join(BUNDLED_OVERLAY_ARCHIVE_NAME);
+        let has_meta = is_real_file_within_dir(&dir, &meta);
+        let has_archive = is_real_file_within_dir(&dir, &archive);
+        if has_meta && has_archive {
+            if let Some((inc_dir, present, missing)) = &first_incomplete {
+                tracing::warn!(
+                    incomplete_dir = %inc_dir.display(),
+                    present,
+                    missing,
+                    resolved_dir = %dir.display(),
+                    "skipped incomplete bundled overlay directory after finding a complete pair"
+                );
+            }
+            return BundledOverlayLookup::Found(BundledOverlayPair {
+                resources_root: dir,
+                meta_path: meta,
+                archive_path: archive,
+            });
+        }
+        if first_incomplete.is_none() {
+            if has_meta {
+                first_incomplete = Some((dir, BUNDLED_OVERLAY_META_NAME, BUNDLED_OVERLAY_ARCHIVE_NAME));
+            } else if has_archive {
+                first_incomplete = Some((dir, BUNDLED_OVERLAY_ARCHIVE_NAME, BUNDLED_OVERLAY_META_NAME));
+            }
+        }
+    }
+
+    match first_incomplete {
+        Some((dir, present, missing)) => BundledOverlayLookup::Incomplete { dir, present, missing },
+        None => BundledOverlayLookup::NotFound,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedAppResources {
+    pub resources_dir: PathBuf,
+    pub reference_images_dir: Option<PathBuf>,
+}
+
+/// Validates `<resources_root>/reference_images`:
+/// - `Ok(Some(path))` when it exists as a real (non-symlink, non-reparse) directory
+///   canonically contained within `resources_root`.
+/// - `Ok(None)` when `reference_images` does not exist.
+/// - `Err(RuntimeError::Integrity(_))` when it is a symlink/reparse point, escapes
+///   `resources_root`, or is not a directory.
+pub fn validate_reference_images_dir(
+    resources_root: &Path,
+) -> Result<Option<PathBuf>, RuntimeError> {
+    let candidate = resources_root.join(REFERENCE_IMAGES_DIR_NAME);
+    let meta = match fs::symlink_metadata(&candidate) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    if is_symlink_or_reparse(&meta) {
+        tracing::warn!(
+            root = %resources_root.display(),
+            path = %candidate.display(),
+            "refusing symlinked reference_images directory"
+        );
+        return Err(RuntimeError::Integrity(format!(
+            "Refusing symlinked reference_images directory outside bundle root: {}",
+            candidate.display()
+        )));
+    }
+    if !meta.is_dir() {
+        tracing::warn!(
+            root = %resources_root.display(),
+            path = %candidate.display(),
+            "refusing non-directory reference_images path"
+        );
+        return Err(RuntimeError::Integrity(format!(
+            "Bundled reference_images path is not a directory: {}",
+            candidate.display()
+        )));
+    }
+    if !is_real_dir_within_root(resources_root, &candidate) {
+        return Err(RuntimeError::Integrity(format!(
+            "Bundled reference_images directory escapes resources root: {}",
+            candidate.display()
+        )));
+    }
+    Ok(Some(candidate))
+}
+
+/// Resolves BOTH the shared resources root AND its validated `reference_images`
+/// subdirectory across ALL resolution paths (valid overlay pair, candidate with
+/// real `reference_images`, first existing candidate, and non-symlink fallback).
+/// Never returns an invalid or symlink-escaped `reference_images_dir`.
+pub fn resolve_app_resources_in(locations: &ResourceLocations) -> Option<ResolvedAppResources> {
+    let resources_dir = resolve_resources_root_in(locations)?;
+    let reference_images_dir = match validate_reference_images_dir(&resources_dir) {
+        Ok(valid_dir) => valid_dir,
+        Err(error) => {
+            tracing::warn!(
+                resources_dir = %resources_dir.display(),
+                error = %error,
+                "omitting invalid KOMA_REFERENCE_IMAGES_DIR"
+            );
+            None
+        }
+    };
+    Some(ResolvedAppResources {
+        resources_dir,
+        reference_images_dir,
+    })
+}
+
+/// Resolves the shared root directory for bundled auxiliary resources (such as
+/// `reference_images`) using the exact same root as the bundled overlay pair
+/// when present, and restricting CWD fallbacks to dev builds only.
+pub fn resolve_resources_root_in(locations: &ResourceLocations) -> Option<PathBuf> {
+    if let BundledOverlayLookup::Found(pair) = discover_bundled_overlay_in(locations) {
+        return Some(pair.resources_root);
+    }
+    let candidates = candidate_resource_roots(locations);
+    if let Some(with_refs) = candidates
+        .iter()
+        .find(|dir| matches!(validate_reference_images_dir(dir), Ok(Some(_))))
+    {
+        return Some(with_refs.clone());
+    }
+    if let Some(existing) = candidates.first() {
+        return Some(existing.clone());
+    }
+    if let Some(res_dir) = &locations.resource_dir {
+        if is_non_symlink_path(res_dir) {
+            let nested = res_dir.join("resources");
+            return Some(if is_non_symlink_path(&nested) {
+                nested
+            } else {
+                res_dir.clone()
+            });
+        }
+        return None;
+    }
+    locations
+        .is_dev
+        .then(|| {
+            locations
+                .current_dir
+                .as_ref()
+                .filter(|cwd| is_non_symlink_path(cwd))
+                .map(|cwd| cwd.join("resources"))
+                .filter(|dir| is_non_symlink_path(dir))
+        })
+        .flatten()
+}
+
+pub fn read_bundled_overlay_metadata_in(
+    locations: &ResourceLocations,
+) -> Result<Option<(BundledOverlayMetadata, PathBuf)>, RuntimeError> {
+    let pair = match discover_bundled_overlay_in(locations) {
+        BundledOverlayLookup::Found(pair) => pair,
+        BundledOverlayLookup::NotFound => return Ok(None),
+        BundledOverlayLookup::Incomplete {
+            dir,
+            present,
+            missing,
+        } => {
+            tracing::warn!(
+                dir = %dir.display(),
+                present,
+                missing,
+                "incomplete bundled backend overlay pair detected"
+            );
+            return Err(RuntimeError::Integrity(format!(
+                "Incomplete bundled backend overlay pair in {}: found {present} without {missing}",
+                dir.display()
+            )));
+        }
+    };
+    let raw = fs::read_to_string(&pair.meta_path)?;
+    let metadata: BundledOverlayMetadata = serde_json::from_str(&raw)?;
+    validate_manifest_relative_path(&metadata.overlay_hash)?;
+    validate_safe_subpath(&metadata.entry)?;
+    Ok(Some((metadata, pair.archive_path)))
 }
 
 pub fn read_bundled_overlay_metadata<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<Option<(BundledOverlayMetadata, PathBuf)>, RuntimeError> {
-    let Some((meta_path, archive_path)) = find_bundled_overlay_pair(app) else {
-        return Ok(None);
-    };
-    let raw = fs::read_to_string(&meta_path)?;
-    let metadata: BundledOverlayMetadata = serde_json::from_str(&raw)?;
-    validate_manifest_relative_path(&metadata.overlay_hash)?;
-    validate_safe_subpath(&metadata.entry)?;
-    Ok(Some((metadata, archive_path)))
+    read_bundled_overlay_metadata_in(&ResourceLocations::from_app(app))
 }
 
 fn is_valid_model_assets_manifest(path: &Path) -> bool {
@@ -182,11 +593,11 @@ pub fn extract_verified_overlay_atomic(
     Ok(target_dir)
 }
 
-pub fn ensure_bundled_overlay_seeded<R: Runtime>(
-    app: &AppHandle<R>,
+pub fn ensure_bundled_overlay_seeded_in(
+    locations: &ResourceLocations,
     runtimes_root: &Path,
 ) -> Result<Option<String>, RuntimeError> {
-    let Some((metadata, archive_path)) = read_bundled_overlay_metadata(app)? else {
+    let Some((metadata, archive_path)) = read_bundled_overlay_metadata_in(locations)? else {
         return Ok(None);
     };
     extract_verified_overlay_atomic(
@@ -198,6 +609,13 @@ pub fn ensure_bundled_overlay_seeded<R: Runtime>(
         &metadata.required_files,
     )?;
     Ok(Some(metadata.overlay_hash))
+}
+
+pub fn ensure_bundled_overlay_seeded<R: Runtime>(
+    app: &AppHandle<R>,
+    runtimes_root: &Path,
+) -> Result<Option<String>, RuntimeError> {
+    ensure_bundled_overlay_seeded_in(&ResourceLocations::from_app(app), runtimes_root)
 }
 
 pub fn verify_overlay_download_url(
@@ -284,183 +702,5 @@ pub fn promote_bundled_overlay_if_newer(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::super::manifest::read_layered_state;
-    use super::*;
-
-    fn create_valid_overlay_dir(root: &Path, hash: &str, app_version: &str, engine_abi: &str) {
-        let dir = overlay_install_dir(root, hash).unwrap();
-        fs::create_dir_all(dir.join("models/manifests")).unwrap();
-        fs::write(dir.join("app.py"), "# app").unwrap();
-        let valid_assets = serde_json::json!({
-            "models": {
-                "osd_script_router": {
-                    "assets": [{
-                        "path": "osd_lstm.onnx",
-                        "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-                        "size": 128
-                    }],
-                    "totalBytes": 128
-                }
-            }
-        });
-        fs::write(
-            dir.join("models/manifests/model-assets.json"),
-            serde_json::to_string(&valid_assets).unwrap(),
-        )
-        .unwrap();
-        let manifest = serde_json::json!({
-            "schemaVersion": 3,
-            "overlayHash": hash,
-            "appVersion": app_version,
-            "engineAbi": engine_abi,
-            "entry": "app.py",
-        });
-        fs::write(
-            dir.join("overlay-manifest.json"),
-            serde_json::to_string_pretty(&manifest).unwrap(),
-        )
-        .unwrap();
-    }
-
-    fn sample_state(active_hash: &str) -> LayeredStateLedger {
-        LayeredStateLedger {
-            schema_version: 3,
-            active_profile: "nvidia-cuda".to_string(),
-            engine_abi: "v1".to_string(),
-            engine_version: "1.0.0".to_string(),
-            python_entry: "python.exe".to_string(),
-            active_overlay_hash: active_hash.to_string(),
-            overlay_app_version: String::new(),
-            requirements_sha256: None,
-            updated_at: 100,
-        }
-    }
-
-    fn sample_bundled(hash: &str, app_version: &str, engine_abi: &str) -> BundledOverlayMetadata {
-        BundledOverlayMetadata {
-            schema_version: 3,
-            overlay_hash: hash.to_string(),
-            content_sha256: String::new(),
-            app_version: app_version.to_string(),
-            engine_abi: engine_abi.to_string(),
-            file: format!("koma-backend-overlay-{hash}.tar.zst"),
-            sha256: String::new(),
-            size: 1024,
-            entry: "app.py".to_string(),
-            required_files: vec!["models/manifests/model-assets.json".to_string()],
-            requirements_sha256: None,
-        }
-    }
-
-    #[test]
-    fn promotes_bundled_overlay_when_newer_and_persists_state() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        create_valid_overlay_dir(root, "hash150", "1.5.0", "v1");
-        create_valid_overlay_dir(root, "hash160", "1.6.0", "v1");
-
-        let mut state = sample_state("hash150");
-        let bundled = sample_bundled("hash160", "1.6.0", "v1");
-
-        let promoted = promote_bundled_overlay_if_newer(root, &mut state, &bundled).unwrap();
-        assert!(promoted);
-        assert_eq!(state.active_overlay_hash, "hash160");
-        let persisted = read_layered_state(root).unwrap().unwrap();
-        assert_eq!(persisted.active_overlay_hash, "hash160");
-    }
-
-    #[test]
-    fn does_not_downgrade_newer_ota_overlay() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        create_valid_overlay_dir(root, "hash151", "1.5.1", "v1");
-        create_valid_overlay_dir(root, "hash150", "1.5.0", "v1");
-
-        let mut state = sample_state("hash151");
-        let bundled = sample_bundled("hash150", "1.5.0", "v1");
-
-        let promoted = promote_bundled_overlay_if_newer(root, &mut state, &bundled).unwrap();
-        assert!(!promoted);
-        assert_eq!(state.active_overlay_hash, "hash151");
-    }
-
-    #[test]
-    fn does_not_promote_when_engine_abi_differs() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        create_valid_overlay_dir(root, "hash150", "1.5.0", "v1");
-        create_valid_overlay_dir(root, "hash200", "2.0.0", "v2");
-
-        let mut state = sample_state("hash150");
-        let bundled = sample_bundled("hash200", "2.0.0", "v2");
-
-        let promoted = promote_bundled_overlay_if_newer(root, &mut state, &bundled).unwrap();
-        assert!(!promoted);
-        assert_eq!(state.active_overlay_hash, "hash150");
-    }
-
-    #[test]
-    fn promotes_when_active_overlay_dir_is_missing_or_invalid() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        create_valid_overlay_dir(root, "hash160", "1.6.0", "v1");
-
-        let mut state = sample_state("missing150");
-        let bundled = sample_bundled("hash160", "1.6.0", "v1");
-
-        let promoted = promote_bundled_overlay_if_newer(root, &mut state, &bundled).unwrap();
-        assert!(promoted);
-        assert_eq!(state.active_overlay_hash, "hash160");
-    }
-
-    #[test]
-    fn noop_when_hashes_match() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        create_valid_overlay_dir(root, "hash150", "1.5.0", "v1");
-
-        let mut state = sample_state("hash150");
-        let bundled = sample_bundled("hash150", "1.5.0", "v1");
-
-        let promoted = promote_bundled_overlay_if_newer(root, &mut state, &bundled).unwrap();
-        assert!(!promoted);
-        assert_eq!(state.active_overlay_hash, "hash150");
-    }
-
-    #[test]
-    fn rejects_overlay_with_empty_model_assets_manifest() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        create_valid_overlay_dir(root, "hash_empty", "1.6.0", "v1");
-        let dir = overlay_install_dir(root, "hash_empty").unwrap();
-        fs::write(dir.join("models/manifests/model-assets.json"), "{}").unwrap();
-        assert!(!is_overlay_dir_valid(
-            &dir,
-            "app.py",
-            &["models/manifests/model-assets.json".to_string()]
-        ));
-    }
-
-    #[test]
-    fn does_not_promote_bundled_overlay_with_incompatible_requirements() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        create_valid_overlay_dir(root, "hash150", "1.5.0", "v1");
-        create_valid_overlay_dir(root, "hash160", "1.6.0", "v1");
-        let active_dir = overlay_install_dir(root, "hash150").unwrap();
-        let manifest_path = active_dir.join("overlay-manifest.json");
-        let mut manifest: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
-        manifest["requirementsSha256"] = serde_json::json!("aaa");
-        fs::write(&manifest_path, serde_json::to_string(&manifest).unwrap()).unwrap();
-
-        let mut state = sample_state("hash150");
-        state.requirements_sha256 = Some("aaa".to_string());
-        let mut bundled = sample_bundled("hash160", "1.6.0", "v1");
-        bundled.requirements_sha256 = Some("bbb".to_string());
-
-        assert!(!should_promote_bundled_overlay(&state, &bundled, &active_dir));
-        assert!(!promote_bundled_overlay_if_newer(root, &mut state, &bundled).unwrap());
-    }
-}
+#[path = "overlay_tests.rs"]
+mod tests;

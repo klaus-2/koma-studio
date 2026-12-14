@@ -4,9 +4,17 @@ use std::{
     time::Duration,
 };
 
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Runtime};
 
-use crate::runtime::layered::{ActiveLayeredRuntime, resolve_active_layered_runtime};
+use crate::runtime::layered::{
+    ActiveLayeredRuntime,
+    manifest::{
+        engine_install_dir, overlay_install_dir, read_layered_state, runtimes_root_dir,
+        validate_safe_subpath,
+    },
+    overlay::{ResourceLocations, is_overlay_dir_valid, resolve_app_resources_in},
+    resolve_active_layered_runtime,
+};
 use crate::runtime::profiles::{
     MiniBackendRuntimeStore, ResolvedSelectedRuntimeBinary, RuntimeError, resolve_runtime_profile,
     resolve_selected_runtime_binary,
@@ -82,17 +90,119 @@ pub(crate) fn resolve_mini_backend_command<R: Runtime>(
         });
     }
 
-    resolve_packaged_command(
+    let layered = resolve_active_layered_runtime(app, None)?;
+    let incomplete_diagnostic = if layered.is_none() {
+        match runtimes_root_dir(app) {
+            Ok(root) => diagnose_incomplete_layered_runtime(&root),
+            Err(error) => {
+                tracing::warn!(
+                    error = %error,
+                    "failed to resolve runtimes root for incomplete-pair diagnostics"
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    resolve_packaged_command_with_diagnostics(
         requested_profile,
-        resolve_active_layered_runtime(app, None)?,
+        layered,
         || resolve_selected_runtime_binary(app),
+        incomplete_diagnostic,
     )
 }
 
+pub(super) fn diagnose_incomplete_layered_runtime(runtimes_root: &Path) -> Option<String> {
+    let state = match read_layered_state(runtimes_root) {
+        Ok(Some(state)) => state,
+        Ok(None) => return None,
+        Err(error) => {
+            tracing::warn!(
+                root = %runtimes_root.display(),
+                error = %error,
+                "failed to read layered runtime state ledger"
+            );
+            return Some(format!(
+                "Incomplete layered runtime state at {}: {error}",
+                runtimes_root.display()
+            ));
+        }
+    };
+
+    let engine_dir = match engine_install_dir(
+        runtimes_root,
+        &state.engine_abi,
+        &state.engine_version,
+        &state.active_profile,
+    ) {
+        Ok(dir) => dir,
+        Err(error) => {
+            return Some(format!(
+                "Invalid layered engine path in runtime state: {error}"
+            ));
+        }
+    };
+    let python_rel = match validate_safe_subpath(&state.python_entry) {
+        Ok(rel) => rel,
+        Err(error) => {
+            return Some(format!(
+                "Invalid layered pythonEntry in runtime state: {error}"
+            ));
+        }
+    };
+    let overlay_dir = match overlay_install_dir(runtimes_root, &state.active_overlay_hash) {
+        Ok(dir) => dir,
+        Err(error) => {
+            return Some(format!(
+                "Invalid layered overlay hash in runtime state: {error}"
+            ));
+        }
+    };
+
+    let python_bin = engine_dir.join(python_rel);
+    let has_engine = python_bin.is_file();
+    let has_overlay = is_overlay_dir_valid(&overlay_dir, "app.py", &[]);
+    match (has_engine, has_overlay) {
+        (true, true) => None,
+        (true, false) => Some(format!(
+            "Incomplete layered runtime for profile '{}': engine Python binary exists at {}, but overlay '{}' is missing or invalid at {}.",
+            state.active_profile,
+            python_bin.display(),
+            state.active_overlay_hash,
+            overlay_dir.display()
+        )),
+        (false, true) => Some(format!(
+            "Incomplete layered runtime for profile '{}': overlay '{}' is present at {}, but engine Python binary is missing at {}.",
+            state.active_profile,
+            state.active_overlay_hash,
+            overlay_dir.display(),
+            python_bin.display()
+        )),
+        (false, false) => Some(format!(
+            "Incomplete layered runtime for profile '{}': both engine Python binary ({}) and overlay ({}) are missing or invalid.",
+            state.active_profile,
+            python_bin.display(),
+            overlay_dir.display()
+        )),
+    }
+}
+
+#[cfg(test)]
 pub(super) fn resolve_packaged_command(
     requested_profile: String,
     layered: Option<ActiveLayeredRuntime>,
     resolve_legacy: impl FnOnce() -> Result<Option<ResolvedSelectedRuntimeBinary>, RuntimeError>,
+) -> Result<MiniBackendCommandSpec, String> {
+    resolve_packaged_command_with_diagnostics(requested_profile, layered, resolve_legacy, None)
+}
+
+pub(super) fn resolve_packaged_command_with_diagnostics(
+    requested_profile: String,
+    layered: Option<ActiveLayeredRuntime>,
+    resolve_legacy: impl FnOnce() -> Result<Option<ResolvedSelectedRuntimeBinary>, RuntimeError>,
+    incomplete_layered_diagnostic: Option<String>,
 ) -> Result<MiniBackendCommandSpec, String> {
     if let Some(layered) = layered {
         let short_hash = &layered.overlay_hash[..layered.overlay_hash.len().min(8)];
@@ -152,6 +262,10 @@ pub(super) fn resolve_packaged_command(
             use_sidecar: false,
             extra_env: Vec::new(),
         });
+    }
+
+    if let Some(diagnostic) = incomplete_layered_diagnostic {
+        return Err(diagnostic);
     }
 
     if !embedded_mini_backend_enabled() {
@@ -292,12 +406,38 @@ fn resolve_project_root() -> Result<PathBuf, String> {
     Err("Mini backend app.py was not found under packages/mini-backend.".to_string())
 }
 
-pub(crate) fn resolve_resources_dir<R: Runtime>(app: &AppHandle<R>) -> PathBuf {
-    app.path()
-        .resource_dir()
-        .map(|path| path.join("resources"))
-        .or_else(|_| env::current_dir().map(|path| path.join("resources")))
-        .unwrap_or_else(|_| PathBuf::from("resources"))
+#[cfg(test)]
+pub(crate) fn resolve_resources_dir_in(locations: &ResourceLocations) -> Option<PathBuf> {
+    crate::runtime::layered::overlay::resolve_resources_root_in(locations)
+}
+
+pub(crate) fn resolve_sidecar_resource_env_pairs_in(
+    locations: &ResourceLocations,
+) -> Vec<(String, String)> {
+    let Some(resolved) = resolve_app_resources_in(locations) else {
+        tracing::warn!(
+            is_dev = locations.is_dev,
+            "mini-backend: unable to resolve app resources directory; omitting resource env vars"
+        );
+        return Vec::new();
+    };
+    let mut pairs = vec![(
+        "KOMA_APP_RESOURCES_DIR".to_string(),
+        path_to_string(&resolved.resources_dir),
+    )];
+    if let Some(reference_images_dir) = resolved.reference_images_dir {
+        pairs.push((
+            "KOMA_REFERENCE_IMAGES_DIR".to_string(),
+            path_to_string(&reference_images_dir),
+        ));
+    }
+    pairs
+}
+
+pub(crate) fn resolve_sidecar_resource_env_pairs<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Vec<(String, String)> {
+    resolve_sidecar_resource_env_pairs_in(&ResourceLocations::from_app(app))
 }
 
 pub(crate) fn path_to_string(path: &Path) -> String {
