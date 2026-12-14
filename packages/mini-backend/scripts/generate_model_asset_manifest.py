@@ -45,16 +45,57 @@ PADDLEOCR_MODELS: dict[str, tuple[str, str, str]] = {
 
 def _request_headers(url: str) -> dict[str, str]:
     headers = {"User-Agent": USER_AGENT}
-    lower = url.lower()
-    if "api.github.com" in lower or "github.com" in lower:
+    hostname = (urllib.parse.urlsplit(url).hostname or "").lower()
+    if hostname == "api.github.com":
         token = (os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") or "").strip()
         if token:
             headers["Authorization"] = f"Bearer {token}"
-    elif "huggingface.co" in lower or "hf.co" in lower:
+    elif hostname in {"huggingface.co", "www.huggingface.co", "hf.co"}:
         token = (os.getenv("HF_TOKEN") or "").strip()
         if token:
             headers["Authorization"] = f"Bearer {token}"
     return headers
+
+
+def _origin_key(url: str) -> tuple[str, str, int]:
+    parts = urllib.parse.urlsplit(url)
+    scheme = parts.scheme.lower()
+    hostname = (parts.hostname or "").lower()
+    if parts.port is not None:
+        port = parts.port
+    elif scheme == "https":
+        port = 443
+    elif scheme == "http":
+        port = 80
+    else:
+        port = 0
+    return scheme, hostname, port
+
+
+class _CrossHostAuthStripRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is None:
+            return None
+        if req.get_method() == "HEAD":
+            redirected.method = "HEAD"
+        if _origin_key(req.full_url) != _origin_key(redirected.full_url):
+            for header_map in (redirected.headers, redirected.unredirected_hdrs):
+                for name in list(header_map):
+                    if name.lower() == "authorization":
+                        del header_map[name]
+        return redirected
+
+
+_HTTP_OPENER = urllib.request.build_opener(_CrossHostAuthStripRedirectHandler)
 
 
 def _urlopen_with_retry(request: urllib.request.Request, *, retries: int = 3) -> Any:
@@ -64,7 +105,7 @@ def _urlopen_with_retry(request: urllib.request.Request, *, retries: int = 3) ->
     last_exc: Exception | None = None
     for attempt in range(retries):
         try:
-            return urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS)
+            return _HTTP_OPENER.open(request, timeout=TIMEOUT_SECONDS)
         except urllib.error.HTTPError as exc:
             last_exc = exc
             if exc.code not in {429, 500, 502, 503, 504} or attempt + 1 >= retries:

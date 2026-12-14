@@ -38,6 +38,92 @@ def _load_generator() -> ModuleType:
     return module
 
 
+def test_request_headers_scope_github_token_to_api_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "github-test-token")
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    generator = _load_generator()
+
+    api_headers = generator._request_headers(
+        "https://api.github.com/repos/org/repo/releases/tags/v1"
+    )
+    assert api_headers["Authorization"] == "Bearer github-test-token"
+
+    public_urls = (
+        "https://github.com/zyddnys/manga-image-translator/releases/download/beta-0.3/comictextdetector.pt.onnx",
+        "https://github.com/JaidedAI/EasyOCR/releases/download/pre-v1.1.6/craft_mlt_25k.zip",
+        "https://release-assets.githubusercontent.com/github-production-release-asset/1/2",
+        "https://evil.example/?next=api.github.com",
+    )
+    for url in public_urls:
+        assert "Authorization" not in generator._request_headers(url)
+
+
+def test_request_headers_scope_hf_token_to_hf_hosts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.setenv("HF_TOKEN", "hf-test-token")
+    generator = _load_generator()
+
+    authorized_urls = (
+        "https://huggingface.co/api/models/org/repo/tree/main",
+        "https://hf.co/org/repo/resolve/main/model.onnx",
+    )
+    for url in authorized_urls:
+        headers = generator._request_headers(url)
+        assert headers["Authorization"] == "Bearer hf-test-token"
+
+    public_urls = (
+        "https://cas-bridge.xethub.hf.co/file.bin",
+        "https://www.modelscope.cn/api/v1/models/RapidAI/RapidOCR/repo/files",
+    )
+    for url in public_urls:
+        assert "Authorization" not in generator._request_headers(url)
+
+
+def test_cross_host_redirect_strips_authorization_and_keeps_head() -> None:
+    generator = _load_generator()
+    handler = generator._CrossHostAuthStripRedirectHandler()
+
+    def redirected_from(url: str, location: str) -> object:
+        request = generator.urllib.request.Request(
+            url,
+            method="HEAD",
+            headers={"Authorization": "Bearer secret", "X-Test": "kept"},
+        )
+        redirected = handler.redirect_request(
+            request,
+            None,
+            302,
+            "Found",
+            {},
+            location,
+        )
+        assert redirected is not None
+        return redirected
+
+    same_origin = redirected_from("https://huggingface.co/a", "https://huggingface.co/b")
+    assert same_origin.get_method() == "HEAD"
+    assert same_origin.headers["Authorization"] == "Bearer secret"
+
+    cross_host_pairs = (
+        ("https://huggingface.co/a", "https://cdn-lfs.hf.co/b"),
+        ("https://api.github.com/a", "https://objects.githubusercontent.com/b"),
+        ("https://huggingface.co/a", "http://huggingface.co/b"),
+    )
+    for source, location in cross_host_pairs:
+        redirected = redirected_from(source, location)
+        assert redirected.get_method() == "HEAD"
+        header_names = [name.lower() for name in redirected.headers]
+        header_names.extend(name.lower() for name in redirected.unredirected_hdrs)
+        assert "authorization" not in header_names
+        assert redirected.headers["X-test"] == "kept"
+
+
 def _assets(models: dict[str, object], model_id: str) -> list[dict[str, object]]:
     entry = models[model_id]
     assert isinstance(entry, dict)
