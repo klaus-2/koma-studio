@@ -369,6 +369,7 @@ class RuntimeWarmupFallbackTests(unittest.IsolatedAsyncioTestCase):
         import asyncio
         import httpx
         from core.warmup_state import await_startup_warmup, set_startup_warmup_task, set_warmup_state
+        from models.execution import reset_inference_workers
 
         probe_gate = asyncio.Event()
         probe_started = asyncio.Event()
@@ -418,6 +419,7 @@ class RuntimeWarmupFallbackTests(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(ready_res.json()["ready"], True)
                             self.assertEqual(ready_res.json()["warmup"]["status"], "skipped")
         finally:
+            reset_inference_workers()
             set_startup_warmup_task(None)
             set_warmup_state(status="idle", profile=None, elapsed_s=None, error=None)
 
