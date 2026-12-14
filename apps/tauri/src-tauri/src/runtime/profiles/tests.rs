@@ -275,7 +275,6 @@ fn extraction_restores_the_executable_bit_from_zip_modes() {
         .unwrap();
     writer.write_all(b"#!/bin/sh\n").unwrap();
     writer.finish().unwrap();
-    drop(writer);
 
     extract_runtime_archive(&zip_path, &destination).unwrap();
     let mode = fs::metadata(destination.join("mini-backend"))
