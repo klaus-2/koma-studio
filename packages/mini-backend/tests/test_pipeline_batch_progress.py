@@ -33,7 +33,10 @@ try:
         BatchRunConfig,
         GpuFlags,
     )
-    from pipelines.batch.progress import BatchProgressRegistry
+    from pipelines.batch.progress import (
+        PROGRESS_TTL_SECONDS,
+        BatchProgressRegistry,
+    )
     from pipelines.batch.records import OCRRecord
     from pipelines.batch.stages import CleanSettings, LLMRequestSettings, StageOutput
     from routers import pipeline as pipeline_router
@@ -190,9 +193,9 @@ class BatchProgressRegistryTests(unittest.TestCase):
         registry.item_finished(0, "success")
         registry.finish()
 
-        clock.advance(599)
+        clock.advance(PROGRESS_TTL_SECONDS - 1)
         self.assertIsNotNone(registry.snapshot("expire"))
-        clock.advance(2)
+        clock.advance(1)
         self.assertIsNone(registry.snapshot("expire"))
 
     def test_cancel_marks_finished_and_cancelled(self) -> None:
@@ -225,16 +228,18 @@ class BatchProgressRegistryTests(unittest.TestCase):
         self.assertIsNotNone(registry.snapshot("c"))
 
     def test_capacity_evicts_expired_entries_before_live_finished_ones(self) -> None:
+        stagger = PROGRESS_TTL_SECONDS / 2
         clock = _FakeClock(1000.0)
-        registry = BatchProgressRegistry(clock=clock, max_entries=3)
+        registry = BatchProgressRegistry(clock=clock, max_entries=2)
         registry.start("expired", 1)
         registry.item_finished(0, "success")
         registry.finish()
-        clock.advance(100)
+        clock.advance(stagger)
         registry.start("finished", 1)
         registry.item_finished(0, "success")
         registry.finish()
-        clock.advance(500)
+        self.assertIsNotNone(registry.snapshot("expired"))
+        clock.advance(PROGRESS_TTL_SECONDS - stagger)
         registry.start("active", 1)
 
         self.assertIsNone(registry.snapshot("expired"))
@@ -386,7 +391,14 @@ class BatchProgressRouteTests(unittest.TestCase):
         self.registry.start("expire", 1)
         self.registry.item_finished(0, "success")
         self.registry.finish()
-        self.clock.advance(601)
+        self.clock.advance(PROGRESS_TTL_SECONDS - 1)
+        self.assertEqual(
+            self.client.get(
+                "/pipeline/batch/progress", params={"batch_id": "expire"}
+            ).status_code,
+            200,
+        )
+        self.clock.advance(1)
 
         response = self.client.get(
             "/pipeline/batch/progress", params={"batch_id": "expire"}
