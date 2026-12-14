@@ -1,5 +1,10 @@
 import { afterEach, vi } from "vitest";
 
+import { installErrorEventPolyfill } from "./errorEventPolyfill";
+
+// Node 22 exposes Event and MessageEvent, but not ErrorEvent.
+installErrorEventPolyfill();
+
 afterEach(() => {
   vi.clearAllMocks();
 });
