@@ -21,7 +21,19 @@
     "4xspankendata": {
       "strategy": "direct_download"
     },
+    "anime_sharp_v4_2x": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
     "aot": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "baberu_ocr_v1_2": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "clear_reality_v1_4x": {
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
@@ -34,6 +46,10 @@
       "strategy": "backend_managed"
     },
     "easyocr": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "eurollm_9b_2512": {
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
@@ -61,7 +77,27 @@
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
+    "flux3_klein_sdcpp": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
     "font_rtdetr_v2": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "galtransl_v4_4b": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "gemma4_12b_mt": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "gemma4_26b_a4b_mt": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "gemma4_e4b_mt": {
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
@@ -73,6 +109,10 @@
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
+    "hayai_ocr_v2_7": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
     "hq_edit": {
       "endpoint": "/models/install",
       "strategy": "backend_managed"
@@ -81,7 +121,35 @@
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
+    "hunyuan_mt_chimera_7b": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "hunyuan_ocr_1_5_gguf": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "hy_mt3_1_8b": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "hy_mt3_30b_a3b": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "hy_mt3_7b": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
     "instruct_pix2pix": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "koharu_layout_highres": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "koharu_text_sam_ts_l": {
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
@@ -89,7 +157,15 @@
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
+    "lama_large_onnx": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
     "lama_manga": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "lama_manga_int8": {
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
@@ -113,11 +189,23 @@
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
+    "manga_ocr_charspot": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "manga_ocr_mobile": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
     "mangalmm": {
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
     "meiki_ocr": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "migan_onnx": {
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
@@ -149,6 +237,10 @@
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
+    "osd_script_router": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
     "paddleocr": {
       "endpoint": "/models/install",
       "strategy": "backend_managed"
@@ -169,6 +261,10 @@
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
+    "paddleocr_vl_1_6": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
     "paddleocr_vl_manga": {
       "endpoint": "/models/install",
       "strategy": "backend_managed"
@@ -181,7 +277,31 @@
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
+    "ppocr_v6_manga": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "ppocr_v6_medium": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
     "qwen2_5_vl_3b": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "qwen3_8b_mt": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "qwen3_vl_4b": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "qwen_controlnet_inpaint": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "qwen_image_2_1_sdcpp": {
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
@@ -197,10 +317,22 @@
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
+    "real_cugan_se_2x": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
     "realesrgan_x4plus": {
       "strategy": "manual_import"
     },
     "rolmocr": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "rorem_sdcpp": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "sakura_14b_qwen3": {
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
@@ -212,11 +344,31 @@
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
+    "sam2_text": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "scunet_denoise_1x": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
     "sdxl_instruct_pix2pix": {
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
+    "split_detector_cpu": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "style_classifier_8head": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
     "sugoi_v4_ja_en_ct2": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
+    "translategemma_4b": {
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
@@ -240,164 +392,23 @@
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
-    "hy_mt3_1_8b": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "hy_mt3_7b": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "hy_mt3_30b_a3b": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "gemma4_e4b_mt": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "gemma4_12b_mt": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "gemma4_26b_a4b_mt": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "qwen3_8b_mt": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "eurollm_9b_2512": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "translategemma_4b": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "hunyuan_mt_chimera_7b": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "galtransl_v4_4b": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "sakura_14b_qwen3": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "osd_script_router": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "hayai_ocr_v2_7": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "baberu_ocr_v1_2": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "ppocr_v6_manga": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "ppocr_v6_medium": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "paddleocr_vl_1_6": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "hunyuan_ocr_1_5_gguf": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "qwen3_vl_4b": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "manga_ocr_mobile": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "manga_ocr_charspot": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "real_cugan_se_2x": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "clear_reality_v1_4x": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "anime_sharp_v4_2x": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "scunet_denoise_1x": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "koharu_layout_highres": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "split_detector_cpu": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
     "ysgyolo_obb": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "style_classifier_8head": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "koharu_text_sam_ts_l": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "sam2_text": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "lama_large_onnx": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "lama_manga_int8": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "migan_onnx": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "rorem_sdcpp": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "flux3_klein_sdcpp": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "qwen_image_2_1_sdcpp": {
-      "endpoint": "/models/install",
-      "strategy": "backend_managed"
-    },
-    "qwen_controlnet_inpaint": {
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     }
   },
   "models": {
+    "anime_sharp_v4_2x": {
+      "assets": [
+        {
+          "path": "2x-AnimeSharpV4_Fast_RCAN_PU_fp16_opset17.onnx",
+          "sha256": "cfdf4a3e1200d7c13669fa4df301e7ce06bdb2a3cdbb4bda5858cd4bbe995056",
+          "size": 31585593,
+          "target": "model.onnx"
+        }
+      ],
+      "totalBytes": 31585593
+    },
     "aot": {
       "assets": [
         {
@@ -407,6 +418,42 @@
         }
       ],
       "totalBytes": 23068213
+    },
+    "baberu_ocr_v1_2": {
+      "assets": [
+        {
+          "path": "onnx/vision_int4.onnx",
+          "sha256": "1967ecef502e4c1e1e7c512ea0a2e06396b39ded87a8a9cc77bd7db2e981a361",
+          "size": 52293486
+        },
+        {
+          "path": "onnx/decoder_prefill_int8.onnx",
+          "sha256": "187a59cb61d3870f1f97c9eb027eb34ff19d023fba801cda113a13870be0b724",
+          "size": 35133596
+        },
+        {
+          "path": "onnx/decoder_step_int8.onnx",
+          "sha256": "46640b0b3db77f0f0eef660bbe5dc9126a5e0fb49eb2786b2edba7b0371d9769",
+          "size": 34715466
+        },
+        {
+          "path": "tokenizer/vocab.json",
+          "sha256": "681de4eb83154a397af49e2ddae4705041b12a22e16fe00860b829e889e5f47c",
+          "size": 130761
+        }
+      ],
+      "totalBytes": 122273309
+    },
+    "clear_reality_v1_4x": {
+      "assets": [
+        {
+          "path": "ONNX/fp32/4x-ClearRealityV1-fp32-opset17.onnx",
+          "sha256": "bbce9d5a653281cfae07788d620bd4ec45712709bdf6349a06a893159efd97ce",
+          "size": 1718947,
+          "target": "model.onnx"
+        }
+      ],
+      "totalBytes": 1718947
     },
     "comic_text_detector": {
       "assets": [
@@ -503,6 +550,16 @@
         }
       },
       "totalBytes": 77251756
+    },
+    "eurollm_9b_2512": {
+      "assets": [
+        {
+          "path": "EuroLLM-9B-Instruct-2512.Q4_K_M.gguf",
+          "sha256": "fe9b50d4ba67eb0131f1ceeaab2e56ea8fb6b2bbc37391d3219c791c3b140a28",
+          "size": 5582838912
+        }
+      ],
+      "totalBytes": 5582838912
     },
     "firered_image_edit_1_1": {
       "assets": [
@@ -1203,6 +1260,17 @@
       ],
       "totalBytes": 12529666929
     },
+    "flux3_klein_sdcpp": {
+      "assets": [
+        {
+          "path": "flux-3-image-klein-Q4_K_M.gguf",
+          "sha256": "a0fe17e27da7660832a3ae3fe35b9c5cd0d81566a4ea5ec7bb4a26421d4f8542",
+          "size": 3666908064,
+          "target": "gguf/flux-3-image-klein-Q4_K_M.gguf"
+        }
+      ],
+      "totalBytes": 3666908064
+    },
     "font_rtdetr_v2": {
       "assets": [
         {
@@ -1212,6 +1280,61 @@
         }
       ],
       "totalBytes": 168481531
+    },
+    "galtransl_v4_4b": {
+      "assets": [
+        {
+          "path": "Galtransl-v4-4B-2601-Q5_K_S.gguf",
+          "sha256": "2458cd336abc86d91f37df1a4375d59b96d32012fe6382c8265e640e84cea204",
+          "size": 2823707232
+        }
+      ],
+      "totalBytes": 2823707232
+    },
+    "gemma4_12b_mt": {
+      "assets": [
+        {
+          "path": "gemma-4-12b-it-Q4_K_M.gguf",
+          "sha256": "0a270ec9fe6b34f4a0d33992b6135117b484ebc4766ab76b51d4ae8c457e4c42",
+          "size": 7121861440
+        },
+        {
+          "path": "mmproj-F16.gguf",
+          "sha256": "91f086971e56d7a7d8d39e271873fccdb49541bd259d6e02c401a4f1cb7a219e",
+          "size": 175115840
+        }
+      ],
+      "totalBytes": 7296977280
+    },
+    "gemma4_26b_a4b_mt": {
+      "assets": [
+        {
+          "path": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
+          "sha256": "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f",
+          "size": 16947541728
+        },
+        {
+          "path": "mmproj-F16.gguf",
+          "sha256": "418a6d8723067cd712235facbbc5cba6c8fbbd413fc1292d2aace5a027d5a42f",
+          "size": 1193058784
+        }
+      ],
+      "totalBytes": 18140600512
+    },
+    "gemma4_e4b_mt": {
+      "assets": [
+        {
+          "path": "gemma-4-E4B-it-Q4_K_M.gguf",
+          "sha256": "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87",
+          "size": 4977171584
+        },
+        {
+          "path": "mmproj-F16.gguf",
+          "sha256": "ddf46c21d7078e95338cfc22306b19b276a29a5ad089023449dd54d4b6170a51",
+          "size": 990372672
+        }
+      ],
+      "totalBytes": 5967544256
     },
     "glm_ocr_onnx": {
       "assets": [
@@ -1293,6 +1416,56 @@
       ],
       "totalBytes": 1139857599
     },
+    "hayai_ocr_v2_7": {
+      "assets": [
+        {
+          "path": "config.json",
+          "sha256": "e5cf0e59b888ef29155edb40b28f42184b1e22523fca3b38ba62261e743cb91b",
+          "size": 540
+        },
+        {
+          "path": "configuration_hayai.py",
+          "sha256": "bbff66c6a1bb7ee2f8097359992546e1c440b65285c608c22c41b204d13927fe",
+          "size": 842
+        },
+        {
+          "path": "modeling_hayai.py",
+          "sha256": "106da8660e78aec0b6174d71e9045a2ad0022691e8a5bd0b2e9cb157b50d987a",
+          "size": 149966
+        },
+        {
+          "path": "processing_hayai.py",
+          "sha256": "b7ab25241456e6d3e20d74dedb33c22ef7aeb9c841d378c3f8da096029fc0142",
+          "size": 18135
+        },
+        {
+          "path": "preprocessor_config.json",
+          "sha256": "bd64b7f81adb30a4d6ab4a24cda78ddad3eced0c1dfa6c58d87ed10dd069de95",
+          "size": 312
+        },
+        {
+          "path": "processor_config.json",
+          "sha256": "0da16f576f41bc6ab34f456d2cc2a9ef89b9076d68b9e86b612bfb94da5478cb",
+          "size": 118
+        },
+        {
+          "path": "tokenizer.json",
+          "sha256": "f8a0a909c628a684fe463094614e236a8b1d3609e7770f77e7beafaf1056bf13",
+          "size": 1247253
+        },
+        {
+          "path": "tokenizer_config.json",
+          "sha256": "6fb6c69afaedf1275872d3e62e276fd4467bd00da7a84cbbb5566a2cd28f58f6",
+          "size": 244
+        },
+        {
+          "path": "model.safetensors",
+          "sha256": "3d8c1971cfb7d2e6d8070041389673ceefed5dc597c9cefbc13be54f837f53cf",
+          "size": 633564960
+        }
+      ],
+      "totalBytes": 634982370
+    },
     "hq_edit": {
       "assets": [
         {
@@ -1373,6 +1546,61 @@
       ],
       "totalBytes": 4702111200
     },
+    "hunyuan_mt_chimera_7b": {
+      "assets": [
+        {
+          "path": "Hunyuan-MT-Chimera-7B-q4_k_m.gguf",
+          "sha256": "48df0c4580739449bbeba9fd6aac49c2d4abdb629bbfde875f5bddf7ccd5f7db",
+          "size": 4702110848
+        }
+      ],
+      "totalBytes": 4702110848
+    },
+    "hunyuan_ocr_1_5_gguf": {
+      "assets": [
+        {
+          "path": "HunyuanOCR.Q4_K_M.gguf",
+          "sha256": "4148eadce41e41ccb694a947193c7ef58bc71e6e87a022c66bcf4195ce01f036",
+          "size": 354966656
+        },
+        {
+          "path": "HunyuanOCR.mmproj-q8_0.gguf",
+          "sha256": "10d4f60dcc2c0ae876f95bb2c5eba6c67b6424871e5195c207676b7960bfbee9",
+          "size": 732938144
+        }
+      ],
+      "totalBytes": 1087904800
+    },
+    "hy_mt3_1_8b": {
+      "assets": [
+        {
+          "path": "Hy-MT3-1.8B-Q4_K_M.gguf",
+          "sha256": "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942",
+          "size": 1348432160
+        }
+      ],
+      "totalBytes": 1348432160
+    },
+    "hy_mt3_30b_a3b": {
+      "assets": [
+        {
+          "path": "Hy-MT3-30B-A3B-Q4_K_M.gguf",
+          "sha256": "6e301af0e6d374ff16953dd61665c53e2993ef0b439e2d5ee28f1b6f6570bfea",
+          "size": 19502694048
+        }
+      ],
+      "totalBytes": 19502694048
+    },
+    "hy_mt3_7b": {
+      "assets": [
+        {
+          "path": "Hy-MT3-7B-Q4_K_M.gguf",
+          "sha256": "e08a5098918c6615e1a84fbe714637237bfdc832e17761bdde4bb65878eb17c9",
+          "size": 5145531232
+        }
+      ],
+      "totalBytes": 5145531232
+    },
     "instruct_pix2pix": {
       "assets": [
         {
@@ -1443,6 +1671,36 @@
       ],
       "totalBytes": 2134218303
     },
+    "koharu_layout_highres": {
+      "assets": [
+        {
+          "path": "rfdetr-seg-2xlarge.onnx",
+          "sha256": "7cc10d4316371946b8441da3512261a8e148b129abcdb0ea6235ed1d1d06d351",
+          "size": 148442003
+        },
+        {
+          "path": "onnx_config.json",
+          "sha256": "7c3d76688b35f4ec141a5c949f06b5e7b2e1f61cde9dacb00dbeff6639f9be08",
+          "size": 1476
+        }
+      ],
+      "totalBytes": 148443479
+    },
+    "koharu_text_sam_ts_l": {
+      "assets": [
+        {
+          "path": "config.json",
+          "sha256": "fcc8213df069f728e0f688c9e26d63330afbeeecd7d5dccca129bce09df68f52",
+          "size": 1193
+        },
+        {
+          "path": "model.safetensors",
+          "sha256": "bcd9525291677f467f0603509a0ca3df35711b4e3417cefce8da6bfc97164f45",
+          "size": 1355824988
+        }
+      ],
+      "totalBytes": 1355826181
+    },
     "lama_fp32": {
       "assets": [
         {
@@ -1453,6 +1711,16 @@
       ],
       "totalBytes": 208044816
     },
+    "lama_large_onnx": {
+      "assets": [
+        {
+          "path": "lama_large.onnx",
+          "sha256": "77f755491ce57992a873bc5d007ef9f58b0ff84b38206784f72d3db219bed4ea",
+          "size": 204452450
+        }
+      ],
+      "totalBytes": 204452450
+    },
     "lama_manga": {
       "assets": [
         {
@@ -1462,6 +1730,16 @@
         }
       ],
       "totalBytes": 206291843
+    },
+    "lama_manga_int8": {
+      "assets": [
+        {
+          "path": "lama-manga_int8.onnx",
+          "sha256": "502ce98fbd8d030501040d4505daea0616003266f4eb82b1d27fd4fca5b55f4a",
+          "size": 59809275
+        }
+      ],
+      "totalBytes": 59809275
     },
     "lfm2_350m_enjp_mt": {
       "assets": [
@@ -1753,6 +2031,51 @@
       ],
       "totalBytes": 460964727
     },
+    "manga_ocr_charspot": {
+      "assets": [
+        {
+          "path": "config.json",
+          "sha256": "fbab49bfbfee9e9fee22e74288202a7928e268e9b03de185aa9e206614b0a65c",
+          "size": 645
+        },
+        {
+          "path": "model.onnx",
+          "sha256": "05fb79760f8e3dbc989b61f23a34c46b511818a2166573ce7e41d994f4403843",
+          "size": 43992111
+        },
+        {
+          "path": "vocab.json",
+          "sha256": "9f72fc7852b1432bcb61b3b94b2e4cd8abef52b01e9051550a6a3070e2b314d5",
+          "size": 62244
+        }
+      ],
+      "totalBytes": 44055000
+    },
+    "manga_ocr_mobile": {
+      "assets": [
+        {
+          "path": "encoder.onnx",
+          "sha256": "d1fb455a07c1508cc56a4f4e15e2ed74aca9a4d78fd220ecc0ff39625d67e1b3",
+          "size": 17070003
+        },
+        {
+          "path": "decoder_init.onnx",
+          "sha256": "612f97e22848620fb36fcac611467689cb4213d91f2d84f6a19042ad57d475f1",
+          "size": 24875052
+        },
+        {
+          "path": "decoder_step.onnx",
+          "sha256": "a244b814a3a669190f9eae737960997633597cfa055fa186347e872bee834bc9",
+          "size": 22776797
+        },
+        {
+          "path": "vocab.txt",
+          "sha256": "879d9a69df070dbdf143f64bb3daf73d367741980f18a2f6d08a12e68a598a11",
+          "size": 37193
+        }
+      ],
+      "totalBytes": 64759045
+    },
     "mangalmm": {
       "assets": [
         {
@@ -1847,6 +2170,16 @@
         }
       ],
       "totalBytes": 31466215
+    },
+    "migan_onnx": {
+      "assets": [
+        {
+          "path": "migan_pipeline_v2.onnx",
+          "sha256": "6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b",
+          "size": 28079181
+        }
+      ],
+      "totalBytes": 28079181
     },
     "nllb-200-1.3b": {
       "assets": [
@@ -2113,6 +2446,21 @@
       ],
       "totalBytes": 315317849
     },
+    "osd_script_router": {
+      "assets": [
+        {
+          "path": "osd_lstm.onnx",
+          "sha256": "b18e0c1479d9eb67394993098f7e1079c9a93ef6f7b0416ee333fccb865c6e72",
+          "size": 3722314
+        },
+        {
+          "path": "osd_labels.json",
+          "sha256": "a1888156b005065039c356e13a7bbef1ec454b45bf6aaf18c11f4a59b1ee35c5",
+          "size": 1163
+        }
+      ],
+      "totalBytes": 3723477
+    },
     "paddleocr": {
       "assets": [
         {
@@ -2219,8 +2567,8 @@
         },
         {
           "path": "config.json",
-          "sha256": "ce7f4565f8b1db78532ad5d1b9ebe55c2139d49bd4cb04778b580a08a598f171",
-          "size": 2059
+          "sha256": "84821ebfdaf43b9ecf3d0839546dcc03f9dbbac655ad5700b67c7accf6179e02",
+          "size": 2155
         },
         {
           "path": "configuration_paddleocr_vl.py",
@@ -2283,7 +2631,87 @@
           "size": 186947
         }
       ],
-      "totalBytes": 1930433660
+      "totalBytes": 1930433756
+    },
+    "paddleocr_vl_1_6": {
+      "assets": [
+        {
+          "path": "added_tokens.json",
+          "sha256": "f59f889088e0fe21c523e7cf121bb6dca3b0bb148cb7159fbb4572c74dfc5644",
+          "size": 25381
+        },
+        {
+          "path": "chat_template.jinja",
+          "sha256": "2f27812dab7f333e471884e0c803d807f11953d5453140dfb1aaba234f872bc8",
+          "size": 1474
+        },
+        {
+          "path": "config.json",
+          "sha256": "84821ebfdaf43b9ecf3d0839546dcc03f9dbbac655ad5700b67c7accf6179e02",
+          "size": 2155
+        },
+        {
+          "path": "configuration_paddleocr_vl.py",
+          "sha256": "753dd93654c3a9c8c85a3eaee1e3092dd12591b0f2dce0305e1abfb7a41ff160",
+          "size": 8104
+        },
+        {
+          "path": "generation_config.json",
+          "sha256": "a6701d78ab3b4d972307cdec3b69d4c13f46e0d5140514f50ab7d84259324b94",
+          "size": 133
+        },
+        {
+          "path": "image_processing_paddleocr_vl.py",
+          "sha256": "a4fa521b9cb16e207f94b7f2d16427771776dfc634420d319fc4916ee58049ec",
+          "size": 25032
+        },
+        {
+          "path": "modeling_paddleocr_vl.py",
+          "sha256": "4b2f0c894be95b48fa6dcf18745b8307efe1290725a258f65c6c8b503b69c060",
+          "size": 110957
+        },
+        {
+          "path": "preprocessor_config.json",
+          "sha256": "111872ab1e8bb7fd040ac5087bfced7ab8f011f02139b088cba294964c3b1d0e",
+          "size": 641
+        },
+        {
+          "path": "processing_paddleocr_vl.py",
+          "sha256": "e29cb1e5f275f2bd3ce051bd5c9983a33894e693b2823a0e13d4c07c8c4f9e13",
+          "size": 12253
+        },
+        {
+          "path": "processor_config.json",
+          "sha256": "1568858960a9760c54431dae693a6152e601ff55cdf6d2eab97a4a99958faea0",
+          "size": 137
+        },
+        {
+          "path": "model.safetensors",
+          "sha256": "85a479d506a11e724e7285d395c551be69f41dbc16b6342d3cacfb189aed71db",
+          "size": 1917255968
+        },
+        {
+          "path": "special_tokens_map.json",
+          "sha256": "d3a125c03103deb2acaf7730791bdbbf196f620e5a2213b664511ff9b4b25bab",
+          "size": 1151
+        },
+        {
+          "path": "tokenizer.json",
+          "sha256": "c8a215a59183d0d0781adc33bacd3ce6162716f7fd568fb30234a74d69803a7d",
+          "size": 11189060
+        },
+        {
+          "path": "tokenizer.model",
+          "sha256": "34ef7db83df785924fb83d7b887b6e822a031c56e15cff40aaf9b982988180df",
+          "size": 1614363
+        },
+        {
+          "path": "tokenizer_config.json",
+          "sha256": "1f979337347cc0cb72a6282d8a23ed183539aa81a87a906f022aee2bab83c7c5",
+          "size": 186947
+        }
+      ],
+      "totalBytes": 1930433756
     },
     "paddleocr_vl_manga": {
       "assets": [
@@ -2405,6 +2833,56 @@
       ],
       "totalBytes": 133273503
     },
+    "ppocr_v6_manga": {
+      "assets": [
+        {
+          "path": "det/manga_det.onnx",
+          "sha256": "97c434ae8deaad83513fb132b605d5085a3af8ffac2cb15e2aa096815c206172",
+          "size": 1816958
+        },
+        {
+          "path": "rec/manga_rec.onnx",
+          "sha256": "5288bd221a9a047c6b7d1ff56bb98de8c875fb613df98ebe8754946448bda540",
+          "size": 21334702
+        },
+        {
+          "path": "ppocrv6_dict.txt",
+          "sha256": "4f0f8971ecb95e3a4d278985d6eaac154413e81fda0b4c941db17389580e9e9b",
+          "size": 76327
+        }
+      ],
+      "totalBytes": 23227987
+    },
+    "ppocr_v6_medium": {
+      "assets": [
+        {
+          "path": "inference.onnx",
+          "sha256": "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba",
+          "size": 76554979
+        },
+        {
+          "path": "inference.json",
+          "sha256": "0b2e25e990bd072f1bf77d59d67d508bce6c4bd44af6624e0fb27d6da2cd00e8",
+          "size": 221814
+        },
+        {
+          "path": "inference.yml",
+          "sha256": "991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129",
+          "size": 150580
+        },
+        {
+          "path": "det/manga_det.onnx",
+          "sha256": "97c434ae8deaad83513fb132b605d5085a3af8ffac2cb15e2aa096815c206172",
+          "size": 1816958
+        },
+        {
+          "path": "ppocrv6_dict.txt",
+          "sha256": "4f0f8971ecb95e3a4d278985d6eaac154413e81fda0b4c941db17389580e9e9b",
+          "size": 76327
+        }
+      ],
+      "totalBytes": 78820658
+    },
     "qwen2_5_vl_3b": {
       "assets": [
         {
@@ -2464,6 +2942,102 @@
         }
       ],
       "totalBytes": 7520892432
+    },
+    "qwen3_8b_mt": {
+      "assets": [
+        {
+          "path": "Qwen3-8B-Q4_K_M.gguf",
+          "sha256": "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785",
+          "size": 5027783488
+        }
+      ],
+      "totalBytes": 5027783488
+    },
+    "qwen3_vl_4b": {
+      "assets": [
+        {
+          "path": "chat_template.json",
+          "sha256": "6f8a6a55027e3da5160105556cda5dd69f6423f1c32645f6730d32de7773d0c4",
+          "size": 5502
+        },
+        {
+          "path": "config.json",
+          "sha256": "edac7703329133edfc53e46ac0081835144c99d7eebf28b71c732694d435224d",
+          "size": 1505
+        },
+        {
+          "path": "generation_config.json",
+          "sha256": "8469742d1fce0de951c8909b26a2c0c0d8490837ce476efb114da9e0cefc4d44",
+          "size": 269
+        },
+        {
+          "path": "merges.txt",
+          "sha256": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3",
+          "size": 1671839
+        },
+        {
+          "path": "model-00001-of-00002.safetensors",
+          "sha256": "30a01a0556622645a3cce87b655bbbbbc1f170c196099f1b666c93202c3339a9",
+          "size": 4967229296
+        },
+        {
+          "path": "model-00002-of-00002.safetensors",
+          "sha256": "046296a2a387efb43b0c997d5833c789604d168834f6e0d3064bf7bb13d002a6",
+          "size": 3908490048
+        },
+        {
+          "path": "model.safetensors.index.json",
+          "sha256": "58a7841d7bff2548dd91577d216274a83cf1b500bc6a534b809d6c1b1707cf2b",
+          "size": 64742
+        },
+        {
+          "path": "preprocessor_config.json",
+          "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516",
+          "size": 390
+        },
+        {
+          "path": "tokenizer.json",
+          "sha256": "a5d85b6dcc535e6b93115a9ef287e6132fdbf30270da6218194ba742261173c7",
+          "size": 7032403
+        },
+        {
+          "path": "tokenizer_config.json",
+          "sha256": "c2da771801886ad9ae98181793ffd3dfb7f1af30f6f7c6a4e15d7dbba52e2399",
+          "size": 10868
+        },
+        {
+          "path": "vocab.json",
+          "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+          "size": 2776833
+        }
+      ],
+      "totalBytes": 8887283695
+    },
+    "qwen_controlnet_inpaint": {
+      "assets": [
+        {
+          "path": "config.json",
+          "sha256": "4d804c94bc9dd9eb6e0ed08b973e6156634f0ebf1452d2ff3e75281a74c0be10",
+          "size": 482
+        },
+        {
+          "path": "diffusion_pytorch_model.safetensors",
+          "sha256": "49c01aafe6545c1f6e7627a724c8fb13357fe74efee235622158f0a8f30e5458",
+          "size": 4234599432
+        }
+      ],
+      "totalBytes": 4234599914
+    },
+    "qwen_image_2_1_sdcpp": {
+      "assets": [
+        {
+          "path": "qwen-image-2.1-turbo-Q4_K_M.gguf",
+          "sha256": "8940e8b522af886e0c0f5afddf720e82dd223cb9a43580b5f61c4d740452ac20",
+          "size": 4199565120,
+          "target": "gguf/qwen-image-2.1-turbo-Q4_K_M.gguf"
+        }
+      ],
+      "totalBytes": 4199565120
     },
     "qwen_image_edit_2511": {
       "assets": [
@@ -2927,6 +3501,17 @@
       ],
       "totalBytes": 29702057951
     },
+    "real_cugan_se_2x": {
+      "assets": [
+        {
+          "path": "weights_pro/pro-conservative-up2x.onnx",
+          "sha256": "020f381a2e9ce54c68e85f33c348659537c736d851fd2aa11bc31d9db99ef627",
+          "size": 5167729,
+          "target": "model.onnx"
+        }
+      ],
+      "totalBytes": 5167729
+    },
     "rolmocr": {
       "assets": [
         {
@@ -3007,6 +3592,32 @@
       ],
       "totalBytes": 16600354618
     },
+    "rorem_sdcpp": {
+      "assets": [
+        {
+          "path": "rorem-mixed-unet-q4_K.gguf",
+          "sha256": "f62820f13a14485c50fe03daf5ce29ad5bf14b82d0d508764eee9b50fb5a5f2c",
+          "size": 2024141794,
+          "target": "gguf/rorem-mixed-unet-q4_K.gguf"
+        },
+        {
+          "path": "sdxl-version-marker.safetensors",
+          "sha256": "a15a362374a741646d33589fb3269cbbe7639d2f71d3c866f4ee78b7f36af196",
+          "size": 106
+        }
+      ],
+      "totalBytes": 2024141900
+    },
+    "sakura_14b_qwen3": {
+      "assets": [
+        {
+          "path": "sakura-14b-qwen3-v1.5-iq4xs.gguf",
+          "sha256": "cd1a129b19c711fb67f232e7feadc3cf0b2183e9408d47ac222f14123dae5436",
+          "size": 8180361440
+        }
+      ],
+      "totalBytes": 8180361440
+    },
     "sakura_1_5b_qwen2_5_v1_0": {
       "assets": [
         {
@@ -3026,6 +3637,51 @@
         }
       ],
       "totalBytes": 4250296192
+    },
+    "sam2_text": {
+      "assets": [
+        {
+          "path": "config.json",
+          "sha256": "9813c595dfbbe73c6b40ed269a2d6252915f538b8cdef5955f48c79716414cce",
+          "size": 5814
+        },
+        {
+          "path": "onnx/vision_encoder_fp16.onnx",
+          "sha256": "7773e79d589dada8e1e630cc7eb18b17b2c5b4faeb1eaab5ebf9df618ecbd50a",
+          "size": 314925
+        },
+        {
+          "path": "onnx/vision_encoder_fp16.onnx_data",
+          "sha256": "a4dd3759e9b6a476d991fb3493787992e78777e51462695e1bede71ae258103e",
+          "size": 67005504
+        },
+        {
+          "path": "onnx/prompt_encoder_mask_decoder_fp16.onnx",
+          "sha256": "00ac7200451f246e8307aa1a1648113f47dc45625738406403a0e6b86c69fc55",
+          "size": 229799
+        },
+        {
+          "path": "onnx/prompt_encoder_mask_decoder_fp16.onnx_data",
+          "sha256": "027b457a53f5bd76bb401c59555448451d04b4eab6d2f6a6758406b40133ee2c",
+          "size": 10454016
+        }
+      ],
+      "totalBytes": 78010058
+    },
+    "scunet_denoise_1x": {
+      "assets": [
+        {
+          "path": "scunet_color_real_gan.onnx",
+          "sha256": "e2bf014ad711f99322f2a94304431ffd6766b79ff00bcebb87d1a4f71c127b2d",
+          "size": 3798249
+        },
+        {
+          "path": "scunet_color_real_gan.onnx.data",
+          "sha256": "1e8d582046abf4a773215445c248d0f54751a57d69d2a2312ec59f1150256b79",
+          "size": 73138176
+        }
+      ],
+      "totalBytes": 76936425
     },
     "sdxl_instruct_pix2pix": {
       "assets": [
@@ -3122,6 +3778,31 @@
       ],
       "totalBytes": 12243469796
     },
+    "split_detector_cpu": {
+      "assets": [
+        {
+          "path": "detector-v4-s_int8.onnx",
+          "sha256": "5fe9e4f576e49d4e7e8b0e029d6d3cdc252abd4694113e1cae120e62c931ea79",
+          "size": 11120765
+        },
+        {
+          "path": "det/manga_det.onnx",
+          "sha256": "97c434ae8deaad83513fb132b605d5085a3af8ffac2cb15e2aa096815c206172",
+          "size": 1816958
+        }
+      ],
+      "totalBytes": 12937723
+    },
+    "style_classifier_8head": {
+      "assets": [
+        {
+          "path": "text_styling_model.onnx",
+          "sha256": "09977c8ffe4973bd562e53659ebd4167adb83464d1e368a9dfb1938e253d4d50",
+          "size": 24681122
+        }
+      ],
+      "totalBytes": 24681122
+    },
     "sugoi_v4_ja_en_ct2": {
       "assets": [
         {
@@ -3166,6 +3847,21 @@
         }
       ],
       "totalBytes": 1106284179
+    },
+    "translategemma_4b": {
+      "assets": [
+        {
+          "path": "translategemma-4b-it.Q4_K_M.gguf",
+          "sha256": "81200d03e843d2ec1ece6eeafe7d13cb6e5211e1fcd336ade55790b683a08330",
+          "size": 2489909760
+        },
+        {
+          "path": "translategemma-4b-it.mmproj-Q8_0.gguf",
+          "sha256": "482f68be8823dfdfb3561c22cdd1c0f617d0d5e6efe9c323cc6428a4331dba01",
+          "size": 591377600
+        }
+      ],
+      "totalBytes": 3081287360
     },
     "vntl_llama3_8b_v2": {
       "assets": [
@@ -3220,721 +3916,15 @@
       ],
       "totalBytes": 11845329
     },
-    "hy_mt3_1_8b": {
-      "assets": [
-        {
-          "path": "Hy-MT3-1.8B-Q4_K_M.gguf",
-          "size": 1348432160,
-          "sha256": "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942"
-        }
-      ],
-      "totalBytes": 1348432160
-    },
-    "hy_mt3_7b": {
-      "assets": [
-        {
-          "path": "Hy-MT3-7B-Q4_K_M.gguf",
-          "size": 5145531232,
-          "sha256": "e08a5098918c6615e1a84fbe714637237bfdc832e17761bdde4bb65878eb17c9"
-        }
-      ],
-      "totalBytes": 5145531232
-    },
-    "hy_mt3_30b_a3b": {
-      "assets": [
-        {
-          "path": "Hy-MT3-30B-A3B-Q4_K_M.gguf",
-          "size": 19502694048,
-          "sha256": "6e301af0e6d374ff16953dd61665c53e2993ef0b439e2d5ee28f1b6f6570bfea"
-        }
-      ],
-      "totalBytes": 19502694048
-    },
-    "gemma4_e4b_mt": {
-      "assets": [
-        {
-          "path": "gemma-4-E4B-it-Q4_K_M.gguf",
-          "size": 4977171584,
-          "sha256": "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87"
-        },
-        {
-          "path": "mmproj-F16.gguf",
-          "size": 990372672,
-          "sha256": "ddf46c21d7078e95338cfc22306b19b276a29a5ad089023449dd54d4b6170a51"
-        }
-      ],
-      "totalBytes": 5967544256
-    },
-    "gemma4_12b_mt": {
-      "assets": [
-        {
-          "path": "gemma-4-12b-it-Q4_K_M.gguf",
-          "size": 7121861440,
-          "sha256": "0a270ec9fe6b34f4a0d33992b6135117b484ebc4766ab76b51d4ae8c457e4c42"
-        },
-        {
-          "path": "mmproj-F16.gguf",
-          "size": 175115840,
-          "sha256": "91f086971e56d7a7d8d39e271873fccdb49541bd259d6e02c401a4f1cb7a219e"
-        }
-      ],
-      "totalBytes": 7296977280
-    },
-    "gemma4_26b_a4b_mt": {
-      "assets": [
-        {
-          "path": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
-          "size": 16947541728,
-          "sha256": "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f"
-        },
-        {
-          "path": "mmproj-F16.gguf",
-          "size": 1193058784,
-          "sha256": "418a6d8723067cd712235facbbc5cba6c8fbbd413fc1292d2aace5a027d5a42f"
-        }
-      ],
-      "totalBytes": 18140600512
-    },
-    "qwen3_8b_mt": {
-      "assets": [
-        {
-          "path": "Qwen3-8B-Q4_K_M.gguf",
-          "size": 5027783488,
-          "sha256": "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785"
-        }
-      ],
-      "totalBytes": 5027783488
-    },
-    "eurollm_9b_2512": {
-      "assets": [
-        {
-          "path": "EuroLLM-9B-Instruct-2512.Q4_K_M.gguf",
-          "size": 5582838912,
-          "sha256": "fe9b50d4ba67eb0131f1ceeaab2e56ea8fb6b2bbc37391d3219c791c3b140a28"
-        }
-      ],
-      "totalBytes": 5582838912
-    },
-    "translategemma_4b": {
-      "assets": [
-        {
-          "path": "translategemma-4b-it.Q4_K_M.gguf",
-          "size": 2489909760,
-          "sha256": "81200d03e843d2ec1ece6eeafe7d13cb6e5211e1fcd336ade55790b683a08330"
-        },
-        {
-          "path": "translategemma-4b-it.mmproj-Q8_0.gguf",
-          "size": 591377600,
-          "sha256": "482f68be8823dfdfb3561c22cdd1c0f617d0d5e6efe9c323cc6428a4331dba01"
-        }
-      ],
-      "totalBytes": 3081287360
-    },
-    "hunyuan_mt_chimera_7b": {
-      "assets": [
-        {
-          "path": "Hunyuan-MT-Chimera-7B-q4_k_m.gguf",
-          "size": 4702110848,
-          "sha256": "48df0c4580739449bbeba9fd6aac49c2d4abdb629bbfde875f5bddf7ccd5f7db"
-        }
-      ],
-      "totalBytes": 4702110848
-    },
-    "galtransl_v4_4b": {
-      "assets": [
-        {
-          "path": "Galtransl-v4-4B-2601-Q5_K_S.gguf",
-          "size": 2823707232,
-          "sha256": "2458cd336abc86d91f37df1a4375d59b96d32012fe6382c8265e640e84cea204"
-        }
-      ],
-      "totalBytes": 2823707232
-    },
-    "sakura_14b_qwen3": {
-      "assets": [
-        {
-          "path": "sakura-14b-qwen3-v1.5-iq4xs.gguf",
-          "size": 8180361440,
-          "sha256": "cd1a129b19c711fb67f232e7feadc3cf0b2183e9408d47ac222f14123dae5436"
-        }
-      ],
-      "totalBytes": 8180361440
-    },
-    "osd_script_router": {
-      "assets": [
-        {
-          "path": "osd_lstm.onnx",
-          "size": 3722314,
-          "sha256": "b18e0c1479d9eb67394993098f7e1079c9a93ef6f7b0416ee333fccb865c6e72"
-        },
-        {
-          "path": "osd_labels.json",
-          "size": 1163,
-          "sha256": "a1888156b005065039c356e13a7bbef1ec454b45bf6aaf18c11f4a59b1ee35c5"
-        }
-      ],
-      "totalBytes": 3723477
-    },
-    "baberu_ocr_v1_2": {
-      "assets": [
-        {
-          "path": "onnx/vision_int4.onnx",
-          "size": 52293486,
-          "sha256": "1967ecef502e4c1e1e7c512ea0a2e06396b39ded87a8a9cc77bd7db2e981a361"
-        },
-        {
-          "path": "onnx/decoder_prefill_int8.onnx",
-          "size": 35133596,
-          "sha256": "187a59cb61d3870f1f97c9eb027eb34ff19d023fba801cda113a13870be0b724"
-        },
-        {
-          "path": "onnx/decoder_step_int8.onnx",
-          "size": 34715466,
-          "sha256": "46640b0b3db77f0f0eef660bbe5dc9126a5e0fb49eb2786b2edba7b0371d9769"
-        },
-        {
-          "path": "tokenizer/vocab.json",
-          "size": 130761,
-          "sha256": "681de4eb83154a397af49e2ddae4705041b12a22e16fe00860b829e889e5f47c"
-        }
-      ],
-      "totalBytes": 122273309
-    },
-    "hayai_ocr_v2_7": {
-      "assets": [
-        {
-          "path": "config.json",
-          "size": 540,
-          "sha256": "e5cf0e59b888ef29155edb40b28f42184b1e22523fca3b38ba62261e743cb91b"
-        },
-        {
-          "path": "configuration_hayai.py",
-          "size": 842,
-          "sha256": "bbff66c6a1bb7ee2f8097359992546e1c440b65285c608c22c41b204d13927fe"
-        },
-        {
-          "path": "modeling_hayai.py",
-          "size": 149966,
-          "sha256": "106da8660e78aec0b6174d71e9045a2ad0022691e8a5bd0b2e9cb157b50d987a"
-        },
-        {
-          "path": "processing_hayai.py",
-          "size": 18135,
-          "sha256": "b7ab25241456e6d3e20d74dedb33c22ef7aeb9c841d378c3f8da096029fc0142"
-        },
-        {
-          "path": "preprocessor_config.json",
-          "size": 312,
-          "sha256": "bd64b7f81adb30a4d6ab4a24cda78ddad3eced0c1dfa6c58d87ed10dd069de95"
-        },
-        {
-          "path": "processor_config.json",
-          "size": 118,
-          "sha256": "0da16f576f41bc6ab34f456d2cc2a9ef89b9076d68b9e86b612bfb94da5478cb"
-        },
-        {
-          "path": "tokenizer.json",
-          "size": 1247253,
-          "sha256": "f8a0a909c628a684fe463094614e236a8b1d3609e7770f77e7beafaf1056bf13"
-        },
-        {
-          "path": "tokenizer_config.json",
-          "size": 244,
-          "sha256": "6fb6c69afaedf1275872d3e62e276fd4467bd00da7a84cbbb5566a2cd28f58f6"
-        },
-        {
-          "path": "model.safetensors",
-          "size": 633564960,
-          "sha256": "3d8c1971cfb7d2e6d8070041389673ceefed5dc597c9cefbc13be54f837f53cf"
-        }
-      ],
-      "totalBytes": 634982370
-    },
-    "ppocr_v6_manga": {
-      "assets": [
-        {
-          "path": "det/manga_det.onnx",
-          "size": 1816958,
-          "sha256": "97c434ae8deaad83513fb132b605d5085a3af8ffac2cb15e2aa096815c206172"
-        },
-        {
-          "path": "rec/manga_rec.onnx",
-          "size": 21334702,
-          "sha256": "5288bd221a9a047c6b7d1ff56bb98de8c875fb613df98ebe8754946448bda540"
-        },
-        {
-          "path": "ppocrv6_dict.txt",
-          "size": 76327,
-          "sha256": "4f0f8971ecb95e3a4d278985d6eaac154413e81fda0b4c941db17389580e9e9b"
-        }
-      ],
-      "totalBytes": 23227987
-    },
-    "ppocr_v6_medium": {
-      "assets": [
-        {
-          "path": "inference.onnx",
-          "size": 76554979,
-          "sha256": "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba"
-        },
-        {
-          "path": "inference.json",
-          "size": 221814,
-          "sha256": "0b2e25e990bd072f1bf77d59d67d508bce6c4bd44af6624e0fb27d6da2cd00e8"
-        },
-        {
-          "path": "inference.yml",
-          "size": 150580,
-          "sha256": "991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129"
-        },
-        {
-          "path": "det/manga_det.onnx",
-          "size": 1816958,
-          "sha256": "97c434ae8deaad83513fb132b605d5085a3af8ffac2cb15e2aa096815c206172"
-        },
-        {
-          "path": "ppocrv6_dict.txt",
-          "size": 76327,
-          "sha256": "4f0f8971ecb95e3a4d278985d6eaac154413e81fda0b4c941db17389580e9e9b"
-        }
-      ],
-      "totalBytes": 78820658
-    },
-    "paddleocr_vl_1_6": {
-      "assets": [
-        {
-          "path": "added_tokens.json",
-          "size": 25381,
-          "sha256": "f59f889088e0fe21c523e7cf121bb6dca3b0bb148cb7159fbb4572c74dfc5644"
-        },
-        {
-          "path": "chat_template.jinja",
-          "size": 1474,
-          "sha256": "2f27812dab7f333e471884e0c803d807f11953d5453140dfb1aaba234f872bc8"
-        },
-        {
-          "path": "config.json",
-          "size": 2059,
-          "sha256": "ce7f4565f8b1db78532ad5d1b9ebe55c2139d49bd4cb04778b580a08a598f171"
-        },
-        {
-          "path": "configuration_paddleocr_vl.py",
-          "size": 8104,
-          "sha256": "753dd93654c3a9c8c85a3eaee1e3092dd12591b0f2dce0305e1abfb7a41ff160"
-        },
-        {
-          "path": "generation_config.json",
-          "size": 133,
-          "sha256": "a6701d78ab3b4d972307cdec3b69d4c13f46e0d5140514f50ab7d84259324b94"
-        },
-        {
-          "path": "image_processing_paddleocr_vl.py",
-          "size": 25032,
-          "sha256": "a4fa521b9cb16e207f94b7f2d16427771776dfc634420d319fc4916ee58049ec"
-        },
-        {
-          "path": "modeling_paddleocr_vl.py",
-          "size": 110957,
-          "sha256": "4b2f0c894be95b48fa6dcf18745b8307efe1290725a258f65c6c8b503b69c060"
-        },
-        {
-          "path": "preprocessor_config.json",
-          "size": 641,
-          "sha256": "111872ab1e8bb7fd040ac5087bfced7ab8f011f02139b088cba294964c3b1d0e"
-        },
-        {
-          "path": "processing_paddleocr_vl.py",
-          "size": 12253,
-          "sha256": "e29cb1e5f275f2bd3ce051bd5c9983a33894e693b2823a0e13d4c07c8c4f9e13"
-        },
-        {
-          "path": "processor_config.json",
-          "size": 137,
-          "sha256": "1568858960a9760c54431dae693a6152e601ff55cdf6d2eab97a4a99958faea0"
-        },
-        {
-          "path": "model.safetensors",
-          "size": 1917255968,
-          "sha256": "85a479d506a11e724e7285d395c551be69f41dbc16b6342d3cacfb189aed71db"
-        },
-        {
-          "path": "special_tokens_map.json",
-          "size": 1151,
-          "sha256": "d3a125c03103deb2acaf7730791bdbbf196f620e5a2213b664511ff9b4b25bab"
-        },
-        {
-          "path": "tokenizer.json",
-          "size": 11189060,
-          "sha256": "c8a215a59183d0d0781adc33bacd3ce6162716f7fd568fb30234a74d69803a7d"
-        },
-        {
-          "path": "tokenizer.model",
-          "size": 1614363,
-          "sha256": "34ef7db83df785924fb83d7b887b6e822a031c56e15cff40aaf9b982988180df"
-        },
-        {
-          "path": "tokenizer_config.json",
-          "size": 186947,
-          "sha256": "1f979337347cc0cb72a6282d8a23ed183539aa81a87a906f022aee2bab83c7c5"
-        }
-      ],
-      "totalBytes": 1930433660
-    },
-    "hunyuan_ocr_1_5_gguf": {
-      "assets": [
-        {
-          "path": "HunyuanOCR.Q4_K_M.gguf",
-          "size": 354966656,
-          "sha256": "4148eadce41e41ccb694a947193c7ef58bc71e6e87a022c66bcf4195ce01f036"
-        },
-        {
-          "path": "HunyuanOCR.mmproj-q8_0.gguf",
-          "size": 732938144,
-          "sha256": "10d4f60dcc2c0ae876f95bb2c5eba6c67b6424871e5195c207676b7960bfbee9"
-        }
-      ],
-      "totalBytes": 1087904800
-    },
-    "qwen3_vl_4b": {
-      "assets": [
-        {
-          "path": "chat_template.json",
-          "size": 5502,
-          "sha256": "6f8a6a55027e3da5160105556cda5dd69f6423f1c32645f6730d32de7773d0c4"
-        },
-        {
-          "path": "config.json",
-          "size": 1505,
-          "sha256": "edac7703329133edfc53e46ac0081835144c99d7eebf28b71c732694d435224d"
-        },
-        {
-          "path": "generation_config.json",
-          "size": 269,
-          "sha256": "8469742d1fce0de951c8909b26a2c0c0d8490837ce476efb114da9e0cefc4d44"
-        },
-        {
-          "path": "merges.txt",
-          "size": 1671839,
-          "sha256": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3"
-        },
-        {
-          "path": "model-00001-of-00002.safetensors",
-          "size": 4967229296,
-          "sha256": "30a01a0556622645a3cce87b655bbbbbc1f170c196099f1b666c93202c3339a9"
-        },
-        {
-          "path": "model-00002-of-00002.safetensors",
-          "size": 3908490048,
-          "sha256": "046296a2a387efb43b0c997d5833c789604d168834f6e0d3064bf7bb13d002a6"
-        },
-        {
-          "path": "model.safetensors.index.json",
-          "size": 64742,
-          "sha256": "58a7841d7bff2548dd91577d216274a83cf1b500bc6a534b809d6c1b1707cf2b"
-        },
-        {
-          "path": "preprocessor_config.json",
-          "size": 390,
-          "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516"
-        },
-        {
-          "path": "tokenizer.json",
-          "size": 7032403,
-          "sha256": "a5d85b6dcc535e6b93115a9ef287e6132fdbf30270da6218194ba742261173c7"
-        },
-        {
-          "path": "tokenizer_config.json",
-          "size": 10868,
-          "sha256": "c2da771801886ad9ae98181793ffd3dfb7f1af30f6f7c6a4e15d7dbba52e2399"
-        },
-        {
-          "path": "vocab.json",
-          "size": 2776833,
-          "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
-        }
-      ],
-      "totalBytes": 8887283695
-    },
-    "manga_ocr_mobile": {
-      "assets": [
-        {
-          "path": "encoder.onnx",
-          "size": 17070003,
-          "sha256": "d1fb455a07c1508cc56a4f4e15e2ed74aca9a4d78fd220ecc0ff39625d67e1b3"
-        },
-        {
-          "path": "decoder_init.onnx",
-          "size": 24875052,
-          "sha256": "612f97e22848620fb36fcac611467689cb4213d91f2d84f6a19042ad57d475f1"
-        },
-        {
-          "path": "decoder_step.onnx",
-          "size": 22776797,
-          "sha256": "a244b814a3a669190f9eae737960997633597cfa055fa186347e872bee834bc9"
-        },
-        {
-          "path": "vocab.txt",
-          "size": 37193,
-          "sha256": "879d9a69df070dbdf143f64bb3daf73d367741980f18a2f6d08a12e68a598a11"
-        }
-      ],
-      "totalBytes": 64759045
-    },
-    "manga_ocr_charspot": {
-      "assets": [
-        {
-          "path": "config.json",
-          "size": 645,
-          "sha256": "fbab49bfbfee9e9fee22e74288202a7928e268e9b03de185aa9e206614b0a65c"
-        },
-        {
-          "path": "model.onnx",
-          "size": 43992111,
-          "sha256": "05fb79760f8e3dbc989b61f23a34c46b511818a2166573ce7e41d994f4403843"
-        },
-        {
-          "path": "vocab.json",
-          "size": 62244,
-          "sha256": "9f72fc7852b1432bcb61b3b94b2e4cd8abef52b01e9051550a6a3070e2b314d5"
-        }
-      ],
-      "totalBytes": 44055000
-    },
-    "real_cugan_se_2x": {
-      "assets": [
-        {
-          "path": "weights_pro/pro-conservative-up2x.onnx",
-          "size": 5167729,
-          "sha256": "020f381a2e9ce54c68e85f33c348659537c736d851fd2aa11bc31d9db99ef627",
-          "target": "model.onnx"
-        }
-      ],
-      "totalBytes": 5167729
-    },
-    "clear_reality_v1_4x": {
-      "assets": [
-        {
-          "path": "ONNX/fp32/4x-ClearRealityV1-fp32-opset17.onnx",
-          "size": 1718947,
-          "sha256": "bbce9d5a653281cfae07788d620bd4ec45712709bdf6349a06a893159efd97ce",
-          "target": "model.onnx"
-        }
-      ],
-      "totalBytes": 1718947
-    },
-    "anime_sharp_v4_2x": {
-      "assets": [
-        {
-          "path": "2x-AnimeSharpV4_Fast_RCAN_PU_fp16_opset17.onnx",
-          "size": 31585593,
-          "sha256": "cfdf4a3e1200d7c13669fa4df301e7ce06bdb2a3cdbb4bda5858cd4bbe995056",
-          "target": "model.onnx"
-        }
-      ],
-      "totalBytes": 31585593
-    },
-    "scunet_denoise_1x": {
-      "assets": [
-        {
-          "path": "scunet_color_real_gan.onnx",
-          "size": 3798249,
-          "sha256": "e2bf014ad711f99322f2a94304431ffd6766b79ff00bcebb87d1a4f71c127b2d"
-        },
-        {
-          "path": "scunet_color_real_gan.onnx.data",
-          "size": 73138176,
-          "sha256": "1e8d582046abf4a773215445c248d0f54751a57d69d2a2312ec59f1150256b79"
-        }
-      ],
-      "totalBytes": 76936425
-    },
-    "koharu_layout_highres": {
-      "repo": "ShiniShiho/koharu-layout-rfdetr-seg-2xl-1152-onnx",
-      "totalBytes": 148443479,
-      "assets": [
-        {
-          "path": "rfdetr-seg-2xlarge.onnx",
-          "sha256": "7cc10d4316371946b8441da3512261a8e148b129abcdb0ea6235ed1d1d06d351",
-          "size": 148442003
-        },
-        {
-          "path": "onnx_config.json",
-          "sha256": "7c3d76688b35f4ec141a5c949f06b5e7b2e1f61cde9dacb00dbeff6639f9be08",
-          "size": 1476
-        }
-      ]
-    },
-    "split_detector_cpu": {
-      "repo": "ogkalu/comic-text-and-bubble-detector",
-      "totalBytes": 12937723,
-      "assets": [
-        {
-          "path": "detector-v4-s_int8.onnx",
-          "sha256": "5fe9e4f576e49d4e7e8b0e029d6d3cdc252abd4694113e1cae120e62c931ea79",
-          "size": 11120765
-        },
-        {
-          "path": "det/manga_det.onnx",
-          "sha256": "97c434ae8deaad83513fb132b605d5085a3af8ffac2cb15e2aa096815c206172",
-          "size": 1816958
-        }
-      ]
-    },
     "ysgyolo_obb": {
-      "repo": "YSGforMTL/YSGYoloDetector",
-      "totalBytes": 10518405,
       "assets": [
         {
           "path": "yolo26obb.onnx",
           "sha256": "a141fcf0597b0b2d73798d71d8a2f578182f78164bf37dc14c8459fcdf615201",
           "size": 10518405
         }
-      ]
-    },
-    "style_classifier_8head": {
-      "repo": "Liiesl/text-styling-classificationv1",
-      "totalBytes": 24681122,
-      "assets": [
-        {
-          "path": "text_styling_model.onnx",
-          "sha256": "09977c8ffe4973bd562e53659ebd4167adb83464d1e368a9dfb1938e253d4d50",
-          "size": 24681122
-        }
-      ]
-    },
-    "koharu_text_sam_ts_l": {
-      "repo": "mayocream/koharu-text-sam-ts-l",
-      "totalBytes": 1355826181,
-      "assets": [
-        {
-          "path": "config.json",
-          "sha256": "fcc8213df069f728e0f688c9e26d63330afbeeecd7d5dccca129bce09df68f52",
-          "size": 1193
-        },
-        {
-          "path": "model.safetensors",
-          "sha256": "bcd9525291677f467f0603509a0ca3df35711b4e3417cefce8da6bfc97164f45",
-          "size": 1355824988
-        }
-      ]
-    },
-    "sam2_text": {
-      "repo": "onnx-community/sam2.1-hiera-tiny-ONNX",
-      "totalBytes": 78010058,
-      "assets": [
-        {
-          "path": "config.json",
-          "sha256": "9813c595dfbbe73c6b40ed269a2d6252915f538b8cdef5955f48c79716414cce",
-          "size": 5814
-        },
-        {
-          "path": "onnx/vision_encoder_fp16.onnx",
-          "sha256": "7773e79d589dada8e1e630cc7eb18b17b2c5b4faeb1eaab5ebf9df618ecbd50a",
-          "size": 314925
-        },
-        {
-          "path": "onnx/vision_encoder_fp16.onnx_data",
-          "sha256": "a4dd3759e9b6a476d991fb3493787992e78777e51462695e1bede71ae258103e",
-          "size": 67005504
-        },
-        {
-          "path": "onnx/prompt_encoder_mask_decoder_fp16.onnx",
-          "sha256": "00ac7200451f246e8307aa1a1648113f47dc45625738406403a0e6b86c69fc55",
-          "size": 229799
-        },
-        {
-          "path": "onnx/prompt_encoder_mask_decoder_fp16.onnx_data",
-          "sha256": "027b457a53f5bd76bb401c59555448451d04b4eab6d2f6a6758406b40133ee2c",
-          "size": 10454016
-        }
-      ]
-    },
-    "lama_large_onnx": {
-      "repo": "neavo/LaMa-Large-ONNX-FP32",
-      "totalBytes": 204452450,
-      "assets": [
-        {
-          "path": "lama_large.onnx",
-          "sha256": "77f755491ce57992a873bc5d007ef9f58b0ff84b38206784f72d3db219bed4ea",
-          "size": 204452450
-        }
-      ]
-    },
-    "lama_manga_int8": {
-      "repo": "Liiesl/lama-manga-onnx-quant",
-      "totalBytes": 59809275,
-      "assets": [
-        {
-          "path": "lama-manga_int8.onnx",
-          "sha256": "502ce98fbd8d030501040d4505daea0616003266f4eb82b1d27fd4fca5b55f4a",
-          "size": 59809275
-        }
-      ]
-    },
-    "migan_onnx": {
-      "repo": "andraniksargsyan/migan",
-      "totalBytes": 28079181,
-      "assets": [
-        {
-          "path": "migan_pipeline_v2.onnx",
-          "sha256": "6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b",
-          "size": 28079181
-        }
-      ]
-    },
-    "rorem_sdcpp": {
-      "repo": "mayocream/RORem-mixed-GGUF",
-      "totalBytes": 2024141900,
-      "assets": [
-        {
-          "path": "gguf/rorem-mixed-unet-q4_K.gguf",
-          "sha256": "f62820f13a14485c50fe03daf5ce29ad5bf14b82d0d508764eee9b50fb5a5f2c",
-          "size": 2024141794
-        },
-        {
-          "path": "sdxl-version-marker.safetensors",
-          "sha256": "a15a362374a741646d33589fb3269cbbe7639d2f71d3c866f4ee78b7f36af196",
-          "size": 106
-        }
-      ]
-    },
-    "flux3_klein_sdcpp": {
-      "repo": "unsloth/flux-3-image-klein-GGUF",
-      "totalBytes": 3666908064,
-      "assets": [
-        {
-          "path": "gguf/flux-3-image-klein-Q4_K_M.gguf",
-          "sha256": "a0fe17e27da7660832a3ae3fe35b9c5cd0d81566a4ea5ec7bb4a26421d4f8542",
-          "size": 3666908064
-        }
-      ]
-    },
-    "qwen_image_2_1_sdcpp": {
-      "repo": "unsloth/Qwen-Image-2.1-Turbo-GGUF",
-      "totalBytes": 4199565120,
-      "assets": [
-        {
-          "path": "gguf/qwen-image-2.1-turbo-Q4_K_M.gguf",
-          "sha256": "8940e8b522af886e0c0f5afddf720e82dd223cb9a43580b5f61c4d740452ac20",
-          "size": 4199565120
-        }
-      ]
-    },
-    "qwen_controlnet_inpaint": {
-      "repo": "InstantX/Qwen-Image-ControlNet-Inpainting",
-      "totalBytes": 4234599914,
-      "assets": [
-        {
-          "path": "config.json",
-          "sha256": "4d804c94bc9dd9eb6e0ed08b973e6156634f0ebf1452d2ff3e75281a74c0be10",
-          "size": 482
-        },
-        {
-          "path": "diffusion_pytorch_model.safetensors",
-          "sha256": "49c01aafe6545c1f6e7627a724c8fb13357fe74efee235622158f0a8f30e5458",
-          "size": 4234599432
-        }
-      ]
+      ],
+      "totalBytes": 10518405
     }
   },
   "sources": {

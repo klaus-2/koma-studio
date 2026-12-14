@@ -761,7 +761,7 @@ export const RECOGNIZE_TEXT_MODELS_REGISTRY: TranslationModel[] = [
     speed: "ok",
     downloadUrl: "https://huggingface.co/bert-base-uncased/resolve/main/config.json",
     checksumSHA256: "0000000000000000000000000000000000000000000000000000000000000000",
-    fileSize: "90MB",
+    fileSize: "73.67MB",
     installStrategy: "backend_managed",
     runtimeFamily: "managed_runtime",
     backendInstallEndpoint: "/models/install",

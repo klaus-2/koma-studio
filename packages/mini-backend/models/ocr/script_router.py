@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 OSD_ROUTER_MODEL_ID = "osd_script_router"
 _OSD_REPO = "ogkalu/image-script-identification"
+OSD_ROUTER_FILES: tuple[str, ...] = ("osd_lstm.onnx", "osd_labels.json")
 
 type ResolveEngine = Callable[[str, bool, str | None], tuple[str, BaseOCR]]
 
@@ -60,7 +61,7 @@ def _osd_files() -> tuple[str, ...]:
         filtered = tuple(name for name in names if name)
         if filtered:
             return filtered
-    return ("osd_lstm.onnx", "osd_labels.json")
+    return OSD_ROUTER_FILES
 
 _SCRIPT_TO_LANGUAGE: dict[str, str] = {
     "japanese": "ja",

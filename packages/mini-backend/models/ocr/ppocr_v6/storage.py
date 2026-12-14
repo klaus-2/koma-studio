@@ -18,6 +18,20 @@ PPOCR_V6_MEDIUM_INFERENCE_YML_SHA256 = (
 )
 PPOCR_V6_MEDIUM_INFERENCE_YML_SIZE = 150580
 PPOCR_V6_MEDIUM_DICT_FILENAME = "ppocrv6_medium_dict.txt"
+PPOCR_V6_MANGA_FILES: tuple[str, ...] = (
+    "det/manga_det.onnx",
+    "rec/manga_rec.onnx",
+    "ppocrv6_dict.txt",
+)
+PPOCR_V6_MEDIUM_REC_FILES: tuple[str, ...] = (
+    "inference.onnx",
+    "inference.json",
+    "inference.yml",
+)
+PPOCR_V6_MEDIUM_SHARED_FILES: tuple[str, ...] = (
+    "det/manga_det.onnx",
+    "ppocrv6_dict.txt",
+)
 
 
 def _repo_for_asset(model_id: str, src_path: str) -> str:

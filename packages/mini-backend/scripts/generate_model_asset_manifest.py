@@ -7,6 +7,7 @@ import os
 import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -113,7 +114,7 @@ def _hf_tree(repo: str, rev: str = HF_REVISION) -> list[dict[str, Any]]:
 
 def _hf_assets(repo: str, rev: str = HF_REVISION) -> dict[str, dict[str, Any]]:
     assets: dict[str, dict[str, Any]] = {}
-    for entry in _hf_tree(repo):
+    for entry in _hf_tree(repo, rev):
         if entry.get("type") != "file":
             continue
         path = str(entry.get("path") or "")
@@ -221,7 +222,9 @@ def _hf_bundle(
             _, sha256 = _download_sha256(_hf_resolve_url(repo, path, revision))
         entry = _asset(path, info["size"], sha256)
         if targets:
-            entry["target"] = targets.get(path, path.rsplit("/", 1)[-1])
+            target = targets.get(path, path.rsplit("/", 1)[-1])
+            if target != path:
+                entry["target"] = target
         bundle.append(entry)
     return bundle
 
@@ -253,19 +256,39 @@ def _paddleocr_models(verify: bool) -> dict[str, dict[str, Any]]:
     return models
 
 
-def _inpainting_models(verify: bool) -> dict[str, dict[str, Any]]:
+def _inpainting_models(_verify: bool) -> dict[str, dict[str, Any]]:
     from models.inpainting.registry import INPAINT_MODEL_SPECS
 
     models: dict[str, dict[str, Any]] = {}
     for key, spec in INPAINT_MODEL_SPECS.items():
-        bundle = _hf_bundle(
-            spec.repo,
-            [spec.target_file],
-            verify=verify,
-        )
-        for asset in bundle:
-            asset["sha256"] = spec.sha256
-        models[key] = {"assets": bundle}
+        assets = _hf_assets(spec.repo)
+        chosen = ""
+        info: dict[str, Any] | None = None
+        for candidate in spec.source_candidates:
+            found = assets.get(candidate)
+            if found is not None:
+                chosen = candidate
+                info = found
+                break
+        if info is None:
+            raise SystemExit(
+                f"{spec.repo}: none of {list(spec.source_candidates)} exist"
+            )
+        sha256 = str(info.get("sha256") or "").lower()
+        if len(sha256) != 64:
+            if int(info["size"]) > _MAX_INLINE_HASH_BYTES:
+                raise SystemExit(
+                    f"{spec.repo}: {chosen} is not LFS-backed and too large to hash inline"
+                )
+            _, sha256 = _download_sha256(_hf_resolve_url(spec.repo, chosen))
+            sha256 = sha256.lower()
+        if sha256 != spec.sha256.lower():
+            raise SystemExit(
+                f"{spec.repo}: {chosen} sha256 {sha256} != pinned {spec.sha256}"
+            )
+        models[key] = {
+            "assets": [_asset(spec.target_file, int(info["size"]), spec.sha256)]
+        }
     _model_total(models)
     return models
 
@@ -297,6 +320,20 @@ def _pororo_models(verify: bool) -> dict[str, dict[str, Any]]:
     return models
 
 
+def _hf_resolve_parts(url: str) -> tuple[str, str, str]:
+    marker = "huggingface.co/"
+    index = url.lower().find(marker)
+    if index < 0 or "/resolve/" not in url:
+        raise SystemExit(f"not a huggingface resolve url: {url}")
+    tail = url[index + len(marker):]
+    repo, _, after_repo = tail.partition("/resolve/")
+    revision, _, encoded_path = after_repo.partition("/")
+    encoded_path = encoded_path.split("?", 1)[0].split("#", 1)[0]
+    if not repo or not revision or not encoded_path:
+        raise SystemExit(f"incomplete huggingface resolve url: {url}")
+    return repo, revision, urllib.parse.unquote(encoded_path)
+
+
 def _detection_models(verify: bool) -> dict[str, dict[str, Any]]:
     from models.detection.storage import _DETECTION_MODEL_SOURCES
 
@@ -308,20 +345,37 @@ def _detection_models(verify: bool) -> dict[str, dict[str, Any]]:
             files = [str(item) for item in source.get("files", [])]
             models[model_id] = {"assets": _hf_bundle(repo, files, verify=verify)}
             continue
+        if kind == "multi_hf":
+            assets: list[dict[str, Any]] = []
+            for item in source.get("items", []):
+                remote_path = str(item["path"])
+                fetched = _hf_bundle(str(item["repo"]), [remote_path], verify=verify)[0]
+                assets.append(
+                    _asset(str(item["target"]), int(fetched["size"]), str(fetched["sha256"]))
+                )
+            models[model_id] = {"assets": assets}
+            continue
         url = str(source["urls"][0])
-        name = url.rsplit("/", 1)[-1]
-        asset: dict[str, Any] = {}
+        pinned = str(source.get("sha256") or "").strip().lower()
         if "github.com" in url:
             info = _github_asset(url)
             size = int(info["size"])
             sha256 = ""
             if verify:
-                _, sha256 = _download_sha256(str(info["url"]))
-            asset = _asset(url.rsplit("/", 1)[-1], size, sha256, url=str(info["url"]))
+                _, sha256 = _download_sha256(str(info["url"]), expected_size=size)
+                sha256 = sha256.lower()
+            if pinned and sha256 and sha256 != pinned:
+                raise SystemExit(f"{model_id}: sha256 {sha256} != pinned {pinned}")
+            asset = _asset(str(source["target"]), size, pinned or sha256, url=str(info["url"]))
         else:
-            repo = url.split("/huggingface.co/", 1)[-1].split("/resolve/", 1)[0]
-            asset = _hf_bundle(repo, [name], verify=verify)[0]
-        asset["sha256"] = str(source.get("sha256") or asset.get("sha256") or "")
+            repo, revision, subpath = _hf_resolve_parts(url)
+            fetched = _hf_bundle(repo, [subpath], verify=verify, revision=revision)[0]
+            remote_sha = str(fetched.get("sha256") or "").lower()
+            if pinned and remote_sha != pinned:
+                raise SystemExit(
+                    f"{model_id}: {subpath} sha256 {remote_sha or '<missing>'} != pinned {pinned}"
+                )
+            asset = _asset(str(source["target"]), int(fetched["size"]), pinned or remote_sha)
         models[model_id] = {"assets": [asset]}
     _model_total(models)
     return models
@@ -339,38 +393,104 @@ def _transformers_vlm_models(verify: bool) -> dict[str, dict[str, Any]]:
     return models
 
 
-def _easyocr_models(verify: bool) -> dict[str, dict[str, Any]]:
+def _load_easyocr_catalog() -> tuple[dict[str, Any], dict[str, Any]]:
+    import importlib.util
+
+    spec = importlib.util.find_spec("easyocr")
+    search = getattr(spec, "submodule_search_locations", None) if spec is not None else None
+    config_path = Path(next(iter(search))) / "config.py" if search else None
+    if config_path is not None and config_path.is_file():
+        module_spec = importlib.util.spec_from_file_location("_koma_easyocr_config", config_path)
+        if module_spec is not None and module_spec.loader is not None:
+            module = importlib.util.module_from_spec(module_spec)
+            module_spec.loader.exec_module(module)
+            detection = getattr(module, "detection_models", None)
+            recognition = getattr(module, "recognition_models", None)
+            if isinstance(detection, dict) and isinstance(recognition, dict):
+                return detection, recognition
     from easyocr.config import detection_models, recognition_models
 
+    return detection_models, recognition_models
+
+
+def _easyocr_pinned_sha() -> dict[tuple[str, str, int], str]:
+    pinned: dict[tuple[str, str, int], str] = {}
+    if not SNAPSHOT_PATH.is_file():
+        return pinned
+    try:
+        snapshot = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return pinned
+    models = snapshot.get("models") if isinstance(snapshot, dict) else None
+    entry = models.get("easyocr") if isinstance(models, dict) else None
+    if not isinstance(entry, dict):
+        return pinned
+    raw_assets: list[object] = []
+    detection = entry.get("detection")
+    if isinstance(detection, dict):
+        raw_assets.append(detection)
+    languages = entry.get("languages")
+    if isinstance(languages, dict):
+        raw_assets.extend(languages.values())
+    for asset in raw_assets:
+        if not isinstance(asset, dict):
+            continue
+        target = str(asset.get("target") or "")
+        url = str(asset.get("url") or "")
+        sha = str(asset.get("sha256") or "").lower()
+        try:
+            size = int(asset.get("size") or 0)
+        except (TypeError, ValueError):
+            continue
+        if (
+            target
+            and url
+            and size > 0
+            and len(sha) == 64
+            and all(char in "0123456789abcdef" for char in sha)
+        ):
+            pinned[(target, url, size)] = sha
+    return pinned
+
+
+def _easyocr_models(verify: bool) -> dict[str, dict[str, Any]]:
     from models.ocr.easyocr.storage import _EASYOCR_BUCKETS
 
-    supported = {
-        str(bucket["recognition_file"]) for bucket in _EASYOCR_BUCKETS.values()
-    }
-    detection_filename = _EASYOCR_BUCKETS and next(
-        iter(spec["filename"] for spec in detection_models.values())
-    )
+    detection_models, recognition_models = _load_easyocr_catalog()
+    supported = {str(bucket["recognition_file"]) for bucket in _EASYOCR_BUCKETS.values()}
+    if not detection_models:
+        raise SystemExit("easyocr config has no detection models")
+    first_detector = next(iter(detection_models.values()))
+    if not isinstance(first_detector, dict):
+        raise SystemExit("easyocr detection catalog entry is malformed")
+    detection_filename = str(first_detector["filename"])
 
     specs: dict[str, dict[str, Any]] = {}
     for generation in ("gen1", "gen2"):
-        for spec in recognition_models[generation].values():
-            if str(spec["filename"]) in supported:
+        generation_specs = recognition_models.get(generation, {})
+        if not isinstance(generation_specs, dict):
+            continue
+        for spec in generation_specs.values():
+            if isinstance(spec, dict) and str(spec.get("filename")) in supported:
                 specs[str(spec["filename"])] = spec
     for spec in detection_models.values():
-        if str(spec["filename"]) == detection_filename:
-            specs[str(spec["filename"])] = spec
+        if isinstance(spec, dict) and str(spec.get("filename")) == detection_filename:
+            specs[detection_filename] = spec
+
+    pins = {} if verify else _easyocr_pinned_sha()
 
     def resolve(spec: dict[str, Any]) -> dict[str, Any]:
         url = str(spec["url"])
         info = _github_asset(url)
-        _, sha256 = _download_sha256(str(info["url"]), expected_size=int(info["size"]))
-        return _asset(
-            url.rsplit("/", 1)[-1],
-            int(info["size"]),
-            sha256,
-            url=str(info["url"]),
-            target=str(spec["filename"]),
-        )
+        size = int(info["size"])
+        resolved_url = str(info["url"])
+        target = str(spec["filename"])
+        pinned = pins.get((target, resolved_url, size))
+        if pinned is None:
+            _, sha256 = _download_sha256(resolved_url, expected_size=size)
+        else:
+            sha256 = pinned
+        return _asset(url.rsplit("/", 1)[-1], size, sha256, url=resolved_url, target=target)
 
     detection = resolve(specs[detection_filename])
     languages = {
@@ -416,14 +536,20 @@ def _enhance_models(verify: bool) -> dict[str, dict[str, Any]]:
     for model_id, spec in ENHANCE_MODEL_SPECS.items():
         if str(spec.get("install_strategy") or "") != MANAGED_INSTALL_STRATEGY:
             continue
-        source_path = str(spec["source_path"])
+        pairs: list[tuple[str, str]] = [
+            (str(spec["source_path"]), str(spec["target"])),
+        ]
+        for extra in spec.get("extra_files") or ():
+            pairs.append((str(extra["source_path"]), str(extra["target"])))
+        source_paths = [pair[0] for pair in pairs]
+        targets = {pair[0]: pair[1] for pair in pairs}
         models[model_id] = {
             "assets": _hf_bundle(
                 str(spec["repo"]),
-                [source_path],
+                source_paths,
                 verify=verify,
                 revision=str(spec.get("revision", HF_REVISION)),
-                targets={source_path: str(spec["target"])},
+                targets=targets,
             )
         }
     _model_total(models)
@@ -487,6 +613,7 @@ def _local_image_edit_models(verify: bool) -> dict[str, dict[str, Any]]:
 def _segmentation_models(verify: bool) -> dict[str, dict[str, Any]]:
     from models.segmentation.storage import (
         COMIC_TEXT_MASK_MODEL_ID,
+        _BUNDLE_REPOS,
         _COMIC_TEXT_MASK_FILE,
         _COMIC_TEXT_MASK_REPO,
         _COMIC_TEXT_MASK_SHA256,
@@ -495,6 +622,65 @@ def _segmentation_models(verify: bool) -> dict[str, dict[str, Any]]:
     asset = _hf_bundle(_COMIC_TEXT_MASK_REPO, [_COMIC_TEXT_MASK_FILE], verify=verify)[0]
     asset["sha256"] = _COMIC_TEXT_MASK_SHA256
     models: dict[str, dict[str, Any]] = {COMIC_TEXT_MASK_MODEL_ID: {"assets": [asset]}}
+    for model_id, (repo, files) in _BUNDLE_REPOS.items():
+        models[model_id] = {"assets": _hf_bundle(repo, list(files), verify=verify)}
+    _model_total(models)
+    return models
+
+
+def _sota_ocr_models(verify: bool) -> dict[str, dict[str, Any]]:
+    from models.ocr.baberu.storage import BABERU_FILES, BABERU_MODEL_ID, BABERU_REPO
+    from models.ocr.charspot.storage import CHARSPOT_FILES, CHARSPOT_MODEL_ID, CHARSPOT_REPO
+    from models.ocr.hayai.storage import HAYAI_FILES, HAYAI_MODEL_ID, HAYAI_REPO
+    from models.ocr.hunyuan_gguf.storage import (
+        HUNYUAN_OCR_GGUF_FILES,
+        HUNYUAN_OCR_GGUF_MODEL_ID,
+        HUNYUAN_OCR_GGUF_REPO,
+    )
+    from models.ocr.manga_ocr_mobile.storage import (
+        MANGA_OCR_MOBILE_FILES,
+        MANGA_OCR_MOBILE_MODEL_ID,
+        MANGA_OCR_MOBILE_REPO,
+    )
+    from models.ocr.ppocr_v6.storage import (
+        PPOCR_V6_MANGA_FILES,
+        PPOCR_V6_MANGA_MODEL_ID,
+        PPOCR_V6_MANGA_REPO,
+        PPOCR_V6_MEDIUM_MODEL_ID,
+        PPOCR_V6_MEDIUM_REC_FILES,
+        PPOCR_V6_MEDIUM_REC_REPO,
+        PPOCR_V6_MEDIUM_SHARED_FILES,
+    )
+    from models.ocr.script_router import OSD_ROUTER_FILES, OSD_ROUTER_MODEL_ID, _OSD_REPO
+
+    catalogs: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+        (BABERU_MODEL_ID, BABERU_REPO, BABERU_FILES),
+        (HAYAI_MODEL_ID, HAYAI_REPO, HAYAI_FILES),
+        (HUNYUAN_OCR_GGUF_MODEL_ID, HUNYUAN_OCR_GGUF_REPO, HUNYUAN_OCR_GGUF_FILES),
+        (CHARSPOT_MODEL_ID, CHARSPOT_REPO, CHARSPOT_FILES),
+        (MANGA_OCR_MOBILE_MODEL_ID, MANGA_OCR_MOBILE_REPO, MANGA_OCR_MOBILE_FILES),
+        (PPOCR_V6_MANGA_MODEL_ID, PPOCR_V6_MANGA_REPO, PPOCR_V6_MANGA_FILES),
+        (OSD_ROUTER_MODEL_ID, _OSD_REPO, OSD_ROUTER_FILES),
+    )
+    models: dict[str, dict[str, Any]] = {
+        model_id: {"assets": _hf_bundle(repo, list(files), verify=verify)}
+        for model_id, repo, files in catalogs
+    }
+    manga_by_path = {
+        str(asset["path"]): asset for asset in models[PPOCR_V6_MANGA_MODEL_ID]["assets"]
+    }
+    shared: list[dict[str, Any]] = []
+    for path in PPOCR_V6_MEDIUM_SHARED_FILES:
+        asset = manga_by_path.get(path)
+        if asset is None:
+            raise SystemExit(f"{PPOCR_V6_MANGA_REPO}: missing file {path}")
+        shared.append(asset)
+    rec_assets = _hf_bundle(
+        PPOCR_V6_MEDIUM_REC_REPO,
+        list(PPOCR_V6_MEDIUM_REC_FILES),
+        verify=verify,
+    )
+    models[PPOCR_V6_MEDIUM_MODEL_ID] = {"assets": [*rec_assets, *shared]}
     _model_total(models)
     return models
 
@@ -511,6 +697,7 @@ BUILDERS = (
     ("pororo", _pororo_models),
     ("detection", _detection_models),
     ("segmentation", _segmentation_models),
+    ("sota_ocr", _sota_ocr_models),
     ("transformers_vlm", _transformers_vlm_models),
     ("easyocr", _easyocr_models),
     ("image_edit", _local_image_edit_models),
