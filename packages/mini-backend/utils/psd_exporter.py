@@ -97,7 +97,7 @@ class PSDExporter:
             blend_mode=BlendMode.NORMAL,
             opacity=255,
         )
-        original_layer.move_to_group(original_group)
+        original_group.append(original_layer)
         layer_count += 1
 
         # 2) Detection masks
@@ -120,7 +120,7 @@ class PSDExporter:
                 blend_mode=BlendMode.NORMAL,
                 opacity=255,
             )
-            text_mask_layer.move_to_group(detection_group)
+            detection_group.append(text_mask_layer)
             layer_count += 1
 
         bubble_mask = self._render_detection_mask(
@@ -139,7 +139,7 @@ class PSDExporter:
                 blend_mode=BlendMode.NORMAL,
                 opacity=255,
             )
-            bubble_mask_layer.move_to_group(detection_group)
+            detection_group.append(bubble_mask_layer)
             layer_count += 1
 
         # 3) Cleaned/inpainted assets
@@ -156,7 +156,7 @@ class PSDExporter:
             blend_mode=BlendMode.NORMAL,
             opacity=255,
         )
-        inpainted_layer.move_to_group(cleaned_group)
+        cleaned_group.append(inpainted_layer)
         layer_count += 1
 
         mask_visual = self._mask_to_rgba(mask=mask, color=(255, 0, 0))
@@ -169,7 +169,7 @@ class PSDExporter:
             blend_mode=BlendMode.MULTIPLY,
             opacity=128,
         )
-        mask_visual_layer.move_to_group(cleaned_group)
+        cleaned_group.append(mask_visual_layer)
         layer_count += 1
 
         # 4) OCR assets
@@ -188,7 +188,7 @@ class PSDExporter:
                 blend_mode=BlendMode.NORMAL,
                 opacity=255,
             )
-            overlay_layer.move_to_group(ocr_group)
+            ocr_group.append(overlay_layer)
             layer_count += 1
 
         if options.include_individual_crops:
@@ -205,7 +205,7 @@ class PSDExporter:
                     blend_mode=BlendMode.NORMAL,
                     opacity=255,
                 )
-                crop_layer.move_to_group(ocr_group)
+                ocr_group.append(crop_layer)
                 layer_count += 1
 
         # 5) Render text layers (optional, coming from the frontend)
@@ -241,7 +241,7 @@ class PSDExporter:
                     blend_mode=BlendMode.NORMAL,
                     opacity=255,
                 )
-                render_layer.move_to_group(render_group)
+                render_group.append(render_layer)
                 layer_count += 1
         elif render_overlays and not use_photoshop_text_layers:
             for key, layer_name in (
@@ -261,7 +261,7 @@ class PSDExporter:
                     blend_mode=BlendMode.NORMAL,
                     opacity=255,
                 )
-                render_layer.move_to_group(render_group)
+                render_group.append(render_layer)
                 layer_count += 1
 
         final_ready_image = self._compose_final_ready_image(
@@ -284,7 +284,7 @@ class PSDExporter:
             blend_mode=BlendMode.NORMAL,
             opacity=255,
         )
-        final_layer.move_to_group(ready_group)
+        ready_group.append(final_layer)
         layer_count += 1
 
         # UTF-8 is required for group names containing unicode/emoji.

@@ -160,7 +160,7 @@ def export_native_psd(
         blend_mode=BlendMode.NORMAL,
         opacity=255,
     )
-    orig_layer.move_to_group(orig_group)
+    orig_group.append(orig_layer)
 
     patch_group = psd.create_group(name=GROUP_INPAINTED_PATCHES)
     if cleaned is not None:
@@ -173,7 +173,7 @@ def export_native_psd(
             blend_mode=BlendMode.NORMAL,
             opacity=255,
         )
-        cleaned_layer.move_to_group(patch_group)
+        patch_group.append(cleaned_layer)
     for patch_name, patch_img, left, top in inpainted_patches or ():
         p_layer = psd.create_pixel_layer(
             image=patch_img.convert("RGBA"),
@@ -184,7 +184,7 @@ def export_native_psd(
             blend_mode=BlendMode.NORMAL,
             opacity=255,
         )
-        p_layer.move_to_group(patch_group)
+        patch_group.append(p_layer)
 
     text_group = psd.create_group(name=GROUP_EDITABLE_TEXT)
     for idx, spec in enumerate(text_layers):
@@ -198,7 +198,7 @@ def export_native_psd(
             blend_mode=BlendMode.NORMAL,
             opacity=255,
         )
-        t_layer.move_to_group(text_group)
+        text_group.append(t_layer)
 
     meta_payload = {
         "version": 1,
@@ -240,7 +240,7 @@ def export_bulk_multipage_psd(
             left=0,
             compression=comp,
         )
-        orig_layer.move_to_group(page_group)
+        page_group.append(orig_layer)
         if page.cleaned is not None:
             clean_layer = psd.create_pixel_layer(
                 image=page.cleaned.convert("RGBA"),
@@ -249,7 +249,7 @@ def export_bulk_multipage_psd(
                 left=0,
                 compression=comp,
             )
-            clean_layer.move_to_group(page_group)
+            page_group.append(clean_layer)
         for t_idx, spec in enumerate(page.text_layers):
             t_layer = psd.create_pixel_layer(
                 image=_placeholder_text_image(spec),
@@ -258,7 +258,7 @@ def export_bulk_multipage_psd(
                 left=max(0, int(spec.left)),
                 compression=comp,
             )
-            t_layer.move_to_group(page_group)
+            page_group.append(t_layer)
         pages_meta[group_name] = [s.to_metadata_dict() for s in page.text_layers]
 
     psd.image_resources[Resource.IPTC_NAA] = ImageResource(
