@@ -17,6 +17,11 @@ if str(MINI_BACKEND_DIR) not in sys.path:
 
 from packaging.utils import canonicalize_name  # noqa: E402
 
+from mini_backend_tools import (  # noqa: E402
+    dependencies as dependencies_module,
+    requirements as requirements_module,
+    torch_wheels as torch_wheels_module,
+)
 from mini_backend_tools.dependencies import (  # noqa: E402
     DependencyError,
     EXIT_FAILED,
@@ -763,19 +768,72 @@ async def test_provisioning_removes_the_off_family_cuda_wheels_only(
     )
 
 
+class _PlatformSysProxy:
+    def __init__(self, target_platform: str) -> None:
+        self._target_platform = target_platform
+
+    def __getattr__(self, name: str) -> object:
+        if name == "platform":
+            return self._target_platform
+        return getattr(sys, name)
+
+
+def _patch_bootstrap_platform(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    system_name: str,
+    sys_platform: str,
+    machine: str,
+) -> None:
+    proxy = _PlatformSysProxy(sys_platform)
+    monkeypatch.setattr(platform, "system", lambda: system_name)
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    monkeypatch.setattr(dependencies_module, "sys", proxy)
+    monkeypatch.setattr(requirements_module, "sys", proxy)
+    monkeypatch.setattr(torch_wheels_module, "sys", proxy)
+
+
+def _simulated_mini_venv(base_dir: Path, system_name: str) -> tuple[Path, Path]:
+    environment_root = base_dir / f"venv-{system_name.lower()}"
+    bin_dir = environment_root / ("Scripts" if system_name == "Windows" else "bin")
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    (environment_root / "pyvenv.cfg").write_text("home = simulated\n", encoding="utf-8")
+    target_python = bin_dir / ("python.exe" if system_name == "Windows" else "python")
+    target_python.write_text("", encoding="utf-8")
+    return environment_root, target_python
+
+
+@pytest.mark.parametrize(
+    ("system_name", "sys_platform", "machine"),
+    [
+        ("Windows", "win32", "AMD64"),
+        ("Linux", "linux", "x86_64"),
+    ],
+)
 async def test_nvidia_cuda_installs_torch_before_probe(
     caplog: pytest.LogCaptureFixture,
     fake_child_scripts: tuple[Path, Path],
-    fresh_mini_venv: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    system_name: str,
+    sys_platform: str,
+    machine: str,
 ) -> None:
     caplog.set_level(logging.INFO)
+    mapping = _profile_mapping()
+    assert ("nvidia-cuda", system_name) in mapping
     uv_script, interpreter_script = fake_child_scripts
-    environment_root, target_python = fresh_mini_venv
+    environment_root, target_python = _simulated_mini_venv(tmp_path, system_name)
+    _patch_bootstrap_platform(
+        monkeypatch,
+        system_name=system_name,
+        sys_platform=sys_platform,
+        machine=machine,
+    )
 
     code = await provision(
         MINI_BACKEND_DIR,
-        _profile_mapping(),
+        mapping,
         Settings(profile="nvidia-cuda"),
         environment_root=environment_root,
         target_python=target_python,
@@ -804,3 +862,63 @@ async def test_nvidia_cuda_installs_torch_before_probe(
     ]
     assert "torch-cuda-query" in stages and "probe" in stages, stages
     assert stages.index("torch-cuda-query") < stages.index("probe"), stages
+
+
+async def test_nvidia_cuda_is_rejected_on_darwin_before_running_commands(
+    caplog: pytest.LogCaptureFixture,
+    fake_child_scripts: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    caplog.set_level(logging.INFO)
+    mapping = _profile_mapping()
+    assert ("nvidia-cuda", "Darwin") not in mapping
+    uv_script, interpreter_script = fake_child_scripts
+    uv_record = tmp_path / "uv-darwin-nvidia.record"
+    interpreter_record = tmp_path / "interpreter-darwin-nvidia.record"
+    environment_root, target_python = _simulated_mini_venv(tmp_path, "Darwin")
+    _patch_bootstrap_platform(
+        monkeypatch,
+        system_name="Darwin",
+        sys_platform="darwin",
+        machine="arm64",
+    )
+
+    with pytest.raises(
+        DependencyError, match="Acceleration profile is unsupported on this platform"
+    ):
+        await provision(
+            MINI_BACKEND_DIR,
+            mapping,
+            Settings(profile="nvidia-cuda"),
+            environment_root=environment_root,
+            target_python=target_python,
+            installed_distributions=lambda: set(),
+            uv_argv=[
+                sys.executable,
+                str(uv_script),
+                "--mode",
+                "succeed",
+                "--record",
+                str(uv_record),
+                "--lock",
+                LOCK_WITH_TORCH,
+                "--",
+            ],
+            interpreter_argv=[
+                sys.executable,
+                str(interpreter_script),
+                "--mode",
+                "succeed",
+                "--record",
+                str(interpreter_record),
+            ],
+        )
+
+    assert not uv_record.exists(), (
+        "no uv command may run for an unsupported platform profile"
+    )
+    assert not interpreter_record.exists(), (
+        "no interpreter command may run for an unsupported platform profile"
+    )
+    assert _event_payloads(caplog.records, "dependencies.command") == []
