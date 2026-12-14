@@ -191,6 +191,7 @@ class CachePruneRouteTests(unittest.TestCase):
 
     def test_prune_does_not_vacuum_disk_bytes(self) -> None:
         stage = stage_store_module.get_stage_store()
+        translation = translation_store_module.get_translation_store()
         for index in range(3):
             stage.put_clean(
                 key=f"clean::disk-{index}",
@@ -199,18 +200,62 @@ class CachePruneRouteTests(unittest.TestCase):
                 hd_strategy="resize",
             )
             time.sleep(0.03)
-        file_bytes_before = self.client.get("/diagnostics/cache-usage").json()[
-            "stage_store"
-        ]["file_size_bytes"]
-
-        response = self.client.post(
-            "/cache/prune", json={"max_total_bytes": 1024}
+        before = self.client.get("/diagnostics/cache-usage").json()
+        before_stage_tables = before["stage_store"]["tables"]
+        before_rows = sum(t["row_count"] for t in before_stage_tables.values())
+        before_bytes = sum(
+            t["logical_bytes"] for t in before_stage_tables.values()
         )
+        before_clean_rows = before_stage_tables["clean_cache"]["row_count"]
+        before_clean_bytes = before_stage_tables["clean_cache"]["logical_bytes"]
+
+        with (
+            mock.patch.object(
+                stage, "vacuum", wraps=stage.vacuum
+            ) as stage_vacuum,
+            mock.patch.object(
+                translation, "vacuum", wraps=translation.vacuum
+            ) as translation_vacuum,
+        ):
+            response = self.client.post(
+                "/cache/prune", json={"max_total_bytes": 1024}
+            )
 
         self.assertEqual(response.status_code, 200)
+        stage_vacuum.assert_not_called()
+        translation_vacuum.assert_not_called()
+
+        payload = response.json()
         after = self.client.get("/diagnostics/cache-usage").json()
-        self.assertEqual(after["stage_store"]["file_size_bytes"], file_bytes_before)
-        self.assertNotIn("file_size_bytes_before", response.json())
+        after_stage_tables = after["stage_store"]["tables"]
+        after_rows = sum(t["row_count"] for t in after_stage_tables.values())
+        after_bytes = sum(
+            t["logical_bytes"] for t in after_stage_tables.values()
+        )
+        stage_report = next(
+            report
+            for report in payload["per_store"]
+            if report["store"] == "stage"
+        )
+        self.assertLess(
+            after_stage_tables["clean_cache"]["row_count"], before_clean_rows
+        )
+        self.assertLess(
+            after_stage_tables["clean_cache"]["logical_bytes"],
+            before_clean_bytes,
+        )
+        self.assertGreater(stage_report["freed_rows"], 0)
+        self.assertGreater(stage_report["freed_logical_bytes"], 0)
+        self.assertEqual(stage_report["freed_rows"], before_rows - after_rows)
+        self.assertEqual(
+            stage_report["freed_logical_bytes"], before_bytes - after_bytes
+        )
+        self.assertGreaterEqual(payload["freed_rows"], stage_report["freed_rows"])
+        self.assertGreaterEqual(
+            payload["freed_logical_bytes"], stage_report["freed_logical_bytes"]
+        )
+        self.assertNotIn("file_size_bytes_before", payload)
+        self.assertNotIn("file_size_bytes_before", stage_report)
 
 @unittest.skipIf(
     IMPORT_ERROR is not None,
