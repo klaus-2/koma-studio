@@ -614,19 +614,20 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
     let (generation, pid) = sidecar_store
         .register_child(child)
         .map_err(StartFailure::raw)?;
-    match process_group::SidecarJobObject::create().and_then(|job| {
+    let group_handle = match process_group::SidecarJobObject::create().and_then(|job| {
         job.assign_pid(pid)?;
         Ok(job)
     }) {
         Ok(job) => {
-            sidecar_store
-                .set_job_for_pid(pid, job)
-                .map_err(StartFailure::raw)?;
+            let handle = job.confirmation_handle();
+            sidecar_store.set_job_for_pid(pid, job).map_err(StartFailure::raw)?;
+            Some(handle)
         }
         Err(error) => {
             log::warn!("mini-backend: failed to attach process job object: {error}");
+            None
         }
-    }
+    };
 
     let exited = Arc::new(AtomicBool::new(false));
     let (port_tx, port_rx) = oneshot::channel::<u16>();
@@ -671,6 +672,7 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
         }
     };
 
+    if let Some(ref handle) = group_handle { handle.confirm_isolation(); }
     let active_url = format!("http://127.0.0.1:{bound_port}");
     let healthy = wait_for_mini_backend(&active_url, attempts, &exited).await;
     if !healthy {
@@ -695,6 +697,7 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
         fold_sidecar_failure(&app, RestartTrigger::HealthTimeout).map_err(StartFailure::raw)?;
         return Err(StartFailure::folded(message));
     }
+    if let Some(ref handle) = group_handle { handle.confirm_isolation(); }
     sidecar_store
         .set_active_local_api_url(Some(active_url.clone()))
         .map_err(StartFailure::raw)?;
@@ -905,31 +908,7 @@ fn log_post_health_outcome(outcome: PostHealthSyncOutcome) {
     }
 }
 
-fn terminate_unhealthy_child(store: &MiniBackendSidecarStore) {
-    let _ = store.invalidate_generation();
-    let _ = store.set_active_local_api_url(None);
-    let _ = store.set_session_secret(None);
-    if let Ok(taken) = store.take_process() {
-        if let Some(job) = taken.job {
-            job.terminate();
-            drop(job);
-        }
-        if let Some(child) = taken.child
-            && let Err(error) = child.kill()
-        {
-            log::warn!("mini-backend: failed to kill unhealthy child: {error}");
-        }
-    }
-}
-
-pub fn stop_mini_backend<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    let store = app.state::<MiniBackendSidecarStore>();
-    let _ = store.invalidate_generation();
-    store.mark_expected_stop();
-    store.set_session_secret(None)?;
-    store.set_active_local_api_url(None)?;
-
-    let taken = store.take_process()?;
+fn terminate_taken_process(taken: crate::sidecar::recovery::SidecarProcessState, context: &str) {
     if let Some(job_handle) = taken.job {
         job_handle.terminate();
         drop(job_handle);
@@ -937,9 +916,34 @@ pub fn stop_mini_backend<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     if let Some(child) = taken.child
         && let Err(error) = child.kill()
     {
-        log::warn!("mini-backend: CommandChild::kill failed: {error}");
+        log::warn!("mini-backend: failed to kill child during {context}: {error}");
     }
+}
+
+pub(super) fn terminate_unhealthy_child(store: &MiniBackendSidecarStore) {
+    if let Err(error) = store.invalidate_generation() {
+        log::warn!("mini-backend: failed to invalidate generation on timeout: {error}");
+    }
+    let _ = store.set_active_local_api_url(None);
+    let _ = store.set_session_secret(None);
+    match store.take_process() {
+        Ok(taken) => terminate_taken_process(taken, "health-timeout"),
+        Err(error) => log::warn!("mini-backend: failed to take unhealthy process: {error}"),
+    }
+}
+
+pub(super) fn stop_managed_sidecar_store(store: &MiniBackendSidecarStore) -> Result<(), String> {
+    let _ = store.invalidate_generation()?;
+    store.mark_expected_stop();
+    store.set_session_secret(None)?;
+    store.set_active_local_api_url(None)?;
+    let taken = store.take_process()?;
+    terminate_taken_process(taken, "stop");
     Ok(())
+}
+
+pub fn stop_mini_backend<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    stop_managed_sidecar_store(&app.state::<MiniBackendSidecarStore>())
 }
 
 async fn wait_for_bound_port(

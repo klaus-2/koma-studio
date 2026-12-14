@@ -2819,6 +2819,7 @@ dependencies = [
  "infer 0.22.0",
  "keepawake",
  "keyring",
+ "libc",
  "log",
  "machine-uid",
  "mime",

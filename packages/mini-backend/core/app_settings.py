@@ -6,6 +6,7 @@ Split out of ``app.py``; every public name is re-exported from the facade so
 
 from __future__ import annotations
 
+import atexit
 import ctypes
 import io
 import json
@@ -194,6 +195,329 @@ def _configure_crash_logging() -> None:
     atexit.register(_atexit_log)
 
 
+def _isolate_process_group() -> int | None:
+    """Place a managed POSIX sidecar into its own process group (pgid == pid).
+
+    Runs before workers or helper subprocesses are spawned so every descendant
+    inherits the isolated PGID and can be reaped together without signaling the
+    parent desktop app's process group.
+    """
+    if os.name != "posix":
+        return None
+    getpgrp = getattr(os, "getpgrp", None)
+    setpgid = getattr(os, "setpgid", None)
+    if getpgrp is None or setpgid is None:
+        return None
+    pid = os.getpid()
+    if pid <= 1:
+        return None
+    try:
+        current_pgid = int(getpgrp())
+    except OSError as exc:
+        logger.warning(
+            "sidecar.process_group_query_failed",
+            extra={"pid": pid, "error": str(exc)},
+        )
+        return None
+    if current_pgid == pid:
+        return pid
+    try:
+        setpgid(0, 0)
+    except OSError as exc:
+        logger.warning(
+            "sidecar.process_group_isolation_failed",
+            extra={"pid": pid, "pgid": current_pgid, "error": str(exc)},
+        )
+        return None
+    try:
+        confirmed_pgid = int(getpgrp())
+    except OSError as exc:
+        logger.warning(
+            "sidecar.process_group_confirm_failed",
+            extra={"pid": pid, "error": str(exc)},
+        )
+        return None
+    if confirmed_pgid == pid:
+        return confirmed_pgid
+    logger.warning(
+        "sidecar.process_group_mismatch",
+        extra={"pid": pid, "pgid": confirmed_pgid},
+    )
+    return None
+
+
+def _is_parent_alive(parent_pid: int) -> bool:
+    parent_alive = psutil.pid_exists(parent_pid)
+    if parent_alive and sys.platform != "win32":
+        if os.getppid() == 1:
+            parent_alive = False
+    return parent_alive
+
+
+def _can_signal_isolated_group(isolated_pgid: int | None) -> bool:
+    if os.name != "posix" or isolated_pgid is None or isolated_pgid <= 1:
+        return False
+    if isolated_pgid != os.getpid():
+        return False
+    getpgrp = getattr(os, "getpgrp", None)
+    killpg = getattr(os, "killpg", None)
+    if getpgrp is None or killpg is None:
+        return False
+    try:
+        return int(getpgrp()) == isolated_pgid
+    except OSError:
+        return False
+
+
+_WATCHDOG_POLL_INTERVAL_SECONDS: float = 1.0
+_WATCHDOG_GRACE_SECONDS: float = 3.0
+
+
+def _list_group_descendants(isolated_pgid: int) -> list[psutil.Process]:
+    getpgid = getattr(os, "getpgid", None)
+    if getpgid is None:
+        return []
+    try:
+        children = psutil.Process(os.getpid()).children(recursive=True)
+    except (psutil.Error, OSError):
+        return []
+    group_children: list[psutil.Process] = []
+    for child in children:
+        try:
+            if int(getpgid(child.pid)) == isolated_pgid:
+                group_children.append(child)
+        except (psutil.Error, OSError):
+            continue
+    return group_children
+
+
+def _kill_group_descendants_sigkill(
+    isolated_pgid: int,
+    candidates: list[psutil.Process] | None = None,
+) -> None:
+    sigkill = getattr(signal, "SIGKILL", None)
+    getpgid = getattr(os, "getpgid", None)
+    if sigkill is None or getpgid is None:
+        return
+    targets = _list_group_descendants(isolated_pgid) if candidates is None else candidates
+    killed: list[psutil.Process] = []
+    for child in targets:
+        try:
+            if int(getpgid(child.pid)) == isolated_pgid:
+                os.kill(child.pid, sigkill)
+                killed.append(child)
+        except (psutil.Error, OSError):
+            continue
+    if killed:
+        try:
+            psutil.wait_procs(killed, timeout=0.5)
+        except (psutil.Error, OSError):
+            pass
+
+
+class _ProcessGroupShutdownCoordinator:
+    """Thread-safe single-owner shutdown coordinator shared by the parent
+    watchdog, POSIX termination signal handlers, and ``atexit`` reaper.
+
+    Ensures ``SIGTERM -> grace -> SIGKILL`` runs at most once without
+    conflicting duplicate signals, while keeping the process alive in ``atexit``
+    until the owning escalation finishes reaping descendants.
+    """
+
+    def __init__(
+        self,
+        *,
+        parent_pid: int,
+        isolated_pgid: int | None,
+        grace_seconds: float | None = None,
+    ) -> None:
+        self.parent_pid = parent_pid
+        self.isolated_pgid = isolated_pgid
+        self.grace_seconds = (
+            _WATCHDOG_GRACE_SECONDS if grace_seconds is None else grace_seconds
+        )
+        self._lock = threading.Lock()
+        self._started = False
+        self._in_atexit = threading.Event()
+        self._main_exiting = threading.Event()
+        self._descendants_reaped = threading.Event()
+        self._done = threading.Event()
+
+    def is_shutdown_started(self) -> bool:
+        with self._lock:
+            return self._started
+
+    def claim_shutdown(self) -> bool:
+        with self._lock:
+            if self._started:
+                return False
+            self._started = True
+            return True
+
+    def trigger_from_watchdog(self) -> None:
+        if not self.claim_shutdown():
+            self._done.wait(timeout=self.grace_seconds + 1.0)
+            return
+        _terminate_self_and_group(
+            self.isolated_pgid,
+            grace_seconds=self.grace_seconds,
+            coordinator=self,
+        )
+
+    def reap_on_atexit(self) -> None:
+        self._in_atexit.set()
+        self._main_exiting.set()
+        if not _can_signal_isolated_group(self.isolated_pgid) or self.isolated_pgid is None:
+            return
+        if _is_parent_alive(self.parent_pid) and not self.is_shutdown_started():
+            return
+        if not self.claim_shutdown():
+            # Watchdog already sent SIGTERM; wait for its grace + SIGKILL escalation
+            # instead of emitting a duplicate SIGTERM.
+            self._descendants_reaped.wait(timeout=self.grace_seconds + 1.0)
+            if not self._descendants_reaped.is_set():
+                _kill_group_descendants_sigkill(self.isolated_pgid)
+                self._descendants_reaped.set()
+                self._done.set()
+            return
+        try:
+            group_children = _list_group_descendants(self.isolated_pgid)
+            if group_children:
+                for child in group_children:
+                    try:
+                        os.kill(child.pid, signal.SIGTERM)
+                    except OSError:
+                        continue
+                _, alive = psutil.wait_procs(group_children, timeout=self.grace_seconds)
+                if alive:
+                    _kill_group_descendants_sigkill(self.isolated_pgid, alive)
+        finally:
+            self._descendants_reaped.set()
+            self._done.set()
+
+    def install_signal_handlers(self) -> None:
+        """Install POSIX SIGTERM/SIGHUP handlers before PR_SET_PDEATHSIG so a
+        kernel-delivered signal unwinds through ``atexit`` instead of dying via
+        SIG_DFL and orphaning descendants."""
+        if os.name != "posix" or threading.current_thread() is not threading.main_thread():
+            return
+        handled_signals: list[int] = [signal.SIGTERM]
+        sighup = getattr(signal, "SIGHUP", None)
+        if sighup is not None:
+            handled_signals.append(int(sighup))
+        for sig in handled_signals:
+            try:
+                previous = signal.getsignal(sig)
+            except (OSError, ValueError):
+                continue
+            if previous == signal.SIG_IGN:
+                continue
+
+            def _make_handler(prev: object) -> Callable[[int, object], None]:
+                def _handler(signum: int, frame: object) -> None:
+                    if self._in_atexit.is_set():
+                        return
+                    if callable(prev):
+                        prev(signum, frame)
+                        return
+                    raise SystemExit(128 + signum)
+
+                return _handler
+
+            try:
+                signal.signal(sig, _make_handler(previous))
+            except (OSError, ValueError):
+                continue
+
+
+def _terminate_self_and_group(
+    isolated_pgid: int | None,
+    *,
+    grace_seconds: float = 3.0,
+    coordinator: _ProcessGroupShutdownCoordinator | None = None,
+) -> None:
+    """Gracefully terminate this sidecar (and its verified POSIX process group)."""
+    if _can_signal_isolated_group(isolated_pgid) and isolated_pgid is not None:
+        killpg = getattr(os, "killpg")
+        try:
+            killpg(isolated_pgid, signal.SIGTERM)
+        except ProcessLookupError:
+            if coordinator is not None:
+                coordinator._descendants_reaped.set()
+                coordinator._done.set()
+            os._exit(0)
+            return
+        except OSError as exc:
+            logger.warning(
+                "sidecar.watchdog_killpg_term_failed",
+                extra={"pgid": isolated_pgid, "error": str(exc)},
+            )
+            try:
+                os.kill(os.getpid(), signal.SIGTERM)
+            except OSError:
+                pass
+        if coordinator is not None and grace_seconds > 0:
+            deadline = time.monotonic() + grace_seconds
+            while True:
+                if not _list_group_descendants(isolated_pgid):
+                    coordinator._descendants_reaped.set()
+                    if coordinator._main_exiting.is_set():
+                        coordinator._done.set()
+                        return
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                if coordinator._descendants_reaped.is_set():
+                    coordinator._main_exiting.wait(timeout=min(0.05, remaining))
+                else:
+                    time.sleep(min(0.05, remaining))
+        elif grace_seconds > 0:
+            time.sleep(grace_seconds)
+        sigkill = getattr(signal, "SIGKILL", None)
+        if sigkill is not None:
+            try:
+                killpg(isolated_pgid, sigkill)
+            except ProcessLookupError:
+                pass
+            except OSError as exc:
+                logger.warning(
+                    "sidecar.watchdog_killpg_kill_failed",
+                    extra={"pgid": isolated_pgid, "error": str(exc)},
+                )
+        if coordinator is not None:
+            coordinator._descendants_reaped.set()
+            coordinator._done.set()
+        os._exit(0)
+        return
+
+    try:
+        os.kill(os.getpid(), signal.SIGTERM)
+    except OSError:
+        pass
+    if grace_seconds > 0:
+        time.sleep(grace_seconds)
+    if coordinator is not None:
+        coordinator._descendants_reaped.set()
+        coordinator._done.set()
+    os._exit(0)
+
+
+def _reap_orphaned_group_descendants(
+    isolated_pgid: int,
+    parent_pid: int,
+    *,
+    grace_seconds: float = 1.0,
+    coordinator: _ProcessGroupShutdownCoordinator | None = None,
+) -> None:
+    """Reap remaining descendants in our isolated POSIX PGID only if parent died."""
+    active = coordinator or _ProcessGroupShutdownCoordinator(
+        parent_pid=parent_pid,
+        isolated_pgid=isolated_pgid,
+        grace_seconds=grace_seconds,
+    )
+    active.reap_on_atexit()
+
+
 def _install_parent_watchdog() -> None:
     raw_pid = (os.getenv("KOMA_PARENT_PID") or "").strip()
     if not raw_pid:
@@ -205,29 +529,32 @@ def _install_parent_watchdog() -> None:
     if parent_pid <= 0 or parent_pid == os.getpid():
         return
 
+    isolated_pgid = _isolate_process_group()
+    coordinator = _ProcessGroupShutdownCoordinator(
+        parent_pid=parent_pid,
+        isolated_pgid=isolated_pgid,
+        grace_seconds=_WATCHDOG_GRACE_SECONDS,
+    )
+    coordinator.install_signal_handlers()
+
+    if isolated_pgid is not None:
+        atexit.register(coordinator.reap_on_atexit)
+
     if sys.platform.startswith("linux"):
         try:
             ctypes.CDLL("libc.so.6").prctl(1, signal.SIGTERM)
         except Exception:  # noqa: BLE001
-            pass
+            logger.warning("sidecar.prctl_pdeathsig_failed", exc_info=True)
         if os.getppid() != parent_pid:
-            os._exit(0)
+            coordinator.trigger_from_watchdog()
+            return
 
     def _watch() -> None:
-        while True:
-            time.sleep(1.0)
-            parent_alive = psutil.pid_exists(parent_pid)
-            if parent_alive and sys.platform != "win32":
-                ppid = os.getppid()
-                if ppid == 1:
-                    parent_alive = False
-            if not parent_alive:
-                try:
-                    os.kill(os.getpid(), signal.SIGTERM)
-                except Exception:  # noqa: BLE001
-                    pass
-                time.sleep(3.0)
-                os._exit(0)
+        while not coordinator.is_shutdown_started():
+            time.sleep(_WATCHDOG_POLL_INTERVAL_SECONDS)
+            if not _is_parent_alive(parent_pid):
+                coordinator.trigger_from_watchdog()
+                return
 
     threading.Thread(
         target=_watch, name="koma-parent-watchdog", daemon=True

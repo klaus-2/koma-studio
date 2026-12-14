@@ -971,3 +971,24 @@ fn sidecar_env_omits_symlinked_reference_images_for_valid_pair_and_fallback() {
         "candidates.first() fallback must never export symlinked KOMA_REFERENCE_IMAGES_DIR"
     );
 }
+
+#[test]
+fn stop_and_timeout_on_dev_reuse_generation_leave_unmanaged_service_untouched() {
+    let store = MiniBackendSidecarStore::default();
+    let gen1 = begin_dev_reuse_generation(&store).expect("dev reuse generation");
+    store
+        .set_active_local_api_url(Some("http://127.0.0.1:8001".to_string()))
+        .expect("set dev url");
+    assert!(!store.has_child().expect("has_child"));
+
+    stop_managed_sidecar_store(&store).expect("stop dev reuse store");
+    assert!(!store.is_current_generation(gen1));
+    assert!(store.active_local_api_url().is_none());
+    assert!(store.session_secret().is_none());
+    assert!(!store.has_child().expect("still unmanaged"));
+
+    let gen2 = begin_dev_reuse_generation(&store).expect("second dev reuse");
+    terminate_unhealthy_child(&store);
+    assert!(!store.is_current_generation(gen2));
+    assert!(!store.has_child().expect("timeout keeps unmanaged service untouched"));
+}

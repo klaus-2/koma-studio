@@ -99,6 +99,9 @@ tokio-util = { version = "0.7", features = ["io"] }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dxgi"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [features]
 default = ["discord-rpc"]
 discord-rpc = ["dep:discord-rich-presence"]

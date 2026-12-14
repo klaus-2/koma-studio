@@ -6,10 +6,12 @@ import asyncio
 from io import BytesIO
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -19,6 +21,7 @@ if str(MINI_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(MINI_BACKEND_DIR))
 
 from app import _append_crash_log  # noqa: E402
+from core import app_settings  # noqa: E402
 from core.cancellation import ExecutionCancelledError  # noqa: E402
 from core.models_store import write_install_marker  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
@@ -330,3 +333,437 @@ def test_crash_log_append_swallows_oserror(monkeypatch: pytest.MonkeyPatch) -> N
 
     monkeypatch.setattr("builtins.open", _boom)
     _append_crash_log("mini-backend-crash.log", lambda handle: handle.write("x"))
+
+
+def test_watchdog_skips_isolation_and_thread_without_parent_pid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("KOMA_PARENT_PID", raising=False)
+    called: list[str] = []
+    monkeypatch.setattr(
+        app_settings, "_isolate_process_group", lambda: called.append("isolate") or None
+    )
+    monkeypatch.setattr(
+        app_settings.threading,
+        "Thread",
+        lambda *_a, **_k: called.append("thread"),
+    )
+    app_settings._install_parent_watchdog()
+    assert called == []
+
+
+def test_isolate_process_group_calls_setpgid_on_posix_and_handles_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pgid_state = {"current": 900}
+    setpgid_calls: list[tuple[int, int]] = []
+
+    def _fake_setpgid(pid: int, pgid: int) -> None:
+        setpgid_calls.append((pid, pgid))
+        pgid_state["current"] = 4200
+
+    monkeypatch.setattr(app_settings.os, "name", "posix")
+    monkeypatch.setattr(app_settings.os, "getpid", lambda: 4200)
+    monkeypatch.setattr(app_settings.os, "getpgrp", lambda: pgid_state["current"], raising=False)
+    monkeypatch.setattr(app_settings.os, "setpgid", _fake_setpgid, raising=False)
+
+    assert app_settings._isolate_process_group() == 4200
+    assert setpgid_calls == [(0, 0)]
+
+    # If setpgid fails while still in parent group, isolation returns None (never claims parent pgid).
+    pgid_state["current"] = 900
+
+    def _fail_setpgid(_pid: int, _pgid: int) -> None:
+        raise PermissionError("EPERM")
+
+    monkeypatch.setattr(app_settings.os, "setpgid", _fail_setpgid, raising=False)
+    assert app_settings._isolate_process_group() is None
+
+
+def test_watchdog_terminate_uses_killpg_sigterm_then_sigkill_and_skips_killpg_when_unisolated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[tuple[str, int, int]] = []
+    fake_sigkill = 9
+
+    monkeypatch.setattr(app_settings.os, "name", "posix")
+    monkeypatch.setattr(app_settings.os, "getpid", lambda: 4200)
+    monkeypatch.setattr(app_settings.os, "getpgrp", lambda: 4200, raising=False)
+    monkeypatch.setattr(
+        app_settings.os,
+        "killpg",
+        lambda pgid, sig: events.append(("killpg", pgid, int(sig))),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        app_settings.os,
+        "kill",
+        lambda pid, sig: events.append(("kill", pid, int(sig))),
+    )
+    monkeypatch.setattr(app_settings.signal, "SIGKILL", fake_sigkill, raising=False)
+    monkeypatch.setattr(app_settings.time, "sleep", lambda secs: events.append(("sleep", int(secs * 1000), 0)))
+    monkeypatch.setattr(app_settings.os, "_exit", lambda code: events.append(("exit", code, 0)))
+
+    app_settings._terminate_self_and_group(4200, grace_seconds=0.5)
+    assert events == [
+        ("killpg", 4200, int(signal.SIGTERM)),
+        ("sleep", 500, 0),
+        ("killpg", 4200, fake_sigkill),
+        ("exit", 0, 0),
+    ]
+
+    # When isolation failed (None), watchdog MUST NEVER call killpg (protects app/shell pgid).
+    events.clear()
+    app_settings._terminate_self_and_group(None, grace_seconds=0.25)
+    assert events == [
+        ("kill", 4200, int(signal.SIGTERM)),
+        ("sleep", 250, 0),
+        ("exit", 0, 0),
+    ]
+
+
+def test_reap_orphaned_group_descendants_respects_live_parent_and_filters_by_pgid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    killed: list[tuple[int, int]] = []
+    fake_sigkill = 9
+    group_child = SimpleNamespace(pid=4301)
+    foreign_child = SimpleNamespace(pid=4302)
+
+    class _FakeSelfProc:
+        def __init__(self, _pid: int) -> None:
+            pass
+
+        def children(self, *, recursive: bool = False) -> list[SimpleNamespace]:
+            assert recursive
+            return [group_child, foreign_child]
+
+    monkeypatch.setattr(app_settings.os, "name", "posix")
+    monkeypatch.setattr(app_settings.os, "getpid", lambda: 4200)
+    monkeypatch.setattr(app_settings.os, "getpgrp", lambda: 4200, raising=False)
+    monkeypatch.setattr(app_settings.os, "killpg", lambda *_a: None, raising=False)
+    monkeypatch.setattr(
+        app_settings.os,
+        "getpgid",
+        lambda pid: 4200 if pid == 4301 else 9999,
+        raising=False,
+    )
+    monkeypatch.setattr(app_settings.os, "kill", lambda pid, sig: killed.append((pid, int(sig))))
+    monkeypatch.setattr(app_settings.signal, "SIGKILL", fake_sigkill, raising=False)
+    monkeypatch.setattr(app_settings.psutil, "Process", _FakeSelfProc)
+    monkeypatch.setattr(
+        app_settings.psutil,
+        "wait_procs",
+        lambda procs, timeout=None: ([], list(procs)),
+    )
+
+    # While parent Tauri app is still alive, Python must not interfere with Rust's group shutdown.
+    monkeypatch.setattr(app_settings, "_is_parent_alive", lambda _ppid: True)
+    app_settings._reap_orphaned_group_descendants(4200, 1000, grace_seconds=0.05)
+    assert killed == []
+
+    # Once parent is dead, reap ONLY descendants in our isolated PGID (SIGTERM -> SIGKILL).
+    monkeypatch.setattr(app_settings, "_is_parent_alive", lambda _ppid: False)
+    app_settings._reap_orphaned_group_descendants(4200, 1000, grace_seconds=0.05)
+    assert killed == [
+        (4301, int(signal.SIGTERM)),
+        (4301, fake_sigkill),
+    ]
+
+
+def test_shutdown_coordinator_prevents_duplicate_sigterm_and_installs_signal_handler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    signals_sent: list[tuple[str, int, int]] = []
+    fake_sigkill = 9
+
+    class _FakeSelfProc:
+        def __init__(self, _pid: int) -> None:
+            pass
+
+        def children(self, *, recursive: bool = False) -> list[SimpleNamespace]:
+            assert recursive
+            return [SimpleNamespace(pid=4301)]
+
+    monkeypatch.setattr(app_settings.os, "name", "posix")
+    monkeypatch.setattr(app_settings.os, "getpid", lambda: 4200)
+    monkeypatch.setattr(app_settings.os, "getpgrp", lambda: 4200, raising=False)
+    monkeypatch.setattr(app_settings.os, "getpgid", lambda _pid: 4200, raising=False)
+    monkeypatch.setattr(
+        app_settings.os,
+        "killpg",
+        lambda pgid, sig: signals_sent.append(("killpg", pgid, int(sig))),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        app_settings.os,
+        "kill",
+        lambda pid, sig: signals_sent.append(("kill", pid, int(sig))),
+    )
+    monkeypatch.setattr(app_settings.signal, "SIGKILL", fake_sigkill, raising=False)
+    monkeypatch.setattr(app_settings.psutil, "Process", _FakeSelfProc)
+    monkeypatch.setattr(
+        app_settings.psutil,
+        "wait_procs",
+        lambda procs, timeout=None: ([], list(procs)),
+    )
+    monkeypatch.setattr(app_settings, "_is_parent_alive", lambda _ppid: False)
+
+    # 1. Watchdog already owns shutdown -> atexit waits for completion and never duplicates SIGTERM.
+    coord = app_settings._ProcessGroupShutdownCoordinator(
+        parent_pid=1000, isolated_pgid=4200, grace_seconds=0.05
+    )
+    assert coord.claim_shutdown() is True
+    coord._descendants_reaped.set()
+    coord._done.set()
+    coord.reap_on_atexit()
+    coord.trigger_from_watchdog()
+    assert signals_sent == []
+
+    # 2. Signal handler installed before PR_SET_PDEATHSIG raises SystemExit (so atexit runs)
+    #    and ignores re-entrant SIGTERM once _in_atexit is set.
+    registered: dict[int, object] = {}
+    monkeypatch.setattr(app_settings.signal, "getsignal", lambda _sig: signal.SIG_DFL)
+    monkeypatch.setattr(
+        app_settings.signal,
+        "signal",
+        lambda sig, handler: registered.__setitem__(int(sig), handler),
+    )
+    coord2 = app_settings._ProcessGroupShutdownCoordinator(
+        parent_pid=1000, isolated_pgid=4200, grace_seconds=0.05
+    )
+    coord2.install_signal_handlers()
+    term_handler = registered[int(signal.SIGTERM)]
+    assert callable(term_handler)
+    with pytest.raises(SystemExit) as raised:
+        term_handler(int(signal.SIGTERM), None)
+    assert raised.value.code == 128 + int(signal.SIGTERM)
+
+    coord2._in_atexit.set()
+    # Must not interrupt an in-progress atexit reap with a nested SystemExit.
+    term_handler(int(signal.SIGTERM), None)
+
+
+def _safe_kill_verified_process(
+    pid: int,
+    *,
+    expected_pgid: int,
+    expected_create_time: float,
+    confirmed_dead: set[int],
+) -> bool:
+    """Send SIGKILL during test cleanup only if ``pid`` is still the same live
+    process instance (not confirmed dead, matching PGID and exact create_time)."""
+    if pid in confirmed_dead or pid <= 1:
+        return False
+    getpgid = getattr(os, "getpgid", None)
+    if getpgid is None:
+        return False
+    try:
+        proc = app_settings.psutil.Process(pid)
+        observed_create_time = float(proc.create_time())
+        observed_pgid = int(getpgid(pid))
+    except app_settings.psutil.NoSuchProcess:
+        confirmed_dead.add(pid)
+        return False
+    except (app_settings.psutil.Error, OSError):
+        return False
+    if observed_pgid != expected_pgid or observed_create_time != expected_create_time:
+        return False
+    sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+    try:
+        os.kill(pid, sigkill)
+    except ProcessLookupError:
+        confirmed_dead.add(pid)
+        return False
+    except OSError:
+        return False
+    return True
+
+
+def test_safe_kill_verified_process_skips_dead_and_recycled_pids(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    killed: list[tuple[int, int]] = []
+    fake_sigkill = 9
+    state = {"create_time": 1000.25, "pgid": 4200, "exists": True}
+
+    class _FakeProc:
+        def __init__(self, _pid: int) -> None:
+            if not state["exists"]:
+                raise app_settings.psutil.NoSuchProcess(4200)
+
+        def create_time(self) -> float:
+            return float(state["create_time"])
+
+    monkeypatch.setattr(app_settings.psutil, "Process", _FakeProc)
+    monkeypatch.setattr(os, "getpgid", lambda _pid: int(state["pgid"]), raising=False)
+    monkeypatch.setattr(signal, "SIGKILL", fake_sigkill, raising=False)
+    monkeypatch.setattr(os, "kill", lambda pid, sig: killed.append((pid, int(sig))))
+
+    confirmed_dead: set[int] = {4200}
+    # 1. Already confirmed dead => never signals again.
+    assert not _safe_kill_verified_process(
+        4200, expected_pgid=4200, expected_create_time=1000.25, confirmed_dead=confirmed_dead
+    )
+    assert killed == []
+
+    # 2. Recycled PID (different create_time) => never signals.
+    confirmed_dead.clear()
+    state["create_time"] = 2500.0
+    assert not _safe_kill_verified_process(
+        4200, expected_pgid=4200, expected_create_time=1000.25, confirmed_dead=confirmed_dead
+    )
+    assert killed == []
+
+    # 2b. Fast PID reuse (same PID/PGID, create_time shifted by 0.1s) => never signals.
+    state["create_time"] = 1000.25 + 0.1
+    assert not _safe_kill_verified_process(
+        4200, expected_pgid=4200, expected_create_time=1000.25, confirmed_dead=confirmed_dead
+    )
+    assert killed == []
+
+    # 3. Different PGID => never signals.
+    state["create_time"] = 1000.25
+    state["pgid"] = 9999
+    assert not _safe_kill_verified_process(
+        4200, expected_pgid=4200, expected_create_time=1000.25, confirmed_dead=confirmed_dead
+    )
+    assert killed == []
+
+    # 4. Matching live process => sends SIGKILL once.
+    state["pgid"] = 4200
+    assert _safe_kill_verified_process(
+        4200, expected_pgid=4200, expected_create_time=1000.25, confirmed_dead=confirmed_dead
+    )
+    assert killed == [(4200, fake_sigkill)]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process group test")
+def test_posix_watchdog_reaps_child_and_stubborn_grandchild_on_real_parent_death(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    sigterm_log = tmp_path / "grandchild_sigterm.log"
+    foreign = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        start_new_session=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+    grandchild_code = (
+        "import pathlib, signal, time\n"
+        f"log = pathlib.Path({str(sigterm_log)!r})\n"
+        "def _ignore(sig, _frame):\n"
+        "    with log.open('a', encoding='utf-8') as f:\n"
+        "        f.write('TERM\\n')\n"
+        "        f.flush()\n"
+        "signal.signal(signal.SIGTERM, _ignore)\n"
+        "print('ready', flush=True)\n"
+        "while True:\n"
+        "    time.sleep(1)\n"
+    )
+    child_code = (
+        "import json, os, psutil, subprocess, sys, time\n"
+        f"sys.path.insert(0, {str(MINI_BACKEND_DIR)!r})\n"
+        "from core import app_settings\n"
+        "app_settings._WATCHDOG_POLL_INTERVAL_SECONDS = 0.1\n"
+        "app_settings._WATCHDOG_GRACE_SECONDS = 0.5\n"
+        "app_settings._install_parent_watchdog()\n"
+        f"gc = subprocess.Popen([sys.executable, '-c', {grandchild_code!r}], stdout=subprocess.PIPE, text=True)\n"
+        "assert gc.stdout is not None and gc.stdout.readline().strip() == 'ready'\n"
+        "print(json.dumps({\n"
+        "    'child_pid': os.getpid(),\n"
+        "    'child_pgid': os.getpgrp(),\n"
+        "    'child_create_time': psutil.Process(os.getpid()).create_time(),\n"
+        "    'gc_pid': gc.pid,\n"
+        "    'gc_pgid': os.getpgid(gc.pid),\n"
+        "    'gc_create_time': psutil.Process(gc.pid).create_time(),\n"
+        "}), flush=True)\n"
+        "while True:\n"
+        "    time.sleep(1)\n"
+    )
+    parent_code = (
+        "import json, os, subprocess, sys, time\n"
+        "env = {**os.environ, 'KOMA_PARENT_PID': str(os.getpid())}\n"
+        f"child = subprocess.Popen([sys.executable, '-c', {child_code!r}], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)\n"
+        "assert child.stdout is not None\n"
+        "line = child.stdout.readline().strip()\n"
+        "assert line, child.stderr.read() if child.stderr else 'no child handshake'\n"
+        "payload = json.loads(line)\n"
+        "payload['parent_pid'] = os.getpid()\n"
+        "payload['parent_pgid'] = os.getpgrp()\n"
+        "print(json.dumps(payload), flush=True)\n"
+        "time.sleep(60)\n"
+    )
+
+    fake_parent = subprocess.Popen(
+        [sys.executable, "-c", parent_code],
+        start_new_session=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    info: dict[str, int | float] | None = None
+    confirmed_dead: set[int] = set()
+    try:
+        assert fake_parent.stdout is not None
+        raw = fake_parent.stdout.readline().strip()
+        assert raw, (
+            f"fake parent produced no handshake; "
+            f"stderr={fake_parent.stderr.read() if fake_parent.stderr else ''}"
+        )
+        info = json.loads(raw)
+        assert info["parent_pid"] == fake_parent.pid
+        assert info["child_pgid"] == info["child_pid"]
+        assert info["gc_pgid"] == info["child_pid"]
+        assert info["child_pgid"] != info["parent_pgid"]
+        assert info["child_pgid"] != os.getpgrp()
+
+        # Kill the simulated desktop parent app for real (SIGKILL) and verify that the
+        # sidecar watchdog/reaper sends SIGTERM once and escalates the stubborn grandchild to SIGKILL.
+        fake_parent.kill()
+        fake_parent.wait(timeout=5)
+
+        deadline = time.monotonic() + 6.0
+        for target_pid in (int(info["child_pid"]), int(info["gc_pid"])):
+            while time.monotonic() < deadline:
+                try:
+                    os.kill(target_pid, 0)
+                except ProcessLookupError:
+                    confirmed_dead.add(target_pid)
+                    break
+                time.sleep(0.05)
+            else:
+                pytest.fail(f"process {target_pid} survived real parent death")
+
+        sigterm_lines = (
+            sigterm_log.read_text(encoding="utf-8").splitlines()
+            if sigterm_log.exists()
+            else []
+        )
+        assert sigterm_lines == ["TERM"], (
+            f"expected exactly one SIGTERM before SIGKILL escalation, got {sigterm_lines!r}"
+        )
+        assert foreign.poll() is None, "foreign process in another group must survive"
+    finally:
+        if fake_parent.poll() is None:
+            fake_parent.kill()
+            fake_parent.wait(timeout=5)
+        if info is not None:
+            _safe_kill_verified_process(
+                int(info["gc_pid"]),
+                expected_pgid=int(info["gc_pgid"]),
+                expected_create_time=float(info["gc_create_time"]),
+                confirmed_dead=confirmed_dead,
+            )
+            _safe_kill_verified_process(
+                int(info["child_pid"]),
+                expected_pgid=int(info["child_pgid"]),
+                expected_create_time=float(info["child_create_time"]),
+                confirmed_dead=confirmed_dead,
+            )
+        if foreign.poll() is None:
+            foreign.kill()
+            foreign.wait(timeout=5)
