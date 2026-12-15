@@ -1931,9 +1931,13 @@ test("linux xvfb wrapper isolates the session bus and both release jobs keep smo
   assert.match(wrapper, /<keep_umask\/>/);
   assert.match(wrapper, /<listen>unix:tmpdir=\/tmp<\/listen>/);
   assert.match(wrapper, /<auth>EXTERNAL<\/auth>/);
-  assert.match(wrapper, /send_destination="\*"/);
-  assert.match(wrapper, /eavesdrop="true"/);
-  assert.match(wrapper, /own="\*"/);
+  assert.match(wrapper, /^\s*<allow send_destination="\*" eavesdrop="true"\/>\s*$/m);
+  assert.match(wrapper, /^\s*<allow eavesdrop="true"\/>\s*$/m);
+  assert.match(wrapper, /^\s*<allow own="\*"\/>\s*$/m);
+  assert.match(wrapper, /dbus-send/);
+  assert.match(wrapper, /timeout 5 dbus-send/);
+  assert.match(wrapper, /org\.freedesktop\.DBus\.GetId/);
+  assert.match(wrapper, /org\.freedesktop\.DBus\.Error\.ServiceUnknown/);
   assert.match(wrapper, /exec "\$@"/);
 
   const workflow = fs.readFileSync(workflowPath, "utf8");

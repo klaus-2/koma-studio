@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-for tool in xvfb-run dbus-run-session openbox xprop; do
+for tool in xvfb-run dbus-run-session dbus-send timeout openbox xprop; do
   if ! command -v "${tool}" >/dev/null 2>&1; then
     echo "::error::required command not on PATH: ${tool}" >&2
     exit 1
@@ -44,6 +44,7 @@ cat >"${dbus_conf}" <<'EOF'
   <auth>EXTERNAL</auth>
   <policy context="default">
     <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
     <allow own="*"/>
   </policy>
 </busconfig>
@@ -63,6 +64,18 @@ xvfb-run -a -s "-screen 0 1440x900x24 -ac +extension GLX +render -noreset" \
     set -euo pipefail
     pid_file="$1"
     shift
+    if ! timeout 5 dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply --reply-timeout=2000 /org/freedesktop/DBus org.freedesktop.DBus.GetId >/dev/null; then
+      echo "::error::Isolated D-Bus session bus did not reply to org.freedesktop.DBus.GetId" >&2
+      exit 1
+    fi
+    portal_probe="$(timeout 5 dbus-send --session --dest=org.freedesktop.portal.Desktop --type=method_call --print-reply --reply-timeout=1000 /org/freedesktop/portal/desktop org.freedesktop.portal.Settings.Read string:org.freedesktop.appearance string:color-scheme 2>&1 || true)"
+    case "$portal_probe" in
+      *org.freedesktop.DBus.Error.ServiceUnknown*) ;;
+      *)
+        echo "::error::Isolated D-Bus session bus did not reject org.freedesktop.portal.Desktop with ServiceUnknown: ${portal_probe}" >&2
+        exit 1
+        ;;
+    esac
     openbox >"$KOMA_SMOKE_OPENBOX_LOG" 2>&1 &
     echo $! >"$pid_file"
     ready=0
