@@ -46,6 +46,8 @@ pub(crate) struct MiniBackendCommandSpec {
 pub(crate) fn mini_venv_can_serve(python: &Path) -> bool {
     std::process::Command::new(python)
         .args(["-c", REQUIRED_SIDECAR_MODULES])
+        .env_clear()
+        .envs(super::env_sanitize::sanitize_sidecar_base_env(env::vars_os()))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()

@@ -1,5 +1,5 @@
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs,
     io::Read,
     path::{Component, Path, PathBuf},
@@ -352,9 +352,22 @@ where
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .env_clear();
-    for (key, value) in base_env {
-        if !should_strip_probe_env_key(key.as_ref()) {
-            cmd.env(key, value);
+    let raw_env: Vec<(OsString, OsString)> = base_env
+        .into_iter()
+        .map(|(k, v)| (k.as_ref().to_os_string(), v.as_ref().to_os_string()))
+        .collect();
+    let appdir_root =
+        crate::sidecar::mini_backend::env_sanitize::find_posix_appdir(&raw_env);
+    for (key, value) in raw_env {
+        if !should_strip_probe_env_key(&key)
+            && let Some(sanitized) =
+                crate::sidecar::mini_backend::env_sanitize::sanitize_appdir_loader_env_entry(
+                    &key,
+                    value,
+                    appdir_root.as_deref(),
+                )
+        {
+            cmd.env(key, sanitized);
         }
     }
     // Always re-apply explicit no-user-site and no-bytecode flags after clearing

@@ -30,6 +30,7 @@ use crate::{
 };
 
 mod command_spec;
+pub(crate) mod env_sanitize;
 mod logs;
 pub(crate) mod process_group;
 mod thread_override;
@@ -562,6 +563,8 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
             }
             .args(command_spec.args.clone())
             .current_dir(&command_spec.cwd)
+            .env_clear()
+            .envs(env_sanitize::sanitize_sidecar_base_env(env::vars_os()))
             .env(
                 "NODE_ENV",
                 if cfg!(debug_assertions) {
@@ -589,9 +592,6 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
 
             if let Some(reason) = &cpu_fallback_reason {
                 command = command.env("KOMA_RUNTIME_FALLBACK_REASON", reason);
-            }
-            if let Ok(path_value) = env::var("PATH") {
-                command = command.env("PATH", path_value);
             }
             for (key, value) in &command_spec.extra_env {
                 command = command.env(key, value);
