@@ -29,7 +29,10 @@ const DEFAULT_KILL_TIMEOUT_MS = 8_000;
 const DEFAULT_SUBPROCESS_TIMEOUT_MS = 30_000;
 const DEFAULT_ONLINE_TIMEOUT_MS = 480_000;
 const DEFAULT_HEALTH_REQUEST_TIMEOUT_MS = 3_000;
+const WINDOWS_PROBE_SETTLE_MS = 250;
+const CHILD_EXIT_DRAIN_MS = 500;
 const MAX_DIAGNOSTIC_CHARS = 4_000;
+const MAX_PROBE_OUTPUT_CHARS = 1_000_000;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
 
 const OPTIONAL_OFFLINE_EVIDENCE_PATTERNS = [
@@ -128,6 +131,90 @@ const runCheckedTool = (
     errorCode: null,
   };
 };
+
+const appendProbeOutput = (current, chunk) => {
+  if (current.length >= MAX_PROBE_OUTPUT_CHARS) return current;
+  const next = `${current}${chunk}`;
+  return next.length <= MAX_PROBE_OUTPUT_CHARS ? next : next.slice(0, MAX_PROBE_OUTPUT_CHARS);
+};
+
+const runSpawnedTool = (
+  cmd,
+  args,
+  { spawnImpl = spawn, timeoutMs = DEFAULT_SUBPROCESS_TIMEOUT_MS, cwd = undefined, env = undefined } = {},
+) =>
+  new Promise((resolve) => {
+    let child;
+    try {
+      child = spawnImpl(cmd, args, {
+        shell: false,
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+        ...(cwd ? { cwd } : {}),
+        ...(env ? { env } : {}),
+      });
+    } catch (error) {
+      resolve({
+        ok: false,
+        status: null,
+        stdout: "",
+        stderr: "",
+        error: error instanceof Error ? error.message : String(error),
+        errorCode: error?.code ?? null,
+      });
+      return;
+    }
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // The probe process may already have exited.
+      }
+      finish({
+        ok: false,
+        status: null,
+        stdout,
+        stderr,
+        error: `timed out after ${timeoutMs}ms`,
+        errorCode: "ETIMEDOUT",
+      });
+    }, timeoutMs);
+    child.stdout?.on("data", (chunk) => {
+      stdout = appendProbeOutput(stdout, chunk.toString("utf8"));
+    });
+    child.stderr?.on("data", (chunk) => {
+      stderr = appendProbeOutput(stderr, chunk.toString("utf8"));
+    });
+    child.on("error", (error) => {
+      finish({
+        ok: false,
+        status: null,
+        stdout,
+        stderr,
+        error: error instanceof Error ? error.message : String(error),
+        errorCode: error?.code ?? null,
+      });
+    });
+    child.on("close", (status) => {
+      finish({
+        ok: status === 0,
+        status,
+        stdout,
+        stderr,
+        error: null,
+        errorCode: null,
+      });
+    });
+  });
 
 export const resolveMacAppExecutable = (appBundlePath) => {
   const macosDir = path.join(appBundlePath, "Contents", "MacOS");
@@ -620,16 +707,48 @@ export const inspectExtractedAppImage = ({
   }
 };
 
-export const resolveDisposableAppPaths = ({ profileDir, platform = process.platform }) => {
+export const resolveWindowsKnownFolders = ({ baseEnv = process.env, spawnSyncImpl = spawnSync } = {}) => {
+  const fromEnv = {
+    roaming: baseEnv.APPDATA ? path.resolve(baseEnv.APPDATA) : null,
+    local: baseEnv.LOCALAPPDATA ? path.resolve(baseEnv.LOCALAPPDATA) : null,
+  };
+  const script =
+    "$roaming = [Environment]::GetFolderPath('ApplicationData'); " +
+    "$local = [Environment]::GetFolderPath('LocalApplicationData'); " +
+    "Write-Output ($roaming + [char]10 + $local)";
+  const res = runCheckedTool("pwsh", ["-NoProfile", "-Command", script], {
+    spawnSyncImpl,
+    timeoutMs: 10_000,
+  });
+  if (!res.ok) {
+    throw new Error(
+      `Failed resolving Windows Known Folders: ${res.error || res.stderr.trim() || `exit ${res.status}`}`,
+    );
+  }
+  const [roamingRaw, localRaw] = res.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const roaming = roamingRaw ? path.resolve(roamingRaw) : fromEnv.roaming;
+  const local = localRaw ? path.resolve(localRaw) : fromEnv.local;
+  if (!roaming || !local) {
+    throw new Error("Windows Known Folder resolution returned an empty ApplicationData or LocalApplicationData path.");
+  }
+  return { roaming, local };
+};
+
+export const resolveDisposableAppPaths = ({
+  profileDir,
+  platform = process.platform,
+  windowsKnownFolders = null,
+}) => {
   const homeDir = path.join(profileDir, "home");
   if (platform === "win32") {
-    const appData = path.join(profileDir, "roaming");
-    const localAppData = path.join(profileDir, "local");
+    const appData = windowsKnownFolders?.roaming ?? path.join(profileDir, "roaming");
+    const localAppData = windowsKnownFolders?.local ?? path.join(profileDir, "local");
     const tempDir = path.join(profileDir, "tmp");
     const appDataDir = path.join(appData, APP_IDENTIFIER);
     const cacheDir = path.join(localAppData, APP_IDENTIFIER);
     const logDir = path.join(localAppData, APP_IDENTIFIER, "logs");
-    return { homeDir, appData, localAppData, tempDir, appDataDir, cacheDir, logDir };
+    const webview2UserDataDir = path.join(profileDir, "webview2");
+    return { homeDir, appData, localAppData, tempDir, appDataDir, cacheDir, logDir, webview2UserDataDir };
   }
   if (platform === "darwin") {
     const tempDir = path.join(profileDir, "tmp");
@@ -655,8 +774,18 @@ export const buildSmokeEnv = ({
   platform = process.platform,
   baseEnv = process.env,
   artifactsUrl = null,
+  windowsKnownFolders = null,
+  spawnSyncImpl = spawnSync,
 } = {}) => {
-  const paths = resolveDisposableAppPaths({ profileDir, platform });
+  const resolvedWindowsKnownFolders =
+    platform === "win32" && windowsKnownFolders === true
+      ? resolveWindowsKnownFolders({ baseEnv, spawnSyncImpl })
+      : windowsKnownFolders;
+  const paths = resolveDisposableAppPaths({
+    profileDir,
+    platform,
+    windowsKnownFolders: resolvedWindowsKnownFolders,
+  });
   for (const dir of [paths.homeDir, paths.tempDir, paths.appDataDir, paths.cacheDir, paths.logDir]) {
     fs.mkdirSync(dir, { recursive: true });
   }
@@ -666,13 +795,18 @@ export const buildSmokeEnv = ({
     RUST_LOG: baseEnv.RUST_LOG || "info",
   };
   if (platform === "win32") {
-    fs.mkdirSync(paths.appData, { recursive: true });
-    fs.mkdirSync(paths.localAppData, { recursive: true });
-    env.USERPROFILE = paths.homeDir;
-    env.APPDATA = paths.appData;
-    env.LOCALAPPDATA = paths.localAppData;
+    fs.mkdirSync(paths.tempDir, { recursive: true });
+    fs.mkdirSync(paths.webview2UserDataDir, { recursive: true });
     env.TEMP = paths.tempDir;
     env.TMP = paths.tempDir;
+    env.WEBVIEW2_USER_DATA_FOLDER = paths.webview2UserDataDir;
+    if (!resolvedWindowsKnownFolders) {
+      fs.mkdirSync(paths.appData, { recursive: true });
+      fs.mkdirSync(paths.localAppData, { recursive: true });
+      env.USERPROFILE = paths.homeDir;
+      env.APPDATA = paths.appData;
+      env.LOCALAPPDATA = paths.localAppData;
+    }
   } else if (platform === "darwin") {
     env.HOME = paths.homeDir;
     env.TMPDIR = paths.tempDir;
@@ -757,59 +891,97 @@ export const isPidAlive = ({
   }
 };
 
-export const listDescendantProcesses = ({
+const parseWindowsProcessRows = (stdout) => {
+  const rows = [];
+  for (const line of String(stdout).split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("PROC|")) continue;
+    const parts = trimmed.split("|");
+    const pid = Number.parseInt(parts[1], 10);
+    const ppid = Number.parseInt(parts[2], 10);
+    const command = parts.slice(3).join("|").trim();
+    if (Number.isInteger(pid) && Number.isInteger(ppid)) {
+      rows.push({ pid, ppid, pgid: null, command });
+    }
+  }
+  return rows;
+};
+
+const collectDescendants = (rows, rootPid) => {
+  const byParent = new Map();
+  for (const row of rows) {
+    const list = byParent.get(row.ppid) ?? [];
+    list.push(row);
+    byParent.set(row.ppid, list);
+  }
+  const visited = new Set([rootPid]);
+  const descendants = [];
+  const queue = [rootPid];
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    for (const child of byParent.get(cur) ?? []) {
+      if (!visited.has(child.pid)) {
+        visited.add(child.pid);
+        descendants.push(child);
+        queue.push(child.pid);
+      }
+    }
+  }
+  return descendants;
+};
+
+const buildWindowsProbeScript = (rootPid) =>
+  "$rows = @(Get-CimInstance Win32_Process | ForEach-Object { " +
+  "[pscustomobject]@{ Pid = [int]$_.ProcessId; Ppid = [int]$_.ParentProcessId; Command = ($_.CommandLine -replace '[\\r\\n|]+', ' ') } }); " +
+  "foreach ($row in $rows) { '{0}|{1}|{2}|{3}' -f 'PROC', $row.Pid, $row.Ppid, $row.Command }; " +
+  "$byParent = @{}; foreach ($row in $rows) { if (-not $byParent.ContainsKey($row.Ppid)) { $byParent[$row.Ppid] = @() }; $byParent[$row.Ppid] += $row.Pid }; " +
+  `$wanted = [System.Collections.Generic.HashSet[int]]::new(); [void]$wanted.Add(${rootPid}); ` +
+  "$queue = [System.Collections.Generic.Queue[int]]::new(); $queue.Enqueue(" +
+  `${rootPid}); while ($queue.Count -gt 0) { $cur = $queue.Dequeue(); if ($byParent.ContainsKey($cur)) { foreach ($childPid in @($byParent[$cur])) { ` +
+  "if ($null -ne $childPid -and $wanted.Add([int]$childPid)) { $queue.Enqueue([int]$childPid) } } } }; " +
+  "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; " +
+  "public static class KomaWinProbe { " +
+  '[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd); ' +
+  '[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd); ' +
+  "}' -ErrorAction SilentlyContinue; " +
+  `$root = Get-Process -Id ${rootPid} -ErrorAction SilentlyContinue; ` +
+  "if (-not $root) { Write-Output 'PROBE|DEAD'; exit 1 }; " +
+  "if (-not $root.Responding) { Write-Output 'PROBE|HUNG'; exit 2 }; " +
+  "$procs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $wanted.Contains([int]$_.Id) }); " +
+  "$vis = 0; " +
+  "foreach ($p in $procs) { " +
+  "  if (-not $p.Responding) { Write-Output ('PROBE|HUNG:' + $p.Id); exit 2 }; " +
+  "  if ($p.MainWindowTitle -match 'Not Responding') { Write-Output ('PROBE|FROZEN:' + $p.Id); exit 2 }; " +
+  "  $h = $p.MainWindowHandle; " +
+  "  if ($h -ne [IntPtr]::Zero -and [KomaWinProbe]::IsWindowVisible($h) -and -not [KomaWinProbe]::IsIconic($h)) { $vis++ } " +
+  "}; " +
+  "Write-Output ('PROBE|ALIVE:' + $vis)";
+
+const listWindowsProcessTree = async ({ rootPid, spawnImpl }) => {
+  const script =
+    "Get-CimInstance Win32_Process | ForEach-Object { " +
+    "'{0}|{1}|{2}|{3}' -f 'PROC', $_.ProcessId, $_.ParentProcessId, ($_.CommandLine -replace '[\\r\\n|]+', ' ') }";
+  const res = await runSpawnedTool("pwsh", ["-NoProfile", "-Command", script], {
+    spawnImpl,
+    timeoutMs: 10_000,
+  });
+  if (!res.ok) {
+    throw new Error(
+      `Failed listing Windows process tree for PID ${rootPid}: ${res.error || res.stderr.trim() || `exit ${res.status}`}`,
+    );
+  }
+  return collectDescendants(parseWindowsProcessRows(res.stdout), rootPid);
+};
+
+export const listDescendantProcesses = async ({
   rootPid,
   platform = process.platform,
   spawnSyncImpl = spawnSync,
+  spawnImpl = spawn,
 } = {}) => {
   if (!Number.isInteger(rootPid) || rootPid <= 0) return [];
   if (platform === "win32") {
-    const script =
-      "Get-CimInstance Win32_Process | ForEach-Object { " +
-      "'{0}|{1}|{2}' -f $_.ProcessId, $_.ParentProcessId, ($_.CommandLine -replace '[\\r\\n]+', ' ') }";
-    const res = runCheckedTool("pwsh", ["-NoProfile", "-Command", script], {
-      spawnSyncImpl,
-      timeoutMs: 10_000,
-    });
-    if (!res.ok) {
-      throw new Error(
-        `Failed listing Windows process tree for PID ${rootPid}: ${res.error || res.stderr.trim() || `exit ${res.status}`}`,
-      );
-    }
-    const rows = [];
-    for (const line of res.stdout.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      const firstSep = trimmed.indexOf("|");
-      const secondSep = firstSep >= 0 ? trimmed.indexOf("|", firstSep + 1) : -1;
-      if (firstSep < 0 || secondSep < 0) continue;
-      const pid = Number.parseInt(trimmed.slice(0, firstSep), 10);
-      const ppid = Number.parseInt(trimmed.slice(firstSep + 1, secondSep), 10);
-      const command = trimmed.slice(secondSep + 1).trim();
-      if (Number.isInteger(pid) && Number.isInteger(ppid)) {
-        rows.push({ pid, ppid, pgid: null, command });
-      }
-    }
-    const byParent = new Map();
-    for (const row of rows) {
-      const list = byParent.get(row.ppid) ?? [];
-      list.push(row);
-      byParent.set(row.ppid, list);
-    }
-    const visited = new Set([rootPid]);
-    const descendants = [];
-    const queue = [rootPid];
-    while (queue.length > 0) {
-      const cur = queue.shift();
-      for (const child of byParent.get(cur) ?? []) {
-        if (!visited.has(child.pid)) {
-          visited.add(child.pid);
-          descendants.push(child);
-          queue.push(child.pid);
-        }
-      }
-    }
-    return descendants;
+    return listWindowsProcessTree({ rootPid, spawnImpl });
   }
 
   const res = runCheckedTool("ps", ["-eo", "pid=,ppid=,pgid=,args="], {
@@ -861,19 +1033,65 @@ export const listDescendantProcesses = ({
   return descendants;
 };
 
-export const defaultCheckWindowResponsive = ({
+const interpretWindowsProbe = (res) => {
+  const probeLine =
+    res.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .findLast((line) => line.startsWith("PROBE|")) ?? "";
+  const verdict = probeLine.slice("PROBE|".length);
+  const rows = parseWindowsProcessRows(res.stdout);
+  if (res.ok && verdict.startsWith("ALIVE:")) {
+    const visibleCount = Number.parseInt(verdict.slice("ALIVE:".length), 10) || 0;
+    return {
+      responsive: true,
+      hasWindow: visibleCount > 0,
+      probeError: false,
+      detail: verdict,
+      rows,
+    };
+  }
+  return {
+    responsive: false,
+    hasWindow: false,
+    probeError:
+      Boolean(res.error) ||
+      (!verdict.startsWith("DEAD") && !verdict.startsWith("HUNG") && !verdict.startsWith("FROZEN")),
+    reason: verdict || res.error || res.stderr.trim() || `process probe exit ${res.status}`,
+    rows,
+  };
+};
+
+export const defaultCheckWindowResponsive = async ({
   pid,
   platform = process.platform,
   spawnSyncImpl = spawnSync,
+  spawnImpl = spawn,
   listDescendantProcessesImpl = listDescendantProcesses,
 } = {}) => {
   if (!pid || !Number.isInteger(pid) || pid <= 0) {
     return { responsive: false, hasWindow: false, probeError: true, reason: `invalid pid ${pid}` };
   }
 
+  if (platform === "win32") {
+    const res = await runSpawnedTool("pwsh", ["-NoProfile", "-Command", buildWindowsProbeScript(pid)], {
+      spawnImpl,
+      timeoutMs: 10_000,
+    });
+    const probe = interpretWindowsProbe(res);
+    return {
+      responsive: probe.responsive,
+      hasWindow: probe.hasWindow,
+      probeError: probe.probeError,
+      ...(probe.detail ? { detail: probe.detail } : {}),
+      ...(probe.reason ? { reason: probe.reason } : {}),
+      descendants: collectDescendants(probe.rows, pid),
+    };
+  }
+
   let descendants = [];
   try {
-    descendants = listDescendantProcessesImpl({ rootPid: pid, platform, spawnSyncImpl });
+    descendants = await listDescendantProcessesImpl({ rootPid: pid, platform, spawnSyncImpl, spawnImpl });
   } catch (error) {
     return {
       responsive: false,
@@ -883,43 +1101,6 @@ export const defaultCheckWindowResponsive = ({
     };
   }
   const candidatePids = [pid, ...descendants.map((d) => d.pid).filter((p) => Number.isInteger(p) && p > 0 && p !== pid)];
-
-  if (platform === "win32") {
-    const pidCsv = candidatePids.join(",");
-    const script =
-      "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; " +
-      "public static class KomaWinProbe { " +
-      "[DllImport(\"user32.dll\")] public static extern bool IsWindowVisible(IntPtr hWnd); " +
-      "[DllImport(\"user32.dll\")] public static extern bool IsIconic(IntPtr hWnd); " +
-      "}' -ErrorAction SilentlyContinue; " +
-      `$root = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; ` +
-      `if (-not $root) { Write-Output 'DEAD'; exit 1 }; ` +
-      `if (-not $root.Responding) { Write-Output 'HUNG'; exit 2 }; ` +
-      `$procs = @(Get-Process -Id @(${pidCsv}) -ErrorAction SilentlyContinue); ` +
-      `$vis = 0; ` +
-      `foreach ($p in $procs) { ` +
-      `  if (-not $p.Responding) { Write-Output ('HUNG:' + $p.Id); exit 2 }; ` +
-      `  if ($p.MainWindowTitle -match 'Not Responding') { Write-Output ('FROZEN:' + $p.Id); exit 2 }; ` +
-      `  $h = $p.MainWindowHandle; ` +
-      `  if ($h -ne [IntPtr]::Zero -and [KomaWinProbe]::IsWindowVisible($h) -and -not [KomaWinProbe]::IsIconic($h)) { $vis++ } ` +
-      `}; ` +
-      `Write-Output ('ALIVE:' + $vis)`;
-    const res = runCheckedTool("pwsh", ["-NoProfile", "-Command", script], {
-      spawnSyncImpl,
-      timeoutMs: 10_000,
-    });
-    const out = res.stdout.trim();
-    if (res.ok && out.startsWith("ALIVE:")) {
-      const visibleCount = Number.parseInt(out.slice("ALIVE:".length), 10) || 0;
-      return { responsive: true, hasWindow: visibleCount > 0, probeError: false, detail: out };
-    }
-    return {
-      responsive: false,
-      hasWindow: false,
-      probeError: Boolean(res.error) || (!out.startsWith("DEAD") && !out.startsWith("HUNG") && !out.startsWith("FROZEN")),
-      reason: out || res.error || res.stderr.trim() || `process probe exit ${res.status}`,
-    };
-  }
 
   const psRes = runCheckedTool("ps", ["-o", "stat=", "-p", String(pid)], {
     spawnSyncImpl,
@@ -1103,19 +1284,20 @@ export const isCleanGracefulExit = ({
   return code === 0;
 };
 
-const collectSurvivingDescendants = ({
+const collectSurvivingDescendants = async ({
   rootPid,
   trackedPids,
   platform,
   listDescendantProcessesImpl,
   isPidAliveImpl,
   spawnSyncImpl,
+  spawnImpl,
   killSignalImpl,
   enumerationErrors = [],
 }) => {
   const survivors = new Set();
   try {
-    for (const proc of listDescendantProcessesImpl({ rootPid, platform, spawnSyncImpl })) {
+    for (const proc of await listDescendantProcessesImpl({ rootPid, platform, spawnSyncImpl, spawnImpl })) {
       if (proc.pid !== rootPid) survivors.add(proc.pid);
     }
   } catch (error) {
@@ -1138,6 +1320,7 @@ const waitForTreeExit = async ({
   listDescendantProcessesImpl,
   isPidAliveImpl,
   spawnSyncImpl,
+  spawnImpl,
   killSignalImpl,
   enumerationErrors = [],
   sleepImpl = sleep,
@@ -1145,45 +1328,30 @@ const waitForTreeExit = async ({
 }) => {
   const deadline = nowImpl() + timeoutMs;
   const childWait = await waitForChildExit(child, timeoutMs);
-  if (!childWait.exited) {
-    return {
-      exited: false,
-      code: childWait.code,
-      signal: childWait.signal,
-      survivingDescendants: collectSurvivingDescendants({
-        rootPid,
-        trackedPids,
-        platform,
-        listDescendantProcessesImpl,
-        isPidAliveImpl,
-        spawnSyncImpl,
-        killSignalImpl,
-        enumerationErrors,
-      }),
-    };
-  }
-  let survivors = collectSurvivingDescendants({
-    rootPid,
-    trackedPids,
-    platform,
-    listDescendantProcessesImpl,
-    isPidAliveImpl,
-    spawnSyncImpl,
-    killSignalImpl,
-    enumerationErrors,
-  });
-  while (survivors.length > 0 && nowImpl() < deadline) {
-    await sleepImpl(Math.min(100, Math.max(10, deadline - nowImpl())));
-    survivors = collectSurvivingDescendants({
+  const collect = () =>
+    collectSurvivingDescendants({
       rootPid,
       trackedPids,
       platform,
       listDescendantProcessesImpl,
       isPidAliveImpl,
       spawnSyncImpl,
+      spawnImpl,
       killSignalImpl,
       enumerationErrors,
     });
+  if (!childWait.exited) {
+    return {
+      exited: false,
+      code: childWait.code,
+      signal: childWait.signal,
+      survivingDescendants: await collect(),
+    };
+  }
+  let survivors = await collect();
+  while (survivors.length > 0 && nowImpl() < deadline) {
+    await sleepImpl(Math.min(100, Math.max(10, deadline - nowImpl())));
+    survivors = await collect();
   }
   return {
     exited: survivors.length === 0,
@@ -1201,6 +1369,7 @@ export const stopDesktopProcessTree = async (
     killTimeoutMs = DEFAULT_KILL_TIMEOUT_MS,
     extraTrackedPids = [],
     spawnSyncImpl = spawnSync,
+    spawnImpl = spawn,
     killSignalImpl = (targetPid, sig) => process.kill(targetPid, sig),
     listDescendantProcessesImpl = listDescendantProcesses,
     isPidAliveImpl = isPidAlive,
@@ -1223,7 +1392,7 @@ export const stopDesktopProcessTree = async (
   const trackedPids = new Set(extraTrackedPids.filter((p) => Number.isInteger(p) && p > 0 && p !== pid));
   // Never let descendant enumeration errors block shutting down the main process & tracked PIDs!
   try {
-    for (const desc of listDescendantProcessesImpl({ rootPid: pid, platform, spawnSyncImpl })) {
+    for (const desc of await listDescendantProcessesImpl({ rootPid: pid, platform, spawnSyncImpl, spawnImpl })) {
       if (desc.pid !== pid) trackedPids.add(desc.pid);
     }
   } catch (error) {
@@ -1232,13 +1401,14 @@ export const stopDesktopProcessTree = async (
 
   const alreadyExited = child.exitCode !== null || child.signalCode !== null;
   if (alreadyExited) {
-    const survivors = collectSurvivingDescendants({
+    const survivors = await collectSurvivingDescendants({
       rootPid: pid,
       trackedPids,
       platform,
       listDescendantProcessesImpl,
       isPidAliveImpl,
       spawnSyncImpl,
+      spawnImpl,
       killSignalImpl,
       enumerationErrors,
     });
@@ -1276,10 +1446,10 @@ export const stopDesktopProcessTree = async (
 
   // Phase 1: Graceful termination of process group / tree
   if (platform === "win32") {
-    // On Windows, only `taskkill /PID <pid> /T` (without /F, sending WM_CLOSE) is a real graceful
-    // close request. Node's `child.kill()` invokes TerminateProcess (forced), so if graceful
-    // taskkill fails we MUST NOT classify shutdown as clean and must escalate to forced termination.
-    const soft = runCheckedTool("taskkill", ["/PID", String(pid), "/T"], {
+    // `taskkill /T` without `/F` fails with exit 128 on headless children (msedgewebview2.exe,
+    // python.exe) and then refuses WM_CLOSE for the GUI root. Send WM_CLOSE to the root only;
+    // waitForTreeExit still requires every descendant to exit, and `/T /F` stays in the forced phase.
+    const soft = runCheckedTool("taskkill", ["/PID", String(pid)], {
       spawnSyncImpl,
       timeoutMs: 10_000,
     });
@@ -1327,6 +1497,7 @@ export const stopDesktopProcessTree = async (
       listDescendantProcessesImpl,
       isPidAliveImpl,
       spawnSyncImpl,
+      spawnImpl,
       killSignalImpl,
       enumerationErrors,
       sleepImpl,
@@ -1417,6 +1588,7 @@ export const stopDesktopProcessTree = async (
     listDescendantProcessesImpl,
     isPidAliveImpl,
     spawnSyncImpl,
+    spawnImpl,
     killSignalImpl,
     enumerationErrors,
     sleepImpl,
@@ -1449,6 +1621,155 @@ export const stopDesktopProcessTree = async (
       ? `Windows graceful taskkill (WM_CLOSE) failed (${winGracefulFailureDetail}); required forced termination (code=${forced.code}, signal=${forced.signal})`
       : `required forced shutdown (code=${forced.code}, signal=${forced.signal})`,
   };
+};
+
+const cleanWindowsKnownFolderState = ({ paths, platform, useWindowsKnownFolders }) => {
+  if (platform !== "win32" || !useWindowsKnownFolders || !paths) return;
+  for (const dir of [paths.appDataDir, paths.cacheDir]) {
+    if (dir && path.basename(dir) === APP_IDENTIFIER) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+};
+
+const tailTextFile = (filePath, maxChars) => {
+  try {
+    const text = fs.readFileSync(filePath, "utf8");
+    return text.length <= maxChars ? text : text.slice(text.length - maxChars);
+  } catch {
+    return null;
+  }
+};
+
+const collectRecentLogTails = (dir) => {
+  if (!dir || !fs.existsSync(dir)) return [];
+  const tails = [];
+  let entries = [];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  for (const entry of entries) {
+    if (!entry.isFile() || !/\.log$/i.test(entry.name) || /^panic-/i.test(entry.name)) continue;
+    const excerpt = tailTextFile(path.join(dir, entry.name), 1024);
+    if (excerpt) tails.push({ path: path.join(dir, entry.name), excerpt: redactSmokeDiagnostics(excerpt) });
+  }
+  return tails;
+};
+
+const captureDisplayTree = ({ platform, spawnSyncImpl }) => {
+  if (platform !== "linux" || !process.env.DISPLAY) return null;
+  const xwininfo = runCheckedTool("xwininfo", ["-root", "-tree"], { spawnSyncImpl, timeoutMs: 5_000 });
+  const xdotool = runCheckedTool("xdotool", ["search", "--name", "."], { spawnSyncImpl, timeoutMs: 5_000 });
+  return {
+    xwininfo: redactSmokeDiagnostics((xwininfo.stdout || xwininfo.stderr || xwininfo.error || "").slice(-2048)),
+    xdotool: redactSmokeDiagnostics((xdotool.stdout || xdotool.stderr || xdotool.error || "").slice(-2048)),
+  };
+};
+
+const isOpenRealPipe = (stream) =>
+  Boolean(stream) &&
+  (typeof stream.pipe === "function" || typeof stream.read === "function") &&
+  stream.closed !== true &&
+  stream.destroyed !== true &&
+  stream.readableEnded !== true;
+
+const drainChildDiagnosticPipes = (child, timeoutMs) =>
+  new Promise((resolve) => {
+    const exited = child.exitCode !== null || child.signalCode !== null;
+    const openPipes = exited ? [child.stdout, child.stderr].filter(isOpenRealPipe) : [];
+    if (openPipes.length === 0) {
+      resolve();
+      return;
+    }
+    let pending = openPipes.length;
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      for (const stream of openPipes) stream.removeListener("close", onClose);
+      resolve();
+    };
+    const onClose = () => {
+      pending -= 1;
+      if (pending <= 0) finish();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    for (const stream of openPipes) stream.once("close", onClose);
+  });
+
+export const collectSmokeFailureDiagnostics = async ({
+  child,
+  diag = {},
+  getDiagnostics = null,
+  paths = null,
+  platform = process.platform,
+  spawnSyncImpl = spawnSync,
+  spawnImpl = spawn,
+  listDescendantProcessesImpl = listDescendantProcesses,
+} = {}) => {
+  const exitDrain = child ? await waitForChildExit(child, CHILD_EXIT_DRAIN_MS) : null;
+  if (child) await drainChildDiagnosticPipes(child, CHILD_EXIT_DRAIN_MS);
+  const drainedDiag = typeof getDiagnostics === "function" ? getDiagnostics() : diag;
+  let processTree = [];
+  let processTreeError = null;
+  if (child?.pid) {
+    try {
+      processTree = await listDescendantProcessesImpl({
+        rootPid: child.pid,
+        platform,
+        spawnSyncImpl,
+        spawnImpl,
+      });
+    } catch (error) {
+      processTreeError = error instanceof Error ? error.message : String(error);
+    }
+  }
+  const logDirs = [...new Set([paths?.logDir, paths?.appDataDir ? path.join(paths.appDataDir, "logs") : null].filter(Boolean))];
+  const diagnostics = {
+    exitCode: exitDrain?.code ?? child?.exitCode ?? null,
+    signalCode: exitDrain?.signal ?? child?.signalCode ?? null,
+    spawnError: drainedDiag.spawnError
+      ? redactSmokeDiagnostics(drainedDiag.spawnError instanceof Error ? drainedDiag.spawnError.message : String(drainedDiag.spawnError))
+      : null,
+    stdout: redactSmokeDiagnostics(drainedDiag.stdout ?? ""),
+    stderr: redactSmokeDiagnostics(drainedDiag.stderr ?? ""),
+    panicLogs: logDirs.flatMap((dir) => scanPanicLogs(dir)),
+    logTails: logDirs.flatMap((dir) => collectRecentLogTails(dir)),
+    processTree: processTree.map((proc) => ({
+      pid: proc.pid,
+      ppid: proc.ppid,
+      command: redactSmokeDiagnostics(proc.command ?? ""),
+    })),
+    processTreeError: processTreeError ? redactSmokeDiagnostics(processTreeError) : null,
+    display: captureDisplayTree({ platform, spawnSyncImpl }),
+  };
+  return diagnostics;
+};
+
+const formatSmokeDiagnostics = (diagnostics) => {
+  if (!diagnostics) return "";
+  const parts = [
+    `exitCode=${diagnostics.exitCode ?? "null"}`,
+    `signal=${diagnostics.signalCode ?? "none"}`,
+  ];
+  if (diagnostics.spawnError) parts.push(`spawnError=${diagnostics.spawnError}`);
+  if (diagnostics.stderr) parts.push(`stderr=${diagnostics.stderr.trim()}`);
+  if (diagnostics.stdout) parts.push(`stdout=${diagnostics.stdout.trim()}`);
+  if (diagnostics.panicLogs?.length) {
+    parts.push(`panic=${diagnostics.panicLogs[0].path}: ${diagnostics.panicLogs[0].excerpt}`);
+  }
+  if (diagnostics.processTreeError) parts.push(`processTreeError=${diagnostics.processTreeError}`);
+  if (diagnostics.processTree?.length) {
+    parts.push(
+      `pids=${diagnostics.processTree.map((proc) => `${proc.pid}:${proc.command}`).join(" | ")}`,
+    );
+  }
+  if (diagnostics.display?.xwininfo) parts.push(`xwininfo=${diagnostics.display.xwininfo.trim()}`);
+  if (diagnostics.display?.xdotool) parts.push(`xdotool=${diagnostics.display.xdotool.trim()}`);
+  return redactSmokeDiagnostics(parts.join(" "));
 };
 
 const launchDesktopProcess = ({
@@ -1499,6 +1820,7 @@ export const runOfflineSmokeCycles = async ({
   gracefulShutdownMs = DEFAULT_GRACEFUL_SHUTDOWN_MS,
   killTimeoutMs = DEFAULT_KILL_TIMEOUT_MS,
   profileDir = null,
+  useWindowsKnownFolders = false,
   artifactsUrl = OFFLINE_ARTIFACTS_URL,
   baseEnv = process.env,
   spawnImpl = spawn,
@@ -1524,8 +1846,20 @@ export const runOfflineSmokeCycles = async ({
   const activeProfileDir =
     profileDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "koma-smoke-offline-"));
   const results = [];
+  const resolvedWindowsKnownFolders =
+    platform === "win32" && useWindowsKnownFolders
+      ? resolveWindowsKnownFolders({ baseEnv, spawnSyncImpl })
+      : null;
+  const windowsStatePaths = resolvedWindowsKnownFolders
+    ? resolveDisposableAppPaths({
+        profileDir: activeProfileDir,
+        platform,
+        windowsKnownFolders: resolvedWindowsKnownFolders,
+      })
+    : null;
 
   try {
+    cleanWindowsKnownFolderState({ paths: windowsStatePaths, platform, useWindowsKnownFolders });
     for (let runIndex = 1; runIndex <= runs; runIndex += 1) {
       const { env, paths } = buildSmokeEnv({
         mode: "offline",
@@ -1533,6 +1867,8 @@ export const runOfflineSmokeCycles = async ({
         platform,
         baseEnv,
         artifactsUrl,
+        windowsKnownFolders: resolvedWindowsKnownFolders,
+        spawnSyncImpl,
       });
       const existingPanics = new Set(scanPanicLogs(paths.logDir).map((p) => p.path));
 
@@ -1548,29 +1884,45 @@ export const runOfflineSmokeCycles = async ({
 
       let shutdownResult = null;
       let runFailure = null;
+      let failureDiagnostics = null;
       let responsivenessChecks = 0;
       let responsiveWindowObservations = 0;
       const startMs = nowImpl();
+      if (platform === "win32") {
+        await sleepImpl(WINDOWS_PROBE_SETTLE_MS);
+      }
+
+      const failWithDiagnostics = async (message) => {
+        failureDiagnostics = await collectSmokeFailureDiagnostics({
+          child,
+          getDiagnostics,
+          paths,
+          platform,
+          spawnSyncImpl,
+          spawnImpl,
+          listDescendantProcessesImpl,
+        });
+        throw new Error(`${message} | diagnostics: ${formatSmokeDiagnostics(failureDiagnostics)}`);
+      };
 
       try {
         while (nowImpl() - startMs < durationMs) {
           const diag = getDiagnostics();
           if (diag.spawnError) {
-            throw new Error(
+            await failWithDiagnostics(
               `Run ${runIndex}/${runs}: failed to spawn ${binaryPath}: ${diag.spawnError.message}`,
             );
           }
           if (child.exitCode !== null || child.signalCode !== null) {
-            throw new Error(
+            await failWithDiagnostics(
               `Run ${runIndex}/${runs}: app exited prematurely after ${nowImpl() - startMs}ms ` +
-                `(code=${child.exitCode}, signal=${child.signalCode})` +
-                (diag.stderr ? ` stderr=${diag.stderr.trim()}` : ""),
+                `(code=${child.exitCode}, signal=${child.signalCode})`,
             );
           }
 
           const newPanics = scanPanicLogs(paths.logDir).filter((p) => !existingPanics.has(p.path));
           if (newPanics.length > 0) {
-            throw new Error(
+            await failWithDiagnostics(
               `Run ${runIndex}/${runs}: panic log detected (${newPanics[0].path}): ${newPanics[0].excerpt}`,
             );
           }
@@ -1579,11 +1931,12 @@ export const runOfflineSmokeCycles = async ({
             pid: child.pid,
             platform,
             spawnSyncImpl,
+            spawnImpl,
             listDescendantProcessesImpl,
           });
           responsivenessChecks += 1;
           if (!probe || probe.responsive !== true) {
-            throw new Error(
+            await failWithDiagnostics(
               `Run ${runIndex}/${runs}: window/process unresponsive or probe failed after ${nowImpl() - startMs}ms: ${probe?.reason ?? "unresponsive"}`,
             );
           }
@@ -1598,20 +1951,18 @@ export const runOfflineSmokeCycles = async ({
         }
 
         if (child.exitCode !== null || child.signalCode !== null) {
-          const diag = getDiagnostics();
-          throw new Error(
-            `Run ${runIndex}/${runs}: app exited before shutdown (code=${child.exitCode}, signal=${child.signalCode})` +
-              (diag.stderr ? ` stderr=${diag.stderr.trim()}` : ""),
+          await failWithDiagnostics(
+            `Run ${runIndex}/${runs}: app exited before shutdown (code=${child.exitCode}, signal=${child.signalCode})`,
           );
         }
         const finalPanics = scanPanicLogs(paths.logDir).filter((p) => !existingPanics.has(p.path));
         if (finalPanics.length > 0) {
-          throw new Error(
+          await failWithDiagnostics(
             `Run ${runIndex}/${runs}: panic log detected (${finalPanics[0].path}): ${finalPanics[0].excerpt}`,
           );
         }
         if (responsiveWindowObservations < requiredWindowObservations) {
-          throw new Error(
+          await failWithDiagnostics(
             `Run ${runIndex}/${runs}: responsive window not sufficiently observed ` +
               `(${responsiveWindowObservations}/${requiredWindowObservations} observations over ${durationMs}ms)`,
           );
@@ -1647,6 +1998,7 @@ export const runOfflineSmokeCycles = async ({
       }
 
       if (runFailure) {
+        runFailure.diagnostics = failureDiagnostics;
         throw runFailure;
       }
 
@@ -1679,6 +2031,7 @@ export const runOfflineSmokeCycles = async ({
           : { supported: true, note: "native OS window responsiveness check" },
     };
   } finally {
+    cleanWindowsKnownFolderState({ paths: windowsStatePaths, platform, useWindowsKnownFolders });
     if (ownedProfileDir) {
       fs.rmSync(activeProfileDir, { recursive: true, force: true });
     }
@@ -1956,6 +2309,7 @@ export const defaultCheckOwnedBackendReady = async ({
   forbiddenPids = [],
   platform = process.platform,
   spawnSyncImpl = spawnSync,
+  spawnImpl = spawn,
   listDescendantProcessesImpl = listDescendantProcesses,
   findOwnedListeningPortImpl = findOwnedListeningPort,
   fetchImpl = fetch,
@@ -1969,7 +2323,7 @@ export const defaultCheckOwnedBackendReady = async ({
     };
   }
   const forbidden = new Set(forbiddenPids.filter((p) => Number.isInteger(p) && p > 0));
-  const descendants = listDescendantProcessesImpl({ rootPid: appPid, platform, spawnSyncImpl });
+  const descendants = await listDescendantProcessesImpl({ rootPid: appPid, platform, spawnSyncImpl, spawnImpl });
   const allowedDescendants = descendants.filter((proc) => !forbidden.has(proc.pid));
   const ownedBackendPids = allowedDescendants
     .filter((proc) =>
@@ -2056,6 +2410,7 @@ export const runOnlineThenOfflineCacheSmoke = async ({
   gracefulShutdownMs = DEFAULT_GRACEFUL_SHUTDOWN_MS,
   killTimeoutMs = DEFAULT_KILL_TIMEOUT_MS,
   profileDir = null,
+  useWindowsKnownFolders = false,
   artifactsUrl = null,
   baseEnv = process.env,
   spawnImpl = spawn,
@@ -2076,8 +2431,20 @@ export const runOnlineThenOfflineCacheSmoke = async ({
   const ownedProfileDir = !profileDir;
   const activeProfileDir =
     profileDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "koma-smoke-online-cache-"));
+  const resolvedWindowsKnownFolders =
+    platform === "win32" && useWindowsKnownFolders
+      ? resolveWindowsKnownFolders({ baseEnv, spawnSyncImpl })
+      : null;
+  const windowsStatePaths = resolvedWindowsKnownFolders
+    ? resolveDisposableAppPaths({
+        profileDir: activeProfileDir,
+        platform,
+        windowsKnownFolders: resolvedWindowsKnownFolders,
+      })
+    : null;
 
   try {
+    cleanWindowsKnownFolderState({ paths: windowsStatePaths, platform, useWindowsKnownFolders });
     // Phase 1: Online mode -> install CPU runtime and verify owned backend readiness
     const onlineBuild = buildSmokeEnv({
       mode: "online",
@@ -2085,6 +2452,8 @@ export const runOnlineThenOfflineCacheSmoke = async ({
       platform,
       baseEnv,
       artifactsUrl,
+      windowsKnownFolders: resolvedWindowsKnownFolders,
+      spawnSyncImpl,
     });
     const onlineLaunch = launchDesktopProcess({
       binaryPath,
@@ -2101,32 +2470,48 @@ export const runOnlineThenOfflineCacheSmoke = async ({
     let onlineCache = null;
     let onlineReady = null;
     let onlineError = null;
+    let onlineDiagnostics = null;
     let onlineShutdown = null;
+    if (platform === "win32") {
+      await sleepImpl(WINDOWS_PROBE_SETTLE_MS);
+    }
+    const failOnline = async (message) => {
+      onlineDiagnostics = await collectSmokeFailureDiagnostics({
+        child: onlineLaunch.child,
+        getDiagnostics: onlineLaunch.getDiagnostics,
+        paths: onlineBuild.paths,
+        platform,
+        spawnSyncImpl,
+        spawnImpl,
+        listDescendantProcessesImpl,
+      });
+      throw new Error(`${message} | diagnostics: ${formatSmokeDiagnostics(onlineDiagnostics)}`);
+    };
 
     try {
       while (nowImpl() - onlineStart < onlineTimeoutMs) {
         const diag = onlineLaunch.getDiagnostics();
         if (diag.spawnError) {
-          throw new Error(`Online phase: failed to spawn ${binaryPath}: ${diag.spawnError.message}`);
+          await failOnline(`Online phase: failed to spawn ${binaryPath}: ${diag.spawnError.message}`);
         }
         if (onlineLaunch.child.exitCode !== null || onlineLaunch.child.signalCode !== null) {
-          throw new Error(
-            `Online phase: app exited prematurely (code=${onlineLaunch.child.exitCode}, signal=${onlineLaunch.child.signalCode})` +
-              (diag.stderr ? ` stderr=${diag.stderr.trim()}` : ""),
+          await failOnline(
+            `Online phase: app exited prematurely (code=${onlineLaunch.child.exitCode}, signal=${onlineLaunch.child.signalCode})`,
           );
         }
         const panics = scanPanicLogs(onlineBuild.paths.logDir);
         if (panics.length > 0) {
-          throw new Error(`Online phase: panic log detected (${panics[0].path}): ${panics[0].excerpt}`);
+          await failOnline(`Online phase: panic log detected (${panics[0].path}): ${panics[0].excerpt}`);
         }
         const responsive = await checkWindowResponsive({
           pid: onlineAppPid,
           platform,
           spawnSyncImpl,
+          spawnImpl,
           listDescendantProcessesImpl,
         });
         if (!responsive || responsive.responsive !== true) {
-          throw new Error(`Online phase: app unresponsive or probe failed: ${responsive?.reason ?? "unresponsive"}`);
+          await failOnline(`Online phase: app unresponsive or probe failed: ${responsive?.reason ?? "unresponsive"}`);
         }
         if (responsive.hasWindow === true) {
           onlineWindowObservations += 1;
@@ -2162,7 +2547,7 @@ export const runOnlineThenOfflineCacheSmoke = async ({
           platform,
           spawnSyncImpl,
         });
-        throw new Error(
+        await failOnline(
           `Online CPU runtime install timed out after ${onlineTimeoutMs}ms ` +
             `(windows=${onlineWindowObservations}; cache=${lastCache.ready ? "ready" : lastCache.reason}; backend=${lastReady.ready ? "ready" : lastReady.detail})`,
         );
@@ -2192,7 +2577,10 @@ export const runOnlineThenOfflineCacheSmoke = async ({
           : cleanupError;
       }
     }
-    if (onlineError) throw onlineError;
+    if (onlineError) {
+      onlineError.diagnostics = onlineDiagnostics;
+      throw onlineError;
+    }
     const onlineElapsedMs = nowImpl() - onlineStart;
 
     // Strict inter-phase gate: no Phase 1 app or backend process may survive into Phase 2
@@ -2211,6 +2599,8 @@ export const runOnlineThenOfflineCacheSmoke = async ({
       platform,
       baseEnv,
       artifactsUrl: OFFLINE_ARTIFACTS_URL,
+      windowsKnownFolders: resolvedWindowsKnownFolders,
+      spawnSyncImpl,
     });
     const offlineLaunch = launchDesktopProcess({
       binaryPath,
@@ -2227,37 +2617,53 @@ export const runOnlineThenOfflineCacheSmoke = async ({
     let offlineBackendChecks = 0;
     let offlineReady = null;
     let offlineError = null;
+    let offlineDiagnostics = null;
     let offlineShutdown = null;
+    if (platform === "win32") {
+      await sleepImpl(WINDOWS_PROBE_SETTLE_MS);
+    }
+    const failOffline = async (message) => {
+      offlineDiagnostics = await collectSmokeFailureDiagnostics({
+        child: offlineLaunch.child,
+        getDiagnostics: offlineLaunch.getDiagnostics,
+        paths: offlineBuild.paths,
+        platform,
+        spawnSyncImpl,
+        spawnImpl,
+        listDescendantProcessesImpl,
+      });
+      throw new Error(`${message} | diagnostics: ${formatSmokeDiagnostics(offlineDiagnostics)}`);
+    };
 
     try {
       while (nowImpl() - offlineStart < offlineDurationMs || !offlineReady) {
         if (nowImpl() - offlineStart >= Math.max(offlineDurationMs, onlineTimeoutMs)) {
-          throw new Error(
+          await failOffline(
             `Offline cached reopen timed out waiting for owned cached CPU backend readiness after ${nowImpl() - offlineStart}ms`,
           );
         }
         const diag = offlineLaunch.getDiagnostics();
         if (diag.spawnError) {
-          throw new Error(`Offline cache phase: failed to spawn ${binaryPath}: ${diag.spawnError.message}`);
+          await failOffline(`Offline cache phase: failed to spawn ${binaryPath}: ${diag.spawnError.message}`);
         }
         if (offlineLaunch.child.exitCode !== null || offlineLaunch.child.signalCode !== null) {
-          throw new Error(
-            `Offline cache phase: app exited prematurely (code=${offlineLaunch.child.exitCode}, signal=${offlineLaunch.child.signalCode})` +
-              (diag.stderr ? ` stderr=${diag.stderr.trim()}` : ""),
+          await failOffline(
+            `Offline cache phase: app exited prematurely (code=${offlineLaunch.child.exitCode}, signal=${offlineLaunch.child.signalCode})`,
           );
         }
         const panics = scanPanicLogs(offlineBuild.paths.logDir);
         if (panics.length > 0) {
-          throw new Error(`Offline cache phase: panic log detected (${panics[0].path}): ${panics[0].excerpt}`);
+          await failOffline(`Offline cache phase: panic log detected (${panics[0].path}): ${panics[0].excerpt}`);
         }
         const responsive = await checkWindowResponsive({
           pid: offlineAppPid,
           platform,
           spawnSyncImpl,
+          spawnImpl,
           listDescendantProcessesImpl,
         });
         if (!responsive || responsive.responsive !== true) {
-          throw new Error(`Offline cache phase: app unresponsive or probe failed: ${responsive?.reason ?? "unresponsive"}`);
+          await failOffline(`Offline cache phase: app unresponsive or probe failed: ${responsive?.reason ?? "unresponsive"}`);
         }
         if (responsive.hasWindow === true) {
           offlineWindowObservations += 1;
@@ -2265,7 +2671,7 @@ export const runOnlineThenOfflineCacheSmoke = async ({
 
         const cacheStillIntact = inspectInstalledCpuRuntimeCache(offlineBuild.paths.appDataDir);
         if (!cacheStillIntact.ready) {
-          throw new Error(`Offline cache phase: cached CPU runtime became invalid: ${cacheStillIntact.reason}`);
+          await failOffline(`Offline cache phase: cached CPU runtime became invalid: ${cacheStillIntact.reason}`);
         }
 
         const readyCheck = await checkOwnedBackendReady({
@@ -2286,12 +2692,12 @@ export const runOnlineThenOfflineCacheSmoke = async ({
           }
         } else {
           if (!readyCheck.ready || !readyCheck.owned) {
-            throw new Error(
+            await failOffline(
               `Offline cache phase: owned cached CPU backend (PID ${offlineReady.backendPid}) died or lost readiness after initial HTTP 200: ${readyCheck.detail}`,
             );
           }
           if (readyCheck.backendPid !== offlineReady.backendPid) {
-            throw new Error(
+            await failOffline(
               `Offline cache phase: owned cached CPU backend PID changed mid-cycle (${offlineReady.backendPid} -> ${readyCheck.backendPid})`,
             );
           }
@@ -2305,19 +2711,17 @@ export const runOnlineThenOfflineCacheSmoke = async ({
       }
 
       if (offlineLaunch.child.exitCode !== null || offlineLaunch.child.signalCode !== null) {
-        const diag = offlineLaunch.getDiagnostics();
-        throw new Error(
-          `Offline cache phase: app exited before shutdown (code=${offlineLaunch.child.exitCode}, signal=${offlineLaunch.child.signalCode})` +
-            (diag.stderr ? ` stderr=${diag.stderr.trim()}` : ""),
+        await failOffline(
+          `Offline cache phase: app exited before shutdown (code=${offlineLaunch.child.exitCode}, signal=${offlineLaunch.child.signalCode})`,
         );
       }
       const finalPanics = scanPanicLogs(offlineBuild.paths.logDir);
       if (finalPanics.length > 0) {
-        throw new Error(`Offline cache phase: panic log detected (${finalPanics[0].path}): ${finalPanics[0].excerpt}`);
+        await failOffline(`Offline cache phase: panic log detected (${finalPanics[0].path}): ${finalPanics[0].excerpt}`);
       }
       const finalCache = inspectInstalledCpuRuntimeCache(offlineBuild.paths.appDataDir);
       if (!finalCache.ready) {
-        throw new Error(`Offline cache phase: cached CPU runtime became invalid before shutdown: ${finalCache.reason}`);
+        await failOffline(`Offline cache phase: cached CPU runtime became invalid before shutdown: ${finalCache.reason}`);
       }
       const finalReadyCheck = await checkOwnedBackendReady({
         appPid: offlineAppPid,
@@ -2328,19 +2732,19 @@ export const runOnlineThenOfflineCacheSmoke = async ({
         spawnSyncImpl,
       });
       if (!finalReadyCheck.ready || !finalReadyCheck.owned) {
-        throw new Error(
+        await failOffline(
           `Offline cache phase: owned cached CPU backend (PID ${offlineReady?.backendPid ?? "unknown"}) died or lost readiness before shutdown: ${finalReadyCheck.detail}`,
         );
       }
       if (offlineReady && finalReadyCheck.backendPid !== offlineReady.backendPid) {
-        throw new Error(
+        await failOffline(
           `Offline cache phase: owned cached CPU backend PID changed before shutdown (${offlineReady.backendPid} -> ${finalReadyCheck.backendPid})`,
         );
       }
       offlineBackendChecks += 1;
 
       if (offlineWindowObservations < requiredOfflineWindows) {
-        throw new Error(
+        await failOffline(
           `Offline cache phase: responsive window not sufficiently observed ` +
             `(${offlineWindowObservations}/${requiredOfflineWindows} observations)`,
         );
@@ -2370,7 +2774,10 @@ export const runOnlineThenOfflineCacheSmoke = async ({
           : cleanupError;
       }
     }
-    if (offlineError) throw offlineError;
+    if (offlineError) {
+      offlineError.diagnostics = offlineDiagnostics;
+      throw offlineError;
+    }
 
     return {
       ok: true,
@@ -2397,6 +2804,7 @@ export const runOnlineThenOfflineCacheSmoke = async ({
       },
     };
   } finally {
+    cleanWindowsKnownFolderState({ paths: windowsStatePaths, platform, useWindowsKnownFolders });
     if (ownedProfileDir) {
       fs.rmSync(activeProfileDir, { recursive: true, force: true });
     }
@@ -2473,6 +2881,7 @@ export const parseSmokeArgs = (argv = process.argv.slice(2)) => {
     bundleDir: null,
     releaseDir: null,
     profileDir: null,
+    useWindowsKnownFolders: false,
     evidenceDir: null,
     evidenceFile: null,
     artifactsUrl: null,
@@ -2494,6 +2903,7 @@ export const parseSmokeArgs = (argv = process.argv.slice(2)) => {
     else if (arg === "--bundle-dir" && argv[i + 1]) opts.bundleDir = path.resolve(argv[++i]);
     else if (arg === "--release-dir" && argv[i + 1]) opts.releaseDir = path.resolve(argv[++i]);
     else if (arg === "--profile-dir" && argv[i + 1]) opts.profileDir = path.resolve(argv[++i]);
+    else if (arg === "--use-windows-known-folders") opts.useWindowsKnownFolders = true;
     else if (arg === "--evidence-dir" && argv[i + 1]) opts.evidenceDir = path.resolve(argv[++i]);
     else if (arg === "--evidence-file" && argv[i + 1]) opts.evidenceFile = path.resolve(argv[++i]);
     else if (arg === "--artifacts-url" && argv[i + 1]) opts.artifactsUrl = argv[++i];
@@ -2562,6 +2972,7 @@ const runCli = async (argv = process.argv.slice(2)) => {
     offline: null,
     onlineCache: null,
     limitations: platform === "linux" ? [LINUX_XVFB_UI_HANG_NOTE] : [],
+    diagnostics: null,
     error: null,
   };
 
@@ -2599,6 +3010,7 @@ const runCli = async (argv = process.argv.slice(2)) => {
         runs,
         durationMs,
         profileDir: opts.profileDir,
+        useWindowsKnownFolders: opts.useWindowsKnownFolders,
         artifactsUrl: opts.artifactsUrl ?? OFFLINE_ARTIFACTS_URL,
       });
     }
@@ -2609,6 +3021,7 @@ const runCli = async (argv = process.argv.slice(2)) => {
         onlineTimeoutMs,
         offlineDurationMs: durationMs,
         profileDir: opts.profileDir,
+        useWindowsKnownFolders: opts.useWindowsKnownFolders,
         artifactsUrl: opts.artifactsUrl,
       });
     }
@@ -2673,6 +3086,7 @@ const runCli = async (argv = process.argv.slice(2)) => {
     }
   } catch (error) {
     report.error = redactSmokeDiagnostics(error instanceof Error ? error.message : String(error));
+    report.diagnostics = error?.diagnostics ?? null;
     writeSmokeEvidenceReport({
       report,
       evidenceDir: opts.evidenceDir,

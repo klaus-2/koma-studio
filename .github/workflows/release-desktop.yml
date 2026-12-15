@@ -276,7 +276,7 @@ jobs:
         if: matrix.platform == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf pkg-config xvfb xdotool
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf pkg-config xvfb xdotool openbox x11-utils
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -389,25 +389,73 @@ jobs:
           mkdir -p release-upload-bin
           tar -czf "release-upload-bin/KOMA-Studio_${VERSION}_aarch64.dSYM.tar.gz" \
             -C "$STAGE" koma-studio-v2.dSYM
+      - name: Verify Windows WebView2 Evergreen Runtime
+        if: matrix.platform == 'win'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Write-Host "Windows $([Environment]::OSVersion.Version) UserInteractive=$([Environment]::UserInteractive)"
+          cmd /c "query session & exit /b 0"
+          $runtimeKey = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+          $registryRoots = @(
+            "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$runtimeKey",
+            "HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$runtimeKey",
+            "HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$runtimeKey"
+          )
+          function Get-WebView2Version {
+            foreach ($root in $registryRoots) {
+              $version = (Get-ItemProperty -Path $root -ErrorAction SilentlyContinue).pv
+              if ($version -and $version -ne "0.0.0.0") { return $version }
+            }
+            return $null
+          }
+          $installed = Get-WebView2Version
+          if (-not $installed) {
+            $bootstrapper = Join-Path $env:TEMP "MicrosoftEdgeWebview2Setup.exe"
+            Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile $bootstrapper
+            $install = Start-Process -FilePath $bootstrapper -ArgumentList "/silent","/install" -Wait -PassThru
+            Write-Host "WebView2 bootstrapper exit=$($install.ExitCode)"
+            $installed = Get-WebView2Version
+          }
+          if (-not $installed) {
+            $standalone = Join-Path $env:TEMP "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+            Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/?linkid=2124701" -OutFile $standalone
+            $install = Start-Process -FilePath $standalone -ArgumentList "/silent","/install" -Wait -PassThru
+            Write-Host "WebView2 standalone exit=$($install.ExitCode)"
+            $installed = Get-WebView2Version
+          }
+          if (-not $installed) {
+            choco install webview2-runtime -y
+            $installed = Get-WebView2Version
+          }
+          if (-not $installed) {
+            Write-Error "WebView2 Evergreen Runtime pv is missing after bootstrapper, standalone installer, and Chocolatey fallback."
+          }
+          Write-Host "WebView2 Evergreen Runtime pv=$installed"
       - name: Smoke-test Windows package (offline launches, arch, overlay)
         if: matrix.platform == 'win'
         shell: bash
         run: |
           set -euo pipefail
-          node scripts/release/smoke-desktop.mjs --mode offline --target binary --runs 2 --duration-sec 20 --evidence-file smoke-evidence/win-binary-offline.json
+          node scripts/release/smoke-desktop.mjs --mode offline --target binary --runs 2 --duration-sec 20 --use-windows-known-folders --evidence-file smoke-evidence/win-binary-offline.json
       - name: Smoke-test Windows CPU runtime (online install -> cached offline reopen)
         if: matrix.platform == 'win'
         shell: bash
         run: |
           set -euo pipefail
-          node scripts/release/smoke-desktop.mjs --mode online-cache --target binary --duration-sec 20 --online-timeout-sec 480 --evidence-file smoke-evidence/win-binary-online-cache.json
+          node scripts/release/smoke-desktop.mjs --mode online-cache --target binary --duration-sec 20 --online-timeout-sec 480 --use-windows-known-folders --evidence-file smoke-evidence/win-binary-online-cache.json
       - name: Smoke-test Linux AppImage under Xvfb (extracted inspection, offline launches + online CPU cache)
         if: matrix.platform == 'linux'
         shell: bash
         run: |
           set -euo pipefail
-          xvfb-run -a node scripts/release/smoke-desktop.mjs --mode offline --target appimage --runs 2 --duration-sec 20 --evidence-file smoke-evidence/linux-appimage-offline.json
-          xvfb-run -a node scripts/release/smoke-desktop.mjs --mode online-cache --target appimage --duration-sec 20 --online-timeout-sec 480 --evidence-file smoke-evidence/linux-appimage-online-cache.json
+          run_linux_smoke() {
+            xvfb-run -a -s "-screen 0 1440x900x24 -ac +extension GLX +render -noreset" \
+              env GDK_BACKEND=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 \
+              bash -c 'openbox >/tmp/koma-openbox.log 2>&1 & echo $! >/tmp/koma-openbox.pid; cleanup_openbox() { ec=$?; kill "$(cat /tmp/koma-openbox.pid)" 2>/dev/null || true; exit "$ec"; }; trap cleanup_openbox EXIT; ready=0; for _ in $(seq 1 50); do if xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q "window id # 0x"; then ready=1; break; fi; sleep 0.1; done; if [ "$ready" != 1 ]; then echo "::error::Openbox did not advertise _NET_SUPPORTING_WM_CHECK" >&2; cat /tmp/koma-openbox.log >&2 || true; exit 1; fi; "$@"' bash "$@"
+          }
+          run_linux_smoke node scripts/release/smoke-desktop.mjs --mode offline --target appimage --runs 2 --duration-sec 20 --evidence-file smoke-evidence/linux-appimage-offline.json
+          run_linux_smoke node scripts/release/smoke-desktop.mjs --mode online-cache --target appimage --duration-sec 20 --online-timeout-sec 480 --evidence-file smoke-evidence/linux-appimage-online-cache.json
       - name: Smoke-test macOS mounted DMG .app (4 offline launches >=60s, arm64, overlay, otool, codesign)
         if: matrix.platform == 'mac'
         shell: bash
@@ -636,7 +684,7 @@ jobs:
       - name: Install Xvfb smoke display tools only (no -dev build deps)
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xdotool
+          sudo apt-get install -y xvfb xdotool openbox x11-utils
       - name: Install .deb in clean runner and run desktop smoke under Xvfb
         id: verify_deb
         shell: bash
@@ -650,7 +698,10 @@ jobs:
           DEB_FILE="$(realpath "${DEBS[0]}")"
           echo "deb_file=$DEB_FILE" >> "$GITHUB_OUTPUT"
           sudo apt-get install -y "$DEB_FILE"
-          xvfb-run -a node scripts/release/smoke-desktop.mjs --mode offline --target deb --deb "$DEB_FILE" --runs 2 --duration-sec 20 --evidence-file smoke-evidence/linux-deb-offline.json
+          xvfb-run -a -s "-screen 0 1440x900x24 -ac +extension GLX +render -noreset" \
+            env GDK_BACKEND=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 \
+            bash -c 'openbox >/tmp/koma-openbox.log 2>&1 & echo $! >/tmp/koma-openbox.pid; cleanup_openbox() { ec=$?; kill "$(cat /tmp/koma-openbox.pid)" 2>/dev/null || true; exit "$ec"; }; trap cleanup_openbox EXIT; ready=0; for _ in $(seq 1 50); do if xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q "window id # 0x"; then ready=1; break; fi; sleep 0.1; done; if [ "$ready" != 1 ]; then echo "::error::Openbox did not advertise _NET_SUPPORTING_WM_CHECK" >&2; cat /tmp/koma-openbox.log >&2 || true; exit 1; fi; "$@"' bash \
+            node scripts/release/smoke-desktop.mjs --mode offline --target deb --deb "$DEB_FILE" --runs 2 --duration-sec 20 --evidence-file smoke-evidence/linux-deb-offline.json
       - name: Upload Linux .deb smoke evidence
         if: always()
         uses: actions/upload-artifact@v7

@@ -25,6 +25,7 @@ import {
   parseSmokeArgs,
   redactSmokeDiagnostics,
   resolveDisposableAppPaths,
+  resolveWindowsKnownFolders,
   runOfflineSmokeCycles,
   runOnlineThenOfflineCacheSmoke,
   stopDesktopProcessTree,
@@ -126,6 +127,19 @@ class MockDesktopChild extends EventEmitter {
 }
 
 const noDescendants = () => [];
+
+const spawnWindowsProbe = ({ status, verdict, rows = "PROC|123|1|koma-studio-v2.exe" }) =>
+  () => {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.kill = () => true;
+    queueMicrotask(() => {
+      child.stdout.emit("data", Buffer.from(`${rows}\nPROBE|${verdict}\n`));
+      child.emit("close", status);
+    });
+    return child;
+  };
 
 const createVirtualClock = (start = 1_000_000) => {
   let now = start;
@@ -370,6 +384,7 @@ test("buildSmokeEnv isolates disposable profiles and redactSmokeDiagnostics scru
     assert.equal(onlineWin.env.MINI_BACKEND_ACCELERATION_PROFILE, "cpu");
     assert.equal(onlineWin.env.MINI_BACKEND_ARTIFACTS_URL, undefined);
     assert.equal(onlineWin.env.APPDATA, path.join(tmpDir, "roaming"));
+    assert.equal(onlineWin.env.WEBVIEW2_USER_DATA_FOLDER, path.join(tmpDir, "webview2"));
 
     const scrubbed = redactSmokeDiagnostics(
       "x-koma-local-session=secret1234567890 Bearer abcdef.123 ghp_1234567890abcdef1234",
@@ -382,9 +397,9 @@ test("buildSmokeEnv isolates disposable profiles and redactSmokeDiagnostics scru
   }
 });
 
-test("defaultCheckWindowResponsive queries full process tree (AppImage descendants), rejects invisible/frozen windows, and fails on probe errors", () => {
+test("defaultCheckWindowResponsive queries full process tree (AppImage descendants), rejects invisible/frozen windows, and fails on probe errors", async () => {
   // 1. macOS osascript failure must return responsive: false + probeError: true
-  const macProbeFail = defaultCheckWindowResponsive({
+  const macProbeFail = await defaultCheckWindowResponsive({
     pid: 123,
     platform: "darwin",
     listDescendantProcessesImpl: noDescendants,
@@ -398,7 +413,7 @@ test("defaultCheckWindowResponsive queries full process tree (AppImage descendan
   assert.match(macProbeFail.reason, /osascript.*failed/i);
 
   // 2. macOS hidden/minimized window (VISIBLE:0) -> hasWindow: false; FROZEN -> responsive: false
-  const macHidden = defaultCheckWindowResponsive({
+  const macHidden = await defaultCheckWindowResponsive({
     pid: 123,
     platform: "darwin",
     listDescendantProcessesImpl: noDescendants,
@@ -410,7 +425,7 @@ test("defaultCheckWindowResponsive queries full process tree (AppImage descendan
   assert.equal(macHidden.responsive, true);
   assert.equal(macHidden.hasWindow, false);
 
-  const macFrozen = defaultCheckWindowResponsive({
+  const macFrozen = await defaultCheckWindowResponsive({
     pid: 123,
     platform: "darwin",
     listDescendantProcessesImpl: noDescendants,
@@ -425,7 +440,7 @@ test("defaultCheckWindowResponsive queries full process tree (AppImage descendan
   // 3. Linux AppImage (APPIMAGE_EXTRACT_AND_RUN=1): root launcher PID 500 has NO window,
   //    descendant GUI PID 501 HAS a visible mapped window -> MUST PASS with hasWindow=true
   //    and explicitly document that UI hang detection is not verifiable under Xvfb.
-  const appImageVisible = defaultCheckWindowResponsive({
+  const appImageVisible = await defaultCheckWindowResponsive({
     pid: 500,
     platform: "linux",
     listDescendantProcessesImpl: () => [
@@ -448,7 +463,7 @@ test("defaultCheckWindowResponsive queries full process tree (AppImage descendan
   assert.equal(appImageVisible.uiHangDetectionNote, LINUX_XVFB_UI_HANG_NOTE);
 
   // 4. Linux descendant window owner in zombie/stopped state -> MUST FAIL (responsive: false)
-  const linUnhealthyOwner = defaultCheckWindowResponsive({
+  const linUnhealthyOwner = await defaultCheckWindowResponsive({
     pid: 500,
     platform: "linux",
     listDescendantProcessesImpl: () => [
@@ -473,7 +488,7 @@ test("defaultCheckWindowResponsive queries full process tree (AppImage descendan
   assert.match(linUnhealthyOwner.reason, /owner PID 501 unhealthy/i);
 
   // 5. Linux xdotool display error -> responsive: false + probeError: true
-  const linDisplayErr = defaultCheckWindowResponsive({
+  const linDisplayErr = await defaultCheckWindowResponsive({
     pid: 123,
     platform: "linux",
     listDescendantProcessesImpl: noDescendants,
@@ -486,7 +501,7 @@ test("defaultCheckWindowResponsive queries full process tree (AppImage descendan
   assert.equal(linDisplayErr.probeError, true);
 
   // 6. Linux invisible/unmapped windows only (--onlyvisible returns empty) -> hasWindow: false
-  const linInvisible = defaultCheckWindowResponsive({
+  const linInvisible = await defaultCheckWindowResponsive({
     pid: 123,
     platform: "linux",
     listDescendantProcessesImpl: noDescendants,
@@ -498,42 +513,44 @@ test("defaultCheckWindowResponsive queries full process tree (AppImage descendan
   assert.equal(linInvisible.responsive, true);
   assert.equal(linInvisible.hasWindow, false);
 
-  // 7. Windows HUNG, FROZEN, invisible (ALIVE:0), and visible responsive (ALIVE:1)
-  assert.equal(
-    defaultCheckWindowResponsive({
-      pid: 123,
-      platform: "win32",
-      listDescendantProcessesImpl: noDescendants,
-      spawnSyncImpl: () => ({ status: 2, stdout: "HUNG:123\n", stderr: "" }),
-    }).responsive,
-    false,
-  );
-  assert.equal(
-    defaultCheckWindowResponsive({
-      pid: 123,
-      platform: "win32",
-      listDescendantProcessesImpl: noDescendants,
-      spawnSyncImpl: () => ({ status: 2, stdout: "FROZEN:123\n", stderr: "" }),
-    }).responsive,
-    false,
-  );
-  const winHidden = defaultCheckWindowResponsive({
+  // 7. Windows HUNG, FROZEN, invisible (ALIVE:0), and visible responsive (ALIVE:1).
+  // One pwsh invocation covers the process tree and the window verdict.
+  const winHung = await defaultCheckWindowResponsive({
     pid: 123,
     platform: "win32",
-    listDescendantProcessesImpl: noDescendants,
-    spawnSyncImpl: () => ({ status: 0, stdout: "ALIVE:0\n", stderr: "" }),
+    spawnImpl: spawnWindowsProbe({ status: 2, verdict: "HUNG:123" }),
+  });
+  assert.equal(winHung.responsive, false);
+  const winFrozen = await defaultCheckWindowResponsive({
+    pid: 123,
+    platform: "win32",
+    spawnImpl: spawnWindowsProbe({ status: 2, verdict: "FROZEN:123" }),
+  });
+  assert.equal(winFrozen.responsive, false);
+
+  const winHidden = await defaultCheckWindowResponsive({
+    pid: 123,
+    platform: "win32",
+    spawnImpl: spawnWindowsProbe({ status: 0, verdict: "ALIVE:0" }),
   });
   assert.equal(winHidden.responsive, true);
   assert.equal(winHidden.hasWindow, false);
 
-  const winAlive = defaultCheckWindowResponsive({
+  const winAlive = await defaultCheckWindowResponsive({
     pid: 123,
     platform: "win32",
-    listDescendantProcessesImpl: noDescendants,
-    spawnSyncImpl: () => ({ status: 0, stdout: "ALIVE:1\n", stderr: "" }),
+    spawnImpl: spawnWindowsProbe({
+      status: 0,
+      verdict: "ALIVE:1",
+      rows: "PROC|123|1|koma-studio-v2.exe\nPROC|456|123|msedgewebview2.exe",
+    }),
   });
   assert.equal(winAlive.responsive, true);
   assert.equal(winAlive.hasWindow, true);
+  assert.deepEqual(
+    winAlive.descendants.map((proc) => proc.pid),
+    [456],
+  );
 });
 
 test("runOfflineSmokeCycles executes 4 cycles >=60s, enforces responsive window observations, records optional failure evidence, and reopens cleanly", async () => {
@@ -1029,7 +1046,7 @@ test("stopDesktopProcessTree enforces strict clean graceful exits, kills main pr
     "  102   101   100 /opt/engine/bin/python3.12 worker",
     "  200     1   200 /usr/bin/unrelated-app",
   ].join("\n");
-  const found = listDescendantProcesses({
+  const found = await listDescendantProcesses({
     rootPid: 100,
     platform: "linux",
     spawnSyncImpl: () => ({ status: 0, stdout: psOutput, stderr: "" }),
@@ -1037,6 +1054,56 @@ test("stopDesktopProcessTree enforces strict clean graceful exits, kills main pr
   assert.deepEqual(
     found.map((p) => p.pid).toSorted((a, b) => a - b),
     [101, 102],
+  );
+
+  // 7. Windows phase 1 sends WM_CLOSE to the GUI root only. /T /F stays in the forced phase.
+  const winTreeCalls = [];
+  const winTreeChild = new MockDesktopChild({ pid: 7060, exitOnKill: false });
+  const winTreeRes = await stopDesktopProcessTree(winTreeChild, {
+    platform: "win32",
+    gracefulShutdownMs: 50,
+    killTimeoutMs: 50,
+    listDescendantProcessesImpl: async () => [],
+    isPidAliveImpl: () => false,
+    spawnSyncImpl: (cmd, args) => {
+      winTreeCalls.push([cmd, ...args]);
+      if (cmd === "taskkill" && !args.includes("/F")) {
+        queueMicrotask(() => winTreeChild.finish(0, null));
+        return { status: 0, stdout: "SUCCESS", stderr: "" };
+      }
+      return { status: 1, stdout: "", stderr: "unexpected forced kill" };
+    },
+  });
+  assert.equal(winTreeRes.clean, true);
+  assert.equal(winTreeRes.forced, false);
+  assert.deepEqual(
+    winTreeCalls.filter((call) => call[0] === "taskkill"),
+    [["taskkill", "/PID", "7060"]],
+  );
+
+  const winForcedCalls = [];
+  const winForcedChild = new MockDesktopChild({ pid: 7070, exitOnKill: false });
+  const winForcedRes = await stopDesktopProcessTree(winForcedChild, {
+    platform: "win32",
+    gracefulShutdownMs: 20,
+    killTimeoutMs: 20,
+    listDescendantProcessesImpl: async () => [],
+    isPidAliveImpl: () => false,
+    spawnSyncImpl: (cmd, args) => {
+      winForcedCalls.push([cmd, ...args]);
+      if (args.includes("/F")) {
+        queueMicrotask(() => winForcedChild.finish(1, null));
+      }
+      return { status: args.includes("/F") ? 0 : 1, stdout: "", stderr: "graceful refused" };
+    },
+  });
+  assert.equal(winForcedRes.clean, false);
+  assert.equal(winForcedRes.forced, true);
+  assert.deepEqual(winForcedCalls[0], ["taskkill", "/PID", "7070"]);
+  assert.ok(winForcedCalls.some((call) => call.includes("/T") && call.includes("/F")));
+  assert.equal(
+    winForcedCalls.filter((call) => !call.includes("/F")).some((call) => call.includes("/T")),
+    false,
   );
 });
 
@@ -1454,6 +1521,140 @@ test("runOnlineThenOfflineCacheSmoke verifies backend process-tree ownership and
       }),
       true,
     );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("a dead Windows process reports the drained exit code and stderr instead of masking them", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "koma-smoke-dead-"));
+  try {
+    const clock = createVirtualClock();
+    const deadChild = new MockDesktopChild({ pid: 8080, exitOnKill: false });
+    await assert.rejects(
+      () =>
+        runOfflineSmokeCycles({
+          binaryPath: path.join(tmpDir, "koma-studio-v2.exe"),
+          platform: "win32",
+          runs: 1,
+          durationMs: 20_000,
+          pollIntervalMs: 5_000,
+          profileDir: path.join(tmpDir, "profile"),
+          nowImpl: clock.nowImpl,
+          sleepImpl: clock.sleepImpl,
+          spawnImpl: () => deadChild,
+          checkWindowResponsive: async () => {
+            setImmediate(() => {
+              deadChild.stderr.emit("data", Buffer.from("webview2 runtime missing\n"));
+              deadChild.finish(101, null);
+            });
+            return { responsive: false, hasWindow: false, reason: "DEAD" };
+          },
+          stopProcessTreeImpl: async () => ({ clean: true, forced: false, survivingDescendants: [], code: 101, signal: null }),
+          listDescendantProcessesImpl: async () => [],
+        }),
+      /DEAD[\s\S]*exitCode=101[\s\S]*stderr=webview2 runtime missing/,
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("a missing window includes process, stderr, and X11 diagnostics in the error and evidence report", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "koma-smoke-nowindow-"));
+  const previousDisplay = process.env.DISPLAY;
+  process.env.DISPLAY = ":99";
+  try {
+    const clock = createVirtualClock();
+    const evidenceFile = path.join(tmpDir, "evidence.json");
+    let caught = null;
+    try {
+      await runOfflineSmokeCycles({
+        binaryPath: path.join(tmpDir, "koma-studio-v2"),
+        platform: "linux",
+        runs: 1,
+        durationMs: 20_000,
+        pollIntervalMs: 5_000,
+        profileDir: path.join(tmpDir, "profile"),
+        nowImpl: clock.nowImpl,
+        sleepImpl: clock.sleepImpl,
+        spawnImpl: () => {
+          const child = new MockDesktopChild({ pid: 9090, exitOnKill: false });
+          queueMicrotask(() => child.stderr.emit("data", Buffer.from("gtk warning: no visual\n")));
+          return child;
+        },
+        checkWindowResponsive: async () => ({ responsive: true, hasWindow: false, probeError: false }),
+        stopProcessTreeImpl: async (child) => {
+          child.finish(0, "SIGTERM");
+          return { clean: true, forced: false, survivingDescendants: [], code: 0, signal: "SIGTERM" };
+        },
+        listDescendantProcessesImpl: async () => [{ pid: 9091, ppid: 9090, pgid: 9090, command: "koma-studio-v2" }],
+        spawnSyncImpl: (cmd) =>
+          cmd === "xwininfo"
+            ? { status: 0, stdout: "0x1 root\n  0x2 child", stderr: "" }
+            : { status: 0, stdout: "424242", stderr: "" },
+      });
+    } catch (error) {
+      caught = error;
+    }
+    assert.ok(caught);
+    assert.match(caught.message, /0\/2/);
+    assert.match(caught.message, /stderr=gtk warning: no visual/);
+    assert.match(caught.message, /9091:koma-studio-v2/);
+    assert.match(caught.message, /xwininfo=0x1 root/);
+    assert.equal(caught.diagnostics.exitCode, null);
+    writeSmokeEvidenceReport({
+      report: { ok: false, platform: "linux", diagnostics: caught.diagnostics, error: caught.message },
+      evidenceFile,
+    });
+    const saved = JSON.parse(fs.readFileSync(evidenceFile, "utf8"));
+    assert.equal(saved.diagnostics.processTree[0].pid, 9091);
+    assert.match(saved.diagnostics.display.xdotool, /424242/);
+  } finally {
+    if (previousDisplay === undefined) delete process.env.DISPLAY;
+    else process.env.DISPLAY = previousDisplay;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("windows known folders are opt-in and never override APPDATA or LOCALAPPDATA", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "koma-smoke-known-"));
+  const roaming = path.join(tmpDir, "real-roaming");
+  const local = path.join(tmpDir, "real-local");
+  try {
+    const resolved = resolveWindowsKnownFolders({
+      baseEnv: { APPDATA: path.join(tmpDir, "fallback-roaming"), LOCALAPPDATA: path.join(tmpDir, "fallback-local") },
+      spawnSyncImpl: () => ({ status: 0, stdout: `${roaming}\n${local}\n`, stderr: "" }),
+    });
+    assert.deepEqual(resolved, { roaming, local });
+
+    const inheritedRoaming = path.join(tmpDir, "inherited-roaming");
+    const inheritedLocal = path.join(tmpDir, "inherited-local");
+    const inheritedProfile = "C:\\Users\\runner";
+    const enabled = buildSmokeEnv({
+      mode: "offline",
+      profileDir: path.join(tmpDir, "profile"),
+      platform: "win32",
+      baseEnv: { APPDATA: inheritedRoaming, LOCALAPPDATA: inheritedLocal, USERPROFILE: inheritedProfile },
+      windowsKnownFolders: resolved,
+    });
+    assert.equal(enabled.paths.appDataDir, path.join(roaming, "com.komastudio.desktop"));
+    assert.equal(enabled.paths.logDir, path.join(local, "com.komastudio.desktop", "logs"));
+    assert.equal(enabled.env.WEBVIEW2_USER_DATA_FOLDER, path.join(tmpDir, "profile", "webview2"));
+    assert.equal(enabled.env.APPDATA, inheritedRoaming);
+    assert.equal(enabled.env.LOCALAPPDATA, inheritedLocal);
+    assert.equal(enabled.env.USERPROFILE, inheritedProfile);
+
+    const isolated = buildSmokeEnv({
+      mode: "offline",
+      profileDir: path.join(tmpDir, "isolated"),
+      platform: "win32",
+      baseEnv: {},
+    });
+    assert.equal(isolated.env.APPDATA, path.join(tmpDir, "isolated", "roaming"));
+    assert.equal(isolated.env.LOCALAPPDATA, path.join(tmpDir, "isolated", "local"));
+    assert.equal(parseSmokeArgs(["--use-windows-known-folders"]).useWindowsKnownFolders, true);
+    assert.equal(parseSmokeArgs([]).useWindowsKnownFolders, false);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
