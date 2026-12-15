@@ -33,6 +33,8 @@ const WINDOWS_PROBE_SETTLE_MS = 250;
 const CHILD_EXIT_DRAIN_MS = 500;
 const MAX_DIAGNOSTIC_CHARS = 4_000;
 const MAX_PROBE_OUTPUT_CHARS = 1_000_000;
+const MAX_LINUX_THREAD_STATE_PIDS = 32;
+const MAX_LINUX_WINDOW_DETAILS = 5;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
 
 const OPTIONAL_OFFLINE_EVIDENCE_PATTERNS = [
@@ -1658,13 +1660,108 @@ const collectRecentLogTails = (dir) => {
   return tails;
 };
 
+const toolOutputText = (result) => result.stdout || result.stderr || result.error || "";
+
+const dbusSessionTransportPrefix = (address) => {
+  if (!address) return "<unset>";
+  if (address.startsWith("unix:abstract=")) return "unix:abstract=...";
+  if (address.startsWith("unix:path=")) return "unix:path=...";
+  if (address.startsWith("unix:")) return "unix:...";
+  return "<set>";
+};
+
+const captureLinuxSessionEnv = () => {
+  const pick = (name) => {
+    const value = process.env[name];
+    if (!value) return "<unset>";
+    return redactSmokeDiagnostics(value).slice(0, 256);
+  };
+  return {
+    DISPLAY: pick("DISPLAY"),
+    GDK_BACKEND: pick("GDK_BACKEND"),
+    NO_AT_BRIDGE: pick("NO_AT_BRIDGE"),
+    GTK_USE_PORTAL: pick("GTK_USE_PORTAL"),
+    XDG_CURRENT_DESKTOP: pick("XDG_CURRENT_DESKTOP"),
+    DBUS_SESSION_BUS_ADDRESS: redactSmokeDiagnostics(dbusSessionTransportPrefix(process.env.DBUS_SESSION_BUS_ADDRESS)),
+  };
+};
+
+const limitDiagnosticPids = (pids) => {
+  const limited = [];
+  const seen = new Set();
+  for (const pid of pids) {
+    if (!Number.isInteger(pid) || pid <= 0 || seen.has(pid)) continue;
+    seen.add(pid);
+    limited.push(pid);
+    if (limited.length >= MAX_LINUX_THREAD_STATE_PIDS) break;
+  }
+  return limited;
+};
+
+const captureLinuxThreadStates = ({ pids, spawnSyncImpl }) => {
+  const limited = limitDiagnosticPids(pids);
+  if (limited.length === 0) return null;
+  const ps = runCheckedTool(
+    "ps",
+    ["-L", "-o", "pid,tid,stat,wchan:32,comm", "-p", limited.join(",")],
+    { spawnSyncImpl, timeoutMs: 5_000 },
+  );
+  const raw = [ps.stdout, ps.stderr, ps.error].filter((part) => part).join("\n");
+  return redactSmokeDiagnostics(raw.slice(0, MAX_DIAGNOSTIC_CHARS));
+};
+
+const collectLogDirEntries = (dir) => {
+  if (!dir || !fs.existsSync(dir)) return [];
+  let entries = [];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const rows = [];
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    let bytes = 0;
+    try {
+      bytes = fs.statSync(path.join(dir, entry.name)).size;
+    } catch {
+      continue;
+    }
+    rows.push({ name: redactSmokeDiagnostics(entry.name), bytes });
+  }
+  rows.sort((a, b) => a.name.localeCompare(b.name));
+  return rows;
+};
+
+const parseXdotoolWindowIds = (stdout) => {
+  const ids = [];
+  for (const line of String(stdout).split(/\r?\n/)) {
+    const id = line.trim();
+    if (!/^[0-9]+$/.test(id)) continue;
+    ids.push(id);
+    if (ids.length >= MAX_LINUX_WINDOW_DETAILS) break;
+  }
+  return ids;
+};
+
 const captureDisplayTree = ({ platform, spawnSyncImpl }) => {
   if (platform !== "linux" || !process.env.DISPLAY) return null;
   const xwininfo = runCheckedTool("xwininfo", ["-root", "-tree"], { spawnSyncImpl, timeoutMs: 5_000 });
   const xdotool = runCheckedTool("xdotool", ["search", "--name", "."], { spawnSyncImpl, timeoutMs: 5_000 });
+  const windowDetails = (xdotool.ok ? parseXdotoolWindowIds(xdotool.stdout) : []).map((id) => {
+    const detail = runCheckedTool("xwininfo", ["-id", id], { spawnSyncImpl, timeoutMs: 5_000 });
+    return {
+      id,
+      text: redactSmokeDiagnostics(toolOutputText(detail).slice(-2048)),
+    };
+  });
+  const openboxLogPath = process.env.KOMA_SMOKE_OPENBOX_LOG;
+  const openboxTail = openboxLogPath ? tailTextFile(openboxLogPath, 2048) : null;
   return {
-    xwininfo: redactSmokeDiagnostics((xwininfo.stdout || xwininfo.stderr || xwininfo.error || "").slice(-2048)),
-    xdotool: redactSmokeDiagnostics((xdotool.stdout || xdotool.stderr || xdotool.error || "").slice(-2048)),
+    xwininfo: redactSmokeDiagnostics(toolOutputText(xwininfo).slice(-2048)),
+    xdotool: redactSmokeDiagnostics(toolOutputText(xdotool).slice(-2048)),
+    windowDetails,
+    openboxLogTail: openboxTail === null ? null : redactSmokeDiagnostics(openboxTail),
   };
 };
 
@@ -1709,6 +1806,7 @@ export const collectSmokeFailureDiagnostics = async ({
   spawnSyncImpl = spawnSync,
   spawnImpl = spawn,
   listDescendantProcessesImpl = listDescendantProcesses,
+  isPidAliveImpl = isPidAlive,
 } = {}) => {
   const exitDrain = child ? await waitForChildExit(child, CHILD_EXIT_DRAIN_MS) : null;
   if (child) await drainChildDiagnosticPipes(child, CHILD_EXIT_DRAIN_MS);
@@ -1746,6 +1844,23 @@ export const collectSmokeFailureDiagnostics = async ({
     processTreeError: processTreeError ? redactSmokeDiagnostics(processTreeError) : null,
     display: captureDisplayTree({ platform, spawnSyncImpl }),
   };
+  if (platform === "linux") {
+    const childStillAlive =
+      Number.isInteger(child?.pid) &&
+      child.exitCode == null &&
+      child.signalCode == null &&
+      exitDrain?.code == null &&
+      exitDrain?.signal == null &&
+      isPidAliveImpl({ pid: child.pid });
+    diagnostics.threadStates = childStillAlive
+      ? captureLinuxThreadStates({
+          pids: [child.pid, ...processTree.map((proc) => proc.pid)],
+          spawnSyncImpl,
+        })
+      : null;
+    diagnostics.sessionEnv = captureLinuxSessionEnv();
+    diagnostics.logDirEntries = logDirs.flatMap((dir) => collectLogDirEntries(dir));
+  }
   return diagnostics;
 };
 
@@ -1769,6 +1884,22 @@ const formatSmokeDiagnostics = (diagnostics) => {
   }
   if (diagnostics.display?.xwininfo) parts.push(`xwininfo=${diagnostics.display.xwininfo.trim()}`);
   if (diagnostics.display?.xdotool) parts.push(`xdotool=${diagnostics.display.xdotool.trim()}`);
+  if (diagnostics.threadStates) parts.push(`threadStates=${diagnostics.threadStates.trim()}`);
+  if (diagnostics.sessionEnv) {
+    const env = diagnostics.sessionEnv;
+    parts.push(
+      `sessionEnv=DISPLAY=${env.DISPLAY} GDK_BACKEND=${env.GDK_BACKEND} NO_AT_BRIDGE=${env.NO_AT_BRIDGE} GTK_USE_PORTAL=${env.GTK_USE_PORTAL} XDG_CURRENT_DESKTOP=${env.XDG_CURRENT_DESKTOP} DBUS_SESSION_BUS_ADDRESS=${env.DBUS_SESSION_BUS_ADDRESS}`,
+    );
+  }
+  if (diagnostics.logDirEntries?.length) {
+    parts.push(
+      `logDirEntries=${diagnostics.logDirEntries.map((entry) => `${entry.name}:${entry.bytes}`).join(",")}`,
+    );
+  }
+  if (diagnostics.display?.windowDetails?.length) {
+    parts.push(`windowDetails=${diagnostics.display.windowDetails.map((entry) => entry.id).join(",")}`);
+  }
+  if (diagnostics.display?.openboxLogTail) parts.push(`openboxLogTail=${diagnostics.display.openboxLogTail.trim()}`);
   return redactSmokeDiagnostics(parts.join(" "));
 };
 

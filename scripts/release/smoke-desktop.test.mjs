@@ -12,6 +12,7 @@ import {
   OVERLAY_ARCHIVE_NAME,
   OVERLAY_META_NAME,
   buildSmokeEnv,
+  collectSmokeFailureDiagnostics,
   commandUsesExpectedInterpreter,
   defaultCheckOwnedBackendReady,
   defaultCheckWindowResponsive,
@@ -24,6 +25,7 @@ import {
   listDescendantProcesses,
   parseSmokeArgs,
   redactSmokeDiagnostics,
+  REPO_ROOT,
   resolveDisposableAppPaths,
   resolveWindowsKnownFolders,
   runOfflineSmokeCycles,
@@ -1742,4 +1744,222 @@ test("withMountedMacDmg detaches cleanly, writeSmokeEvidenceReport persists reda
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+const withEnv = async (overrides, fn) => {
+  const previous = new Map();
+  for (const [key, value] of Object.entries(overrides)) {
+    previous.set(key, process.env[key]);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+};
+
+test("linux failure diagnostics record thread wait channel, redacted session bus prefix, zero-byte logs, and window map state", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "koma-smoke-linux-diag-"));
+  const secret = "ghp_abcdefghijkl1234";
+  const logDir = path.join(tmpDir, "logs");
+  const openboxLog = path.join(tmpDir, "openbox.log");
+  fs.mkdirSync(logDir);
+  fs.writeFileSync(path.join(logDir, "empty.log"), "");
+  fs.writeFileSync(path.join(logDir, "boot.log"), `${secret}\n`);
+  fs.writeFileSync(openboxLog, `openbox ready\nBearer ${secret}\n`);
+  const treePids = Array.from({ length: 40 }, (_, index) => 5000 + index);
+  const calls = [];
+  try {
+    const diagnostics = await withEnv(
+      {
+        DISPLAY: ":99",
+        GDK_BACKEND: "x11",
+        NO_AT_BRIDGE: "1",
+        GTK_USE_PORTAL: "0",
+        XDG_CURRENT_DESKTOP: "KOMA",
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/home/secretuser/bus",
+        KOMA_SMOKE_OPENBOX_LOG: openboxLog,
+      },
+      () =>
+        collectSmokeFailureDiagnostics({
+          child: new MockDesktopChild({ pid: 4242, exitOnKill: false }),
+          platform: "linux",
+          paths: { logDir, appDataDir: path.join(tmpDir, "appdata") },
+          isPidAliveImpl: ({ pid }) => pid === 4242,
+          listDescendantProcessesImpl: async () =>
+            treePids.map((pid) => ({
+              pid,
+              ppid: 4242,
+              command: `webkit ${secret}`,
+            })),
+          spawnSyncImpl: (cmd, args) => {
+            calls.push([cmd, args]);
+            if (cmd === "ps") {
+              return {
+                status: 0,
+                stdout: `4242 4242 Sl futex_wait_queue koma ${secret}\n`,
+                stderr: "",
+              };
+            }
+            if (cmd === "xdotool") {
+              return { status: 0, stdout: "11\n22\n33\n44\n55\n66\n77\n", stderr: "" };
+            }
+            if (cmd === "xwininfo" && args[0] === "-id") {
+              return {
+                status: 0,
+                stdout: `Map State: IsViewable\n${secret}\n`,
+                stderr: "",
+              };
+            }
+            if (cmd === "xwininfo") {
+              return { status: 0, stdout: `0x1 root ${secret}\n`, stderr: "" };
+            }
+            return { status: 1, stdout: "", stderr: `unexpected ${cmd}` };
+          },
+        }),
+    );
+
+    const psCall = calls.find(([cmd, args]) => cmd === "ps" && args[0] === "-L");
+    assert.ok(psCall);
+    assert.deepEqual(psCall[1].slice(0, 3), ["-L", "-o", "pid,tid,stat,wchan:32,comm"]);
+    const queriedPids = psCall[1][4].split(",");
+    assert.equal(queriedPids.length, 32);
+    assert.equal(queriedPids[0], "4242");
+    assert.equal(queriedPids.includes("5031"), false);
+    assert.match(diagnostics.threadStates, /futex_wait_queue/);
+    assert.equal(diagnostics.threadStates.includes(secret), false);
+    assert.equal(diagnostics.sessionEnv.DISPLAY, ":99");
+    assert.equal(diagnostics.sessionEnv.GDK_BACKEND, "x11");
+    assert.equal(diagnostics.sessionEnv.NO_AT_BRIDGE, "1");
+    assert.equal(diagnostics.sessionEnv.GTK_USE_PORTAL, "0");
+    assert.equal(diagnostics.sessionEnv.XDG_CURRENT_DESKTOP, "KOMA");
+    assert.equal(diagnostics.sessionEnv.DBUS_SESSION_BUS_ADDRESS, "unix:path=...");
+    const emptyEntry = diagnostics.logDirEntries.find((entry) => entry.name === "empty.log");
+    assert.deepEqual(emptyEntry, { name: "empty.log", bytes: 0 });
+    const bootEntry = diagnostics.logDirEntries.find((entry) => entry.name === "boot.log");
+    assert.equal(bootEntry.bytes, Buffer.byteLength(`${secret}\n`));
+    assert.equal(diagnostics.display.windowDetails.length, 5);
+    assert.deepEqual(
+      diagnostics.display.windowDetails.map((entry) => entry.id),
+      ["11", "22", "33", "44", "55"],
+    );
+    assert.match(diagnostics.display.windowDetails[0].text, /Map State: IsViewable/);
+    assert.match(diagnostics.display.xwininfo, /\[redacted\]/);
+    assert.match(diagnostics.display.openboxLogTail, /openbox ready/);
+    assert.match(diagnostics.display.openboxLogTail, /\[redacted\]/);
+    assert.match(diagnostics.processTree[0].command, /\[redacted\]/);
+    const serialized = JSON.stringify(diagnostics);
+    assert.equal(serialized.includes(secret), false);
+    assert.equal(serialized.includes("/home/secretuser"), false);
+
+    const abstractEnv = await withEnv(
+      { DBUS_SESSION_BUS_ADDRESS: "unix:abstract=/tmp/dbus-secret", DISPLAY: undefined },
+      () =>
+        collectSmokeFailureDiagnostics({
+          child: new MockDesktopChild({ pid: 4242, exitOnKill: false }),
+          platform: "linux",
+          paths: { logDir, appDataDir: path.join(tmpDir, "appdata") },
+          isPidAliveImpl: () => false,
+          listDescendantProcessesImpl: async () => [],
+          spawnSyncImpl: () => ({ status: 0, stdout: "", stderr: "" }),
+        }),
+    );
+    assert.equal(abstractEnv.sessionEnv.DBUS_SESSION_BUS_ADDRESS, "unix:abstract=...");
+    assert.equal(abstractEnv.threadStates, null);
+    assert.equal(abstractEnv.display, null);
+
+    const deadCalls = [];
+    const deadChild = new MockDesktopChild({ pid: 4242, exitOnKill: false });
+    deadChild.exitCode = 1;
+    const deadDiag = await collectSmokeFailureDiagnostics({
+      child: deadChild,
+      platform: "linux",
+      paths: { logDir, appDataDir: path.join(tmpDir, "appdata") },
+      isPidAliveImpl: () => true,
+      listDescendantProcessesImpl: async () => [],
+      spawnSyncImpl: (cmd, args) => {
+        deadCalls.push([cmd, args]);
+        return { status: 0, stdout: "", stderr: "" };
+      },
+    });
+    assert.equal(deadDiag.threadStates, null);
+    assert.equal(deadCalls.some(([cmd, args]) => cmd === "ps" && args[0] === "-L"), false);
+
+    const winDiag = await collectSmokeFailureDiagnostics({
+      child: deadChild,
+      platform: "win32",
+      paths: { logDir, appDataDir: path.join(tmpDir, "appdata") },
+      listDescendantProcessesImpl: async () => [],
+      spawnSyncImpl: () => {
+        throw new Error("windows failure diagnostics must not probe the Linux display");
+      },
+    });
+    assert.equal("threadStates" in winDiag, false);
+    assert.equal("sessionEnv" in winDiag, false);
+    assert.equal("logDirEntries" in winDiag, false);
+    assert.equal(winDiag.display, null);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("linux xvfb wrapper isolates the session bus and both release jobs keep smoke rigor", () => {
+  const wrapperPath = path.join(REPO_ROOT, "scripts/release/run-linux-xvfb-smoke.sh");
+  const workflowPath = path.join(REPO_ROOT, ".github/workflows/release-desktop.yml");
+  const wrapperBytes = fs.readFileSync(wrapperPath);
+  assert.equal(wrapperBytes.indexOf(0x0d), -1);
+  const wrapper = wrapperBytes.toString("utf8");
+  assert.match(wrapper, /^#!\/bin\/bash\nset -euo pipefail\n/);
+  assert.match(wrapper, /dbus-run-session --config-file=/);
+  assert.equal(wrapper.includes("<standard_session_servicedirs"), false);
+  assert.equal(wrapper.includes("<includedir"), false);
+  assert.match(wrapper, /NO_AT_BRIDGE=1/);
+  assert.match(wrapper, /GTK_USE_PORTAL=0/);
+  assert.match(wrapper, /1440x900x24/);
+  assert.match(wrapper, /_NET_SUPPORTING_WM_CHECK/);
+  assert.match(wrapper, /GDK_BACKEND=x11/);
+  assert.match(wrapper, /WEBKIT_DISABLE_DMABUF_RENDERER=1/);
+  assert.match(wrapper, /WEBKIT_DISABLE_COMPOSITING_MODE=1/);
+  assert.match(wrapper, /LIBGL_ALWAYS_SOFTWARE=1/);
+  assert.match(wrapper, /KOMA_SMOKE_OPENBOX_LOG=/);
+  assert.match(wrapper, /<type>session<\/type>/);
+  assert.match(wrapper, /<keep_umask\/>/);
+  assert.match(wrapper, /<listen>unix:tmpdir=\/tmp<\/listen>/);
+  assert.match(wrapper, /<auth>EXTERNAL<\/auth>/);
+  assert.match(wrapper, /send_destination="\*"/);
+  assert.match(wrapper, /eavesdrop="true"/);
+  assert.match(wrapper, /own="\*"/);
+  assert.match(wrapper, /exec "\$@"/);
+
+  const workflow = fs.readFileSync(workflowPath, "utf8");
+  assert.equal(workflow.includes("\r"), false);
+  assert.equal((workflow.match(/xvfb xdotool openbox x11-utils dbus/g) ?? []).length, 2);
+  assert.match(
+    workflow,
+    /bash scripts\/release\/run-linux-xvfb-smoke\.sh node scripts\/release\/smoke-desktop\.mjs --mode offline --target appimage --runs 2 --duration-sec 20 --evidence-file smoke-evidence\/linux-appimage-offline\.json/,
+  );
+  assert.match(
+    workflow,
+    /bash scripts\/release\/run-linux-xvfb-smoke\.sh node scripts\/release\/smoke-desktop\.mjs --mode online-cache --target appimage --duration-sec 20 --online-timeout-sec 480 --evidence-file smoke-evidence\/linux-appimage-online-cache\.json/,
+  );
+  assert.equal(workflow.includes("run_linux_smoke"), false);
+  const smokeDebStart = workflow.indexOf("  smoke-deb:\n");
+  assert.ok(smokeDebStart > 0);
+  const smokeDeb = workflow.slice(smokeDebStart);
+  const aptInstalls = smokeDeb.split("\n").filter((line) => line.includes("apt-get install"));
+  assert.ok(aptInstalls.length >= 1);
+  for (const line of aptInstalls) {
+    assert.equal(/\S+-dev\b/.test(line), false, line);
+  }
+  assert.match(smokeDeb, /bash scripts\/release\/run-linux-xvfb-smoke\.sh/);
+  assert.match(
+    smokeDeb,
+    /--mode offline --target deb --deb "\$DEB_FILE" --runs 2 --duration-sec 20 --evidence-file smoke-evidence\/linux-deb-offline\.json/,
+  );
+  assert.match(workflow, /libwebkit2gtk-4\.1-dev/);
 });
