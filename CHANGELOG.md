@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.2] - 2026-12-15
+
+This native release hardens engine installation, sidecar shutdown, and updater checks after `v1.7.1`. Pascal GPUs keep the CUDA 11.8 engine, and a half-installed development backend can no longer crash-loop the desktop shell.
+
+### Fixed
+
+- **Runtime installs survive relocation, cancellation, and reuse.** Bundled resources resolve without depending on the working directory, resumed downloads are validated before they replace a partial file, each user gets an isolated download cache, and a relocated Python runtime is checked for executability before it is reused.
+- **The Python sidecar shuts down its process tree.** On Unix, a verified process group is terminated and descendants are reaped instead of being left behind after the app exits.
+- **A broken development venv no longer crash-loops the app.** The launcher refuses to start `.venv-mini` until the sidecar modules, including `psutil`, import. The `nvidia-cuda-legacy` profile, used by Pascal GPUs such as the GTX 1050 Ti, installs PyTorch from the CUDA 11.8 index instead of CUDA 13, and `pip` retries long wheel downloads.
+- **macOS WebKit IPC cancellation stays fixed.** The Wry cancellation patch is pinned, with a regression harness for issue `#61`.
+- **Model manifests, PSD export, and speaker attribution match their current libraries.** The asset manifest generator checks the real upstream files, PSD layers move with `group.append`, and speaker attribution uses SciPy MILP when the legacy PuLP CBC solver is unavailable.
+- **Signed release feeds are checked before publication.** The updater matrix and the three runtime manifests must agree on version, architecture, and signatures.
+
+### Changed
+
+- **Release CI installs the Chromium revision the tests actually run.** Native package smoke still runs before upload, and the desktop E2E job no longer downloads a newer Playwright browser than the pinned test runner.
+
 ## [1.7.1] - 2026-12-09
 
 This native release repairs startup crashes on recent NVIDIA GPUs, adds a CUDA 13 engine for Blackwell and newer cards, restores broken model downloads, removes the GitHub API rate-limit failure from update checks, and hardens workspace staging and local API security.
