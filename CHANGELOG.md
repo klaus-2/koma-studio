@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.3] - 2026-12-15
+
+This native release hardens cross-platform runtime installation, Linux AppImage sidecar launch, process-tree shutdown, and updater checks after `v1.7.1`. Pascal GPUs keep the CUDA 11.8 engine, and a half-installed development backend can no longer crash-loop the desktop shell.
+
+### Fixed
+
+- **Linux AppImage sidecar starts cleanly without host Python or loader leakage.** Ambient `PYTHON*`, virtualenv, Conda/Mamba, Pyenv, and package-manager variables—including AppImage `AppRun`'s `PYTHONHOME`—are stripped before launching the Python sidecar, and AppImage `APPDIR` entries are scrubbed from `LD_LIBRARY_PATH`, `LD_PRELOAD`, and `PATH` in both sidecar startup and engine probes while preserving `XDG_*_HOME`, `CUDA_HOME`, `HF_HOME`, `TORCH_HOME`, and host library paths.
+- **Runtime installs survive relocation, cancellation, and reuse.** Bundled resources resolve without depending on the working directory, resumed downloads are validated before they replace a partial file, each user gets an isolated download cache, and a relocated Python runtime is checked for executability before it is reused.
+- **The Python sidecar shuts down its process tree.** On Unix, a verified process group is terminated and descendants are reaped instead of being left behind after the app exits.
+- **A broken development venv no longer crash-loops the app.** The launcher refuses to start `.venv-mini` until the sidecar modules, including `psutil`, import. The `nvidia-cuda-legacy` profile, used by Pascal GPUs such as the GTX 1050 Ti, installs PyTorch from the CUDA 11.8 index instead of CUDA 13, and `pip` retries long wheel downloads.
+- **macOS WebKit IPC cancellation stays fixed.** The Wry cancellation patch is pinned, with a regression harness for issue `#61`.
+- **Model manifests, PSD export, and speaker attribution match their current libraries.** The asset manifest generator checks the real upstream files, PSD layers move with `group.append`, and speaker attribution uses SciPy MILP when the legacy PuLP CBC solver is unavailable.
+- **Signed release feeds are checked before publication.** The updater matrix and the three runtime manifests must agree on version, architecture, and signatures.
+
+### Changed
+
+- **Release CI verifies real desktop launches across Windows, Linux, and macOS.** Linux Xvfb smoke runs under an isolated D-Bus session bus with receive-reply policy and preflight verification, Windows smoke avoids masking dead-process diagnostics, and desktop E2E installs the pinned Playwright Chromium revision.
+
 ## [1.7.2] - 2026-12-15
 
 This native release hardens engine installation, sidecar shutdown, and updater checks after `v1.7.1`. Pascal GPUs keep the CUDA 11.8 engine, and a half-installed development backend can no longer crash-loop the desktop shell.
