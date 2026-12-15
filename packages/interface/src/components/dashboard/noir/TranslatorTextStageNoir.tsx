@@ -45,6 +45,7 @@ export default function TranslatorTextStage(props: TranslatorTextStageProps) {
         <div className="px-4 pb-2">
           <textarea
             id="translator-text-editor"
+            dir="auto"
             className="noir-textarea panel-cut-sm min-h-[320px] w-full resize-y !bg-ink/60 leading-relaxed"
             value={translatorDraftText}
             onChange={(e) => { setTranslatorDraftText(e.target.value); setTranslatorTextDirty(true); }}
@@ -81,6 +82,7 @@ export default function TranslatorTextStage(props: TranslatorTextStageProps) {
         <div className="px-4 pb-2">
           <textarea
             id="translator-text-result"
+            dir="auto"
             className="noir-textarea panel-cut-sm min-h-[320px] w-full resize-y !bg-ink/40 leading-relaxed opacity-90"
             value={translatorTranslatedText}
             readOnly

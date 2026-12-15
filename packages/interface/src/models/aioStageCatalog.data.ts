@@ -45,6 +45,7 @@ export const TARGET_LANGUAGE_OPTIONS: AioLanguageOption[] = [
   { value: 'id', label: 'aioStage.lang.id' },
   { value: 'fi', label: 'aioStage.lang.fi' },
   { value: 'ar', label: 'aioStage.lang.ar' },
+  { value: 'fa', label: 'aioStage.lang.fa' },
 ];
 
 export const BASE_AIO_STAGE_OPTIONS: AioStageOptionMap = {

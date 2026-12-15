@@ -120,6 +120,7 @@ export const useRenderTextPreviewSelection = ({
       paddingLeft: 0,
       paddingRight: 0,
       textAlign: 'left',
+      direction: 'ltr',
     };
     if (!inlineEditor || !inlineEditorRegion) {
       return { frame: fallbackFrame, lines: [] };
@@ -260,6 +261,8 @@ export const useRenderTextPreviewSelection = ({
       textTransform: inlineEditorBaseStyle.uppercase ? 'uppercase' : 'none',
       textDecoration: inlineEditorBaseStyle.underline ? 'underline' : 'none',
       textAlign: inlineEditorLayoutFrame.textAlign,
+      direction: inlineEditorLayoutFrame.direction,
+      unicodeBidi: 'isolate',
       paddingTop: `${inlineEditorLayoutFrame.paddingTop}px`,
       paddingLeft: `${inlineEditorLayoutFrame.paddingLeft}px`,
       paddingRight: `${inlineEditorLayoutFrame.paddingRight}px`,

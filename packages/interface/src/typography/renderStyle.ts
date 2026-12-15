@@ -4,6 +4,7 @@ import type {
 } from "./textEffects.types";
 
 export type RenderTextAlign = "left" | "center" | "right";
+export type RenderTextDirection = "auto" | "ltr" | "rtl";
 export type RenderTextOrientation = "horizontal" | "vertical";
 export type RenderTextPathMode = "normal" | "circular" | "bezier";
 export type RenderTextWrapStrategy = "greedy" | "diamond_dp";
@@ -35,6 +36,7 @@ export interface RenderTextStyle {
   skewX: number;
   skewY: number;
   alignment: RenderTextAlign;
+  textDirection?: RenderTextDirection;
   bold: boolean;
   italic: boolean;
   uppercase: boolean;

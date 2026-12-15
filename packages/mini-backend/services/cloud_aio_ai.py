@@ -53,6 +53,7 @@ _LANGUAGE_NAMES: Final[dict[str, str]] = {
     "it": "Italian",
     "ru": "Russian",
     "ar": "Arabic",
+    "fa": "Persian",
     "hi": "Hindi",
     "id": "Indonesian",
     "vi": "Vietnamese",

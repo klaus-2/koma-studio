@@ -561,7 +561,7 @@ const TextDetectionPreviewView = ({
                       ? t('detectionPreview.editRecognizedTitle')
                       : t('detectionPreview.editTranslatedTitle')}
                   </label>
-                  <textarea
+                  <textarea dir="auto"
                     className="koma-detect-text-editor__input"
                     value={textEditor.value}
                     onChange={(event) => handleTextEditorChange(event.target.value)}

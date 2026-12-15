@@ -292,6 +292,7 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "aioStage.lang.id": "インドネシア語",
   "aioStage.lang.fi": "フィンランド語",
   "aioStage.lang.ar": "アラビア語",
+  "aioStage.lang.fa": "ペルシア語",
   "aioLocalBatch.invalidBatchResponse": "無効なバッチ応答：ZIPにbatch_report.jsonが見つかりません。",
   "modelDownload.desktopOnly": "モデル管理はデスクトップアプリでのみ利用可能です。",
   "password.policy.minLength": "パスワードは12文字以上にしてください。",

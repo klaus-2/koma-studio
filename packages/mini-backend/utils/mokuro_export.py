@@ -10,6 +10,8 @@ import zipfile
 
 from PIL import Image, ImageDraw
 
+from core.languages import has_rtl_script
+
 
 @dataclass(slots=True)
 class InteropRegion:
@@ -149,9 +151,14 @@ def export_svg_text_handoff(
         x1, y1, x2, y2 = region.bbox
         cx = (x1 + x2) / 2
         cy = (y1 + y2) / 2
+        rtl_attrs = (
+            ' direction="rtl" unicode-bidi="embed"'
+            if has_rtl_script(region.text)
+            else ""
+        )
         lines.append(
             f'  <text id="{escape(region.region_id)}" x="{cx:.1f}" y="{cy:.1f}" '
-            f'font-size="{int(region.font_size)}" text-anchor="middle">'
+            f'font-size="{int(region.font_size)}" text-anchor="middle"{rtl_attrs}>'
         )
         for idx, line in enumerate(region.text.splitlines() or [region.text]):
             dy = "0" if idx == 0 else "1.2em"

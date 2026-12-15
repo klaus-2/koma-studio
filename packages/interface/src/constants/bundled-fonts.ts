@@ -21,6 +21,8 @@ import spicyNoodlesItalic from '@/assets/fonts/spicy-noodles-2/SSSpicyNoodles2-I
 import spicyNoodlesRegular from '@/assets/fonts/spicy-noodles-2/SSSpicyNoodles2-Regular.otf';
 import tekoBold from '@/assets/fonts/teko/Teko-Bold.ttf';
 import tekoRegular from '@/assets/fonts/teko/Teko-Regular.ttf';
+import vazirmatnBold from '@/assets/fonts/vazirmatn/Vazirmatn-Bold.ttf';
+import vazirmatnRegular from '@/assets/fonts/vazirmatn/Vazirmatn-Regular.ttf';
 import yourHighschoolCrushRegular from '@/assets/fonts/your-highschool-crush/YourHighschoolCrush-Regular.otf';
 
 export interface BundledFontFace {
@@ -49,6 +51,8 @@ export const BUNDLED_FONT_FACES: readonly BundledFontFace[] = [
   face('Luckiest Guy', luckiestGuyRegular),
   face('Teko', tekoRegular),
   face('Teko', tekoBold, '700'),
+  face('Vazirmatn', vazirmatnRegular),
+  face('Vazirmatn', vazirmatnBold, '700'),
   face('SS Rosehip', rosehipRegular),
   face('SS Rosehip', rosehipBold, '700'),
   face('SS Rosehip', rosehipItalic, '400', 'italic'),

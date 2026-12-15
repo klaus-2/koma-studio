@@ -43,15 +43,16 @@ const AdvancedFieldControl = ({ t, style, onChange, field }: RenderModeAdvancedS
           </label>
         </div>
       );
-    case "choice":
+    case "choice": {
+      const currentValue = field.key === "textDirection" ? (style.textDirection ?? "auto") : style[field.key];
       return (
         <div className="koma-fine-field">
           <span className="koma-fine-field__label">{label}</span>
           <div className="koma-style-row__group" role="group" aria-label={label}>
             {field.options.map((option) => (
               <button key={option.value} type="button"
-                className={`koma-style-row__btn${style[field.key] === option.value ? " koma-style-row__btn--active" : ""}`}
-                aria-pressed={style[field.key] === option.value}
+                className={`koma-style-row__btn${currentValue === option.value ? " koma-style-row__btn--active" : ""}`}
+                aria-pressed={currentValue === option.value}
                 onClick={() => onChange(field.key, option.value)}>
                 {t(option.labelKey)}
               </button>
@@ -59,6 +60,7 @@ const AdvancedFieldControl = ({ t, style, onChange, field }: RenderModeAdvancedS
           </div>
         </div>
       );
+    }
     case "color":
       return (
         <div className="koma-fine-field">

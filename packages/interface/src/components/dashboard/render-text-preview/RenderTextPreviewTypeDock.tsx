@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { useI18n } from '../../../i18n';
+import { TypeDockOrientationGroup } from './TypeDockOrientationGroup';
 import type { AioTextRegion } from '../../../types/dashboard.types';
 import type {
   TypographyShape,
@@ -361,69 +362,7 @@ const RenderTextPreviewTypeDock = ({
 
           <span className="koma-type-dock__pipe" aria-hidden="true" />
 
-          <div
-            className="koma-type-dock__icon-group"
-            role="group"
-            aria-label={t('renderPreview.textOrientation')}
-          >
-            <button
-              type="button"
-              className={cn(
-                'koma-type-dock__icon-btn',
-                selectedRegionStyle.textOrientation !== 'vertical' &&
-                'koma-type-dock__icon-btn--active',
-              )}
-              onClick={() =>
-                updateSelectedRegionStyle((s) => ({
-                  ...s,
-                  textOrientation: 'horizontal',
-                }))
-              }
-              aria-label={t('renderPreview.horizontal')}
-              title={t('renderPreview.horizontal')}
-            >
-              <span className="koma-type-dock__icon-text">{t('renderPreview.iconHorizontal')}</span>
-            </button>
-            <button
-              type="button"
-              className={cn(
-                'koma-type-dock__icon-btn',
-                selectedRegionStyle.textOrientation === 'vertical' &&
-                'koma-type-dock__icon-btn--active',
-              )}
-              onClick={() =>
-                updateSelectedRegionStyle((s) => ({
-                  ...s,
-                  textOrientation: 'vertical',
-                }))
-              }
-              aria-label={t('renderPreview.vertical')}
-              title={t('renderPreview.vertical')}
-            >
-              <span className="koma-type-dock__icon-text">{t('renderPreview.iconVertical')}</span>
-            </button>
-            <button
-              type="button"
-              className={cn(
-                'koma-type-dock__icon-btn',
-                selectedRegionStyle.textPathMode === 'circular' &&
-                'koma-type-dock__icon-btn--active',
-              )}
-              onClick={() =>
-                updateSelectedRegionStyle((s) => ({
-                  ...s,
-                  textPathMode:
-                    s.textPathMode === 'circular'
-                      ? 'normal'
-                      : 'circular',
-                }))
-              }
-              aria-label={t('renderPreview.circular')}
-              title={t('renderPreview.circularText')}
-            >
-              <span className="koma-type-dock__icon-text">{t('renderPreview.iconCircular')}</span>
-            </button>
-          </div>
+          <TypeDockOrientationGroup style={selectedRegionStyle} updateStyle={updateSelectedRegionStyle} t={t} />
 
           <span className="koma-type-dock__pipe" aria-hidden="true" />
 

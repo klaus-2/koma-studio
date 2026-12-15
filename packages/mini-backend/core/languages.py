@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import NamedTuple, TypedDict
 
@@ -39,6 +40,7 @@ _LANGUAGE_REGISTRY: tuple[_Language, ...] = (
     _Language("Hungarian", "hu"),
     _Language("Finnish", "fi"),
     _Language("Arabic", "ar"),
+    _Language("Persian", "fa"),
 )
 
 _SOURCE_LANGUAGE_CODES: tuple[str, ...] = (
@@ -76,6 +78,7 @@ _TARGET_LANGUAGE_CODES: tuple[str, ...] = (
     "id",
     "fi",
     "ar",
+    "fa",
 )
 
 
@@ -101,6 +104,11 @@ _ALIAS_TO_CODE: Mapping[str, str] = {
     "chinese (traditional)": "zh-tw",
     "traditional chinese": "zh-tw",
     "chinese": "zh",
+    "farsi": "fa",
+    "fa-ir": "fa",
+    "fa_ir": "fa",
+    "pes": "fa",
+    "persian (farsi)": "fa",
     "detect": "auto",
     "auto-detect": "auto",
     "automatic": "auto",
@@ -180,6 +188,17 @@ def get_target_language_options() -> list[LanguageOption]:
         {"value": code, "label": _code_to_name(code)}
         for code in _TARGET_LANGUAGE_CODES
     ]
+
+
+_RTL_SCRIPT_RE = re.compile(
+    r"[\u0590-\u05FF\u0600-\u06FF\u0700-\u074F\u0750-\u077F\u0780-\u07BF\u07C0-\u07FF\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFC]"
+)
+
+
+def has_rtl_script(text: str | None) -> bool:
+    if not text:
+        return False
+    return bool(_RTL_SCRIPT_RE.search(text))
 
 
 def get_language_label(code: str) -> str:

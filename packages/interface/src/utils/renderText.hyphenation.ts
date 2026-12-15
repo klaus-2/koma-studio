@@ -1,3 +1,4 @@
+import { hasRtlScript } from "@/utils/renderText.direction";
 import {
   segmentText,
   splitGraphemes,
@@ -311,6 +312,7 @@ export const getWordBreakOffsets = (
   token: string,
   language?: string,
 ): number[] => {
+  if (hasRtlScript(token)) return [];
   const parts = splitTokenAffixes(token) ?? splitGenericTokenAffixes(token);
   if (!parts) return [];
 

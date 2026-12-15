@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { useI18n } from '../../../i18n';
+import { TypeDockOrientationGroupNoir } from './TypeDockOrientationGroupNoir';
 import type { AioTextRegion } from '../../../types/dashboard.types';
 import type {
   TypographyShape,
@@ -280,17 +281,7 @@ const RenderTextPreviewTypeDockNoir = ({
                 <span className="font-mono text-[10px] font-bold">{t('renderPreview.iconUppercase')}</span>
               </DockIcon>
             </IconGroup>
-            <IconGroup className="col-span-2" label={t('renderPreview.textOrientation')}>
-              <DockIcon active={selectedRegionStyle.textOrientation !== 'vertical'} onClick={() => updateSelectedRegionStyle((s) => ({ ...s, textOrientation: 'horizontal' }))} label={t('renderPreview.horizontal')} title={t('renderPreview.horizontal')}>
-                <span className="font-mono text-[10px] font-bold">{t('renderPreview.iconHorizontal')}</span>
-              </DockIcon>
-              <DockIcon active={selectedRegionStyle.textOrientation === 'vertical'} onClick={() => updateSelectedRegionStyle((s) => ({ ...s, textOrientation: 'vertical' }))} label={t('renderPreview.vertical')} title={t('renderPreview.vertical')}>
-                <span className="font-mono text-[10px] font-bold">{t('renderPreview.iconVertical')}</span>
-              </DockIcon>
-              <DockIcon active={selectedRegionStyle.textPathMode === 'circular'} onClick={() => updateSelectedRegionStyle((s) => ({ ...s, textPathMode: s.textPathMode === 'circular' ? 'normal' : 'circular' }))} label={t('renderPreview.circular')} title={t('renderPreview.circularText')}>
-                <span className="font-mono text-[10px] font-bold">{t('renderPreview.iconCircular')}</span>
-              </DockIcon>
-            </IconGroup>
+            <TypeDockOrientationGroupNoir style={selectedRegionStyle} updateStyle={updateSelectedRegionStyle} t={t} />
           </div>
 
           <div className="contents">

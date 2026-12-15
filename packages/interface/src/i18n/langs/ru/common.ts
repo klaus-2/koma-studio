@@ -292,6 +292,7 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "aioStage.lang.id": "Индонезийский",
   "aioStage.lang.fi": "Финский",
   "aioStage.lang.ar": "Арабский",
+  "aioStage.lang.fa": "Персидский",
   "aioLocalBatch.invalidBatchResponse": "Недопустимый ответ пакета: batch_report.json отсутствует в ZIP.",
   "modelDownload.desktopOnly": "Управление моделями доступно только в настольном приложении.",
   "password.policy.minLength": "Пароль должен содержать не менее 12 символов.",

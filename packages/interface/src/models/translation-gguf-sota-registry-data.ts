@@ -4,7 +4,7 @@ const SOTA_REGISTRY_VERSION = "1.0.0";
 
 const HUNYUAN_TARGET_LANGUAGES = [
   "zh", "zh-cn", "zh-tw", "en", "fr", "pt", "pt-br", "es", "ja", "tr",
-  "ru", "ar", "ko", "th", "it", "de", "vi", "ms", "id", "tl", "hi",
+  "ru", "ar", "fa", "ko", "th", "it", "de", "vi", "ms", "id", "tl", "hi",
   "pl", "nl", "cs", "uk",
 ];
 

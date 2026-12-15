@@ -7,6 +7,11 @@ import type {
   TypographyShape,
 } from "@/typography/types";
 import { resolveRenderTextVisualPadding } from "@/utils/renderText.core";
+import {
+  hasMixedOrConflictingDirection,
+  resolveTextDirection,
+  type ResolvedCanvasTextDirection,
+} from "@/utils/renderText.direction";
 import { resolveInnerBoxOffset } from "@/utils/renderText.draw";
 import type { RenderTextLayout } from "@/utils/renderText.types";
 
@@ -17,6 +22,7 @@ export interface InlineEditorLayoutFrame {
   readonly paddingLeft: number;
   readonly paddingRight: number;
   readonly textAlign: RenderTextAlign;
+  readonly direction: ResolvedCanvasTextDirection;
 }
 
 export interface InlineEditorLineBox {
@@ -27,6 +33,7 @@ export interface InlineEditorLineBox {
   readonly top: number;
   readonly width: number;
   readonly height: number;
+  readonly direction?: ResolvedCanvasTextDirection;
 }
 
 interface InlineEditorLayoutFrameInput {
@@ -96,6 +103,7 @@ export const resolveInlineEditorLayoutFrame = ({
     paddingRight:
       Math.max(0, boxWidth - contentLeft - contentWidth) * scale,
     textAlign: style.alignment,
+    direction: resolveTextDirection(layout.wrappedText, style.textDirection),
   };
 };
 
@@ -135,10 +143,11 @@ export const resolveInlineEditorOffsetFromPoint = (
   }
 
   const width = Math.max(1e-6, target.width);
-  const horizontal = Math.min(
-    1,
-    Math.max(0, (xFraction - target.left) / width),
-  );
+  const rawHorizontal =
+    target.direction === "rtl"
+      ? (target.left + width - xFraction) / width
+      : (xFraction - target.left) / width;
+  const horizontal = Math.min(1, Math.max(0, rawHorizontal));
   return Math.max(
     0,
     Math.min(
@@ -174,6 +183,17 @@ export const resolveInlineEditorLineBoxes = ({
     innerY1 + Math.max(0, (innerHeight - layout.textHeight) / 2);
   const upper = style.uppercase === true;
   const source = upper ? text.toLocaleUpperCase() : text;
+  const resolvedDirection = resolveTextDirection(text, style.textDirection);
+  if (
+    layout.placements.some((placement) =>
+      hasMixedOrConflictingDirection(
+        placement.text,
+        placement.direction ?? resolvedDirection,
+      ),
+    )
+  ) {
+    return [];
+  }
   let cursor = 0;
 
   return layout.placements.flatMap((placement) => {
@@ -224,6 +244,7 @@ export const resolveInlineEditorLineBoxes = ({
       top: (drawTop + placement.y) / boxHeight,
       width: placement.measuredWidth / boxWidth,
       height: layout.lineHeight / boxHeight,
+      direction: placement.direction ?? resolvedDirection,
     }];
   });
 };

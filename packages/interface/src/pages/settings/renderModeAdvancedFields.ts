@@ -1,5 +1,6 @@
 import type {
   RenderTextAlign,
+  RenderTextDirection,
   RenderTextOrientation,
   RenderTextPathMode,
   RenderTextStyle,
@@ -36,6 +37,7 @@ interface ChoiceOption<V extends string> {
 
 export type AdvancedChoiceField =
   | { readonly kind: "choice"; readonly key: "alignment"; readonly labelKeys: readonly string[]; readonly options: readonly ChoiceOption<RenderTextAlign>[] }
+  | { readonly kind: "choice"; readonly key: "textDirection"; readonly labelKeys: readonly string[]; readonly options: readonly ChoiceOption<RenderTextDirection>[] }
   | { readonly kind: "choice"; readonly key: "textOrientation"; readonly labelKeys: readonly string[]; readonly options: readonly ChoiceOption<RenderTextOrientation>[] }
   | { readonly kind: "choice"; readonly key: "textPathMode"; readonly labelKeys: readonly string[]; readonly options: readonly ChoiceOption<RenderTextPathMode>[] };
 
@@ -71,6 +73,16 @@ export const RENDER_MODE_ADVANCED_FIELD_GROUPS: readonly AdvancedFieldGroup[] = 
           { value: "left", labelKey: "renderPreview.alignLeft" },
           { value: "center", labelKey: "renderPreview.alignCenter" },
           { value: "right", labelKey: "renderPreview.alignRight" },
+        ],
+      },
+      {
+        kind: "choice",
+        key: "textDirection",
+        labelKeys: ["renderPreview.textDirection"],
+        options: [
+          { value: "auto", labelKey: "renderPreview.dirAuto" },
+          { value: "ltr", labelKey: "renderPreview.dirLtr" },
+          { value: "rtl", labelKey: "renderPreview.dirRtl" },
         ],
       },
       {

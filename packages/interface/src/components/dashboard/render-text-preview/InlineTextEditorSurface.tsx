@@ -109,6 +109,7 @@ const InlineTextEditorSurface = ({ editor }: InlineTextEditorSurfaceProps) => {
       aria-label={t('dashboard.renderText.editAria')}
       spellCheck={false}
       suppressContentEditableWarning
+      dir={editor.contentEditableStyle.direction === 'rtl' ? 'rtl' : 'ltr'}
       style={editor.contentEditableStyle}
       data-empty={editor.state.value.length === 0 ? 'true' : undefined}
       data-placeholder={t('dashboard.renderText.editPlaceholder')}

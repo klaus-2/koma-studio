@@ -292,6 +292,7 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "aioStage.lang.id": "الإندونيسية",
   "aioStage.lang.fi": "الفنلندية",
   "aioStage.lang.ar": "العربية",
+  "aioStage.lang.fa": "الفارسية",
   "aioLocalBatch.invalidBatchResponse": "استجابة دفعة غير صالحة: batch_report.json مفقود من ZIP.",
   "modelDownload.desktopOnly": "إدارة النماذج متاحة فقط في تطبيق سطح المكتب.",
   "password.policy.minLength": "يجب أن تحتوي كلمة المرور على 12 حرفًا على الأقل.",

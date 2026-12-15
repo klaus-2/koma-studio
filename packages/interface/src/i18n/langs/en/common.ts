@@ -314,6 +314,7 @@ export const commonMessages = {
   "aioStage.lang.id": "Indonesian",
   "aioStage.lang.fi": "Finnish",
   "aioStage.lang.ar": "Arabic",
+  "aioStage.lang.fa": "Persian",
   "aioLocalBatch.invalidBatchResponse": "Invalid batch response: batch_report.json missing from ZIP.",
   "modelDownload.desktopOnly": "Model management is available only in the desktop app.",
   "password.policy.minLength": "Password must contain at least 12 characters.",
