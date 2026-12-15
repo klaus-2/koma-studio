@@ -35,12 +35,12 @@ _M2M100_SUPPORTED_LANGUAGES: frozenset[str] = frozenset(
     }
 )
 
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.?!。？！…])\s+")
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.?!؟。？！…])\s+")
 _CJK_HANGUL_CHAR_RE = re.compile(
     r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]"
 )
 _NON_CJK_TARGET_PREFIXES = frozenset(
-    {"en", "pt", "es", "fr", "de", "it", "nl", "pl", "ru", "tr", "vi", "id", "hu", "fi", "ar", "th"}
+    {"en", "pt", "es", "fr", "de", "it", "nl", "pl", "ru", "tr", "vi", "id", "hu", "fi", "ar", "fa", "th"}
 )
 
 

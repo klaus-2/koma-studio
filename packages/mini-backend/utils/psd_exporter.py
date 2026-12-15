@@ -217,7 +217,10 @@ class PSDExporter:
         raster_render_text_layers = (
             [
                 entry for entry in render_text_layers
-                if requires_raster_layer(entry.get("style"))
+                if requires_raster_layer(
+                    entry.get("style"),
+                    text=entry.get("text") if isinstance(entry.get("text"), str) else None,
+                )
             ]
             if use_photoshop_text_layers
             else render_text_layers

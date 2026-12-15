@@ -265,6 +265,7 @@ _NLLB_LANGUAGE_CODES: dict[str, str] = {
     "hu": "hun_Latn",
     "fi": "fin_Latn",
     "ar": "arb_Arab",
+    "fa": "pes_Arab",
     "th": "tha_Thai",
     "nl": "nld_Latn",
 }

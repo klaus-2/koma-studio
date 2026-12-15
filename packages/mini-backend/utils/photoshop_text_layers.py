@@ -15,6 +15,8 @@ from typing import Final, Literal, cast
 from filelock import FileLock, Timeout
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from core.languages import has_rtl_script
+
 logger = logging.getLogger(__name__)
 
 SUPPORTED_PHOTOSHOP_VERSIONS: Final = (
@@ -81,10 +83,23 @@ def _parse_rgb_color(value: str) -> tuple[int, int, int] | None:
     return red, green, blue
 
 
-def requires_raster_layer(style: Mapping[str, object] | None) -> bool:
+def requires_raster_layer(
+    style: Mapping[str, object] | None,
+    text: str | None = None,
+) -> bool:
     """Return True when the layer uses visual effects Photoshop Type cannot faithfully edit."""
+    if has_rtl_script(text):
+        return True
     if not isinstance(style, Mapping):
         return False
+    direction = str(
+        style.get("textDirection") or style.get("text_direction") or "auto"
+    ).strip().lower()
+    if direction == "rtl":
+        return True
+    wrapped = style.get("wrappedText") or style.get("wrapped_text")
+    if isinstance(wrapped, str) and has_rtl_script(wrapped):
+        return True
     if bool(style.get("gradientEnabled") or style.get("gradient_enabled")):
         return True
     preset = str(
@@ -151,6 +166,10 @@ class TextLayerStyle(BaseModel):
     )
     line_spacing: float = Field(default=1, alias="lineSpacing", ge=0, le=100)
     alignment: Literal["left", "center", "right"] = "left"
+    text_direction: Literal["auto", "ltr", "rtl"] = Field(
+        default="auto",
+        alias="textDirection",
+    )
     bold: bool = False
     italic: bool = False
     underline: bool = False
@@ -200,6 +219,15 @@ class TextLayerStyle(BaseModel):
             return {"middle": "center", "end": "right"}.get(normalized, normalized)
         return value
 
+    @field_validator("text_direction", mode="before")
+    @classmethod
+    def normalize_text_direction(cls, value: object) -> str:
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in ("auto", "ltr", "rtl"):
+                return normalized
+        return "auto"
+
     @field_validator("color", "outline_color", "shadow_color")
     @classmethod
     def validate_color(cls, value: str) -> str:
@@ -221,6 +249,8 @@ class TextLayerStyle(BaseModel):
                 "shadowLayers": self.shadow_layers,
                 "textPathMode": self.text_path_mode,
                 "textOrientation": self.text_orientation,
+                "textDirection": self.text_direction,
+                "wrappedText": self.wrapped_text,
                 "rotation": self.rotation,
                 "skewX": self.skew_x,
                 "skewY": self.skew_y,
@@ -251,7 +281,11 @@ class TextLayerEntry(BaseModel):
 
     @property
     def is_editable(self) -> bool:
-        return bool(self.resolved_text) and not self.style.requires_raster
+        return (
+            bool(self.resolved_text)
+            and not self.style.requires_raster
+            and not has_rtl_script(self.resolved_text)
+        )
 
 
 class _ScriptResult(BaseModel):
