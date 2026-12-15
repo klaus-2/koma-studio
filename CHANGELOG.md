@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-15
+
+This OTA release adds Persian (Farsi) target language support, bundles the Vazirmatn font family, and introduces right-to-left typography across the canvas renderer, text editors, and export pipelines.
+
+### Added
+
+- **Persian (Farsi) is now a supported target language across translation pipelines.** Users can pick Persian (`fa`) in the interface and translate through cloud AIO, local NLLB (`pes_Arab`), CTranslate2 (with Persian question-mark sentence splitting and non-CJK spacing), and Hy-MT3 models. Thanks to @Chibitales for the report. ([`98b85ece`](https://github.com/klaus-2/koma-studio/commit/98b85ece), [#63](https://github.com/klaus-2/koma-studio/issues/63), [#64](https://github.com/klaus-2/koma-studio/pull/64))
+
+- **RTL typography and bundled Vazirmatn fonts render Persian text across the canvas, editors, and exports.** `Vazirmatn-Regular.ttf` and `Vazirmatn-Bold.ttf` (SIL OFL 1.1) ship out of the box alongside custom Unicode font imports, and render styles, presets, settings, and Classic and Noir Type Docks expose `auto`, `LTR`, and `RTL` text direction controls. Canvas measurement, alignment, underline placement, text effects, OCR and translation editors, and inline editing apply per-paragraph direction without hyphenating Arabic or Persian words, keep mixed RTL and LTR runs in visual order, emit RTL attributes in SVG handoff exports, and keep RTL PSD layers rasterized so Photoshop preserves connected glyphs. ([`98b85ece`](https://github.com/klaus-2/koma-studio/commit/98b85ece), [#64](https://github.com/klaus-2/koma-studio/pull/64))
+
 ## [1.7.3] - 2026-12-15
 
 This native release hardens cross-platform runtime installation, Linux AppImage sidecar launch, process-tree shutdown, and updater checks after `v1.7.1`. Pascal GPUs keep the CUDA 11.8 engine, and a half-installed development backend can no longer crash-loop the desktop shell.
