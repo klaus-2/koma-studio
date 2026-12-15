@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import threading
-import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -166,38 +165,60 @@ def test_engine_cache_clear_unblocks_in_flight_waiter() -> None:
     cache: LruEngineCache[str, str] = LruEngineCache(2)
     started = threading.Event()
     release = threading.Event()
+    waiter_attached = threading.Event()
+    builder_errors: list[Exception] = []
+    waiter_errors: list[Exception] = []
+    unexpected_builds: list[str] = []
 
     def _slow_build() -> str:
         started.set()
-        release.wait(timeout=2.0)
+        release.wait(timeout=5.0)
         return "engine"
 
-    waiter_errors: list[Exception] = []
-
     def _builder() -> None:
-        cache.get_or_build("k", _slow_build)
+        try:
+            cache.get_or_build("k", _slow_build)
+        except Exception as exc:  # noqa: BLE001
+            builder_errors.append(exc)
+
+    def _unexpected_waiter_build() -> str:
+        unexpected_builds.append("unexpected")
+        return "unused"
 
     def _waiter() -> None:
-        started.wait(timeout=2.0)
-        time.sleep(0.02)
         try:
-            cache.get_or_build("k", lambda: "unused")
+            cache.get_or_build("k", _unexpected_waiter_build)
         except Exception as exc:  # noqa: BLE001
             waiter_errors.append(exc)
 
     t1 = threading.Thread(target=_builder)
     t2 = threading.Thread(target=_waiter)
     t1.start()
-    t2.start()
-    started.wait(timeout=2.0)
-    time.sleep(0.05)
-    cache.clear()
-    t2.join(timeout=2.0)
-    release.set()
-    t1.join(timeout=2.0)
+    try:
+        assert started.wait(timeout=5.0)
+        in_flight_future = cache._builds["k"].future
+        original_result = in_flight_future.result
 
+        def _signal_and_wait(timeout: float | None = None) -> str:
+            waiter_attached.set()
+            return original_result(timeout=timeout)
+
+        with patch.object(in_flight_future, "result", side_effect=_signal_and_wait):
+            t2.start()
+            assert waiter_attached.wait(timeout=5.0)
+            cache.clear()
+            t2.join(timeout=5.0)
+    finally:
+        release.set()
+        t1.join(timeout=5.0)
+        if t2.ident is not None:
+            t2.join(timeout=5.0)
+
+    assert not t1.is_alive()
     assert not t2.is_alive()
-    assert waiter_errors and "cleared" in str(waiter_errors[0]).lower()
+    assert not builder_errors
+    assert not unexpected_builds
+    assert len(waiter_errors) == 1 and "cleared" in str(waiter_errors[0]).lower()
 
 
 def test_device_fallback_does_not_release_oom_caches_on_non_oom_error() -> None:
