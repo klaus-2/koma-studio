@@ -24,6 +24,7 @@ import {
 } from "./renderText.core";
 import {
   applyCanvasTextDirection,
+  orderRtlStyledSegments,
   resolveTextDirection,
   type ResolvedCanvasTextDirection,
 } from "./renderText.direction";
@@ -589,7 +590,8 @@ export const drawRenderedTextInRegion = (
       if (!placement) continue;
       const lineY = drawTop + placement.y;
       const segments = placement.segments ?? [];
-      if (resolvedDirection === "rtl") {
+      const lineDirection = placement.direction ?? resolvedDirection;
+      if (lineDirection === "rtl") {
         let cursorX = localX1 + placement.x + placement.measuredWidth;
         if (style.alignment === "center") {
           cursorX =
@@ -600,7 +602,7 @@ export const drawRenderedTextInRegion = (
         } else if (style.alignment === "right") {
           cursorX = localX1 + placement.x + placement.availableWidth;
         }
-        segments.forEach((segment) => {
+        orderRtlStyledSegments(segments).forEach((segment) => {
           drawStyledSegment(
             ctx,
             segment,
@@ -697,6 +699,7 @@ export const drawRenderedTextInRegion = (
       for (let index = 0; index < layout.placements.length; index += 1) {
         const placement = layout.placements[index];
         if (!placement) continue;
+        applyCanvasTextDirection(ctx, placement.direction ?? resolvedDirection);
         const lineY = drawTop + placement.y + layer.offsetY;
         let drawX = localX1 + placement.x + layer.offsetX;
         if (style.alignment === "center") {
@@ -735,6 +738,7 @@ export const drawRenderedTextInRegion = (
   for (let index = 0; index < layout.placements.length; index += 1) {
     const placement = layout.placements[index];
     if (!placement) continue;
+    applyCanvasTextDirection(ctx, placement.direction ?? resolvedDirection);
     const lineY = drawTop + placement.y;
     let drawX = localX1 + placement.x;
     if (style.alignment === "center") {

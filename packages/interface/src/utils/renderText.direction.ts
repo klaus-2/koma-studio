@@ -5,6 +5,8 @@ export type ResolvedCanvasTextDirection = "ltr" | "rtl";
 const RTL_SCRIPT_PATTERN =
   /[\u0590-\u05FF\u0600-\u06FF\u0700-\u074F\u0750-\u077F\u0780-\u07BF\u07C0-\u07FF\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFC]/u;
 
+const LETTER_PATTERN = /\p{L}/u;
+
 const STRONG_LTR_PATTERN =
   /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Devanagari}]/u;
 
@@ -24,7 +26,7 @@ export const detectStrongTextDirection = (
   text: string,
 ): ResolvedCanvasTextDirection => {
   for (const char of text) {
-    if (RTL_SCRIPT_PATTERN.test(char)) {
+    if (RTL_SCRIPT_PATTERN.test(char) && LETTER_PATTERN.test(char)) {
       return "rtl";
     }
     if (STRONG_LTR_PATTERN.test(char)) {
@@ -50,4 +52,43 @@ export const applyCanvasTextDirection = (
   if ("direction" in ctx) {
     ctx.direction = direction;
   }
+};
+
+const isStrongLtrSegment = (text: string): boolean => {
+  for (const char of text) {
+    if (RTL_SCRIPT_PATTERN.test(char) && LETTER_PATTERN.test(char)) {
+      return false;
+    }
+    if (STRONG_LTR_PATTERN.test(char)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+export const orderRtlStyledSegments = <T extends { readonly text: string }>(
+  segments: readonly T[],
+): T[] => {
+  const ordered: T[] = [];
+  let index = 0;
+  while (index < segments.length) {
+    const current = segments[index];
+    if (!current || !isStrongLtrSegment(current.text)) {
+      if (current) ordered.push(current);
+      index += 1;
+      continue;
+    }
+    let end = index + 1;
+    while (end < segments.length) {
+      const candidate = segments[end];
+      if (!candidate || !isStrongLtrSegment(candidate.text)) break;
+      end += 1;
+    }
+    for (let cursor = end - 1; cursor >= index; cursor -= 1) {
+      const item = segments[cursor];
+      if (item) ordered.push(item);
+    }
+    index = end;
+  }
+  return ordered;
 };

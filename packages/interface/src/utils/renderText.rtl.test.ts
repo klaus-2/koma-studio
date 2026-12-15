@@ -160,6 +160,8 @@ describe("Persian and RTL typography support", () => {
     expect(detectStrongTextDirection("فصل 12: KŌMA Studio آماده است!")).toBe("rtl");
     expect(detectStrongTextDirection("Hello world!")).toBe("ltr");
     expect(detectStrongTextDirection("\uFEFFHello world!")).toBe("ltr");
+    expect(detectStrongTextDirection("۱۲۳ Hello")).toBe("ltr");
+    expect(detectStrongTextDirection("؟ Hello")).toBe("ltr");
     expect(detectStrongTextDirection("KŌMA Studio آماده است!")).toBe("ltr");
     expect(detectStrongTextDirection("")).toBe("ltr");
 
@@ -276,6 +278,57 @@ describe("Persian and RTL typography support", () => {
     expect(ltrMock.fillCalls[0]?.direction).toBe("ltr");
     expect(ltrMock.fillCalls[0]?.align).toBe("left");
     expect((ltrMock.fillCalls[0]?.x ?? 0) < (ltrMock.fillCalls[1]?.x ?? 0)).toBe(true);
+
+    const mixedRtlMock = createMockCanvasContext();
+    const mixedText = "سلام Hello world دنیا";
+    const mixedRanges = [
+      { start: 5, end: 11, style: { bold: true } },
+      { start: 11, end: 16, style: { italic: true } },
+    ];
+    const mixedLayout = computeRenderTextLayout(
+      mixedRtlMock.ctx,
+      mixedText,
+      400,
+      120,
+      ltrStyle,
+      undefined,
+      mixedRanges,
+    );
+    drawRenderedTextInRegion(mixedRtlMock.ctx, [0, 0, 400, 120], mixedLayout, ltrStyle);
+    const byText = new Map(mixedRtlMock.fillCalls.map((call) => [call.text.trim(), call.x]));
+    expect((byText.get("سلام") ?? 0) > (byText.get("world") ?? 0)).toBe(true);
+    expect((byText.get("world") ?? 0) > (byText.get("Hello") ?? 0)).toBe(true);
+    expect((byText.get("Hello") ?? 0) > (byText.get("دنیا") ?? 0)).toBe(true);
+  });
+
+  it("resolves paragraph direction independently across mixed multi-paragraph text", () => {
+    const { ctx, fillCalls } = createMockCanvasContext();
+    const style: RenderTextStyle = {
+      ...DEFAULT_RENDER_STYLE,
+      fontFamily: "Vazirmatn",
+      fontSize: 20,
+      minFontSize: 12,
+      autoFontSize: false,
+      outlineWidth: 0,
+      textDirection: "auto",
+    };
+    const text = "Hello world!\nسلام دنیا!";
+    const layout = computeRenderTextLayout(ctx, text, 300, 160, style);
+    expect(layout.placements.map((placement) => placement.direction)).toEqual(["ltr", "rtl"]);
+
+    drawRenderedTextInRegion(ctx, [0, 0, 300, 160], layout, style);
+    expect(fillCalls.map((call) => [call.text, call.direction])).toEqual([
+      ["Hello world!", "ltr"],
+      ["سلام دنیا!", "rtl"],
+    ]);
+
+    const lineBoxes = resolveInlineEditorLineBoxes({
+      text,
+      bbox: [0, 0, 300, 160],
+      layout,
+      style,
+    });
+    expect(lineBoxes.map((box) => box.direction)).toEqual(["ltr", "rtl"]);
   });
 
   it("preserves whole Persian runs on text effects including glyph bounce", () => {
@@ -301,7 +354,8 @@ describe("Persian and RTL typography support", () => {
     });
 
     const rtlBodyCalls = fillCalls.filter((call) => call.text === "سلام دنیا!");
-    expect(rtlBodyCalls.length).toBeGreaterThan(0);
+    expect(rtlBodyCalls).toHaveLength(1);
+    expect(fillCalls.every((call) => call.text === "سلام دنیا!")).toBe(true);
     expect(rtlBodyCalls.every((call) => call.direction === "rtl")).toBe(true);
     expect(ctx.direction).toBe("ltr");
   });

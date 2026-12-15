@@ -16,6 +16,7 @@ import {
 import {
   applyCanvasTextDirection,
   resolveTextDirection,
+  type ResolvedCanvasTextDirection,
 } from "@/utils/renderText.direction";
 import { getWordBreakOffsets } from "@/utils/renderText.hyphenation";
 import { isBreakableWhitespace } from "@/utils/renderText.unicode";
@@ -210,10 +211,11 @@ export const measureHorizontalText = (
 
     if (enforceBounds && (box.width <= 0 || box.height <= 0)) return null;
 
-    applyCanvasTextDirection(
-      ctx,
-      resolveTextDirection(text, style.textDirection),
+    let activeDirection: ResolvedCanvasTextDirection = resolveTextDirection(
+      text,
+      style.textDirection,
     );
+    applyCanvasTextDirection(ctx, activeDirection);
 
     const paragraphs = buildStyledGlyphLines(
       ctx,
@@ -263,6 +265,7 @@ export const measureHorizontalText = (
         // the ROI offset and centers the whole block vertically.
         y: box.paddingTop + cursorY,
         availableWidth,
+        direction: activeDirection,
       });
 
       cursorY += measured.lineHeight;
@@ -308,6 +311,10 @@ export const measureHorizontalText = (
     };
 
     for (const paragraph of paragraphs) {
+      const paragraphText = paragraph.map((glyph) => glyph.text).join("");
+      activeDirection = resolveTextDirection(paragraphText, style.textDirection);
+      applyCanvasTextDirection(ctx, activeDirection);
+
       const words = tokenizeParagraph(paragraph);
       let line: StyledGlyph[] = [];
 

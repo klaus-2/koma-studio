@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 from PIL import Image
 from psd_tools import PSDImage
@@ -79,10 +80,19 @@ def test_svg_handoff_sets_rtl_attributes_for_persian_regions() -> None:
             InteropRegion(region_id="r_en", bbox=(10, 140, 210, 240), text="Hello world!"),
         ],
     )
-    assert 'id="r_fa"' in svg
-    assert 'direction="rtl" unicode-bidi="embed"' in svg
-    en_line = next(line for line in svg.splitlines() if 'id="r_en"' in line)
-    assert 'direction="rtl"' not in en_line
+    root = ET.fromstring(svg)
+    assert root.attrib.get("direction") is None
+    assert root.attrib.get("unicode-bidi") is None
+    text_nodes = {
+        node.attrib.get("id"): node
+        for node in root.findall("{http://www.w3.org/2000/svg}text")
+    }
+    fa_node = text_nodes["r_fa"]
+    en_node = text_nodes["r_en"]
+    assert fa_node.attrib.get("direction") == "rtl"
+    assert fa_node.attrib.get("unicode-bidi") == "embed"
+    assert en_node.attrib.get("direction") is None
+    assert en_node.attrib.get("unicode-bidi") is None
 
 
 def test_photoshop_text_layers_normalize_direction_and_rasterize_rtl_content() -> None:

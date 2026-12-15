@@ -233,7 +233,7 @@ export const resolveInlineEditorLineBoxes = ({
       top: (drawTop + placement.y) / boxHeight,
       width: placement.measuredWidth / boxWidth,
       height: layout.lineHeight / boxHeight,
-      direction: resolvedDirection,
+      direction: placement.direction ?? resolvedDirection,
     }];
   });
 };
