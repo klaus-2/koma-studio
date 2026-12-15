@@ -155,7 +155,8 @@ jobs:
       - name: Install dependencies (workspace root)
         run: bun install --frozen-lockfile
       - name: Install Playwright Chromium
-        run: bunx playwright install --with-deps chromium
+        working-directory: apps/tauri
+        run: bun run playwright install --with-deps chromium
       - name: Run Playwright smoke suite
         run: bun run --filter @koma/tauri test:e2e:smoke
 
