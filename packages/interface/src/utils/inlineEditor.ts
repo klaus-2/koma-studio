@@ -17,7 +17,7 @@ export interface InlineEditorTextSource {
 
 export const normalizeInlineEditorPlainText = normalizeLineEndings;
 
-const INLINE_EDITOR_WORD_CHAR = /[\p{L}\p{N}_'’-]/u;
+const INLINE_EDITOR_WORD_CHAR = /[\p{L}\p{N}\p{M}\u200C_'’-]/u;
 
 export const resolveInlineEditorWordRange = (
   text: string,

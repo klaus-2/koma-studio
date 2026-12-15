@@ -292,6 +292,7 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "aioStage.lang.id": "Indonesio",
   "aioStage.lang.fi": "Finés",
   "aioStage.lang.ar": "Árabe",
+  "aioStage.lang.fa": "Persa",
   "aioLocalBatch.invalidBatchResponse": "Respuesta de lote no válida: batch_report.json falta en el ZIP.",
   "modelDownload.desktopOnly": "La gestión de modelos solo está disponible en la aplicación de escritorio.",
   "password.policy.minLength": "La contraseña debe contener al menos 12 caracteres.",

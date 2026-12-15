@@ -292,6 +292,7 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "aioStage.lang.id": "印尼文",
   "aioStage.lang.fi": "芬蘭文",
   "aioStage.lang.ar": "阿拉伯文",
+  "aioStage.lang.fa": "波斯文",
   "aioLocalBatch.invalidBatchResponse": "無效的批次回應：ZIP 中缺少 batch_report.json。",
   "modelDownload.desktopOnly": "模型管理僅在桌面應用程式中可用。",
   "password.policy.minLength": "密碼必須包含至少 12 個字元。",

@@ -23,6 +23,11 @@ import {
   resolveTextFillStyle,
 } from "./renderText.core";
 import {
+  applyCanvasTextDirection,
+  resolveTextDirection,
+  type ResolvedCanvasTextDirection,
+} from "./renderText.direction";
+import {
   buildCubicBezierArcLengthLut,
   computeWarpOffset,
   sampleBezierAtDistance,
@@ -164,8 +169,11 @@ export const drawStyledSegment = (
   baseline: CanvasTextBaseline,
   underlineThickness: number,
   drawUnderline: boolean,
+  direction?: ResolvedCanvasTextDirection,
 ): void => {
   const style = segment.style;
+  const resolvedDirection =
+    direction ?? resolveTextDirection(segment.text, style.textDirection);
   const resolvedOutline = resolveEffectiveOutline(style, style.fontSize);
   const outlineWidth = resolvedOutline.width;
   const textOpacity = normalizeOpacity(style.opacity);
@@ -190,6 +198,7 @@ export const drawStyledSegment = (
       drawUnderline,
       underlineThickness,
       lineHeight: style.fontSize,
+      direction: resolvedDirection,
     });
     return;
   }
@@ -209,6 +218,7 @@ export const drawStyledSegment = (
     ctx.globalCompositeOperation = style.blendMode;
   }
   ctx.font = buildCanvasFont(style, style.fontSize);
+  applyCanvasTextDirection(ctx, resolvedDirection);
   ctx.textAlign = align;
   ctx.textBaseline = baseline;
   ctx.lineJoin = "round";
@@ -356,6 +366,10 @@ export const drawRenderedTextInRegion = (
   const outlineColor = applyOpacityToColor(style.outlineColor || "#ffffff", outlineOpacity);
   const effectPreset = getNativeTextEffectPreset(style.textEffectPreset);
   const innerBox = resolveInnerBoxOffset(bbox, shape);
+  const resolvedDirection = resolveTextDirection(
+    layout.wrappedText,
+    style.textDirection,
+  );
 
   ctx.save();
   if (hasRotation || hasSkew) {
@@ -375,6 +389,7 @@ export const drawRenderedTextInRegion = (
     }
   }
   ctx.font = buildCanvasFont(style, layout.fontSize);
+  applyCanvasTextDirection(ctx, resolvedDirection);
   ctx.textBaseline = "top";
   ctx.strokeStyle = outlineColor;
   ctx.lineJoin = "round";
@@ -574,29 +589,61 @@ export const drawRenderedTextInRegion = (
       if (!placement) continue;
       const lineY = drawTop + placement.y;
       const segments = placement.segments ?? [];
-      let cursorX = localX1 + placement.x;
-      if (style.alignment === "center") {
-        cursorX += placement.availableWidth / 2 - placement.measuredWidth / 2;
-      } else if (style.alignment === "right") {
-        cursorX += placement.availableWidth - placement.measuredWidth;
+      if (resolvedDirection === "rtl") {
+        let cursorX = localX1 + placement.x + placement.measuredWidth;
+        if (style.alignment === "center") {
+          cursorX =
+            localX1
+            + placement.x
+            + placement.availableWidth / 2
+            + placement.measuredWidth / 2;
+        } else if (style.alignment === "right") {
+          cursorX = localX1 + placement.x + placement.availableWidth;
+        }
+        segments.forEach((segment) => {
+          drawStyledSegment(
+            ctx,
+            segment,
+            cursorX,
+            lineY,
+            localX1,
+            localY1,
+            boxWidth,
+            boxHeight,
+            "right",
+            "top",
+            lineThickness,
+            true,
+            "rtl",
+          );
+          cursorX -= segment.measuredWidth;
+        });
+      } else {
+        let cursorX = localX1 + placement.x;
+        if (style.alignment === "center") {
+          cursorX += placement.availableWidth / 2 - placement.measuredWidth / 2;
+        } else if (style.alignment === "right") {
+          cursorX += placement.availableWidth - placement.measuredWidth;
+        }
+        segments.forEach((segment) => {
+          drawStyledSegment(
+            ctx,
+            segment,
+            cursorX,
+            lineY,
+            localX1,
+            localY1,
+            boxWidth,
+            boxHeight,
+            "left",
+            "top",
+            lineThickness,
+            true,
+            "ltr",
+          );
+          cursorX += segment.measuredWidth;
+        });
       }
-      segments.forEach((segment) => {
-        drawStyledSegment(
-          ctx,
-          segment,
-          cursorX,
-          lineY,
-          localX1,
-          localY1,
-          boxWidth,
-          boxHeight,
-          "left",
-          "top",
-          lineThickness,
-          true,
-        );
-        cursorX += segment.measuredWidth;
-      });
     }
     ctx.restore();
     return;
@@ -613,6 +660,7 @@ export const drawRenderedTextInRegion = (
       drawUnderline: Boolean(style.underline),
       underlineThickness: lineThickness,
       lineHeight: layout.lineHeight,
+      direction: resolvedDirection,
     });
     ctx.restore();
     return;

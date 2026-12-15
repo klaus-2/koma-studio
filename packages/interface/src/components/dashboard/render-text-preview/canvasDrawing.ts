@@ -270,6 +270,7 @@ const LAYOUT_METRIC_KEYS = [
   "circularStartAngle",
   "circularLetterSpacing",
   "alignment",
+  "textDirection",
   "hyphenationEnabled",
   "hyphenationLanguage",
   "bold",

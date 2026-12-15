@@ -38,6 +38,7 @@ test('frames a square region with centered text in displayed pixels', () => {
     paddingLeft: 1,
     paddingRight: 1,
     textAlign: 'center',
+    direction: 'ltr',
   });
 });
 
@@ -168,5 +169,6 @@ test('frames a shaped region with its inner box and right alignment', () => {
     paddingLeft: 20,
     paddingRight: 40,
     textAlign: 'right',
+    direction: 'ltr',
   });
 });

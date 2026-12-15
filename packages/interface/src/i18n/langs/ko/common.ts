@@ -292,6 +292,7 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "aioStage.lang.id": "인도네시아어",
   "aioStage.lang.fi": "핀란드어",
   "aioStage.lang.ar": "아랍어",
+  "aioStage.lang.fa": "페르시아어",
   "aioLocalBatch.invalidBatchResponse": "잘못된 배치 응답: ZIP에서 batch_report.json이 누락되었습니다.",
   "modelDownload.desktopOnly": "모델 관리는 데스크톱 앱에서만 사용 가능합니다.",
   "password.policy.minLength": "비밀번호는 최소 12자 이상이어야 합니다.",

@@ -29,8 +29,10 @@ const InlineTextSelectionOverlay = ({
           const lineEnd = Math.min(end, line.end);
           if (lineEnd <= lineStart) return null;
           const length = Math.max(1, line.end - line.start);
-          const left = line.left + line.width * ((lineStart - line.start) / length);
           const width = line.width * ((lineEnd - lineStart) / length);
+          const left = line.direction === 'rtl'
+            ? line.left + line.width * (1 - (lineEnd - line.start) / length)
+            : line.left + line.width * ((lineStart - line.start) / length);
           return (
             <span
               key={`selection-${index}`}
@@ -58,13 +60,14 @@ const InlineTextSelectionOverlay = ({
 
   const length = Math.max(1, caretLine.end - caretLine.start);
   const fraction = clamp01((selectionStart - caretLine.start) / length);
+  const visualFraction = caretLine.direction === 'rtl' ? 1 - fraction : fraction;
 
   return (
     <div className="koma-render-inline-selection" aria-hidden="true">
       <span
         className="koma-render-inline-selection__caret"
         style={{
-          left: `${clamp01(caretLine.left + caretLine.width * fraction) * 100}%`,
+          left: `${clamp01(caretLine.left + caretLine.width * visualFraction) * 100}%`,
           top: `${caretLine.top * 100}%`,
           height: `${caretLine.height * 100}%`,
           background: caretColor,

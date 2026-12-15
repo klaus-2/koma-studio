@@ -17,6 +17,7 @@ import {
   type RenderTextEffectBaseSnapshot,
 } from "./textEffects";
 import { migrateRenderSizeCatalog } from "../utils/renderSizeDefaults";
+import { normalizeTextDirection } from "../utils/renderText.direction";
 import {
   buildDefaultTypographyPresetState,
   buildModeDefaultPreset,
@@ -166,6 +167,7 @@ const sanitizeStyle = (value: unknown): RenderTextStyle => {
     skewX: Number.isFinite(Number(source.skewX)) ? Number(source.skewX) : DEFAULT_STYLE.skewX,
     skewY: Number.isFinite(Number(source.skewY)) ? Number(source.skewY) : DEFAULT_STYLE.skewY,
     alignment: source.alignment === "left" || source.alignment === "right" ? source.alignment : "center",
+    textDirection: normalizeTextDirection(source.textDirection),
     bold: Boolean(source.bold),
     italic: Boolean(source.italic),
     uppercase: Boolean(source.uppercase),

@@ -162,6 +162,7 @@ files and their license text.
 | Bangers | Vernon Adams | SIL OFL 1.1 | [google/fonts](https://github.com/google/fonts/tree/main/ofl/bangers) |
 | Luckiest Guy | Astigmatic | Apache 2.0 | [google/fonts](https://github.com/google/fonts/tree/main/apache/luckiestguy) |
 | Teko | The Teko Project Authors | SIL OFL 1.1 | [googlefonts/teko](https://github.com/googlefonts/teko) |
+| Vazirmatn | Saber Rastikerdar | SIL OFL 1.1 | [rastikerdar/vazirmatn](https://github.com/rastikerdar/vazirmatn) (v33.003) |
 | Creepster | Font Diner | SIL OFL 1.1 | [google/fonts](https://github.com/google/fonts/tree/main/ofl/creepster) |
 | SS Rosehip, SS Spicy Noodles 2, SS Boba Date | Sara Linsley | SIL OFL 1.1 | license declared in the font files |
 | Your Highschool Crush | Vixen | SIL OFL 1.1 | license declared in the font files |

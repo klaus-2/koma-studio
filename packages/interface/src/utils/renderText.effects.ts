@@ -25,6 +25,12 @@ import {
   paintHwaFloralFill,
 } from "./renderText.effects.textures";
 import type { RenderTextLayout } from "./renderText.types";
+import {
+  applyCanvasTextDirection,
+  hasRtlScript,
+  resolveTextDirection,
+  type ResolvedCanvasTextDirection,
+} from "./renderText.direction";
 import { segmentText } from "./renderText.unicode";
 
 export interface EffectLineRun {
@@ -510,6 +516,21 @@ const drawBounceBody = (
           : run.drawX;
     const rng = createSeededRng(hashEffectSeed(run.text) ^ 0x4121);
 
+    if (hasRtlScript(run.text)) {
+      const dy = (rng() - 0.5) * 2 * fontSize * verticalAmpRatio * scale;
+      const tilt = ((rng() - 0.5) * 2 * maxTiltDeg * 0.35 * scale * Math.PI) / 180;
+      const cx = cursorX + totalW / 2;
+      const cy = run.lineY + fontSize * 0.52 + dy;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(tilt);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(run.text, 0, 0);
+      ctx.restore();
+      continue;
+    }
+
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     for (const grapheme of segmentText(run.text)) {
@@ -557,6 +578,7 @@ const paintTextBodyWithScratchSurface = (
   align: CanvasTextAlign,
   baseline: CanvasTextBaseline,
   intensity: number,
+  direction: ResolvedCanvasTextDirection,
 ): void => {
   const bounds = resolveEffectFillBounds(runs, fontSize, align, baseline);
   const pad = Math.ceil(fontSize * 0.65);
@@ -575,6 +597,7 @@ const paintTextBodyWithScratchSurface = (
     style.bold ? 1 : 0,
     style.italic ? 1 : 0,
     baseline,
+    direction,
     Math.round(intensity * 100),
     style.color,
     style.fillCssValue ?? "",
@@ -603,6 +626,7 @@ const paintTextBodyWithScratchSurface = (
   }
 
   sctx.font = buildCanvasFont(style, fontSize);
+  applyCanvasTextDirection(sctx, direction);
   sctx.textAlign = align;
   sctx.textBaseline = baseline;
   sctx.fillStyle = "#000000";
@@ -733,6 +757,7 @@ export interface DrawLinesWithEffectRequest {
   readonly drawUnderline: boolean;
   readonly underlineThickness: number;
   readonly lineHeight: number;
+  readonly direction?: ResolvedCanvasTextDirection;
 }
 
 export const drawLinesWithTextEffect = ({
@@ -745,15 +770,23 @@ export const drawLinesWithTextEffect = ({
   drawUnderline,
   underlineThickness,
   lineHeight,
+  direction,
 }: DrawLinesWithEffectRequest): void => {
   if (runs.length === 0) return;
   const preset = getNativeTextEffectPreset(style.textEffectPreset);
   const spec = preset.renderSpec;
   const intensity = clampIntensity(style.textEffectIntensity);
   const textOpacity = normalizeOpacity(style.opacity);
+  const resolvedDirection =
+    direction
+    ?? resolveTextDirection(
+      runs.map((run) => run.text).join("\n"),
+      style.textDirection,
+    );
 
   ctx.save();
   ctx.font = buildCanvasFont(style, fontSize);
+  applyCanvasTextDirection(ctx, resolvedDirection);
   ctx.textAlign = align;
   ctx.textBaseline = baseline;
   ctx.shadowColor = "rgba(0,0,0,0)";
@@ -867,6 +900,7 @@ export const drawLinesWithTextEffect = ({
       align,
       baseline,
       intensity,
+      resolvedDirection,
     );
   } else {
     ctx.fillStyle = resolveEffectGlyphFillStyle(ctx, style, runs, fontSize, align, baseline);

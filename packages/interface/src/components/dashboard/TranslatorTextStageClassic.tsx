@@ -160,7 +160,7 @@ export default function TranslatorTextStageClassic({
           </div>
         </div>
 
-        <textarea
+        <textarea dir="auto"
           id="translator-text-editor"
           className="koma-translator-text__editor"
           value={draftInputValue}
@@ -256,7 +256,7 @@ export default function TranslatorTextStageClassic({
           )}
         </div>
 
-        <textarea
+        <textarea dir="auto"
           id="translator-text-result"
           className="koma-translator-text__editor koma-translator-text__editor--readonly"
           value={translatorTranslatedText}

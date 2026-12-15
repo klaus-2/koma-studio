@@ -292,6 +292,7 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "aioStage.lang.id": "Indonesia",
   "aioStage.lang.fi": "Finlandia",
   "aioStage.lang.ar": "Arab",
+  "aioStage.lang.fa": "फ़ारसी",
   "aioLocalBatch.invalidBatchResponse": "Respons batch tidak valid: batch_report.json tidak ditemukan dalam ZIP.",
   "modelDownload.desktopOnly": "Manajemen model hanya tersedia di aplikasi desktop.",
   "password.policy.minLength": "Kata sandi harus mengandung minimal 12 karakter.",

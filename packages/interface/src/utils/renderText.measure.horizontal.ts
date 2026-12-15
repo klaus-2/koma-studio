@@ -13,6 +13,10 @@ import {
   measureStyledGlyph,
   withCanvasState,
 } from "@/utils/renderText.core";
+import {
+  applyCanvasTextDirection,
+  resolveTextDirection,
+} from "@/utils/renderText.direction";
 import { getWordBreakOffsets } from "@/utils/renderText.hyphenation";
 import { isBreakableWhitespace } from "@/utils/renderText.unicode";
 import {
@@ -205,6 +209,11 @@ export const measureHorizontalText = (
     );
 
     if (enforceBounds && (box.width <= 0 || box.height <= 0)) return null;
+
+    applyCanvasTextDirection(
+      ctx,
+      resolveTextDirection(text, style.textDirection),
+    );
 
     const paragraphs = buildStyledGlyphLines(
       ctx,

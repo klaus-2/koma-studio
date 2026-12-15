@@ -36,13 +36,14 @@ const AdvancedFieldControlNoir = ({ t, style, onChange, field }: RenderModeAdvan
           <InkToggle label={label} checked={style[field.key]} onChange={(value) => onChange(field.key, value)} />
         </Field>
       );
-    case "choice":
+    case "choice": {
+      const currentValue = field.key === "textDirection" ? (style.textDirection ?? "auto") : style[field.key];
       return (
         <Field label={label}>
           <div className="flex flex-wrap gap-1.5" role="group" aria-label={label}>
             {field.options.map((option) => (
-              <button key={option.value} type="button" aria-pressed={style[field.key] === option.value}
-                className={cn(btnGhost, style[field.key] === option.value && "border-crimson text-crimson")}
+              <button key={option.value} type="button" aria-pressed={currentValue === option.value}
+                className={cn(btnGhost, currentValue === option.value && "border-crimson text-crimson")}
                 onClick={() => onChange(field.key, option.value)}>
                 {t(option.labelKey)}
               </button>
@@ -50,6 +51,7 @@ const AdvancedFieldControlNoir = ({ t, style, onChange, field }: RenderModeAdvan
           </div>
         </Field>
       );
+    }
     case "color":
       return (
         <HexColorPopover label={label} value={style[field.key]} disabled={!enabled} onChange={(value) => onChange(field.key, value)} />
