@@ -8,6 +8,7 @@ import type {
 } from "@/typography/types";
 import { resolveRenderTextVisualPadding } from "@/utils/renderText.core";
 import {
+  hasMixedOrConflictingDirection,
   resolveTextDirection,
   type ResolvedCanvasTextDirection,
 } from "@/utils/renderText.direction";
@@ -183,6 +184,16 @@ export const resolveInlineEditorLineBoxes = ({
   const upper = style.uppercase === true;
   const source = upper ? text.toLocaleUpperCase() : text;
   const resolvedDirection = resolveTextDirection(text, style.textDirection);
+  if (
+    layout.placements.some((placement) =>
+      hasMixedOrConflictingDirection(
+        placement.text,
+        placement.direction ?? resolvedDirection,
+      ),
+    )
+  ) {
+    return [];
+  }
   let cursor = 0;
 
   return layout.placements.flatMap((placement) => {

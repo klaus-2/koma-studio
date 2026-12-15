@@ -54,6 +54,28 @@ export const applyCanvasTextDirection = (
   }
 };
 
+export const hasMixedOrConflictingDirection = (
+  text: string,
+  resolvedDirection: ResolvedCanvasTextDirection,
+): boolean => {
+  let hasStrongRtl = false;
+  let hasStrongLtr = false;
+  for (const char of text) {
+    if (RTL_SCRIPT_PATTERN.test(char) && LETTER_PATTERN.test(char)) {
+      hasStrongRtl = true;
+    } else if (STRONG_LTR_PATTERN.test(char)) {
+      hasStrongLtr = true;
+    }
+    if (hasStrongRtl && hasStrongLtr) {
+      return true;
+    }
+  }
+  return (
+    (resolvedDirection === "rtl" && hasStrongLtr)
+    || (resolvedDirection === "ltr" && hasStrongRtl)
+  );
+};
+
 const isStrongLtrSegment = (text: string): boolean => {
   for (const char of text) {
     if (RTL_SCRIPT_PATTERN.test(char) && LETTER_PATTERN.test(char)) {

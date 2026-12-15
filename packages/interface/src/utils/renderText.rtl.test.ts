@@ -417,6 +417,38 @@ describe("Persian and RTL typography support", () => {
     );
     expect(rightEdgeOffset).toBe(line.start);
     expect(leftEdgeOffset).toBe(line.end);
+
+    const forcedRtlOnLatin = computeRenderTextLayout(
+      ctx,
+      "ABC",
+      300,
+      120,
+      { ...style, textDirection: "rtl" },
+    );
+    expect(
+      resolveInlineEditorLineBoxes({
+        text: "ABC",
+        bbox: [0, 0, 300, 120],
+        layout: forcedRtlOnLatin,
+        style: { ...style, textDirection: "rtl" },
+      }),
+    ).toEqual([]);
+
+    const mixedLine = computeRenderTextLayout(
+      ctx,
+      "سلام KŌMA",
+      300,
+      120,
+      style,
+    );
+    expect(
+      resolveInlineEditorLineBoxes({
+        text: "سلام KŌMA",
+        bbox: [0, 0, 300, 120],
+        layout: mixedLine,
+        style,
+      }),
+    ).toEqual([]);
   });
 
   it("registers Persian target language, Hy-MT3 fa support, and bundled Vazirmatn font", () => {
