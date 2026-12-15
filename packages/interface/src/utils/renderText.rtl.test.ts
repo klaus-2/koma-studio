@@ -299,6 +299,55 @@ describe("Persian and RTL typography support", () => {
     expect((byText.get("سلام") ?? 0) > (byText.get("world") ?? 0)).toBe(true);
     expect((byText.get("world") ?? 0) > (byText.get("Hello") ?? 0)).toBe(true);
     expect((byText.get("Hello") ?? 0) > (byText.get("دنیا") ?? 0)).toBe(true);
+
+    const defBoldMock = createMockCanvasContext();
+    const defBoldText = "سلام ABC DEF";
+    const defBoldLayout = computeRenderTextLayout(
+      defBoldMock.ctx,
+      defBoldText,
+      400,
+      120,
+      ltrStyle,
+      undefined,
+      [{ start: 9, end: 12, style: { bold: true } }],
+    );
+    drawRenderedTextInRegion(defBoldMock.ctx, [0, 0, 400, 120], defBoldLayout, ltrStyle);
+    const defBoldByText = new Map(defBoldMock.fillCalls.map((call) => [call.text.trim(), call.x]));
+    expect((defBoldByText.get("سلام") ?? 0) > (defBoldByText.get("DEF") ?? 0)).toBe(true);
+    expect((defBoldByText.get("DEF") ?? 0) > (defBoldByText.get("ABC") ?? 0)).toBe(true);
+
+    const abcBoldMock = createMockCanvasContext();
+    const abcBoldLayout = computeRenderTextLayout(
+      abcBoldMock.ctx,
+      defBoldText,
+      400,
+      120,
+      ltrStyle,
+      undefined,
+      [{ start: 5, end: 8, style: { bold: true } }],
+    );
+    drawRenderedTextInRegion(abcBoldMock.ctx, [0, 0, 400, 120], abcBoldLayout, ltrStyle);
+    const abcBoldByText = new Map(abcBoldMock.fillCalls.map((call) => [call.text.trim(), call.x]));
+    expect((abcBoldByText.get("سلام") ?? 0) > (abcBoldByText.get("DEF") ?? 0)).toBe(true);
+    expect((abcBoldByText.get("DEF") ?? 0) > (abcBoldByText.get("ABC") ?? 0)).toBe(true);
+
+    const splitLtrMock = createMockCanvasContext();
+    const splitLtrLayout = computeRenderTextLayout(
+      splitLtrMock.ctx,
+      defBoldText,
+      400,
+      120,
+      ltrStyle,
+      undefined,
+      [
+        { start: 5, end: 8, style: { bold: true } },
+        { start: 9, end: 12, style: { italic: true } },
+      ],
+    );
+    drawRenderedTextInRegion(splitLtrMock.ctx, [0, 0, 400, 120], splitLtrLayout, ltrStyle);
+    const splitLtrByText = new Map(splitLtrMock.fillCalls.map((call) => [call.text.trim(), call.x]));
+    expect((splitLtrByText.get("سلام") ?? 0) > (splitLtrByText.get("DEF") ?? 0)).toBe(true);
+    expect((splitLtrByText.get("DEF") ?? 0) > (splitLtrByText.get("ABC") ?? 0)).toBe(true);
   });
 
   it("resolves paragraph direction independently across mixed multi-paragraph text", () => {
@@ -434,21 +483,23 @@ describe("Persian and RTL typography support", () => {
       }),
     ).toEqual([]);
 
-    const mixedLine = computeRenderTextLayout(
-      ctx,
-      "سلام KŌMA",
-      300,
-      120,
-      style,
-    );
-    expect(
-      resolveInlineEditorLineBoxes({
-        text: "سلام KŌMA",
-        bbox: [0, 0, 300, 120],
-        layout: mixedLine,
+    for (const mixedSample of ["سلام KŌMA", "سلام 123", "سلام ۱۲۳"]) {
+      const mixedLine = computeRenderTextLayout(
+        ctx,
+        mixedSample,
+        300,
+        120,
         style,
-      }),
-    ).toEqual([]);
+      );
+      expect(
+        resolveInlineEditorLineBoxes({
+          text: mixedSample,
+          bbox: [0, 0, 300, 120],
+          layout: mixedLine,
+          style,
+        }),
+      ).toEqual([]);
+    }
   });
 
   it("registers Persian target language, Hy-MT3 fa support, and bundled Vazirmatn font", () => {

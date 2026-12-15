@@ -26,6 +26,7 @@ import {
   applyCanvasTextDirection,
   orderRtlStyledSegments,
   resolveTextDirection,
+  splitTextByBidiRuns,
   type ResolvedCanvasTextDirection,
 } from "./renderText.direction";
 import {
@@ -602,7 +603,39 @@ export const drawRenderedTextInRegion = (
         } else if (style.alignment === "right") {
           cursorX = localX1 + placement.x + placement.availableWidth;
         }
-        orderRtlStyledSegments(segments).forEach((segment) => {
+        const directedSegments =
+          segments.length <= 1
+            ? segments.map((segment) => ({
+                ...segment,
+                runDirection: lineDirection,
+              }))
+            : segments.flatMap((segment) => {
+                const runs = splitTextByBidiRuns(segment.text, "rtl");
+                if (runs.length <= 1) {
+                  const runDirection: ResolvedCanvasTextDirection =
+                    runs[0]?.direction ?? "rtl";
+                  return [
+                    {
+                      ...segment,
+                      runDirection,
+                    },
+                  ];
+                }
+                ctx.save();
+                ctx.font = buildCanvasFont(segment.style, segment.style.fontSize);
+                const pieces = runs.map((run) => {
+                  applyCanvasTextDirection(ctx, run.direction);
+                  return {
+                    text: run.text,
+                    style: segment.style,
+                    measuredWidth: ctx.measureText(run.text).width,
+                    runDirection: run.direction,
+                  };
+                });
+                ctx.restore();
+                return pieces;
+              });
+        orderRtlStyledSegments(directedSegments).forEach((segment) => {
           drawStyledSegment(
             ctx,
             segment,
@@ -616,7 +649,7 @@ export const drawRenderedTextInRegion = (
             "top",
             lineThickness,
             true,
-            "rtl",
+            segment.runDirection,
           );
           cursorX -= segment.measuredWidth;
         });
