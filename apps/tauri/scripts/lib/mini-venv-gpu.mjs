@@ -80,5 +80,138 @@ export const isPackageInstalled = ({ pythonPath, name, spawnSync }) => {
     return !result.error && result.status === 0;
 };
 
-/** Maintained CUDA wheel index for torch on Windows (Pascal-era GPUs included). */
+/**
+ * CUDA 13 wheel index for modern NVIDIA GPUs (Turing and newer, plus Blackwell).
+ * Pascal-era cards are not supported here: they use {@link TORCH_CUDA_LEGACY_INDEX_URL}.
+ */
 export const TORCH_CUDA_INDEX_URL = "https://download.pytorch.org/whl/cu130";
+
+/** CUDA 11.8 wheel index for the `nvidia-cuda-legacy` profile (Pascal-era GPUs). */
+export const TORCH_CUDA_LEGACY_INDEX_URL = "https://download.pytorch.org/whl/cu118";
+
+/** Pinned CUDA 13 wheel specs for the modern NVIDIA profiles. */
+export const TORCH_CUDA_SPECS = Object.freeze(["torch==2.14.1", "torchvision==0.29.1"]);
+
+/** Unpinned specs: the legacy index only carries the cu118 build line. */
+export const TORCH_CUDA_LEGACY_SPECS = Object.freeze(["torch", "torchvision"]);
+
+/** Modern NVIDIA profiles that install the pinned CUDA 13 stack. */
+const MODERN_CUDA_PROFILES = new Set(["nvidia-cuda", "nvidia-tensorrt"]);
+
+/**
+ * The PyTorch wheel index a Windows CUDA-profile install must use, or `null`
+ * when the profile does not override PyPI.
+ *
+ * @param {string | null | undefined} profile
+ * @returns {string | null}
+ */
+export const torchIndexUrlForProfile = (profile) => {
+    if (profile === "nvidia-cuda-legacy") return TORCH_CUDA_LEGACY_INDEX_URL;
+    if (typeof profile === "string" && MODERN_CUDA_PROFILES.has(profile)) {
+        return TORCH_CUDA_INDEX_URL;
+    }
+    return null;
+};
+
+/**
+ * The torch/torchvision specs a profile installs.
+ *
+ * Profiles without their own CUDA index keep the unpinned legacy specs, which
+ * is what the requirements files pin for them.
+ *
+ * @param {string | null | undefined} profile
+ * @returns {readonly string[]}
+ */
+export const torchInstallSpecsForProfile = (profile) => {
+    if (typeof profile === "string" && MODERN_CUDA_PROFILES.has(profile)) {
+        return TORCH_CUDA_SPECS;
+    }
+    return TORCH_CUDA_LEGACY_SPECS;
+};
+
+/**
+ * The `torch.version.cuda` major a profile's wheel must report (`"11."`,
+ * `"13."`), or `""` when the profile has no CUDA torch requirement.
+ *
+ * @param {string | null | undefined} profile
+ * @returns {string}
+ */
+const torchCudaMajorPrefixForProfile = (profile) => {
+    if (profile === "nvidia-cuda-legacy") return "11.";
+    if (typeof profile === "string" && MODERN_CUDA_PROFILES.has(profile)) return "13.";
+    return "";
+};
+
+/**
+ * Whether an installed torch reports the CUDA major its profile requires.
+ *
+ * An empty or non-string reading (torch missing, CPU-only, or a query that
+ * failed) never matches, so the caller reinstalls instead of trusting it.
+ *
+ * @param {string | null | undefined} profile
+ * @param {unknown} torchCuda
+ * @returns {boolean}
+ */
+export const torchCudaVersionMatchesProfile = (profile, torchCuda) => {
+    const prefix = torchCudaMajorPrefixForProfile(profile);
+    return prefix !== "" && typeof torchCuda === "string" && torchCuda.startsWith(prefix);
+};
+
+/**
+ * Python appended to the import probe that rejects a torch whose
+ * `torch.version.cuda` major disagrees with the profile. Other profiles get
+ * the empty string, so the probe stays exactly the CUDA-provider assertion.
+ *
+ * @param {string | null | undefined} profile
+ * @returns {string}
+ */
+export const torchCudaProbeSnippetForProfile = (profile) => {
+    const prefix = torchCudaMajorPrefixForProfile(profile);
+    if (prefix === "") return "";
+    return `
+torch_cuda = getattr(torch, "version", None) and torch.version.cuda or ""
+if not str(torch_cuda).startswith(${JSON.stringify(prefix)}):
+    raise SystemExit("torch CUDA " + repr(torch_cuda) + " does not match profile ${profile} (expected ${prefix}x)")`;
+};
+
+/** pip flags that keep a multi-GB wheel download alive past the 15 s default. */
+export const PIP_DOWNLOAD_ARGS = Object.freeze(["--timeout", "120", "--retries", "10"]);
+
+/** Outer attempts around one pip invocation, mirroring the backend provisioner. */
+export const PIP_INSTALL_MAX_ATTEMPTS = 3;
+
+/**
+ * Run `fn` up to `maxAttempts` times, waiting `min(20 s, baseDelayMs * attempt)`
+ * between failures — the same linear backoff the backend provisioner uses.
+ *
+ * The last error is rethrown unchanged once the attempts run out, and a
+ * non-positive `maxAttempts` fails before the first call instead of looping.
+ *
+ * @template T
+ * @param {{ maxAttempts?: number, baseDelayMs?: number, sleep: (ms: number) => void, onRetry?: (info: { attempt: number, delayMs: number, error: unknown }) => void, fn: () => T }} options
+ * @returns {T}
+ */
+export const runWithRetries = ({
+    maxAttempts = PIP_INSTALL_MAX_ATTEMPTS,
+    baseDelayMs = 5000,
+    sleep,
+    onRetry,
+    fn,
+}) => {
+    if (!(maxAttempts >= 1)) {
+        throw new Error(`runWithRetries needs at least one attempt, got ${maxAttempts}`);
+    }
+    let lastError;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+            return fn();
+        } catch (error) {
+            lastError = error;
+            if (attempt === maxAttempts) break;
+            const delayMs = Math.min(20_000, baseDelayMs * attempt);
+            if (onRetry) onRetry({ attempt, delayMs, error });
+            sleep(delayMs);
+        }
+    }
+    throw lastError;
+};

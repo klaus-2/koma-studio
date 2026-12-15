@@ -41,7 +41,7 @@ pub(crate) use command_spec::embedded_mini_backend_enabled;
 use command_spec::{
     NO_RUNTIME_INSTALLED_SOURCE, PROVISIONING_POLL_INTERVAL, PROVISIONING_WAIT,
     mini_venv_provisioning, path_to_string, resolve_mini_backend_command,
-    resolve_sidecar_resource_env_pairs,
+    resolve_sidecar_resource_env_pairs, wait_for_dev_venv_provisioning,
 };
 #[cfg(test)]
 use command_spec::{REQUIRED_SIDECAR_MODULES, mini_venv_can_serve};
@@ -123,6 +123,11 @@ fn start_failure_patch(error: &StartFailure) -> Option<MiniBackendRuntimePatch> 
         last_error: Some(Some(error.message.clone())),
         status_message: Some(Some(error.message.clone())),
         progress: Some(None),
+        // Nothing spawned, so no previous attempt's counters or post-mortem may survive.
+        attempt: Some(0),
+        max_attempts: Some(0),
+        exit_code: Some(None),
+        crash_log_path: Some(None),
         ..Default::default()
     })
 }
@@ -468,17 +473,13 @@ async fn start_mini_backend_inner<R: Runtime + 'static>(
                     return Err(SpawnStepError::Skipped(StartOutcome::NoRuntime));
                 }
 
-                let deadline = std::time::Instant::now() + PROVISIONING_WAIT;
-                while mini_venv_provisioning(&command_spec.program) {
-                    if std::time::Instant::now() >= deadline {
-                        log::warn!(
-                            "mini-backend: dependency install still running after {} minutes; starting anyway",
-                            PROVISIONING_WAIT.as_secs() / 60
-                        );
-                        break;
-                    }
-                    tokio::time::sleep(PROVISIONING_POLL_INTERVAL).await;
-                }
+                wait_for_dev_venv_provisioning(
+                    &command_spec.program,
+                    PROVISIONING_WAIT,
+                    PROVISIONING_POLL_INTERVAL,
+                )
+                .await
+                .map_err(|message| SpawnStepError::PrepareFailed(StartFailure::raw(message)))?;
             }
 
             let app_data_dir = app

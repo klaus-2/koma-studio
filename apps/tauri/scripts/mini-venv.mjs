@@ -43,12 +43,18 @@ import {
 } from "./lib/hardware-profiles.mjs";
 import {
   CUDA_PROVIDER_PROBE_SNIPPET,
-  TORCH_CUDA_INDEX_URL,
+  PIP_DOWNLOAD_ARGS,
+  PIP_INSTALL_MAX_ATTEMPTS,
   conflictingOnnxruntimeVariant,
   isPackageInstalled,
   onnxruntimeVariantOf,
   requiresNvidiaProviderProbe,
   resolveOnnxruntimeRequirement,
+  runWithRetries,
+  torchCudaProbeSnippetForProfile,
+  torchCudaVersionMatchesProfile,
+  torchIndexUrlForProfile,
+  torchInstallSpecsForProfile,
   withoutTorchLines,
 } from "./lib/mini-venv-gpu.mjs";
 import {
@@ -77,7 +83,7 @@ const stampPath = path.join(venvDir, ".koma-install-stamp.json");
 // this lock to wait instead of spawning a sidecar that is doomed to crash.
 const provisioningLockPath = path.join(venvDir, ".koma-provisioning.json");
 
-const QUERY_MODULES = ["fastapi", "onnxruntime", "torch", "cv2"];
+const QUERY_MODULES = ["psutil", "uvicorn", "fastapi", "onnxruntime", "torch", "cv2"];
 // A `cv2` directory that lost its `__init__.py` still imports as a namespace
 // package and only fails at the first attribute read — which happens at import
 // time in routers/enhance.py (IMWRITE_WEBP_QUALITY), so the sidecar dies on
@@ -120,8 +126,9 @@ const requirementsPath = path.join(rootDir, "..", "..", "packages", "mini-backen
 // import a CPU-only runtime while its GPU dist-info still looks installed —
 // the exact state that silently strips the CUDA provider from a CUDA-profile
 // venv. NVIDIA profiles therefore assert the provider, not just the import.
+const cudaVersionProbe = isWindows ? torchCudaProbeSnippetForProfile(activeProfile) : "";
 const queryProbe = requiresNvidiaProviderProbe(activeProfile)
-  ? `${QUERY_PROBE}${CUDA_PROVIDER_PROBE_SNIPPET}`
+  ? `${QUERY_PROBE}${CUDA_PROVIDER_PROBE_SNIPPET}${cudaVersionProbe}`
   : QUERY_PROBE;
 
 /** Maintainer-published index of prebuilt CPU wheels for llama-cpp-python. */
@@ -338,6 +345,39 @@ const run = (command, args, label) => {
   }
 };
 
+/**
+ * Block the current thread for `ms` without spinning.
+ *
+ * The bootstrap stays synchronous end to end, so the download retry cannot
+ * await; Atomics.wait parks the thread the way the backend provisioner's
+ * asyncio.sleep does between its own attempts.
+ */
+const sleepSync = (ms) => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+
+/**
+ * Run one pip invocation, repeating it when the download fails in transit.
+ *
+ * pip's own `--retries` only covers its per-request timeouts; a wheel host
+ * that dies mid-body still kills the whole invocation, which is what emptied
+ * `.venv-mini` on the GTX 1050 Ti host.
+ */
+const runPipWithRetries = (args, label) => {
+  runWithRetries({
+    maxAttempts: PIP_INSTALL_MAX_ATTEMPTS,
+    sleep: sleepSync,
+    onRetry: ({ attempt, delayMs, error }) => {
+      const reason = error instanceof Error ? error.message : String(error);
+      console.warn(
+        `▸ warning: ${label} failed (${reason}); retrying in ${delayMs / 1000}s ` +
+        `(attempt ${attempt + 1}/${PIP_INSTALL_MAX_ATTEMPTS})`,
+      );
+    },
+    fn: () => run(venvPython, args, label),
+  });
+};
+
 const probe = (command, args) => {
   const result = spawnSync(command, args, { stdio: "ignore" });
   return !result.error && result.status === 0;
@@ -477,18 +517,26 @@ const installRequirements = () => {
       { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", timeout: QUERY_TIMEOUT_MS },
     );
     const torchCuda = torchQuery.status === 0 ? (torchQuery.stdout ?? "").trim() : "";
-    if (torchCuda === "") {
+    if (!torchCudaVersionMatchesProfile(activeProfile, torchCuda)) {
+      const torchIndexUrl = torchIndexUrlForProfile(activeProfile);
+      const torchSpecs = torchInstallSpecsForProfile(activeProfile);
+      if (torchIndexUrl === null) {
+        throw new Error(
+          `profile "${activeProfile}" needs a CUDA torch on Windows but has no PyTorch wheel index`,
+        );
+      }
       console.log(
-        `▸ installing torch with CUDA support from ${TORCH_CUDA_INDEX_URL} (PyPI Windows wheels are CPU-only)`,
+        `▸ installing torch with CUDA support for profile "${activeProfile}" from ${torchIndexUrl} ` +
+        "(PyPI Windows wheels are CPU-only)",
       );
-      run(
-        venvPython,
+      runPipWithRetries(
         [
           "-m", "pip", "install",
           "--cache-dir", pipCache,
-          "--index-url", TORCH_CUDA_INDEX_URL,
+          ...PIP_DOWNLOAD_ARGS,
+          "--index-url", torchIndexUrl,
           "--force-reinstall",
-          "torch", "torchvision",
+          ...torchSpecs,
         ],
         "torch CUDA install",
       );
@@ -530,6 +578,7 @@ const installRequirements = () => {
       [
         "-m", "pip", "install",
         "--cache-dir", pipCache,
+        ...PIP_DOWNLOAD_ARGS,
         "--force-reinstall", "--no-deps",
         onnxruntimeRequirement,
       ],
@@ -558,6 +607,7 @@ const installRequirements = () => {
         "install",
         "--cache-dir",
         pipCache,
+        ...PIP_DOWNLOAD_ARGS,
         "--extra-index-url",
         LLAMA_WHEEL_INDEX,
         llamaSpec,
@@ -574,8 +624,7 @@ const installRequirements = () => {
     }
   }
 
-  run(
-    venvPython,
+  runPipWithRetries(
     [
       "-m",
       "pip",
@@ -584,6 +633,7 @@ const installRequirements = () => {
       // re-provision after a requirements bump does not re-download every wheel.
       "--cache-dir",
       pipCache,
+      ...PIP_DOWNLOAD_ARGS,
       "-r",
       pipRequirementsPath,
     ],

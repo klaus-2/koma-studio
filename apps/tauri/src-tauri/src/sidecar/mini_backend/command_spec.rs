@@ -25,7 +25,7 @@ pub(crate) const PROVISIONING_LOCK_FILE: &str = ".koma-provisioning.json";
 pub(crate) const PROVISIONING_WAIT: Duration = Duration::from_secs(90 * 60);
 pub(crate) const PROVISIONING_POLL_INTERVAL: Duration = Duration::from_secs(2);
 pub(crate) const REQUIRED_SIDECAR_MODULES: &str = concat!(
-    "import uvicorn, fastapi, PIL, cv2; ",
+    "import psutil, uvicorn, fastapi, PIL, cv2; ",
     "assert hasattr(cv2, 'imencode'), 'cv2 has no native module (conflicting opencv distributions?)'",
 );
 
@@ -70,7 +70,7 @@ pub(crate) fn resolve_mini_backend_command<R: Runtime>(
         let project_root = resolve_project_root()?;
         let backend_root = project_root.join("packages").join("mini-backend");
         let app_root = project_root.join("apps").join("tauri");
-        let runtime = resolve_dev_python_runtime(&requested_profile, &app_root);
+        let runtime = resolve_dev_python_runtime(&requested_profile, &app_root)?;
         let app_path = backend_root.join("app.py");
         return Ok(MiniBackendCommandSpec {
             program: runtime.0,
@@ -310,26 +310,68 @@ pub(crate) fn embedded_mini_backend_enabled() -> bool {
     )
 }
 
-fn resolve_dev_python_runtime(profile: &str, cwd: &Path) -> (PathBuf, Vec<String>) {
-    if let Ok(override_path) = env::var("MINI_BACKEND_PYTHON") {
+fn resolve_dev_python_runtime(profile: &str, cwd: &Path) -> Result<(PathBuf, Vec<String>), String> {
+    resolve_dev_python_runtime_with(
+        profile,
+        cwd,
+        env::var("MINI_BACKEND_PYTHON").ok(),
+        |python| python.exists(),
+        mini_venv_provisioning,
+        mini_venv_can_serve,
+        external_storage_root(),
+    )
+}
+
+/// Why a `.venv-mini` interpreter cannot be spawned, and the two commands that
+/// repair it. Shown once, before any spawn, instead of a crash loop.
+fn dev_venv_unusable_message(python: &Path) -> String {
+    format!(
+        "mini-backend: {} exists but cannot run `{}` — the dev virtualenv is incomplete or its \
+         provisioning failed. Nothing was started. Rebuild it with \
+         `bun --cwd apps/tauri run mini:repair` (`bun --cwd apps/tauri run mini:install-deps` \
+         also repairs it, but keeps the venv).",
+        python.display(),
+        REQUIRED_SIDECAR_MODULES
+    )
+}
+
+/// The dev interpreter, chosen without touching the process environment so the
+/// decision can be tested: an override wins, a venv mid-provisioning is returned
+/// for the caller to wait on, a servable venv is used, and a venv that can do
+/// neither is refused instead of spawned.
+fn resolve_dev_python_runtime_with(
+    profile: &str,
+    cwd: &Path,
+    python_override: Option<String>,
+    interpreter_exists: impl Fn(&Path) -> bool,
+    is_provisioning: impl Fn(&Path) -> bool,
+    can_serve: impl Fn(&Path) -> bool,
+    storage_root: Option<PathBuf>,
+) -> Result<(PathBuf, Vec<String>), String> {
+    if let Some(override_path) = python_override {
         let trimmed = override_path.trim();
         if !trimmed.is_empty() {
-            return (PathBuf::from(trimmed), Vec::new());
+            return Ok((PathBuf::from(trimmed), Vec::new()));
         }
     }
-    for candidate in dev_python_candidates(profile, cwd) {
-        if candidate.exists() {
-            if !mini_venv_provisioning(&candidate) && !mini_venv_can_serve(&candidate) {
-                log::warn!(
-                    "mini-backend: {} exists but cannot run `{}`; the sidecar will likely \
-                     fail to start. Rebuild it with `bun run mini:repair` \
-                     (`bun run mini:install-deps` also repairs it, but keeps the venv).",
-                    candidate.display(),
-                    REQUIRED_SIDECAR_MODULES
-                );
+    let mut broken: Option<PathBuf> = None;
+    for candidate in dev_python_candidates_with(profile, cwd, storage_root.as_deref()) {
+        if interpreter_exists(&candidate) {
+            if is_provisioning(&candidate) || can_serve(&candidate) {
+                return Ok((candidate, Vec::new()));
             }
-            return (candidate, Vec::new());
+            log::warn!(
+                "mini-backend: {} exists but cannot run `{}`; looking for another dev interpreter",
+                candidate.display(),
+                REQUIRED_SIDECAR_MODULES
+            );
+            if broken.is_none() {
+                broken = Some(candidate);
+            }
         }
+    }
+    if let Some(broken) = broken {
+        return Err(dev_venv_unusable_message(&broken));
     }
     log::warn!(
         "mini-backend: no `.venv-mini` virtualenv found under {}; falling back to the system \
@@ -337,11 +379,91 @@ fn resolve_dev_python_runtime(profile: &str, cwd: &Path) -> (PathBuf, Vec<String
          or set MINI_BACKEND_PYTHON.",
         cwd.display()
     );
-    if cfg!(windows) {
+    Ok(if cfg!(windows) {
         (PathBuf::from("py"), vec!["-3.12".to_string()])
     } else {
         (PathBuf::from("python3.12"), Vec::new())
+    })
+}
+
+/// Poll the provisioning lock, then refuse to continue when the interpreter the
+/// lock guarded still cannot serve. A lock that vanishes because `mini:ensure`
+/// failed must stop startup here, not spawn the empty venv it left behind.
+pub(crate) async fn wait_for_dev_venv_provisioning(
+    python: &Path,
+    timeout: Duration,
+    poll_interval: Duration,
+) -> Result<(), String> {
+    let program = python.to_path_buf();
+    wait_for_dev_venv_provisioning_with(
+        &program,
+        timeout,
+        poll_interval,
+        |candidate| {
+            let candidate = candidate.to_path_buf();
+            async move {
+                tauri::async_runtime::spawn_blocking(move || mini_venv_provisioning(&candidate))
+                    .await
+                    .unwrap_or(false)
+            }
+        },
+        |candidate| {
+            let candidate = candidate.to_path_buf();
+            async move {
+                tauri::async_runtime::spawn_blocking(move || mini_venv_can_serve(&candidate))
+                    .await
+                    .unwrap_or(false)
+            }
+        },
+        tokio::time::sleep,
+    )
+    .await
+}
+
+async fn wait_for_dev_venv_provisioning_with<
+    FProvisioning,
+    FutProvisioning,
+    FCanServe,
+    FutCanServe,
+    FSleep,
+    FutSleep,
+>(
+    python: &Path,
+    timeout: Duration,
+    poll_interval: Duration,
+    mut is_provisioning: FProvisioning,
+    mut can_serve: FCanServe,
+    mut sleep: FSleep,
+) -> Result<(), String>
+where
+    FProvisioning: FnMut(&Path) -> FutProvisioning,
+    FutProvisioning: std::future::Future<Output = bool>,
+    FCanServe: FnMut(&Path) -> FutCanServe,
+    FutCanServe: std::future::Future<Output = bool>,
+    FSleep: FnMut(Duration) -> FutSleep,
+    FutSleep: std::future::Future<Output = ()>,
+{
+    let deadline = std::time::Instant::now() + timeout;
+    let mut polls = 0usize;
+    while is_provisioning(python).await {
+        polls += 1;
+        if std::time::Instant::now() >= deadline {
+            log::warn!(
+                "mini-backend: dependency install still running after {} minutes; checking whether it can serve",
+                timeout.as_secs() / 60
+            );
+            break;
+        }
+        sleep(poll_interval).await;
     }
+    if !can_serve(python).await {
+        log::error!(
+            "mini-backend: provisioning ended after {polls} poll(s) and {} still cannot serve; refusing to spawn it",
+            python.display()
+        );
+        return Err(dev_venv_unusable_message(python));
+    }
+    Ok(())
 }
 
 fn external_storage_root() -> Option<PathBuf> {
@@ -354,11 +476,15 @@ fn external_storage_root() -> Option<PathBuf> {
     }
 }
 
-fn dev_python_candidates(profile: &str, cwd: &Path) -> Vec<PathBuf> {
+fn dev_python_candidates_with(
+    profile: &str,
+    cwd: &Path,
+    storage_root: Option<&Path>,
+) -> Vec<PathBuf> {
     let profile_key = profile.replace(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-', "-");
     if cfg!(windows) {
         let mut candidates: Vec<PathBuf> = Vec::new();
-        if let Some(root) = external_storage_root() {
+        if let Some(root) = storage_root {
             candidates.push(
                 root.join(format!(".venv-mini-{profile_key}"))
                     .join("Scripts")
@@ -375,7 +501,7 @@ fn dev_python_candidates(profile: &str, cwd: &Path) -> Vec<PathBuf> {
     }
 
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(root) = external_storage_root() {
+    if let Some(root) = storage_root {
         candidates.push(
             root.join(format!(".venv-mini-{profile_key}"))
                 .join("bin")
@@ -442,4 +568,180 @@ pub(crate) fn resolve_sidecar_resource_env_pairs<R: Runtime>(
 
 pub(crate) fn path_to_string(path: &Path) -> String {
     path.to_string_lossy().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dev_python(root: &std::path::Path, name: &str) -> PathBuf {
+        let python = root
+            .join(name)
+            .join(if cfg!(windows) { "Scripts" } else { "bin" })
+            .join(if cfg!(windows) {
+                "python.exe"
+            } else {
+                "python"
+            });
+        std::fs::create_dir_all(python.parent().expect("python parent")).expect("venv layout");
+        std::fs::write(&python, b"fake").expect("python file");
+        python
+    }
+
+    /// Resolution driven entirely by the closures, so no real interpreter runs.
+    fn resolve(
+        cwd: &Path,
+        exists: &[&Path],
+        provisioning: &[&Path],
+        serving: &[&Path],
+    ) -> Result<(PathBuf, Vec<String>), String> {
+        resolve_dev_python_runtime_with(
+            "nvidia-cuda-legacy",
+            cwd,
+            None,
+            |python| exists.contains(&python),
+            |python| provisioning.contains(&python),
+            |python| serving.contains(&python),
+            None,
+        )
+    }
+
+    #[test]
+    fn required_sidecar_modules_probe_psutil() {
+        for module in ["psutil", "uvicorn", "fastapi", "PIL", "cv2"] {
+            assert!(
+                REQUIRED_SIDECAR_MODULES.contains(module),
+                "{module} is imported by app.py but not probed before startup"
+            );
+        }
+        assert!(REQUIRED_SIDECAR_MODULES.contains("hasattr(cv2, 'imencode')"));
+    }
+
+    #[test]
+    fn dev_runtime_waits_on_a_venv_still_provisioning() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let python = dev_python(temp.path(), ".venv-mini");
+        let (chosen, args) = resolve(temp.path(), &[&python], &[&python], &[])
+            .expect("a provisioning venv is returned so the caller can wait");
+        assert_eq!(chosen, python);
+        assert!(args.is_empty());
+    }
+
+    #[test]
+    fn dev_runtime_refuses_a_venv_that_cannot_serve() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let python = dev_python(temp.path(), ".venv-mini");
+        let error = resolve(temp.path(), &[&python], &[], &[])
+            .expect_err("a finished but unusable venv must not be spawned");
+        assert!(error.contains(&python.display().to_string()), "{error}");
+        assert!(
+            error.contains("bun --cwd apps/tauri run mini:repair"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn dev_runtime_skips_a_broken_venv_for_a_servable_one() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let broken = dev_python(temp.path(), ".venv-mini-nvidia-cuda-legacy");
+        let serving = dev_python(temp.path(), ".venv-mini");
+        let (chosen, _) = resolve(temp.path(), &[&broken, &serving], &[], &[&serving])
+            .expect("the servable candidate wins");
+        assert_eq!(chosen, serving);
+    }
+
+    #[test]
+    fn dev_runtime_falls_back_to_system_python_when_no_venv_exists() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (program, args) = resolve(temp.path(), &[], &[], &[]).expect("system fallback");
+        if cfg!(windows) {
+            assert_eq!(
+                (program, args),
+                (PathBuf::from("py"), vec!["-3.12".to_string()])
+            );
+        } else {
+            assert_eq!((program, args), (PathBuf::from("python3.12"), Vec::new()));
+        }
+    }
+
+    #[test]
+    fn dev_runtime_honors_an_explicit_interpreter_override() {
+        let (program, args) = resolve_dev_python_runtime_with(
+            "cpu",
+            Path::new("."),
+            Some("  D:\\py\\python.exe  ".to_string()),
+            |_| panic!("an override never inspects candidates"),
+            |_| panic!("an override never inspects candidates"),
+            |_| panic!("an override never inspects candidates"),
+            None,
+        )
+        .expect("override");
+        assert_eq!(program, PathBuf::from("D:\\py\\python.exe"));
+        assert!(args.is_empty());
+    }
+
+    #[test]
+    fn provisioning_wait_accepts_a_venv_that_can_serve_once_the_lock_clears() {
+        let python = PathBuf::from(".venv-mini")
+            .join("Scripts")
+            .join("python.exe");
+        let polls = std::cell::Cell::new(0u32);
+        tauri::async_runtime::block_on(wait_for_dev_venv_provisioning_with(
+            &python,
+            Duration::from_secs(10),
+            Duration::from_millis(1),
+            |_| {
+                let attempt = polls.get();
+                polls.set(attempt + 1);
+                async move { attempt == 0 }
+            },
+            |_| async { true },
+            |_| async {},
+        ))
+        .expect("a servable venv may start");
+        assert_eq!(polls.get(), 2);
+    }
+
+    #[test]
+    fn provisioning_wait_refuses_a_venv_left_unusable_by_a_failed_install() {
+        let python = PathBuf::from(".venv-mini")
+            .join("Scripts")
+            .join("python.exe");
+        let polls = std::cell::Cell::new(0u32);
+        let error = tauri::async_runtime::block_on(wait_for_dev_venv_provisioning_with(
+            &python,
+            Duration::from_secs(10),
+            Duration::from_millis(1),
+            |_| {
+                let attempt = polls.get();
+                polls.set(attempt + 1);
+                async move { attempt == 0 }
+            },
+            |_| async { false },
+            |_| async {},
+        ))
+        .expect_err("a failed install must not be spawned");
+        assert!(
+            error.contains("bun --cwd apps/tauri run mini:repair"),
+            "{error}"
+        );
+        assert_eq!(polls.get(), 2);
+    }
+
+    #[test]
+    fn provisioning_wait_refuses_a_venv_that_still_cannot_serve_at_timeout() {
+        let python = PathBuf::from(".venv-mini")
+            .join("Scripts")
+            .join("python.exe");
+        let error = tauri::async_runtime::block_on(wait_for_dev_venv_provisioning_with(
+            &python,
+            Duration::ZERO,
+            Duration::ZERO,
+            |_| async { true },
+            |_| async { false },
+            |_| async {},
+        ))
+        .expect_err("timing out on an unusable venv must not spawn it");
+        assert!(error.contains(&python.display().to_string()), "{error}");
+    }
 }
