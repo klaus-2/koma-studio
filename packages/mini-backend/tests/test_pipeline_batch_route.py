@@ -322,6 +322,34 @@ class PipelineBatchRouteTests(unittest.TestCase):
         )
         return stack
 
+    def test_pipeline_options_lists_all_languages_in_both_directions(self) -> None:
+        manifest = set(
+            "af am ar ast az ba be bg bn bo br bs ca ceb cs cy da de el en es et fa ff fi fr fy "
+            "ga gd gl gu ha he hi hr ht hu hy id ig ilo is it ja jv ka kk km kn ko lb lg ln lo "
+            "lt lv mg mk ml mn mr ms my ne nl no ns oc or pa pl ps pt pt-br ro ru sd si sk sl "
+            "so sq sr ss su sv sw ta te th tl tn tr ug uk ur uz vi wo xh yi yo yue zh zh-cn zh-tw zu".split()
+        )
+        initial = {
+            "source": "ko ja fr zh en ru de nl es it".split(),
+            "target": "en ko ja fr zh-cn zh-tw ru de nl es it tr pl pt pt-br th vi hu id fi ar fa".split(),
+        }
+        response = self.client.get("/pipeline/options")
+        self.assertEqual(response.status_code, 200)
+        languages = response.json()["languages"]
+        for direction, prefix in initial.items():
+            with self.subTest(direction=direction):
+                options = languages[direction]
+                codes = [item["value"] for item in options]
+                self.assertEqual(codes, prefix + sorted(manifest.difference(prefix)))
+                labels = {item["value"]: item["label"] for item in options}
+                self.assertEqual(len(set(labels.values())), 107)
+                self.assertTrue(all(label.strip() and label != code for code, label in labels.items()))
+                self.assertEqual(labels["no"], "Norwegian")
+                self.assertEqual(labels["ns"], "Northern Sotho")
+                self.assertEqual(labels["yue"], "Cantonese")
+                self.assertEqual(labels["zh"], "Chinese")
+                self.assertEqual(labels["pt-br"], "Brazilian Portuguese")
+
     def test_batch_with_clean_returns_zip_with_report_and_images(self) -> None:
         files = [
             ("files", ("page1.png", _png_bytes(20), "image/png")),
