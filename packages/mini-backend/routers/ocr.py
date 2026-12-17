@@ -53,6 +53,7 @@ from schemas.ocr import (
 )
 from services.cloud_ocr import recognize_text_regions as recognize_text_regions_cloud
 from services.device_fallback import ExecutionError, run_with_cpu_fallback
+from services.hibi_ocr import HibiRemoteOcrError
 
 router = APIRouter(tags=["ocr"])
 logger = logging.getLogger(__name__)
@@ -176,6 +177,8 @@ async def _recognize_cloud(
             llm_settings=llm_settings,
             custom_llm=custom_llm,
         )
+    except HibiRemoteOcrError as exc:
+        raise HTTPException(status_code=502, detail=exc.message) from exc
     except httpx.HTTPStatusError as exc:
         raise HTTPException(
             status_code=502, detail=f"Cloud OCR failed: {exc.response.text}"
