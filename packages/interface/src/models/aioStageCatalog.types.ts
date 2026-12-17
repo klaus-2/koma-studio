@@ -1,4 +1,4 @@
-import type { TranslationKey } from '@/i18n/messages';
+import type { commonMessages } from '@/i18n/langs/en/common';
 import type { AioStageKey } from '@/types/aioModelPresets';
 import type { LlmCapabilities } from '@/utils/customLlm';
 
@@ -8,6 +8,7 @@ export interface AioStageOption {
   device: string;
   use_case: string;
   languages?: string[];
+  supportsAutoSource?: boolean;
   available: boolean;
   implemented: boolean;
   /** Declared free-VRAM floor in GB (absent = undeclared by the backend). */
@@ -25,11 +26,13 @@ export interface AioStageOption {
   llm_capabilities?: LlmCapabilities;
 }
 
-export interface AioLanguageOption {
-  value: string;
-  /** i18n key (aioStage.lang.*) — translated at the render site only. */
-  label: TranslationKey;
-}
+type LanguageLabel = Extract<keyof typeof commonMessages, `aioStage.lang.${string}`>;
+
+export type AioLanguageOption = {
+  [Label in LanguageLabel]: Label extends `aioStage.lang.${infer Code}`
+    ? { value: Lowercase<Code>; label: Label }
+    : never;
+}[LanguageLabel];
 
 export interface AioDeviceInfo {
   name: string;

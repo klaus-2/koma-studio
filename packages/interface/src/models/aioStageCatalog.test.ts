@@ -8,12 +8,14 @@ import {
   mergeStageOptions,
   ocrStageOptionSupportsLanguage,
   parseTranslationServiceAvailability,
+  SOURCE_LANGUAGE_OPTIONS,
+  TARGET_LANGUAGE_OPTIONS,
 } from '@/models/aioStageCatalog';
 import type {
   AioStageOption,
   LocalModelEntries,
 } from '@/models/aioStageCatalog';
-import { getTranslationModelById } from '@/models/translation-models-registry';
+import { getTranslationModelById, TRANSLATION_MODELS_REGISTRY } from '@/models/translation-models-registry';
 import type { ModelInstallState } from '@/models/types';
 
 const NLLB_LOCAL_IDS = [
@@ -35,6 +37,22 @@ function createOption(
     ...overrides,
   };
 }
+
+describe('AIO language options', () => {
+  it('offers every explicit translation language once in both directions', () => {
+    const codes = new Set(TRANSLATION_MODELS_REGISTRY.flatMap((model) => [
+      ...model.sourceLanguages, ...model.targetLanguages,
+    ]).filter((code) => code !== '*'));
+    expect(codes.size).toBe(107);
+    for (const options of [SOURCE_LANGUAGE_OPTIONS, TARGET_LANGUAGE_OPTIONS]) {
+      expect(options).toHaveLength(codes.size);
+      expect(new Set(options.map((option) => option.value))).toEqual(codes);
+      for (const option of options) {
+        expect(option.label.toLowerCase()).toBe(`aiostage.lang.${option.value}`);
+      }
+    }
+  });
+});
 
 describe('ocrStageOptionSupportsLanguage', () => {
   it.each([

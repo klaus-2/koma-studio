@@ -10,6 +10,11 @@ import {
   SOURCE_LANGUAGE_OPTIONS,
   TARGET_LANGUAGE_OPTIONS,
 } from '@/models/aioStageCatalog';
+import {
+  DEFAULT_SOURCE_LANGUAGE,
+  DEFAULT_TARGET_LANGUAGE,
+  parseAioLanguage,
+} from '@/models/aioStageCatalog.data';
 import type {
   AioStageOption,
   AioStageOptionMap,
@@ -135,17 +140,8 @@ export function useAioStageCatalogBuild({
     if (mode !== 'aio') return;
 
     try {
-      const nextSourceLanguage = SOURCE_LANGUAGE_OPTIONS.some(
-        (option) => option.value === sourceLanguage,
-      )
-        ? sourceLanguage
-        : (SOURCE_LANGUAGE_OPTIONS[0]?.value ?? 'ja');
-
-      const nextTargetLanguage = TARGET_LANGUAGE_OPTIONS.some(
-        (option) => option.value === targetLanguage,
-      )
-        ? targetLanguage
-        : (TARGET_LANGUAGE_OPTIONS[0]?.value ?? 'en');
+      const nextSourceLanguage = parseAioLanguage(sourceLanguage) ?? DEFAULT_SOURCE_LANGUAGE;
+      const nextTargetLanguage = parseAioLanguage(targetLanguage) ?? DEFAULT_TARGET_LANGUAGE;
 
       const built = buildAioStageCatalog({
         sourceLanguage: nextSourceLanguage,

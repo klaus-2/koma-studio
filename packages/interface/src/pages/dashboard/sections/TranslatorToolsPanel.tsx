@@ -1,8 +1,13 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useI18n } from '../../../i18n';
 import type { AioStageOption } from '../../../models/aioStageCatalog';
-import { SOURCE_LANGUAGE_OPTIONS, TARGET_LANGUAGE_OPTIONS } from '../../../models/aioStageCatalog';
+import {
+  AUTO_SOURCE_LANGUAGE_OPTIONS,
+  DEFAULT_SOURCE_LANGUAGE,
+  SOURCE_LANGUAGE_OPTIONS,
+  TARGET_LANGUAGE_OPTIONS,
+} from '../../../models/aioStageCatalog.data';
 import type { useDashboardModelManager } from '../../../hooks/useDashboardModelManager';
 import { useModelManagerStatusSnapshot } from '../../../hooks/useModelManager';
 import { summarizeInstalledModels } from '../../../models/model-storage';
@@ -61,7 +66,6 @@ interface TranslationModelEntryLike {
 }
 
 interface TranslatorToolsPanelSectionProps {
-  /* ── AIO options memos (multi-store derived; selector candidates in T12) ── */
   translatorAvailableOcrStageOptions: AioStageOption[];
   selectedTranslatorOcrCloudOption: AioStageOption | null;
   selectedOcrStatusText: string | null;
@@ -72,37 +76,26 @@ interface TranslatorToolsPanelSectionProps {
   translatorSelectedLocalTranslationCompatible: boolean;
   selectedTranslatorSfxCleanOption: AioStageOption | null;
 
-  /* ── AIO model selection / model manager hooks (not yet migrated) ── */
   formatAioStageOptionLabel: AioModelSelectionApi['formatAioStageOptionLabel'];
   resolveLocalModelFocusForStage: AioModelSelectionApi['resolveLocalModelFocusForStage'];
   openModelManagerForStage: DashboardModelManagerApi['openModelManagerForStage'];
 
-  /* ── Cleaner options memo + SFX select callback (cleaner domain) ── */
   cleanerAiOptionsForSelect: AioStageOption[];
   selectTranslatorSfxCleanModel: (modelKey: string) => void;
 
-  /* ── LLM panel visibility (page derivation) + refs ── */
   showLlmSettingsPanel: boolean;
   translatorTextImportRef: React.RefObject<HTMLInputElement | null>;
   translatorImageImportRef: React.RefObject<HTMLInputElement | null>;
 
-  /* ── Translator execution callbacks (hooks/translator) ── */
   runTranslatorText: ReturnType<typeof useTranslatorTextActions>;
   processTranslatorVisual: ReturnType<typeof useTranslatorVisualActions>;
   handleTranslatorTextImport: React.ChangeEventHandler<HTMLInputElement>;
   handleTranslatorImageUpload: React.ChangeEventHandler<HTMLInputElement>;
 
-  /* ── Active-image memos (multi-store; selector candidates in T12) ── */
   activeId: string | null;
   retranslateTranslatorRegions: ReturnType<typeof useTranslatorRetranslate>;
 }
 
-/**
- * Translator tools panel view (the `{mode === 'translator'}` block).
- * Reads the translator/aio/llm/shell/image stores and forwards the
- * same-name props the page previously passed (multi-store memos stay
- * page props).
- */
 export default function TranslatorToolsPanelSection({
   translatorAvailableOcrStageOptions,
   selectedTranslatorOcrCloudOption,
@@ -175,6 +168,13 @@ export default function TranslatorToolsPanelSection({
     (s) => s.translatorTextRunning,
   );
   const aioStageSelection = useAioPipelineStore((s) => s.aioStageSelection);
+  const allowAutoSource = translatorWorkspaceMode === 'text' &&
+    availableTranslationStageOptions.some((option) =>
+      option.key === aioStageSelection.getTranslations && option.available && option.supportsAutoSource,
+    );
+  useEffect(() => {
+    if (srcLang === 'auto' && !allowAutoSource) setSrcLang(DEFAULT_SOURCE_LANGUAGE);
+  }, [allowAutoSource, setSrcLang, srcLang]);
   const setAioStageSelection = useAioPipelineStore(
     (s) => s.setAioStageSelection,
   );
@@ -383,7 +383,7 @@ export default function TranslatorToolsPanelSection({
       setSrcLang={setSrcLang}
       tgtLang={tgtLang}
       setTgtLang={setTgtLang}
-      sourceLanguageOptions={SOURCE_LANGUAGE_OPTIONS}
+      sourceLanguageOptions={allowAutoSource ? AUTO_SOURCE_LANGUAGE_OPTIONS : SOURCE_LANGUAGE_OPTIONS}
       targetLanguageOptions={TARGET_LANGUAGE_OPTIONS}
       aioRecognizeTextValue={aioStageSelection.recognizeText}
       translatorAvailableOcrStageOptions={

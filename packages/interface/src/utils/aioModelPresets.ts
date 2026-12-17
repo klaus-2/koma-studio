@@ -1,3 +1,4 @@
+import { parseAioLanguage } from "../models/aioStageCatalog.data";
 import {
   AIO_MODEL_PRESET_STORAGE_KEY,
   type AioLanguageModelPreset,
@@ -73,7 +74,7 @@ const parsePreset = (value: unknown): AioLanguageModelPreset | null => {
 
   const id = sanitizeText(typeof value.id === "string" ? value.id : "");
   const name = sanitizeText(typeof value.name === "string" ? value.name : "");
-  const sourceLanguage = normalizeLanguage(typeof value.sourceLanguage === "string" ? value.sourceLanguage : "");
+  const sourceLanguage = parseAioLanguage(value.sourceLanguage);
   if (!id || !name || !sourceLanguage) {
     return null;
   }
@@ -110,15 +111,15 @@ const sanitizeState = (value: unknown): AioModelPresetStateV2 => {
   const presets = Array.isArray(value.presets)
     ? value.presets.map((preset) => parsePreset(preset)).filter((preset): preset is AioLanguageModelPreset => Boolean(preset))
     : [];
-  const presetsById = new Set(presets.map((preset) => preset.id));
+  const presetsById = new Map(presets.map((preset) => [preset.id, preset.sourceLanguage]));
 
   const activeRaw = isRecord(value.activePresetBySourceLanguage)
     ? value.activePresetBySourceLanguage
     : {};
   const activePresetBySourceLanguage = Object.entries(activeRaw).reduce<Record<string, string>>((acc, [language, presetId]) => {
-    const normalizedLanguage = normalizeLanguage(language);
+    const normalizedLanguage = parseAioLanguage(language);
     const normalizedPresetId = sanitizeText(typeof presetId === "string" ? presetId : "");
-    if (!normalizedLanguage || !normalizedPresetId || !presetsById.has(normalizedPresetId)) {
+    if (!normalizedLanguage || presetsById.get(normalizedPresetId) !== normalizedLanguage) {
       return acc;
     }
     acc[normalizedLanguage] = normalizedPresetId;

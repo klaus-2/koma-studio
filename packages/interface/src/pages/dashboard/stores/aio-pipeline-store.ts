@@ -6,6 +6,11 @@ import {
   TARGET_LANGUAGE_OPTIONS,
   LEGACY_CLOUD_STAGE_OPTION_KEYS,
 } from '@/models/aioStageCatalog';
+import {
+  DEFAULT_SOURCE_LANGUAGE,
+  DEFAULT_TARGET_LANGUAGE,
+  parseAioLanguage,
+} from '@/models/aioStageCatalog.data';
 import { createAioExecutionActions } from '@/pages/dashboard/stores/aio-pipeline-execution';
 import {
   AIO_SRC_LANG_STORAGE_KEY,
@@ -278,14 +283,16 @@ export const useAioPipelineStore = create<AioPipelineStore>()((set, get) => {
     setAioLanguageOptions: setter('aioLanguageOptions'),
     setAioSrcLang: (update) => {
       const previous = get().aioSrcLang;
-      const next = isStateUpdater(update) ? update(previous) : update;
+      const value = isStateUpdater(update) ? update(previous) : update;
+      const next = parseAioLanguage(value) ?? DEFAULT_SOURCE_LANGUAGE;
       if (next === previous) return;
       set({ aioSrcLang: next });
       writeAioStorage(AIO_SRC_LANG_STORAGE_KEY, next);
     },
     setAioTgtLang: (update) => {
       const previous = get().aioTgtLang;
-      const next = isStateUpdater(update) ? update(previous) : update;
+      const value = isStateUpdater(update) ? update(previous) : update;
+      const next = parseAioLanguage(value) ?? DEFAULT_TARGET_LANGUAGE;
       if (next === previous) return;
       set({ aioTgtLang: next });
       writeAioStorage(AIO_TGT_LANG_STORAGE_KEY, next);

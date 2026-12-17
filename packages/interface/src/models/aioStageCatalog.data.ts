@@ -1,5 +1,6 @@
 import {
   getModelRuntimeSupport,
+  normalizeLanguage,
   TRANSLATION_MODELS_REGISTRY,
 } from '@/models/translation-models-registry';
 import { EASYOCR_LANGUAGES } from '@/models/translation-text-model-registry-data';
@@ -11,43 +12,151 @@ import type {
 const DOWNLOAD_ONLY_USE_CASE =
   'Download only — no local runtime yet; not selectable in AIO.';
 
-export const SOURCE_LANGUAGE_OPTIONS: AioLanguageOption[] = [
-  { value: 'ko', label: 'aioStage.lang.ko' },
-  { value: 'ja', label: 'aioStage.lang.ja' },
-  { value: 'fr', label: 'aioStage.lang.fr' },
-  { value: 'zh', label: 'aioStage.lang.zh' },
-  { value: 'en', label: 'aioStage.lang.en' },
-  { value: 'ru', label: 'aioStage.lang.ru' },
+const LANGUAGE_OPTIONS = [
+  { value: 'af', label: 'aioStage.lang.af' },
+  { value: 'am', label: 'aioStage.lang.am' },
+  { value: 'ar', label: 'aioStage.lang.ar' },
+  { value: 'ast', label: 'aioStage.lang.ast' },
+  { value: 'az', label: 'aioStage.lang.az' },
+  { value: 'ba', label: 'aioStage.lang.ba' },
+  { value: 'be', label: 'aioStage.lang.be' },
+  { value: 'bg', label: 'aioStage.lang.bg' },
+  { value: 'bn', label: 'aioStage.lang.bn' },
+  { value: 'bo', label: 'aioStage.lang.bo' },
+  { value: 'br', label: 'aioStage.lang.br' },
+  { value: 'bs', label: 'aioStage.lang.bs' },
+  { value: 'ca', label: 'aioStage.lang.ca' },
+  { value: 'ceb', label: 'aioStage.lang.ceb' },
+  { value: 'cs', label: 'aioStage.lang.cs' },
+  { value: 'cy', label: 'aioStage.lang.cy' },
+  { value: 'da', label: 'aioStage.lang.da' },
   { value: 'de', label: 'aioStage.lang.de' },
-  { value: 'nl', label: 'aioStage.lang.nl' },
-  { value: 'es', label: 'aioStage.lang.es' },
-  { value: 'it', label: 'aioStage.lang.it' },
-];
-
-export const TARGET_LANGUAGE_OPTIONS: AioLanguageOption[] = [
+  { value: 'el', label: 'aioStage.lang.el' },
   { value: 'en', label: 'aioStage.lang.en' },
-  { value: 'ko', label: 'aioStage.lang.ko' },
-  { value: 'ja', label: 'aioStage.lang.ja' },
-  { value: 'fr', label: 'aioStage.lang.fr' },
-  { value: 'zh-cn', label: 'aioStage.lang.zh-CN' },
-  { value: 'zh-tw', label: 'aioStage.lang.zh-TW' },
-  { value: 'ru', label: 'aioStage.lang.ru' },
-  { value: 'de', label: 'aioStage.lang.de' },
-  { value: 'nl', label: 'aioStage.lang.nl' },
   { value: 'es', label: 'aioStage.lang.es' },
+  { value: 'et', label: 'aioStage.lang.et' },
+  { value: 'fa', label: 'aioStage.lang.fa' },
+  { value: 'ff', label: 'aioStage.lang.ff' },
+  { value: 'fi', label: 'aioStage.lang.fi' },
+  { value: 'fr', label: 'aioStage.lang.fr' },
+  { value: 'fy', label: 'aioStage.lang.fy' },
+  { value: 'ga', label: 'aioStage.lang.ga' },
+  { value: 'gd', label: 'aioStage.lang.gd' },
+  { value: 'gl', label: 'aioStage.lang.gl' },
+  { value: 'gu', label: 'aioStage.lang.gu' },
+  { value: 'ha', label: 'aioStage.lang.ha' },
+  { value: 'he', label: 'aioStage.lang.he' },
+  { value: 'hi', label: 'aioStage.lang.hi' },
+  { value: 'hr', label: 'aioStage.lang.hr' },
+  { value: 'ht', label: 'aioStage.lang.ht' },
+  { value: 'hu', label: 'aioStage.lang.hu' },
+  { value: 'hy', label: 'aioStage.lang.hy' },
+  { value: 'id', label: 'aioStage.lang.id' },
+  { value: 'ig', label: 'aioStage.lang.ig' },
+  { value: 'ilo', label: 'aioStage.lang.ilo' },
+  { value: 'is', label: 'aioStage.lang.is' },
   { value: 'it', label: 'aioStage.lang.it' },
-  { value: 'tr', label: 'aioStage.lang.tr' },
+  { value: 'ja', label: 'aioStage.lang.ja' },
+  { value: 'jv', label: 'aioStage.lang.jv' },
+  { value: 'ka', label: 'aioStage.lang.ka' },
+  { value: 'kk', label: 'aioStage.lang.kk' },
+  { value: 'km', label: 'aioStage.lang.km' },
+  { value: 'kn', label: 'aioStage.lang.kn' },
+  { value: 'ko', label: 'aioStage.lang.ko' },
+  { value: 'lb', label: 'aioStage.lang.lb' },
+  { value: 'lg', label: 'aioStage.lang.lg' },
+  { value: 'ln', label: 'aioStage.lang.ln' },
+  { value: 'lo', label: 'aioStage.lang.lo' },
+  { value: 'lt', label: 'aioStage.lang.lt' },
+  { value: 'lv', label: 'aioStage.lang.lv' },
+  { value: 'mg', label: 'aioStage.lang.mg' },
+  { value: 'mk', label: 'aioStage.lang.mk' },
+  { value: 'ml', label: 'aioStage.lang.ml' },
+  { value: 'mn', label: 'aioStage.lang.mn' },
+  { value: 'mr', label: 'aioStage.lang.mr' },
+  { value: 'ms', label: 'aioStage.lang.ms' },
+  { value: 'my', label: 'aioStage.lang.my' },
+  { value: 'ne', label: 'aioStage.lang.ne' },
+  { value: 'nl', label: 'aioStage.lang.nl' },
+  { value: 'no', label: 'aioStage.lang.no' },
+  { value: 'ns', label: 'aioStage.lang.ns' },
+  { value: 'oc', label: 'aioStage.lang.oc' },
+  { value: 'or', label: 'aioStage.lang.or' },
+  { value: 'pa', label: 'aioStage.lang.pa' },
   { value: 'pl', label: 'aioStage.lang.pl' },
+  { value: 'ps', label: 'aioStage.lang.ps' },
   { value: 'pt', label: 'aioStage.lang.pt' },
   { value: 'pt-br', label: 'aioStage.lang.pt-BR' },
+  { value: 'ro', label: 'aioStage.lang.ro' },
+  { value: 'ru', label: 'aioStage.lang.ru' },
+  { value: 'sd', label: 'aioStage.lang.sd' },
+  { value: 'si', label: 'aioStage.lang.si' },
+  { value: 'sk', label: 'aioStage.lang.sk' },
+  { value: 'sl', label: 'aioStage.lang.sl' },
+  { value: 'so', label: 'aioStage.lang.so' },
+  { value: 'sq', label: 'aioStage.lang.sq' },
+  { value: 'sr', label: 'aioStage.lang.sr' },
+  { value: 'ss', label: 'aioStage.lang.ss' },
+  { value: 'su', label: 'aioStage.lang.su' },
+  { value: 'sv', label: 'aioStage.lang.sv' },
+  { value: 'sw', label: 'aioStage.lang.sw' },
+  { value: 'ta', label: 'aioStage.lang.ta' },
+  { value: 'te', label: 'aioStage.lang.te' },
   { value: 'th', label: 'aioStage.lang.th' },
+  { value: 'tl', label: 'aioStage.lang.tl' },
+  { value: 'tn', label: 'aioStage.lang.tn' },
+  { value: 'tr', label: 'aioStage.lang.tr' },
+  { value: 'ug', label: 'aioStage.lang.ug' },
+  { value: 'uk', label: 'aioStage.lang.uk' },
+  { value: 'ur', label: 'aioStage.lang.ur' },
+  { value: 'uz', label: 'aioStage.lang.uz' },
   { value: 'vi', label: 'aioStage.lang.vi' },
-  { value: 'hu', label: 'aioStage.lang.hu' },
-  { value: 'id', label: 'aioStage.lang.id' },
-  { value: 'fi', label: 'aioStage.lang.fi' },
-  { value: 'ar', label: 'aioStage.lang.ar' },
-  { value: 'fa', label: 'aioStage.lang.fa' },
+  { value: 'wo', label: 'aioStage.lang.wo' },
+  { value: 'xh', label: 'aioStage.lang.xh' },
+  { value: 'yi', label: 'aioStage.lang.yi' },
+  { value: 'yo', label: 'aioStage.lang.yo' },
+  { value: 'yue', label: 'aioStage.lang.yue' },
+  { value: 'zh', label: 'aioStage.lang.zh' },
+  { value: 'zh-cn', label: 'aioStage.lang.zh-CN' },
+  { value: 'zh-tw', label: 'aioStage.lang.zh-TW' },
+  { value: 'zu', label: 'aioStage.lang.zu' },
+] satisfies AioLanguageOption[];
+
+type LanguageCode = (typeof LANGUAGE_OPTIONS)[number]['value'];
+
+function orderedLanguages(first: LanguageCode[]): AioLanguageOption[] {
+  const remaining = new Map(LANGUAGE_OPTIONS.map((option) => [option.value, option]));
+  const ordered: AioLanguageOption[] = [];
+  for (const code of first) {
+    const option = remaining.get(code);
+    if (option) {
+      ordered.push(option);
+      remaining.delete(code);
+    }
+  }
+  return [...ordered, ...remaining.values()];
+}
+
+export const SOURCE_LANGUAGE_OPTIONS = orderedLanguages([
+  'ko', 'ja', 'fr', 'zh', 'en', 'ru', 'de', 'nl', 'es', 'it',
+]);
+export const TARGET_LANGUAGE_OPTIONS = orderedLanguages([
+  'en', 'ko', 'ja', 'fr', 'zh-cn', 'zh-tw', 'ru', 'de', 'nl', 'es', 'it',
+  'tr', 'pl', 'pt', 'pt-br', 'th', 'vi', 'hu', 'id', 'fi', 'ar', 'fa',
+]);
+export const AUTO_SOURCE_LANGUAGE_OPTIONS: AioLanguageOption[] = [
+  { value: 'auto', label: 'aioStage.lang.auto' },
+  ...SOURCE_LANGUAGE_OPTIONS,
 ];
+
+export const DEFAULT_SOURCE_LANGUAGE = 'ja';
+export const DEFAULT_TARGET_LANGUAGE = 'pt-br';
+
+export function parseAioLanguage(value: unknown): LanguageCode | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = normalizeLanguage(value);
+  return LANGUAGE_OPTIONS.find((option) => option.value === normalized)?.value;
+}
 
 export const BASE_AIO_STAGE_OPTIONS: AioStageOptionMap = {
   detectText: [
@@ -351,6 +460,7 @@ export const BASE_AIO_STAGE_OPTIONS: AioStageOptionMap = {
   getTranslations: [
     {
       key: 'google_translate',
+      supportsAutoSource: true,
       name: 'Google Translate',
       device: 'cpu',
       use_case: 'Free automatic translation (no API key)',
@@ -359,6 +469,7 @@ export const BASE_AIO_STAGE_OPTIONS: AioStageOptionMap = {
     },
     {
       key: 'microsoft_translator',
+      supportsAutoSource: true,
       name: 'Microsoft Translator',
       device: 'cpu',
       use_case: 'Translation via Azure Translator (requires a key/API endpoint)',
@@ -367,6 +478,7 @@ export const BASE_AIO_STAGE_OPTIONS: AioStageOptionMap = {
     },
     {
       key: 'deepl_translate',
+      supportsAutoSource: true,
       name: 'DeepL Translate',
       device: 'cpu',
       use_case: 'Translation via the DeepL API (requires your own key)',
@@ -375,6 +487,7 @@ export const BASE_AIO_STAGE_OPTIONS: AioStageOptionMap = {
     },
     {
       key: 'libretranslate',
+      supportsAutoSource: true,
       name: 'LibreTranslate',
       device: 'cpu',
       use_case: 'Self-hosted translation via LibreTranslate',

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   aioModelPresetStateV2Schema,
   createAioPresetInputSchema,
+  updateAioPresetInputSchema,
 } from '@/types/aioModelPresets';
 
 const stageModels = {
@@ -24,6 +25,25 @@ const preset = {
 };
 
 describe('AIO preset schemas', () => {
+  it.each(['pt-BR', 'id', 'yue', 'zh-TW', 'ast', 'ceb', 'ilo'])('preserves IDs for %s', (language) => {
+    const state = aioModelPresetStateV2Schema.parse({
+      version: 2,
+      presets: [{ ...preset, sourceLanguage: language }],
+      activePresetBySourceLanguage: { [language]: preset.id },
+    });
+    const code = language.toLowerCase();
+    expect(state.presets).toEqual([{ ...preset, sourceLanguage: code }]);
+    expect(state.activePresetBySourceLanguage).toEqual({ [code]: preset.id });
+  });
+
+  it.each(['auto', 'xx', 'constructor', 42])('rejects invalid preset language %s', (sourceLanguage) => {
+    expect(createAioPresetInputSchema.safeParse({ name: 'A', stageModels, sourceLanguage }).success).toBe(false);
+    expect(updateAioPresetInputSchema.safeParse({ sourceLanguage }).success).toBe(false);
+    expect(aioModelPresetStateV2Schema.safeParse({
+      version: 2, presets: [{ ...preset, sourceLanguage }], activePresetBySourceLanguage: {},
+    }).success).toBe(false);
+  });
+
   it('validates a consistent persisted state', () => {
     expect(
       aioModelPresetStateV2Schema.safeParse({
