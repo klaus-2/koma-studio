@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import math
 import statistics
 from typing import Final
+import unicodedata
 
 import cv2
 import numpy as np
@@ -142,3 +144,176 @@ def should_trigger_confidence_fallback(
     threshold: float = _DEFAULT_CONFIDENCE_THRESHOLD,
 ) -> bool:
     return (not text.strip()) or float(score) < threshold
+
+
+def text_script_counts(text: str) -> dict[str, int]:
+    """Count characters by broad Unicode script family without guessing language."""
+    counts = {
+        "kana": 0,
+        "han": 0,
+        "hangul": 0,
+        "latin": 0,
+        "cyrillic": 0,
+        "arabic": 0,
+        "thai": 0,
+        "digits": 0,
+        "other": 0,
+    }
+    for ch in text:
+        if ch.isspace():
+            continue
+        code = ord(ch)
+        if 0x3040 <= code <= 0x30FF or 0x31F0 <= code <= 0x31FF:
+            counts["kana"] += 1
+        elif 0x4E00 <= code <= 0x9FFF or 0x3400 <= code <= 0x4DBF:
+            counts["han"] += 1
+        elif 0xAC00 <= code <= 0xD7AF or 0x1100 <= code <= 0x11FF or 0x3130 <= code <= 0x318F:
+            counts["hangul"] += 1
+        elif 0x0400 <= code <= 0x052F:
+            counts["cyrillic"] += 1
+        elif 0x0600 <= code <= 0x06FF or 0x0750 <= code <= 0x077F:
+            counts["arabic"] += 1
+        elif 0x0E00 <= code <= 0x0E7F:
+            counts["thai"] += 1
+        elif ch.isdigit():
+            counts["digits"] += 1
+        elif ch.isalpha():
+            name = unicodedata.name(ch, "")
+            if "LATIN" in name:
+                counts["latin"] += 1
+            else:
+                counts["other"] += 1
+        else:
+            counts["other"] += 1
+    return counts
+
+
+def _expected_script_from_language(language: str | None) -> str | None:
+    if not language:
+        return None
+    norm = language.strip().lower().replace("_", "-")
+    if norm in {"", "auto"}:
+        return None
+    if norm == "ja":
+        return "japanese"
+    if norm == "ko":
+        return "hangul"
+    if norm in {"zh", "zh-cn"}:
+        return "hans"
+    if norm == "zh-tw":
+        return "hant"
+    if norm in {"ru", "uk", "bg", "be", "sr", "mk", "kk", "mn"}:
+        return "cyrillic"
+    if norm in {"ar", "fa", "ur", "ps", "sd", "ug"}:
+        return "arabic"
+    if norm == "th":
+        return "thai"
+    if norm in {
+        "en", "pt", "pt-br", "es", "fr", "de", "it", "nl", "id", "ms",
+        "vi", "tr", "pl", "hu", "fi", "sv", "da", "no", "cs", "sk", "ro",
+        "hr", "sl", "et", "lv", "lt", "ca", "gl", "tl", "af", "sw",
+    }:
+        return "latin"
+    return None
+
+
+def text_matches_expected_script(
+    text: str,
+    *,
+    expected_script: str | None = None,
+    expected_language: str | None = None,
+) -> bool:
+    """Return True when ``text`` contains characters compatible with expected script."""
+    cleaned = text.strip()
+    if not cleaned:
+        return False
+    target_script = expected_script or _expected_script_from_language(expected_language)
+    if not target_script or target_script == "unknown":
+        return True
+    counts = text_script_counts(cleaned)
+    letters = (
+        counts["kana"]
+        + counts["han"]
+        + counts["hangul"]
+        + counts["latin"]
+        + counts["cyrillic"]
+        + counts["arabic"]
+        + counts["thai"]
+        + counts["other"]
+    )
+    if letters == 0:
+        # Pure digits / symbols are script-neutral across languages.
+        return True
+    if target_script == "japanese":
+        return (counts["kana"] + counts["han"]) > 0
+    if target_script == "hangul":
+        return counts["hangul"] > 0
+    if target_script in {"hans", "hant"}:
+        return counts["han"] > 0
+    if target_script == "cyrillic":
+        return counts["cyrillic"] > 0
+    if target_script == "arabic":
+        return counts["arabic"] > 0
+    if target_script == "thai":
+        return counts["thai"] > 0
+    if target_script == "latin":
+        return counts["latin"] > 0
+    return True
+
+
+def _readable_quality_rank(
+    text: str,
+    *,
+    expected_script: str | None = None,
+    expected_language: str | None = None,
+) -> tuple[int, int, int, int]:
+    """Scale-independent quality rank for comparing different OCR providers."""
+    cleaned = text.strip()
+    if not cleaned:
+        return (0, 0, 0, 0)
+    has_replacement = "\ufffd" in cleaned
+    alnum_count = sum(1 for ch in cleaned if ch.isalnum())
+    compatible = text_matches_expected_script(
+        cleaned, expected_script=expected_script, expected_language=expected_language
+    )
+    return (
+        1,
+        1 if compatible else 0,
+        0 if has_replacement else 1,
+        alnum_count,
+    )
+
+
+def is_better_cross_engine_result(
+    candidate_text: str,
+    candidate_score: float | None,
+    *,
+    current_text: str,
+    current_score: float | None,
+    expected_script: str | None = None,
+    expected_language: str | None = None,
+    same_engine: bool = False,
+) -> bool:
+    """Compare OCR outputs without comparing raw scores across incompatible scales."""
+    cand_rank = _readable_quality_rank(
+        candidate_text,
+        expected_script=expected_script,
+        expected_language=expected_language,
+    )
+    curr_rank = _readable_quality_rank(
+        current_text,
+        expected_script=expected_script,
+        expected_language=expected_language,
+    )
+    if cand_rank[:3] != curr_rank[:3]:
+        return cand_rank[:3] > curr_rank[:3]
+    if same_engine:
+        if (
+            candidate_score is not None
+            and current_score is not None
+            and math.isfinite(candidate_score)
+            and math.isfinite(current_score)
+            and candidate_score != current_score
+        ):
+            return candidate_score > current_score
+    return cand_rank[3] > curr_rank[3]

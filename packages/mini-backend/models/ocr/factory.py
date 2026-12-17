@@ -100,6 +100,7 @@ from models.ocr.registry import (
 )
 from models.ocr.script_router import (
     OSD_ROUTER_MODEL_ID,
+    ROUTER_MODEL_KEYS,
     OsdScriptRouterOcrEngine,
     osd_router_runtime_ready,
 )
@@ -191,10 +192,20 @@ def _model_is_implemented(model_key: str, meta: Mapping[str, Any]) -> bool:
 
 
 
+def is_ocr_model_ready(model_key: str, language: str = "en") -> bool:
+    """Return True when a non-router local OCR model is installed and runnable."""
+    if not model_key or model_key == AUTO_KEY or model_key in ROUTER_MODEL_KEYS:
+        return False
+    meta = OCR_MODELS.get(model_key)
+    if meta is None:
+        return False
+    return _model_is_implemented(model_key, {**meta, "_runtime_language": language})
+
+
 def _resolve_engine_for_router(
     language: str, has_gpu: bool, model_key: str | None, *, device_info: DeviceInfo | None = None
 ) -> tuple[str, BaseOCR]:
-    if model_key is None:
+    if model_key is None or model_key in ROUTER_MODEL_KEYS:
         selected = _resolve_auto_model(language, has_gpu)
     else:
         meta = OCR_MODELS.get(model_key)

@@ -3,8 +3,9 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import cv2
 import numpy as np
@@ -28,6 +29,10 @@ from models.ocr.registry import (
 logger = logging.getLogger(__name__)
 
 OSD_ROUTER_MODEL_ID = "osd_script_router"
+HIBI_GLOBAL_MODEL_ID = "hibi_global"
+ROUTER_MODEL_KEYS: Final[frozenset[str]] = frozenset(
+    {OSD_ROUTER_MODEL_ID, HIBI_GLOBAL_MODEL_ID}
+)
 _OSD_REPO = "ogkalu/image-script-identification"
 OSD_ROUTER_FILES: tuple[str, ...] = ("osd_lstm.onnx", "osd_labels.json")
 
@@ -81,7 +86,35 @@ _SCRIPT_TO_LANGUAGE: dict[str, str] = {
     "thai": "th",
 }
 
+_SCRIPT_FAMILY_MAP: dict[str, tuple[str, str | None]] = {
+    "japanese": ("japanese", "ja"),
+    "japanese_vert": ("japanese", "ja"),
+    "hangul": ("hangul", "ko"),
+    "hangul_vert": ("hangul", "ko"),
+    "hans": ("hans", "zh-cn"),
+    "hans_vert": ("hans", "zh-cn"),
+    "hant": ("hant", "zh-tw"),
+    "hant_vert": ("hant", "zh-tw"),
+    "cyrillic": ("cyrillic", None),
+    "latin": ("latin", None),
+    "fraktur": ("latin", None),
+    "common": ("unknown", None),
+    "vietnamese": ("latin", "vi"),
+    "arabic": ("arabic", None),
+    "thai": ("thai", "th"),
+}
+
 _NON_SCRIPT_LABELS: frozenset[str] = frozenset({"null", "joined", "broken", "common", "common-dn"})
+
+
+@dataclass(frozen=True, slots=True)
+class ScriptDetection:
+    """OSD script identification that separates script family from language."""
+
+    script: str
+    unambiguous_language: str | None
+    raw_label: str = ""
+    confidence: float = 0.0
 
 
 def compute_black_white_crop(crop_rgb: np.ndarray) -> np.ndarray:
@@ -157,7 +190,9 @@ class OsdScriptRouter:
             self._labels = list(json.loads(labels_path.read_text(encoding="utf-8"))) if labels_path.is_file() else []
         return self._session, self._labels
 
-    def detect_script(self, crop_rgb: np.ndarray) -> str:
+    def detect_script_info(self, crop_rgb: np.ndarray) -> ScriptDetection:
+        if crop_rgb.size == 0:
+            return ScriptDetection(script="unknown", unambiguous_language=None)
         session, labels = self._ensure_loaded()
         prepped = compute_black_white_crop(crop_rgb)
         gray = cv2.cvtColor(prepped, cv2.COLOR_RGB2GRAY) if prepped.ndim == 3 else prepped
@@ -178,9 +213,26 @@ class OsdScriptRouter:
             for idx, lbl in enumerate(labels):
                 if lbl.lower() in _NON_SCRIPT_LABELS:
                     logits[idx] = -np.inf
+        finite_mask = np.isfinite(logits)
+        if not np.any(finite_mask):
+            return ScriptDetection(script="unknown", unambiguous_language=None)
         idx = int(np.argmax(logits))
         label = labels[idx] if idx < len(labels) else "Latin"
         normalized = label.lower().removesuffix("-dn")
+        shifted = logits[finite_mask] - float(logits[idx])
+        probs = np.exp(np.clip(shifted, -50.0, 0.0))
+        conf = float(1.0 / max(1e-9, float(np.sum(probs))))
+        script, unambiguous_lang = _SCRIPT_FAMILY_MAP.get(normalized, ("unknown", None))
+        return ScriptDetection(
+            script=script,
+            unambiguous_language=unambiguous_lang,
+            raw_label=label,
+            confidence=round(min(1.0, max(0.0, conf)), 4),
+        )
+
+    def detect_script(self, crop_rgb: np.ndarray) -> str:
+        info = self.detect_script_info(crop_rgb)
+        normalized = info.raw_label.lower().removesuffix("-dn")
         return _SCRIPT_TO_LANGUAGE.get(normalized, "en")
 
 
@@ -287,7 +339,7 @@ class OsdScriptRouterOcrEngine(BaseOCR):
             has_gpu=self.use_gpu,
             low_vram=is_low_vram_gpu(get_device_info()),
         )
-        if candidate == self.key:
+        if candidate in ROUTER_MODEL_KEYS:
             candidate = None
         selected, _engine = self._resolve_engine(detected_language, self.use_gpu, candidate)
         if not selected:
@@ -325,7 +377,7 @@ class OsdScriptRouterOcrEngine(BaseOCR):
             candidates = [target_key] + [
                 fb
                 for fb in _fallback_candidates(detected_lang)
-                if fb != self.key and fb != target_key
+                if fb not in ROUTER_MODEL_KEYS and fb != target_key
             ]
             for candidate_key in candidates:
                 try:

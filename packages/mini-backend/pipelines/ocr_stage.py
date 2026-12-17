@@ -13,9 +13,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Callable
 
 from PIL import Image
@@ -29,6 +29,7 @@ from models.ocr.factory import get_ocr_engine
 from models.ocr.postprocess import should_trigger_confidence_fallback
 from models.ocr.script_router import (
     OSD_ROUTER_MODEL_ID,
+    ROUTER_MODEL_KEYS,
     OsdScriptRouter,
     osd_router_runtime_ready,
     recommend_ocr_model_for_region,
@@ -78,6 +79,7 @@ class CachedOcrResult:
     engine_key: str
     records: tuple[OCRRecord, ...]
     device_decision: str | None = None
+    detected_languages: Mapping[str, str] = field(default_factory=dict)
 
 
 def _to_input_region(seed: OCRSeed) -> OCRInputRegion | None:
@@ -304,6 +306,7 @@ async def run_cached_ocr(
             cached_by_id[record["id"]] = record
 
     fresh_by_id: dict[str, OCRRecord] = {}
+    detected_languages: dict[str, str] = {}
     inputs = [region for seed in missing if (region := _to_input_region(seed)) is not None]
     plan = _ocr_working_plan(request)
     working_image: Image.Image | None = None
@@ -323,6 +326,7 @@ async def run_cached_ocr(
             )
             if (
                 resolve_engine is None
+                and engine.key not in ROUTER_MODEL_KEYS
                 and request.language.strip().lower() == "auto"
                 and isinstance(active_image, Image.Image)
             ):
@@ -382,6 +386,13 @@ async def run_cached_ocr(
                                 except Exception:  # noqa: BLE001
                                     continue
                             results = [by_id[inp.id] for inp in inputs]
+            consume_langs = getattr(engine, "consume_detected_languages", None)
+            if callable(consume_langs):
+                raw_langs = consume_langs()
+                if isinstance(raw_langs, Mapping):
+                    detected_languages = {
+                        str(k): str(v) for k, v in raw_langs.items() if k and v
+                    }
         finally:
             if working_image is not None:
                 working_image.close()
@@ -468,4 +479,5 @@ async def run_cached_ocr(
         engine_key=engine.key,
         records=tuple(await asyncio.to_thread(merge)),
         device_decision=_device_decision(engine),
+        detected_languages=detected_languages,
     )
