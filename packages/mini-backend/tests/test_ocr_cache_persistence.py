@@ -498,3 +498,396 @@ def test_get_ocr_malformed_payload_returns_none(tmp_path: Path) -> None:
         assert store.get_ocr("k1") is None
     finally:
         store.close()
+
+
+def _count_ocr_disk_rows(tmp_path: Path) -> int:
+    raw = sqlite3.connect(str(tmp_path / "stage-store.sqlite3"))
+    try:
+        row = raw.execute("SELECT COUNT(*) FROM ocr_cache").fetchone()
+        return int(row[0]) if row else 0
+    finally:
+        raw.close()
+
+
+@pytest.mark.anyio
+async def test_hibi_global_uninstall_and_reinstall_invalidate_memory_and_disk_caches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from models.ocr import factory as ocr_factory
+    from models.ocr.base_ocr import BaseOCR, OCRInputRegion
+    from models.ocr.hibi_global import HIBI_GLOBAL_MODEL_ID, HibiGlobalOcrEngine
+    from models.ocr.script_router import ScriptDetection
+
+    _fresh_singleton(monkeypatch, tmp_path)
+    ocr_factory.clear_ocr_cache()
+
+    ready_set: set[str] = {"meiki_ocr"}
+    orig_impl = ocr_factory._model_is_implemented
+
+    def _fake_impl(key: str, meta: dict[str, object]) -> bool:
+        if key in {ocr_factory.AUTO_KEY, HIBI_GLOBAL_MODEL_ID}:
+            return orig_impl(key, meta)
+        return key in ready_set
+
+    calls: list[str] = []
+
+    class _MeikiLeaf(BaseOCR):
+        key = "meiki_ocr"
+
+        def _recognize(
+            self,
+            image: Image.Image,
+            regions: list[OCRInputRegion],
+            language: str = "ja",
+        ) -> list[OCRTextResult]:
+            del image, language
+            calls.append(f"call-{len(calls) + 1}")
+            return [
+                OCRTextResult.from_region(
+                    r, text=f"こんにちは-{len(calls)}", score=0.95, model_key="meiki_ocr"
+                )
+                for r in regions
+            ]
+
+    def _fake_build(model_key: str, device_info: object, language: str) -> BaseOCR:
+        del language
+        if model_key == HIBI_GLOBAL_MODEL_ID:
+            return HibiGlobalOcrEngine(
+                use_gpu=False,
+                resolve_engine=lambda _l, _g, _k: ("meiki_ocr", _MeikiLeaf()),
+                detect_script_fn=lambda _c: ScriptDetection("japanese", "ja"),
+                is_ready_fn=ocr_factory.is_ocr_model_ready,
+                context_fingerprint_fn=lambda lang: ocr_factory.build_hibi_global_context_fingerprint(
+                    lang, has_gpu=False
+                ),
+                low_vram=True,
+            )
+        return _MeikiLeaf()
+
+    monkeypatch.setattr(ocr_factory, "_model_is_implemented", _fake_impl)
+    monkeypatch.setattr(ocr_factory, "osd_router_runtime_ready", lambda: False)
+    monkeypatch.setattr(ocr_factory, "read_model_manifest", lambda _k: None)
+    monkeypatch.setattr(ocr_factory, "_build_ocr_engine", _fake_build)
+
+    cache = _new_cache()
+    request = CachedOcrRequest(
+        image=_page(),
+        image_bytes=b"hibi-reinstall-img",
+        language="ja",
+        model_key=HIBI_GLOBAL_MODEL_ID,
+        has_gpu=False,
+        seeds=(_seed("r1", [0, 0, 10, 10]),),
+    )
+
+    try:
+        first = await run_cached_ocr(request, cache=cache)
+        assert first.engine_key == HIBI_GLOBAL_MODEL_ID
+        assert first.records[0]["ocr_model_key"] == "meiki_ocr"
+        assert first.records[0]["text"] == "こんにちは-1"
+        assert len(calls) == 1
+
+        # Steady-state repeat hits cache without re-running leaf engine.
+        steady_hit = await run_cached_ocr(request, cache=cache)
+        assert steady_hit.records[0]["text"] == "こんにちは-1"
+        assert len(calls) == 1
+
+        # Simulated uninstall -> readiness drops to unavailable.
+        ready_set.remove("meiki_ocr")
+        opts = ocr_factory.list_ocr_models(has_gpu=False, language="ja")
+        assert not next(o for o in opts if o["key"] == HIBI_GLOBAL_MODEL_ID)["available"]
+        with pytest.raises(RuntimeError, match="No installed OCR model is available"):
+            await run_cached_ocr(request, cache=cache)
+
+        # Simulated reinstall -> readiness restored AND old memory/disk cache entry invalidated!
+        ready_set.add("meiki_ocr")
+        opts_reinstalled = ocr_factory.list_ocr_models(has_gpu=False, language="ja")
+        assert next(o for o in opts_reinstalled if o["key"] == HIBI_GLOBAL_MODEL_ID)["available"]
+
+        stage_store_module.get_stage_store.cache_clear()
+        second = await run_cached_ocr(request, cache=cache)
+        assert len(calls) == 2
+        assert second.records[0]["text"] == "こんにちは-2"
+        assert second.records[0]["ocr_model_key"] == "meiki_ocr"
+    finally:
+        ocr_factory.clear_ocr_cache()
+        stage_store_module.get_stage_store().close()
+        stage_store_module.get_stage_store.cache_clear()
+
+
+@pytest.mark.anyio
+async def test_hibi_global_cancel_between_groups_leaves_no_disk_garbage_and_allows_retry_with_other_language(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    from core.cancellation import ExecutionCancelledError
+    from models.ocr.base_ocr import BaseOCR, OCRInputRegion
+    from models.ocr.hibi_global import HIBI_GLOBAL_MODEL_ID, HibiGlobalOcrEngine
+    from models.ocr.script_router import ScriptDetection
+
+    _fresh_singleton(monkeypatch, tmp_path)
+
+    page = Image.new("RGB", (200, 100), (255, 255, 255))
+    pixels = page.load()
+    assert pixels is not None
+    pixels[5, 5] = (1, 0, 0)
+    pixels[105, 5] = (2, 0, 0)
+
+    cancel_event = asyncio.Event()
+    group_calls: list[str] = []
+
+    class _CancellingGroup1Leaf(BaseOCR):
+        key = "meiki_ocr"
+
+        def _recognize(
+            self,
+            image: Image.Image,
+            regions: list[OCRInputRegion],
+            language: str = "ja",
+        ) -> list[OCRTextResult]:
+            del image, language
+            group_calls.append("meiki_ocr")
+            cancel_event.set()  # cancel right after Group 1 before Group 2 starts
+            return [
+                OCRTextResult.from_region(r, text="こんにちは", score=0.95, model_key="meiki_ocr")
+                for r in regions
+            ]
+
+    class _Group2Leaf(BaseOCR):
+        key = "pororo"
+
+        def _recognize(
+            self,
+            image: Image.Image,
+            regions: list[OCRInputRegion],
+            language: str = "ko",
+        ) -> list[OCRTextResult]:
+            del image, language
+            group_calls.append("pororo")
+            return [
+                OCRTextResult.from_region(r, text="안녕하세요", score=0.95, model_key="pororo")
+                for r in regions
+            ]
+
+    class _LatinLeaf(BaseOCR):
+        key = "paddleocr_latin_v5"
+
+        def _recognize(
+            self,
+            image: Image.Image,
+            regions: list[OCRInputRegion],
+            language: str = "es",
+        ) -> list[OCRTextResult]:
+            del image, language
+            group_calls.append("paddleocr_latin_v5")
+            return [
+                OCRTextResult.from_region(
+                    r, text="¿Cómo estás hoy?", score=0.93, model_key="paddleocr_latin_v5"
+                )
+                for r in regions
+            ]
+
+    engines: dict[str, BaseOCR] = {
+        "meiki_ocr": _CancellingGroup1Leaf(),
+        "pororo": _Group2Leaf(),
+        "paddleocr_latin_v5": _LatinLeaf(),
+    }
+
+    def _detect_script(crop: object) -> ScriptDetection:
+        marker = int(crop[0, 0, 0])  # type: ignore[index]
+        return (
+            ScriptDetection("japanese", "ja")
+            if marker == 1
+            else ScriptDetection("hangul", "ko")
+        )
+
+    router = HibiGlobalOcrEngine(
+        use_gpu=False,
+        resolve_engine=lambda _l, _g, key: (key or "", engines[key or ""]),
+        detect_script_fn=_detect_script,
+        is_ready_fn=lambda key, _lang: key in engines,
+        low_vram=True,
+    )
+
+    cache = _new_cache()
+    seeds = (_seed("r-ja", [5, 5, 80, 60]), _seed("r-ko", [105, 5, 180, 60]))
+
+    try:
+        with pytest.raises((ExecutionCancelledError, asyncio.CancelledError)):
+            await run_cached_ocr(
+                CachedOcrRequest(
+                    image=page,
+                    image_bytes=b"cancel-between-groups-img",
+                    language="auto",
+                    model_key=HIBI_GLOBAL_MODEL_ID,
+                    has_gpu=False,
+                    seeds=seeds,
+                    cancellation_event=cancel_event,
+                ),
+                cache=cache,
+                resolve_engine=lambda **_: router,
+            )
+
+        # Group 2 never ran, and ZERO partial or empty rows reached memory, disk, or dedup!
+        assert group_calls == ["meiki_ocr"]
+        assert cache.stats()["entries"] == 0
+        assert _count_ocr_disk_rows(tmp_path) == 0
+        assert get_ocr_region_dedup_cache().stats()["entries"] == 0
+
+        # Repeat the exact same image with another language ("es") without cancellation.
+        retry = await run_cached_ocr(
+            CachedOcrRequest(
+                image=page,
+                image_bytes=b"cancel-between-groups-img",
+                language="es",
+                model_key=HIBI_GLOBAL_MODEL_ID,
+                has_gpu=False,
+                seeds=seeds,
+            ),
+            cache=cache,
+            resolve_engine=lambda **_: router,
+        )
+        assert retry.engine_key == HIBI_GLOBAL_MODEL_ID
+        assert [r["text"] for r in retry.records] == ["¿Cómo estás hoy?", "¿Cómo estás hoy?"]
+        assert all(r["ocr_model_key"] == "paddleocr_latin_v5" for r in retry.records)
+        assert _count_ocr_disk_rows(tmp_path) == 1
+    finally:
+        stage_store_module.get_stage_store().close()
+        stage_store_module.get_stage_store.cache_clear()
+
+
+@pytest.mark.anyio
+async def test_hibi_global_skips_unsafe_cross_page_dedup_and_respects_bypass_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from models.ocr.base_ocr import BaseOCR, OCRInputRegion
+    from models.ocr.hibi_global import HIBI_GLOBAL_MODEL_ID, HibiGlobalOcrEngine
+    from models.ocr.script_router import ScriptDetection
+    from pipelines.ocr_region_dedup import build_dedup_key
+
+    _fresh_singleton(monkeypatch, tmp_path)
+
+    # Dedup key itself isolates distinct context fingerprints while keeping legacy keys unchanged.
+    legacy_key = build_dedup_key(
+        language="en", model_key="fake-ocr", bbox_width=10, bbox_height=10, crop_hash="ab" * 32
+    )
+    assert legacy_key == build_dedup_key(
+        language="en",
+        model_key="fake-ocr",
+        bbox_width=10,
+        bbox_height=10,
+        crop_hash="ab" * 32,
+        context_fingerprint="",
+    )
+    assert build_dedup_key(
+        language="en",
+        model_key="fake-ocr",
+        bbox_width=10,
+        bbox_height=10,
+        crop_hash="ab" * 32,
+        context_fingerprint="ctx-a",
+    ) != build_dedup_key(
+        language="en",
+        model_key="fake-ocr",
+        bbox_width=10,
+        bbox_height=10,
+        crop_hash="ab" * 32,
+        context_fingerprint="ctx-b",
+    )
+
+    page_runs: list[tuple[tuple[int, int], str]] = []
+
+    class _PageAwareLeaf(BaseOCR):
+        key = "paddleocr_en_v5"
+
+        def _recognize(
+            self,
+            image: Image.Image,
+            regions: list[OCRInputRegion],
+            language: str = "en",
+        ) -> list[OCRTextResult]:
+            del language
+            page_runs.append((image.size, regions[0].id))
+            return [
+                OCRTextResult.from_region(
+                    r,
+                    text=f"page-{image.width}x{image.height}-{r.id}",
+                    score=0.94,
+                    model_key="paddleocr_en_v5",
+                )
+                for r in regions
+            ]
+
+    router = HibiGlobalOcrEngine(
+        use_gpu=False,
+        resolve_engine=lambda _l, _g, _k: ("paddleocr_en_v5", _PageAwareLeaf()),
+        detect_script_fn=lambda _c: ScriptDetection("latin", None),
+        is_ready_fn=lambda key, _lang: key == "paddleocr_en_v5",
+        low_vram=True,
+    )
+    cache = _new_cache()
+
+    try:
+        # 1. bypass_cache=True must NOT pollute memory, disk, or dedup caches.
+        bypass_res = await run_cached_ocr(
+            CachedOcrRequest(
+                image=Image.new("RGB", (64, 64), (200, 200, 200)),
+                image_bytes=b"bypass-img",
+                language="en",
+                model_key=HIBI_GLOBAL_MODEL_ID,
+                has_gpu=False,
+                seeds=(_seed("r-bypass", [0, 0, 20, 20]),),
+                bypass_cache=True,
+            ),
+            cache=cache,
+            resolve_engine=lambda **_: router,
+        )
+        assert bypass_res.records[0]["text"] == "page-64x64-r-bypass"
+        assert cache.stats()["entries"] == 0
+        assert _count_ocr_disk_rows(tmp_path) == 0
+        assert get_ocr_region_dedup_cache().stats()["entries"] == 0
+
+        # 2. Two different pages with identical pixel crops and remapped IDs must NOT contaminate via dedup.
+        res_p1 = await run_cached_ocr(
+            CachedOcrRequest(
+                image=Image.new("RGB", (64, 64), (200, 200, 200)),
+                image_bytes=b"page-small",
+                language="en",
+                model_key=HIBI_GLOBAL_MODEL_ID,
+                has_gpu=False,
+                seeds=(_seed("p1-box", [0, 0, 20, 20]),),
+            ),
+            cache=cache,
+            resolve_engine=lambda **_: router,
+        )
+        res_p2 = await run_cached_ocr(
+            CachedOcrRequest(
+                image=Image.new("RGB", (256, 256), (200, 200, 200)),
+                image_bytes=b"page-large",
+                language="en",
+                model_key=HIBI_GLOBAL_MODEL_ID,
+                has_gpu=False,
+                seeds=(_seed("p2-box", [0, 0, 20, 20]),),
+            ),
+            cache=cache,
+            resolve_engine=lambda **_: router,
+        )
+        assert res_p1.records[0]["text"] == "page-64x64-p1-box"
+        assert res_p2.records[0]["text"] == "page-256x256-p2-box"
+        assert get_ocr_region_dedup_cache().stats()["entries"] == 0
+        assert len(page_runs) == 3
+
+        # 3. Legacy model invariant: two identical runs conserve the cache hit.
+        legacy_calls: list[list[str]] = []
+        _patch_collaborators(monkeypatch, legacy_calls)
+        legacy_req = _request()
+        legacy_first = await run_cached_ocr(
+            legacy_req, cache=cache, resolve_engine=lambda **_: _FakeEngine()
+        )
+        legacy_second = await run_cached_ocr(
+            legacy_req, cache=cache, resolve_engine=lambda **_: _FakeEngine()
+        )
+        assert legacy_calls == [["r1", "r2"]]
+        assert list(legacy_second.records) == list(legacy_first.records)
+    finally:
+        stage_store_module.get_stage_store().close()
+        stage_store_module.get_stage_store.cache_clear()

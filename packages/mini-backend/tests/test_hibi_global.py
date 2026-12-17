@@ -493,5 +493,355 @@ class TranslationAutoLanguageRoutingTests(unittest.IsolatedAsyncioTestCase):
         )
 
 
+class HibiGlobalRegistrationAndCacheIsolationTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        from models.ocr import factory as ocr_factory
+
+        ocr_factory.clear_ocr_cache()
+
+    def tearDown(self) -> None:
+        from models.ocr import factory as ocr_factory
+
+        ocr_factory.clear_ocr_cache()
+
+    def test_registry_readiness_refusal_without_fake_weights(self) -> None:
+        from models.manifests import model_entry
+        from models.ocr import factory as ocr_factory
+
+        self.assertIn(HIBI_GLOBAL_MODEL_ID, ocr_factory.OCR_MODELS)
+        self.assertTrue(ocr_factory.OCR_MODELS[HIBI_GLOBAL_MODEL_ID]["implemented"])
+        self.assertIn("multi", ocr_factory.OCR_MODELS[HIBI_GLOBAL_MODEL_ID]["languages"])
+        # Composite mode must NOT forge a model-assets manifest entry.
+        self.assertIsNone(model_entry(HIBI_GLOBAL_MODEL_ID))
+
+        ready_set: set[str] = set()
+        orig_impl = ocr_factory._model_is_implemented
+
+        def _fake_impl(key: str, meta: dict[str, object]) -> bool:
+            if key in {ocr_factory.AUTO_KEY, HIBI_GLOBAL_MODEL_ID}:
+                return orig_impl(key, meta)
+            return key in ready_set
+
+        with (
+            patch.object(ocr_factory, "_model_is_implemented", side_effect=_fake_impl),
+            patch.object(ocr_factory, "osd_router_runtime_ready", return_value=True),
+            patch.object(ocr_factory, "read_model_manifest", return_value=None),
+        ):
+            # Even with osd_script_router ready, zero leaf executors -> unavailable & refused.
+            ready_set.add(OSD_ROUTER_MODEL_ID)
+            opts_none = ocr_factory.list_ocr_models(has_gpu=False, language="ja")
+            hibi_none = next(item for item in opts_none if item["key"] == HIBI_GLOBAL_MODEL_ID)
+            self.assertFalse(hibi_none["available"])
+            self.assertFalse(hibi_none["implemented"])
+
+            with self.assertRaises(RuntimeError) as ctx:
+                ocr_factory.get_ocr_engine("ja", has_gpu=False, model_key=HIBI_GLOBAL_MODEL_ID)
+            self.assertIn("No installed OCR model is available for this language.", str(ctx.exception))
+
+            # Only Korean leaf installed -> ready for ko & auto, refused for ja.
+            ready_set.add("pororo")
+            opts_ko = ocr_factory.list_ocr_models(has_gpu=False, language="ko")
+            opts_ja = ocr_factory.list_ocr_models(has_gpu=False, language="ja")
+            opts_auto = ocr_factory.list_ocr_models(has_gpu=False, language=None)
+            self.assertTrue(next(i for i in opts_ko if i["key"] == HIBI_GLOBAL_MODEL_ID)["available"])
+            self.assertFalse(next(i for i in opts_ja if i["key"] == HIBI_GLOBAL_MODEL_ID)["available"])
+            self.assertTrue(next(i for i in opts_auto if i["key"] == HIBI_GLOBAL_MODEL_ID)["available"])
+
+            engine_ko = ocr_factory.get_ocr_engine("ko", has_gpu=False, model_key=HIBI_GLOBAL_MODEL_ID)
+            self.assertIsInstance(engine_ko, HibiGlobalOcrEngine)
+            with self.assertRaises(RuntimeError) as ctx_ja:
+                ocr_factory.get_ocr_engine("ja", has_gpu=False, model_key=HIBI_GLOBAL_MODEL_ID)
+            self.assertIn("No installed OCR model is available for this language.", str(ctx_ja.exception))
+
+    def test_engine_cache_isolates_language_deps_and_uninstall_reinstall(self) -> None:
+        from models.ocr import factory as ocr_factory
+
+        ready_set: set[str] = {"meiki_ocr", "paddleocr_en_v5"}
+        orig_impl = ocr_factory._model_is_implemented
+
+        def _fake_impl(key: str, meta: dict[str, object]) -> bool:
+            if key in {ocr_factory.AUTO_KEY, HIBI_GLOBAL_MODEL_ID}:
+                return orig_impl(key, meta)
+            return key in ready_set
+
+        with (
+            patch.object(ocr_factory, "_model_is_implemented", side_effect=_fake_impl),
+            patch.object(ocr_factory, "osd_router_runtime_ready", return_value=False),
+            patch.object(ocr_factory, "read_model_manifest", return_value=None),
+        ):
+            eng_ja_1 = ocr_factory.get_ocr_engine("ja", has_gpu=False, model_key=HIBI_GLOBAL_MODEL_ID)
+            eng_ja_2 = ocr_factory.get_ocr_engine("ja", has_gpu=False, model_key=HIBI_GLOBAL_MODEL_ID)
+            eng_en = ocr_factory.get_ocr_engine("en", has_gpu=False, model_key=HIBI_GLOBAL_MODEL_ID)
+            eng_auto = ocr_factory.get_ocr_engine("auto", has_gpu=False, model_key=HIBI_GLOBAL_MODEL_ID)
+            self.assertIs(eng_ja_1, eng_ja_2)
+            self.assertIsNot(eng_ja_1, eng_en)
+            self.assertIsNot(eng_ja_1, eng_auto)
+            self.assertIsNot(eng_en, eng_auto)
+
+            fp_before = eng_ja_1.get_cache_context_fingerprint("ja")
+
+            # Simulated uninstall of meiki_ocr -> ja becomes unavailable.
+            ready_set.remove("meiki_ocr")
+            opts_after_uninstall = ocr_factory.list_ocr_models(has_gpu=False, language="ja")
+            self.assertFalse(
+                next(i for i in opts_after_uninstall if i["key"] == HIBI_GLOBAL_MODEL_ID)["available"]
+            )
+            with self.assertRaises(RuntimeError):
+                ocr_factory.get_ocr_engine("ja", has_gpu=False, model_key=HIBI_GLOBAL_MODEL_ID)
+
+            # Simulated reinstall of meiki_ocr -> ja ready again, new engine instance & fingerprint!
+            ready_set.add("meiki_ocr")
+            eng_ja_reinstalled = ocr_factory.get_ocr_engine(
+                "ja", has_gpu=False, model_key=HIBI_GLOBAL_MODEL_ID
+            )
+            fp_after = eng_ja_reinstalled.get_cache_context_fingerprint("ja")
+            self.assertIsNot(eng_ja_1, eng_ja_reinstalled)
+            self.assertNotEqual(fp_before, fp_after)
+
+            # Strategy version bump also changes fingerprint.
+            with patch.object(ocr_factory, "HIBI_GLOBAL_STRATEGY_VERSION", "hibi-global-v2"):
+                fp_v2 = ocr_factory.build_hibi_global_context_fingerprint("ja", has_gpu=False)
+            self.assertNotEqual(fp_after, fp_v2)
+
+    async def test_no_router_recursion_via_factory_or_malicious_resolver(self) -> None:
+        from models.errors import ModelNotInstalledError
+        from models.ocr import factory as ocr_factory
+
+        # Factory router resolver must NEVER recurse back into a router when no leaf is installed.
+        with patch.object(ocr_factory, "_resolve_auto_model", return_value=None):
+            for router_key in (HIBI_GLOBAL_MODEL_ID, OSD_ROUTER_MODEL_ID):
+                with self.assertRaises(ModelNotInstalledError):
+                    ocr_factory._resolve_engine_for_router("ja", False, router_key)
+
+        # Injected resolver returning a router must fail loudly (not swallowed!).
+        class _BadRouterLeaf(BaseOCR):
+            key = OSD_ROUTER_MODEL_ID
+
+            def _recognize(
+                self,
+                image: Image.Image,
+                regions: list[OCRInputRegion],
+                language: str = "en",
+            ) -> list[OCRTextResult]:
+                del image, regions, language
+                return []
+
+        bad_router = HibiGlobalOcrEngine(
+            use_gpu=False,
+            resolve_engine=lambda _l, _g, _k: (OSD_ROUTER_MODEL_ID, _BadRouterLeaf()),
+            detect_script_fn=lambda _crop: ScriptDetection("japanese", "ja"),
+            is_ready_fn=lambda key, _lang: key == "meiki_ocr",
+        )
+        with self.assertRaisesRegex(RuntimeError, "Router recursion blocked"):
+            await bad_router.recognize(
+                Image.new("RGB", (100, 100), (255, 255, 255)),
+                [OCRInputRegion("r1", (10, 10, 80, 50))],
+                language="ja",
+            )
+
+    async def test_competing_leaf_models_released_on_switch(self) -> None:
+        image = Image.new("RGB", (300, 200), (255, 255, 255))
+        pixels = image.load()
+        assert pixels is not None
+        pixels[10, 10] = (1, 0, 0)
+        pixels[150, 10] = (2, 0, 0)
+
+        events: list[str] = []
+
+        class _TrackedLeaf(BaseOCR):
+            def __init__(self, key: str, text: str) -> None:
+                self.key = key  # type: ignore[misc]
+                self._text = text
+
+            def _recognize(
+                self,
+                image: Image.Image,
+                regions: list[OCRInputRegion],
+                language: str = "en",
+            ) -> list[OCRTextResult]:
+                del image, language
+                events.append(f"run:{self.key}")
+                return [
+                    OCRTextResult.from_region(r, text=self._text, score=0.95, model_key=self.key)
+                    for r in regions
+                ]
+
+            def release(self) -> None:
+                events.append(f"release:{self.key}")
+
+        engines = {
+            "meiki_ocr": _TrackedLeaf("meiki_ocr", "こんにちは"),
+            "pororo": _TrackedLeaf("pororo", "안녕하세요"),
+        }
+
+        def detect_script(crop: np.ndarray) -> ScriptDetection:
+            return (
+                ScriptDetection("japanese", "ja")
+                if int(crop[0, 0, 0]) == 1
+                else ScriptDetection("hangul", "ko")
+            )
+
+        router = HibiGlobalOcrEngine(
+            use_gpu=True,
+            resolve_engine=lambda _l, _g, key: (key or "", engines[key or ""]),
+            detect_script_fn=detect_script,
+            is_ready_fn=lambda key, _lang: key in engines,
+            release_competing_fn=lambda prev, nxt: events.append(f"evict:{prev}->{nxt}"),
+            low_vram=True,
+        )
+        results = await router.recognize(
+            image,
+            [
+                OCRInputRegion("r-ja", (10, 10, 120, 60)),
+                OCRInputRegion("r-ko", (150, 10, 270, 60)),
+            ],
+            language="auto",
+        )
+        self.assertEqual([r.model_key for r in results], ["meiki_ocr", "pororo"])
+        # Previous leaf engine MUST be released before the competing leaf engine runs.
+        self.assertEqual(
+            events,
+            ["run:meiki_ocr", "release:meiki_ocr", "evict:meiki_ocr->pororo", "run:pororo"],
+        )
+
+    async def test_cpu_fallback_and_real_failure_identify_true_leaf_executor(self) -> None:
+        from core.device import DeviceInfo
+        from models.errors import GpuOutOfMemoryError
+        from models.execution import InferenceBusyError
+        from services.device_fallback import CpuFallbackFailedError, run_with_cpu_fallback
+
+        gpu_device = DeviceInfo(
+            name="GTX 1050 Ti",
+            has_gpu=True,
+            onnx_provider="CUDAExecutionProvider",
+            available_onnx_providers=("CUDAExecutionProvider", "CPUExecutionProvider"),
+            vram_gb=4.0,
+            acceleration_profile="nvidia-cuda",
+            torch_gpu_available=True,
+            onnx_gpu_available=True,
+        )
+        image = Image.new("RGB", (120, 80), (255, 255, 255))
+        seed = OCRSeed(id="r1", bbox=[10, 10, 100, 60], source="model", detector_model_key="det")
+
+        class _OomOnGpuLeaf(BaseOCR):
+            key = "meiki_ocr"
+
+            def __init__(self, use_gpu: bool, fail_cpu: bool = False) -> None:
+                self._use_gpu = use_gpu
+                self._fail_cpu = fail_cpu
+
+            def _recognize(
+                self,
+                image: Image.Image,
+                regions: list[OCRInputRegion],
+                language: str = "ja",
+            ) -> list[OCRTextResult]:
+                del image, language
+                if self._use_gpu:
+                    raise GpuOutOfMemoryError("CUDA out of memory")
+                if self._fail_cpu:
+                    raise RuntimeError("CPU runtime error")
+                return [
+                    OCRTextResult.from_region(r, text="こんにちは", score=0.95, model_key="meiki_ocr")
+                    for r in regions
+                ]
+
+        async def _op(op_device: DeviceInfo, use_gpu_flag: bool):
+            router = HibiGlobalOcrEngine(
+                use_gpu=use_gpu_flag,
+                device_info=op_device,
+                resolve_engine=lambda _l, gpu, _k: ("meiki_ocr", _OomOnGpuLeaf(gpu)),
+                detect_script_fn=lambda _c: ScriptDetection("japanese", "ja"),
+                is_ready_fn=lambda key, _lang: key == "meiki_ocr",
+                low_vram=True,
+            )
+            return await run_cached_ocr(
+                CachedOcrRequest(
+                    image=image,
+                    image_bytes=b"cpu-fallback-img",
+                    language="ja",
+                    model_key=HIBI_GLOBAL_MODEL_ID,
+                    has_gpu=use_gpu_flag,
+                    device_info=op_device,
+                    seeds=(seed,),
+                    bypass_cache=True,
+                ),
+                cache=CacheManager(ttl_seconds=60, max_entries=8),
+                resolve_engine=lambda **_kw: router,
+            )
+
+        with (
+            patch("services.device_fallback.run_oom_transition_releasers"),
+            patch("services.device_fallback.release_gpu_memory"),
+        ):
+            outcome = await run_with_cpu_fallback(_op, device=gpu_device, use_gpu=True, stage="ocr")
+
+        self.assertTrue(outcome.fell_back_to_cpu)
+        # model_used identifies the composition; ocr_model_key identifies the true leaf executor.
+        self.assertEqual(outcome.result.engine_key, HIBI_GLOBAL_MODEL_ID)
+        self.assertEqual(outcome.result.records[0]["ocr_model_key"], "meiki_ocr")
+        self.assertEqual(outcome.result.records[0]["text"], "こんにちは")
+
+        # When CPU retry also fails, error attribution must name the true leaf executor (meiki_ocr).
+        async def _op_both_fail(op_device: DeviceInfo, use_gpu_flag: bool):
+            router = HibiGlobalOcrEngine(
+                use_gpu=use_gpu_flag,
+                device_info=op_device,
+                resolve_engine=lambda _l, gpu, _k: ("meiki_ocr", _OomOnGpuLeaf(gpu, fail_cpu=True)),
+                detect_script_fn=lambda _c: ScriptDetection("japanese", "ja"),
+                is_ready_fn=lambda key, _lang: key == "meiki_ocr",
+                low_vram=True,
+            )
+            return await run_cached_ocr(
+                CachedOcrRequest(
+                    image=image,
+                    image_bytes=b"cpu-fallback-fail-img",
+                    language="ja",
+                    model_key=HIBI_GLOBAL_MODEL_ID,
+                    has_gpu=use_gpu_flag,
+                    device_info=op_device,
+                    seeds=(seed,),
+                    bypass_cache=True,
+                ),
+                cache=CacheManager(ttl_seconds=60, max_entries=8),
+                resolve_engine=lambda **_kw: router,
+            )
+
+        with (
+            patch("services.device_fallback.run_oom_transition_releasers"),
+            patch("services.device_fallback.release_gpu_memory"),
+            self.assertRaises(CpuFallbackFailedError) as fail_ctx,
+        ):
+            await run_with_cpu_fallback(_op_both_fail, device=gpu_device, use_gpu=True, stage="ocr")
+        self.assertEqual(getattr(fail_ctx.exception.gpu_error, "model_key", None), "meiki_ocr")
+        self.assertEqual(getattr(fail_ctx.exception.cpu_error, "model_key", None), "meiki_ocr")
+
+        # InferenceBusyError must propagate untouched (never swallowed as empty text).
+        class _BusyLeaf(BaseOCR):
+            key = "meiki_ocr"
+
+            def _recognize(
+                self,
+                image: Image.Image,
+                regions: list[OCRInputRegion],
+                language: str = "ja",
+            ) -> list[OCRTextResult]:
+                del image, regions, language
+                raise InferenceBusyError("busy")
+
+        busy_router = HibiGlobalOcrEngine(
+            use_gpu=False,
+            resolve_engine=lambda _l, _g, _k: ("meiki_ocr", _BusyLeaf()),
+            detect_script_fn=lambda _c: ScriptDetection("japanese", "ja"),
+            is_ready_fn=lambda key, _lang: key == "meiki_ocr",
+        )
+        with self.assertRaises(InferenceBusyError):
+            await busy_router.recognize(
+                image,
+                [OCRInputRegion("r1", (10, 10, 100, 60))],
+                language="ja",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

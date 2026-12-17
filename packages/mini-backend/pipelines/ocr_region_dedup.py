@@ -54,6 +54,7 @@ def build_dedup_key(
     crop_hash: str,
     working_mp: float = 24.0,
     ocr_clean_enabled: bool = False,
+    context_fingerprint: str = "",
 ) -> str:
     """Version-pinned sha256 over canonical JSON; (w, h) folding keeps
     different-sized renders of the same pixels from cross-matching."""
@@ -67,6 +68,8 @@ def build_dedup_key(
         "working_mp": float(working_mp),
         "ocr_clean_enabled": bool(ocr_clean_enabled),
     }
+    if context_fingerprint:
+        payload["context_fingerprint"] = context_fingerprint
     canonical = json.dumps(
         payload, sort_keys=True, separators=(",", ":"), allow_nan=False
     ).encode("utf-8")

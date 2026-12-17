@@ -245,6 +245,7 @@ class CacheManager:
         working_mp: float,
         ocr_clean_enabled: bool,
         namespace: str = "",
+        context_fingerprint: str = "",
     ) -> str:
         payload: dict[str, object] = {
             "version": 3,
@@ -255,6 +256,8 @@ class CacheManager:
             "working_mp": working_mp,
             "ocr_clean_enabled": ocr_clean_enabled,
         }
+        if context_fingerprint:
+            payload["context_fingerprint"] = context_fingerprint
         return f"ocr::{_stable_hash(payload)}"
 
     def build_translation_cache_key(

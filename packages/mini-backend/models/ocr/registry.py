@@ -20,6 +20,7 @@ def _vram_gb(model_key: str) -> float:
 
 
 AUTO_KEY = "auto"
+HIBI_GLOBAL_KEY = "hibi_global"
 _MULTI = "multi"
 _LATIN_LANGUAGE_CODES: tuple[str, ...] = (
     "fr", "de", "nl", "es", "it", "pt", "pt-br", "tr", "pl", "vi", "id", "hu", "fi",
@@ -99,6 +100,8 @@ _SPECS: tuple[_OcrModelSpec, ...] = (
                   "Opt-in CC-BY-NC-SA single-pass heatmap Japanese OCR."),
     _OcrModelSpec("osd_script_router", "OSD Script Router (ONNX)", (_MULTI,), "cpu_gpu", "Auto-route per region",
                   "Detects each region's script via OSD LSTM and routes to the best installed OCR engine."),
+    _OcrModelSpec(HIBI_GLOBAL_KEY, "Hibi Global OCR (Auto-Router)", (_MULTI,), "cpu_gpu", "Auto-route per region",
+                  "Local composite OCR that routes each region by script and language across ready local engines."),
 )
 
 
@@ -187,9 +190,11 @@ def _default_model_candidates_for_language(language: str) -> list[str]:
 
 type _OcrCacheClearer = Callable[[], None]
 type _OcrEngineResolver = Callable[[str, bool, str | None], tuple[str, Any]]
+type _OcrReadinessChecker = Callable[[str, str], bool]
 
 _OCR_CACHE_CLEARER: _OcrCacheClearer | None = None
 _OCR_ENGINE_RESOLVER: _OcrEngineResolver | None = None
+_OCR_READINESS_CHECKER: _OcrReadinessChecker | None = None
 
 
 def register_ocr_cache_clearer(clearer: _OcrCacheClearer) -> None:
@@ -208,3 +213,12 @@ def register_ocr_engine_resolver(resolver: _OcrEngineResolver) -> None:
 
 def get_ocr_engine_resolver() -> _OcrEngineResolver | None:
     return _OCR_ENGINE_RESOLVER
+
+
+def register_ocr_readiness_checker(checker: _OcrReadinessChecker) -> None:
+    global _OCR_READINESS_CHECKER
+    _OCR_READINESS_CHECKER = checker
+
+
+def get_ocr_readiness_checker() -> _OcrReadinessChecker | None:
+    return _OCR_READINESS_CHECKER

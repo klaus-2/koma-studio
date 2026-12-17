@@ -8,20 +8,37 @@ at most one alternative engine swap per region, and prevents router recursion.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+import hashlib
+import json
 import logging
 import re
 import threading
-from typing import Final, Literal
+from typing import ClassVar, Final, Literal
 import unicodedata
 
 import numpy as np
 from PIL import Image
 
-from core.device import DeviceInfo, get_device_info, is_low_vram_gpu
+from core.cancellation import (
+    ExecutionCancelledError,
+    raise_if_cancelled,
+)
+from core.device import DeviceInfo, get_device_info, is_low_vram_gpu, release_gpu_memory
 from core.languages import normalize_language_code
 from core.models_store import model_is_installed, resolve_model_dir
+from core.runtime_errors import (
+    is_gpu_runtime_fallback_error,
+    is_insufficient_memory_error,
+)
+from models.errors import (
+    GpuOutOfMemoryError,
+    MissingDependencyError,
+    ModelNotInstalledError,
+)
+from models.execution import InferenceBusyError
 from models.ocr.base_ocr import BaseOCR, OCRInputRegion, OCRTextResult
 from models.ocr.common import ModelFilesMissingError, OcrEngineError
 from models.ocr.postprocess import (
@@ -31,10 +48,12 @@ from models.ocr.postprocess import (
     text_script_counts,
 )
 from models.ocr.registry import (
+    AUTO_KEY,
     OCR_MODELS,
     _default_model_candidates_for_language,
     _model_supports_language,
     get_ocr_engine_resolver,
+    get_ocr_readiness_checker,
 )
 from models.ocr.script_router import (
     HIBI_GLOBAL_MODEL_ID,
@@ -48,10 +67,22 @@ from models.ocr.script_router import (
 
 logger = logging.getLogger(__name__)
 
+HIBI_GLOBAL_STRATEGY_VERSION: Final[str] = "hibi-global-v1"
+
 type ResolveTargetEngine = Callable[[str, bool, str | None], tuple[str, BaseOCR]]
 type DetectScriptFn = Callable[[np.ndarray], ScriptDetection]
 type IsInstalledFn = Callable[[str], bool]
+type IsReadyFn = Callable[[str, str], bool]
+type ReleaseCompetingFn = Callable[[str, str], None]
+type ContextFingerprintFn = Callable[[str], str]
 type LanguageSource = Literal["hint", "observed", "script", "text_id", "indeterminate"]
+
+_RECOVERABLE_CANDIDATE_ERRORS = (
+    ModelFilesMissingError,
+    ModelNotInstalledError,
+    MissingDependencyError,
+    OcrEngineError,
+)
 
 _WORD_RE: Final = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?", re.UNICODE)
 _VIETNAMESE_CHARS: Final = frozenset(
@@ -738,6 +769,24 @@ def _default_resolve_engine(
     return resolver(language, has_gpu, model_key)
 
 
+def _default_is_ready(model_key: str, language: str) -> bool:
+    if not model_key or model_key == AUTO_KEY or model_key in ROUTER_MODEL_KEYS:
+        return False
+    checker = get_ocr_readiness_checker()
+    if checker is not None:
+        return checker(model_key, language)
+    return model_is_installed(model_key)
+
+
+def _attach_model_key(exc: BaseException, model_key: str) -> None:
+    if not model_key or getattr(exc, "model_key", None):
+        return
+    try:
+        setattr(exc, "model_key", model_key)
+    except (AttributeError, TypeError):
+        pass
+
+
 def _candidates_for_script_or_language(
     *,
     script: str,
@@ -746,25 +795,47 @@ def _candidates_for_script_or_language(
     page_size: tuple[int, int],
     has_gpu: bool,
     low_vram: bool,
-    is_installed_fn: IsInstalledFn,
+    is_installed_fn: IsInstalledFn | None = None,
+    is_ready_fn: IsReadyFn | None = None,
     exclude: frozenset[str] = frozenset(),
 ) -> list[tuple[str, str]]:
     """Return ordered ``(engine_key, target_language)`` leaf candidates.
 
     Strictly excludes router keys (``osd_script_router``, ``hibi_global``) to
-    prevent recursion.
+    prevent recursion, and checks individual runtime readiness before selection.
     """
     forbidden = ROUTER_MODEL_KEYS | exclude
     ordered: list[tuple[str, str]] = []
     seen_keys: set[str] = set()
 
+    def _ready(key: str, target_lang: str) -> bool:
+        if not key or key in forbidden or key == AUTO_KEY:
+            return False
+        if is_ready_fn is not None:
+            return bool(is_ready_fn(key, target_lang))
+        if is_installed_fn is not None:
+            return bool(is_installed_fn(key))
+        return _default_is_ready(key, target_lang)
+
     def _add(key: str, target_lang: str) -> None:
-        if not key or key in forbidden or key in seen_keys or key == "auto":
+        if not key or key in forbidden or key in seen_keys or key == AUTO_KEY:
             return
-        if not is_installed_fn(key):
+        if not _ready(key, target_lang):
             return
         seen_keys.add(key)
         ordered.append((key, target_lang))
+
+    def _add_catalog_fallbacks(target_lang: str, *, multi_only: bool = False) -> None:
+        for key, meta in OCR_MODELS.items():
+            if key == AUTO_KEY or key in forbidden or key in seen_keys:
+                continue
+            langs = [str(item) for item in meta.get("languages", ())]
+            if multi_only:
+                if "multi" not in {lang.lower() for lang in langs}:
+                    continue
+            elif not _model_supports_language(langs, target_lang):
+                continue
+            _add(key, target_lang)
 
     if language and language != "auto":
         rec = recommend_ocr_model_for_region(
@@ -773,7 +844,7 @@ def _candidates_for_script_or_language(
             page_size=page_size,
             has_gpu=has_gpu,
             low_vram=low_vram,
-            is_installed_fn=is_installed_fn,
+            is_installed_fn=lambda k: _ready(k, language),
         )
         _add(rec, language)
         for cand in _default_model_candidates_for_language(language):
@@ -785,6 +856,7 @@ def _candidates_for_script_or_language(
         elif language in {"pt", "pt-br", "es", "fr", "de", "it", "nl", "id", "tr", "pl", "vi"}:
             _add("paddleocr_en_v5", "en")
         _add("easyocr", language)
+        _add_catalog_fallbacks(language)
         return ordered
 
     # Script-constrained auto mode (no explicit language yet)
@@ -797,6 +869,7 @@ def _candidates_for_script_or_language(
             has_gpu=has_gpu,
             low_vram=low_vram,
             is_installed_fn=is_installed_fn,
+            is_ready_fn=is_ready_fn,
             exclude=exclude,
         )
     if script == "hangul":
@@ -808,6 +881,7 @@ def _candidates_for_script_or_language(
             has_gpu=has_gpu,
             low_vram=low_vram,
             is_installed_fn=is_installed_fn,
+            is_ready_fn=is_ready_fn,
             exclude=exclude,
         )
     if script in {"hans", "hant"}:
@@ -820,11 +894,13 @@ def _candidates_for_script_or_language(
             has_gpu=has_gpu,
             low_vram=low_vram,
             is_installed_fn=is_installed_fn,
+            is_ready_fn=is_ready_fn,
             exclude=exclude,
         )
     if script == "cyrillic":
         _add("paddleocr", "ru")
         _add("easyocr", "ru")
+        _add_catalog_fallbacks("ru", multi_only=True)
         return ordered
     if script == "latin":
         # Prefer PaddleOCR Latin first for unknown Latin script so diacritics
@@ -832,10 +908,12 @@ def _candidates_for_script_or_language(
         _add("paddleocr_latin_v5", "pt-br")
         _add("paddleocr_en_v5", "en")
         _add("easyocr", "en")
+        _add_catalog_fallbacks("en", multi_only=True)
         return ordered
     if script in {"arabic", "thai"}:
         lang = "ar" if script == "arabic" else "th"
         _add("easyocr", lang)
+        _add_catalog_fallbacks(lang, multi_only=True)
         return ordered
 
     # OSD absent or unknown script: prefer broadest installed local engines
@@ -851,6 +929,13 @@ def _candidates_for_script_or_language(
         ("paddleocr_ch_v5", "zh-cn"),
         ("paddleocr", "ru"),
     ):
+        _add(key, fallback_lang)
+    _add_catalog_fallbacks("en")
+    for key, meta in OCR_MODELS.items():
+        if key == AUTO_KEY or key in forbidden or key in seen_keys:
+            continue
+        langs = [str(item) for item in meta.get("languages", ())]
+        fallback_lang = next((item for item in langs if item.lower() != "multi"), "en")
         _add(key, fallback_lang)
     return ordered
 
@@ -869,6 +954,8 @@ class HibiGlobalOcrEngine(BaseOCR):
     key = HIBI_GLOBAL_MODEL_ID
     name = "Hibi Global OCR (Auto-Router)"
     batch_size = 8
+    page_dependent_routing: ClassVar[bool] = True
+    strategy_version: ClassVar[str] = HIBI_GLOBAL_STRATEGY_VERSION
 
     def __init__(
         self,
@@ -878,22 +965,112 @@ class HibiGlobalOcrEngine(BaseOCR):
         resolve_engine: ResolveTargetEngine | None = None,
         detect_script_fn: DetectScriptFn | None = None,
         is_installed_fn: IsInstalledFn | None = None,
+        is_ready_fn: IsReadyFn | None = None,
+        release_competing_fn: ReleaseCompetingFn | None = None,
+        context_fingerprint_fn: ContextFingerprintFn | None = None,
         low_vram: bool | None = None,
     ) -> None:
         self.use_gpu = use_gpu
         self._device_info = device_info
         self._resolve_engine = resolve_engine or _default_resolve_engine
         self._detect_script_fn = detect_script_fn
-        self._is_installed_fn = is_installed_fn or (lambda key: model_is_installed(key))
+        self._is_installed_fn = is_installed_fn
+        self._is_ready_fn = is_ready_fn
+        self._release_competing_fn = release_competing_fn
+        self._context_fingerprint_fn = context_fingerprint_fn
         self._low_vram = low_vram
         self._lock = threading.Lock()
         self._last_detected_languages: dict[str, str] = {}
         self._last_identifications: dict[str, RegionLanguageIdentification] = {}
+        self._last_device_decision: str | None = None
+        self._active_leaf_engine: BaseOCR | None = None
 
     def _effective_low_vram(self) -> bool:
         if self._low_vram is not None:
             return self._low_vram
         return is_low_vram_gpu(self._device_info or get_device_info())
+
+    def _is_candidate_ready(self, key: str, language: str) -> bool:
+        if not key or key == AUTO_KEY or key in ROUTER_MODEL_KEYS:
+            return False
+        if self._is_ready_fn is not None:
+            return bool(self._is_ready_fn(key, language))
+        if self._is_installed_fn is not None:
+            return bool(self._is_installed_fn(key))
+        return _default_is_ready(key, language)
+
+    def get_cache_context_fingerprint(self, language: str) -> str:
+        if self._context_fingerprint_fn is not None:
+            return self._context_fingerprint_fn(language)
+        normalized = normalize_language_code(language, default="auto", allow_auto=True).lower()
+        probe_lang = "en" if normalized in {"", "auto"} else normalized
+        ready_keys: list[str] = []
+        for key, meta in OCR_MODELS.items():
+            if key == AUTO_KEY or key in ROUTER_MODEL_KEYS:
+                continue
+            if normalized not in {"", "auto"} and not _model_supports_language(
+                meta["languages"], normalized
+            ):
+                continue
+            if self._is_candidate_ready(key, probe_lang):
+                ready_keys.append(key)
+        osd_ready = self._detect_script_fn is not None or osd_router_runtime_ready()
+        payload = {
+            "strategy": self.strategy_version,
+            "language": normalized,
+            "has_gpu": bool(self.use_gpu),
+            "low_vram": self._effective_low_vram(),
+            "osd_ready": bool(osd_ready),
+            "ready_executors": sorted(ready_keys),
+        }
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(canonical).hexdigest()[:32]
+
+    @property
+    def device_decision_reason(self) -> str | None:
+        with self._lock:
+            return self._last_device_decision
+
+    def release(self) -> None:
+        with self._lock:
+            leaf = self._active_leaf_engine
+            self._active_leaf_engine = None
+        if leaf is not None:
+            try:
+                leaf.release()
+            except Exception:  # noqa: BLE001
+                logger.warning("hibi_global.leaf_release_failed", exc_info=True)
+
+    @staticmethod
+    def _check_cancelled(cancellation_event: asyncio.Event | None) -> None:
+        raise_if_cancelled()
+        if cancellation_event is not None and cancellation_event.is_set():
+            raise ExecutionCancelledError("Execution cancelled by client.")
+
+    def _release_previous_leaf(
+        self,
+        prev_key: str | None,
+        prev_engine: BaseOCR | None,
+        next_key: str,
+    ) -> None:
+        if prev_key is None or prev_key == next_key:
+            return
+        if prev_engine is not None:
+            try:
+                prev_engine.release()
+            except Exception:  # noqa: BLE001
+                logger.warning(
+                    "hibi_global.competing_leaf_release_failed",
+                    extra={"engine": prev_key, "next_engine": next_key},
+                    exc_info=True,
+                )
+        with self._lock:
+            if self._active_leaf_engine is prev_engine:
+                self._active_leaf_engine = None
+        if self._release_competing_fn is not None:
+            self._release_competing_fn(prev_key, next_key)
+        elif self.use_gpu:
+            release_gpu_memory(force=True)
 
     def _detect_crop_script(self, crop_rgb: np.ndarray) -> ScriptDetection:
         if self._detect_script_fn is not None:
@@ -916,15 +1093,37 @@ class HibiGlobalOcrEngine(BaseOCR):
         *,
         engine_key: str,
         target_language: str,
-    ) -> list[OCRTextResult]:
+        prev_leaf: list[tuple[str | None, BaseOCR | None]],
+    ) -> tuple[str, list[OCRTextResult]]:
         if engine_key in ROUTER_MODEL_KEYS:
             raise RuntimeError(f"Router recursion blocked for target '{engine_key}'.")
-        selected_key, engine = self._resolve_engine(target_language, self.use_gpu, engine_key)
+        prev_key, prev_engine = prev_leaf[0]
+        if prev_key is not None and prev_key != engine_key:
+            self._release_previous_leaf(prev_key, prev_engine, engine_key)
+            prev_leaf[0] = (None, None)
+        try:
+            selected_key, engine = self._resolve_engine(target_language, self.use_gpu, engine_key)
+        except Exception as exc:
+            _attach_model_key(exc, engine_key)
+            raise
+        resolved_key = selected_key or getattr(engine, "key", "") or engine_key
         if selected_key in ROUTER_MODEL_KEYS or getattr(engine, "key", "") in ROUTER_MODEL_KEYS:
             raise RuntimeError(
                 f"Router recursion blocked: resolver returned router '{selected_key or engine.key}'."
             )
-        return engine._recognize(rgb, regions, language=target_language)
+        with self._lock:
+            self._active_leaf_engine = engine
+        prev_leaf[0] = (resolved_key, engine)
+        try:
+            results = engine._recognize(rgb, regions, language=target_language)
+        except Exception as exc:
+            _attach_model_key(exc, resolved_key)
+            raise
+        decision = getattr(engine, "device_decision_reason", None)
+        if isinstance(decision, str) and decision:
+            with self._lock:
+                self._last_device_decision = decision
+        return resolved_key, results
 
     def consume_detected_languages(self) -> dict[str, str]:
         with self._lock:
@@ -935,12 +1134,43 @@ class HibiGlobalOcrEngine(BaseOCR):
         with self._lock:
             return dict(self._last_identifications)
 
+    async def recognize(
+        self,
+        image: Image.Image,
+        regions: Sequence[OCRInputRegion],
+        language: str = "en",
+        *,
+        cancellation_event: asyncio.Event | None = None,
+    ) -> list[OCRTextResult]:
+        return await self._run_batches(
+            regions,
+            cancellation_event,
+            lambda batch: self._recognize_cancellable(
+                image, batch, language, cancellation_event=cancellation_event
+            ),
+        )
+
     def _recognize(
         self,
         image: Image.Image,
         regions: list[OCRInputRegion],
         language: str = "auto",
     ) -> list[OCRTextResult]:
+        return self._recognize_cancellable(
+            image, regions, language, cancellation_event=None
+        )
+
+    def _recognize_cancellable(
+        self,
+        image: Image.Image,
+        regions: list[OCRInputRegion],
+        language: str = "auto",
+        *,
+        cancellation_event: asyncio.Event | None = None,
+    ) -> list[OCRTextResult]:
+        self._check_cancelled(cancellation_event)
+        with self._lock:
+            self._last_device_decision = None
         if not regions:
             with self._lock:
                 self._last_detected_languages = {}
@@ -957,185 +1187,227 @@ class HibiGlobalOcrEngine(BaseOCR):
         pass1_groups: dict[tuple[str, str], list[OCRInputRegion]] = {}
         pass1_engine_by_id: dict[str, str] = {}
         results_by_id: dict[str, OCRTextResult] = {}
+        prev_leaf: list[tuple[str | None, BaseOCR | None]] = [(None, None)]
 
-        for region in regions:
-            x1, y1, x2, y2 = region.bbox
-            crop = rgb.crop((max(0, x1), max(0, y1), min(rgb.width, x2), min(rgb.height, y2)))
-            if crop.width <= 0 or crop.height <= 0:
-                results_by_id[region.id] = OCRTextResult.empty(region, model_key=self.key)
-                continue
+        try:
+            for region in regions:
+                self._check_cancelled(cancellation_event)
+                x1, y1, x2, y2 = region.bbox
+                crop = rgb.crop((max(0, x1), max(0, y1), min(rgb.width, x2), min(rgb.height, y2)))
+                if crop.width <= 0 or crop.height <= 0:
+                    results_by_id[region.id] = OCRTextResult.empty(region, model_key=self.key)
+                    continue
 
-            if explicit_hint is not None:
-                script_info = ScriptDetection(script="unknown", unambiguous_language=explicit_hint)
-            else:
-                script_info = self._detect_crop_script(np.asarray(crop))
-            scripts_by_id[region.id] = script_info
+                if explicit_hint is not None:
+                    script_info = ScriptDetection(script="unknown", unambiguous_language=explicit_hint)
+                else:
+                    script_info = self._detect_crop_script(np.asarray(crop))
+                scripts_by_id[region.id] = script_info
 
-            candidates = _candidates_for_script_or_language(
-                script=script_info.script,
-                language=explicit_hint or script_info.unambiguous_language,
-                bbox=region.bbox,
-                page_size=page_size,
-                has_gpu=self.use_gpu,
-                low_vram=low_vram,
-                is_installed_fn=self._is_installed_fn,
-            )
-            if not candidates:
-                results_by_id[region.id] = OCRTextResult.empty(region, model_key=self.key)
-                continue
-            target_key, target_lang = candidates[0]
-            pass1_engine_by_id[region.id] = target_key
-            pass1_groups.setdefault((target_key, target_lang), []).append(region)
-
-        # Pass 1: grouped execution by (engine, language)
-        for (target_key, target_lang), grp_regions in pass1_groups.items():
-            try:
-                grp_results = self._run_group(
-                    rgb, grp_regions, engine_key=target_key, target_language=target_lang
+                candidates = _candidates_for_script_or_language(
+                    script=script_info.script,
+                    language=explicit_hint or script_info.unambiguous_language,
+                    bbox=region.bbox,
+                    page_size=page_size,
+                    has_gpu=self.use_gpu,
+                    low_vram=low_vram,
+                    is_ready_fn=self._is_candidate_ready,
                 )
-                for reg, res in zip(grp_regions, grp_results, strict=False):
-                    results_by_id[reg.id] = OCRTextResult(
-                        id=reg.id,
-                        bbox=reg.bbox,
-                        text=res.text,
-                        score=res.score,
-                        source=reg.source,
-                        detector_model_key=reg.detector_model_key,
-                        model_key=res.model_key or target_key,
+                if not candidates:
+                    results_by_id[region.id] = OCRTextResult.empty(region, model_key=self.key)
+                    continue
+                target_key, target_lang = candidates[0]
+                pass1_engine_by_id[region.id] = target_key
+                pass1_groups.setdefault((target_key, target_lang), []).append(region)
+
+            # Pass 1: grouped execution by (engine, language)
+            for (target_key, target_lang), grp_regions in pass1_groups.items():
+                self._check_cancelled(cancellation_event)
+                try:
+                    resolved_key, grp_results = self._run_group(
+                        rgb,
+                        grp_regions,
+                        engine_key=target_key,
+                        target_language=target_lang,
+                        prev_leaf=prev_leaf,
                     )
-            except (ModelFilesMissingError, OcrEngineError, RuntimeError) as exc:
-                logger.warning(
-                    "hibi_global.pass1_group_failed",
-                    extra={"engine": target_key, "language": target_lang, "error": str(exc)},
-                )
-                for reg in grp_regions:
-                    results_by_id[reg.id] = OCRTextResult.empty(reg, model_key=target_key)
-
-        # Identify language per region after pass 1 & plan at most ONE swap per region
-        identifications: dict[str, RegionLanguageIdentification] = {}
-        swap_groups: dict[tuple[str, str], list[OCRInputRegion]] = {}
-        swapped_ids: set[str] = set()
-
-        for region in regions:
-            current = results_by_id.get(region.id)
-            if current is None:
-                continue
-            script_info = scripts_by_id.get(
-                region.id, ScriptDetection(script="unknown", unambiguous_language=None)
-            )
-            if explicit_hint is not None:
-                # Explicit valid hint has precedence when compatible with text.
-                ident = identify_text_language(
-                    current.text,
-                    allowed_script=None,
-                    observed_language=explicit_hint,
-                )
-                if current.text.strip() and text_matches_expected_script(
-                    current.text, expected_language=explicit_hint
-                ):
-                    ident = RegionLanguageIdentification(
-                        language=explicit_hint,
-                        script=ident.script,
-                        confidence=1.0,
-                        source="hint",
-                        ambiguous=False,
-                    )
-            else:
-                ident = identify_text_language(
-                    current.text,
-                    allowed_script=script_info.script if script_info.script != "unknown" else None,
-                    observed_language=script_info.unambiguous_language,
-                )
-            identifications[region.id] = ident
-
-            used_key = pass1_engine_by_id.get(region.id, current.model_key)
-            needs_swap = False
-            if should_trigger_confidence_fallback(current.text, current.score):
-                needs_swap = True
-            elif not text_matches_expected_script(
-                current.text,
-                expected_script=script_info.script if script_info.script != "unknown" else None,
-                expected_language=explicit_hint or ident.language,
-            ):
-                needs_swap = True
-            elif ident.language and not _engine_supports_language(used_key, ident.language):
-                needs_swap = True
-
-            if not needs_swap or region.id in swapped_ids:
-                continue
-
-            alt_candidates = _candidates_for_script_or_language(
-                script=ident.script if ident.script not in {"unknown", "numeric", "mixed"} else script_info.script,
-                language=explicit_hint or ident.language or script_info.unambiguous_language,
-                bbox=region.bbox,
-                page_size=page_size,
-                has_gpu=self.use_gpu,
-                low_vram=low_vram,
-                is_installed_fn=self._is_installed_fn,
-                exclude=frozenset({used_key}),
-            )
-            if not alt_candidates:
-                continue
-            alt_key, alt_lang = alt_candidates[0]
-            swapped_ids.add(region.id)
-            swap_groups.setdefault((alt_key, alt_lang), []).append(region)
-
-        # Single alternative pass (strictly <= 1 engine swap per region)
-        for (alt_key, alt_lang), grp_regions in swap_groups.items():
-            try:
-                alt_results = self._run_group(
-                    rgb, grp_regions, engine_key=alt_key, target_language=alt_lang
-                )
-            except (ModelFilesMissingError, OcrEngineError, RuntimeError) as exc:
-                logger.warning(
-                    "hibi_global.swap_group_failed",
-                    extra={"engine": alt_key, "language": alt_lang, "error": str(exc)},
-                )
-                continue
-
-            for reg, alt_item in zip(grp_regions, alt_results, strict=False):
-                current = results_by_id[reg.id]
-                script_info = scripts_by_id.get(
-                    reg.id, ScriptDetection(script="unknown", unambiguous_language=None)
-                )
-                expected_lang = explicit_hint or identifications[reg.id].language
-                if is_better_cross_engine_result(
-                    alt_item.text,
-                    alt_item.score,
-                    current_text=current.text,
-                    current_score=current.score,
-                    expected_script=script_info.script if script_info.script != "unknown" else None,
-                    expected_language=expected_lang,
-                    same_engine=(alt_key == current.model_key),
-                ):
-                    results_by_id[reg.id] = OCRTextResult(
-                        id=reg.id,
-                        bbox=reg.bbox,
-                        text=alt_item.text,
-                        score=alt_item.score,
-                        source=reg.source,
-                        detector_model_key=reg.detector_model_key,
-                        model_key=alt_item.model_key or alt_key,
-                    )
-                    if explicit_hint is None:
-                        identifications[reg.id] = identify_text_language(
-                            alt_item.text,
-                            allowed_script=(
-                                script_info.script if script_info.script != "unknown" else None
-                            ),
-                            observed_language=script_info.unambiguous_language,
+                    for reg, res in zip(grp_regions, grp_results, strict=False):
+                        results_by_id[reg.id] = OCRTextResult(
+                            id=reg.id,
+                            bbox=reg.bbox,
+                            text=res.text,
+                            score=res.score,
+                            source=reg.source,
+                            detector_model_key=reg.detector_model_key,
+                            model_key=res.model_key or resolved_key,
                         )
+                except (
+                    ExecutionCancelledError,
+                    asyncio.CancelledError,
+                    GpuOutOfMemoryError,
+                    InferenceBusyError,
+                ):
+                    raise
+                except _RECOVERABLE_CANDIDATE_ERRORS as exc:
+                    if is_insufficient_memory_error(exc) or is_gpu_runtime_fallback_error(exc):
+                        raise
+                    logger.warning(
+                        "hibi_global.pass1_group_failed",
+                        extra={"engine": target_key, "language": target_lang, "error": str(exc)},
+                    )
+                    for reg in grp_regions:
+                        results_by_id[reg.id] = OCRTextResult.empty(reg, model_key=target_key)
+                self._check_cancelled(cancellation_event)
 
-        detected_langs = {
-            reg_id: ident.language
-            for reg_id, ident in identifications.items()
-            if ident.language is not None and not ident.ambiguous
-        }
-        with self._lock:
-            self._last_detected_languages = detected_langs
-            self._last_identifications = identifications
+            # Identify language per region after pass 1 & plan at most ONE swap per region
+            identifications: dict[str, RegionLanguageIdentification] = {}
+            swap_groups: dict[tuple[str, str], list[OCRInputRegion]] = {}
+            swapped_ids: set[str] = set()
 
-        return [
-            results_by_id.get(region.id, OCRTextResult.empty(region, model_key=self.key))
-            for region in regions
-        ]
+            for region in regions:
+                self._check_cancelled(cancellation_event)
+                current = results_by_id.get(region.id)
+                if current is None:
+                    continue
+                script_info = scripts_by_id.get(
+                    region.id, ScriptDetection(script="unknown", unambiguous_language=None)
+                )
+                if explicit_hint is not None:
+                    # Explicit valid hint has precedence when compatible with text.
+                    ident = identify_text_language(
+                        current.text,
+                        allowed_script=None,
+                        observed_language=explicit_hint,
+                    )
+                    if current.text.strip() and text_matches_expected_script(
+                        current.text, expected_language=explicit_hint
+                    ):
+                        ident = RegionLanguageIdentification(
+                            language=explicit_hint,
+                            script=ident.script,
+                            confidence=1.0,
+                            source="hint",
+                            ambiguous=False,
+                        )
+                else:
+                    ident = identify_text_language(
+                        current.text,
+                        allowed_script=script_info.script if script_info.script != "unknown" else None,
+                        observed_language=script_info.unambiguous_language,
+                    )
+                identifications[region.id] = ident
+
+                used_key = pass1_engine_by_id.get(region.id, current.model_key)
+                needs_swap = False
+                if should_trigger_confidence_fallback(current.text, current.score):
+                    needs_swap = True
+                elif not text_matches_expected_script(
+                    current.text,
+                    expected_script=script_info.script if script_info.script != "unknown" else None,
+                    expected_language=explicit_hint or ident.language,
+                ):
+                    needs_swap = True
+                elif ident.language and not _engine_supports_language(used_key, ident.language):
+                    needs_swap = True
+
+                if not needs_swap or region.id in swapped_ids:
+                    continue
+
+                alt_candidates = _candidates_for_script_or_language(
+                    script=(
+                        ident.script
+                        if ident.script not in {"unknown", "numeric", "mixed"}
+                        else script_info.script
+                    ),
+                    language=explicit_hint or ident.language or script_info.unambiguous_language,
+                    bbox=region.bbox,
+                    page_size=page_size,
+                    has_gpu=self.use_gpu,
+                    low_vram=low_vram,
+                    is_ready_fn=self._is_candidate_ready,
+                    exclude=frozenset({used_key}),
+                )
+                if not alt_candidates:
+                    continue
+                alt_key, alt_lang = alt_candidates[0]
+                swapped_ids.add(region.id)
+                swap_groups.setdefault((alt_key, alt_lang), []).append(region)
+
+            # Single alternative pass (strictly <= 1 engine swap per region)
+            for (alt_key, alt_lang), grp_regions in swap_groups.items():
+                self._check_cancelled(cancellation_event)
+                try:
+                    resolved_alt_key, alt_results = self._run_group(
+                        rgb,
+                        grp_regions,
+                        engine_key=alt_key,
+                        target_language=alt_lang,
+                        prev_leaf=prev_leaf,
+                    )
+                except (
+                    ExecutionCancelledError,
+                    asyncio.CancelledError,
+                    GpuOutOfMemoryError,
+                    InferenceBusyError,
+                ):
+                    raise
+                except _RECOVERABLE_CANDIDATE_ERRORS as exc:
+                    if is_insufficient_memory_error(exc) or is_gpu_runtime_fallback_error(exc):
+                        raise
+                    logger.warning(
+                        "hibi_global.swap_group_failed",
+                        extra={"engine": alt_key, "language": alt_lang, "error": str(exc)},
+                    )
+                    continue
+                self._check_cancelled(cancellation_event)
+
+                for reg, alt_item in zip(grp_regions, alt_results, strict=False):
+                    current = results_by_id[reg.id]
+                    script_info = scripts_by_id.get(
+                        reg.id, ScriptDetection(script="unknown", unambiguous_language=None)
+                    )
+                    expected_lang = explicit_hint or identifications[reg.id].language
+                    if is_better_cross_engine_result(
+                        alt_item.text,
+                        alt_item.score,
+                        current_text=current.text,
+                        current_score=current.score,
+                        expected_script=script_info.script if script_info.script != "unknown" else None,
+                        expected_language=expected_lang,
+                        same_engine=(resolved_alt_key == current.model_key),
+                    ):
+                        results_by_id[reg.id] = OCRTextResult(
+                            id=reg.id,
+                            bbox=reg.bbox,
+                            text=alt_item.text,
+                            score=alt_item.score,
+                            source=reg.source,
+                            detector_model_key=reg.detector_model_key,
+                            model_key=alt_item.model_key or resolved_alt_key,
+                        )
+                        if explicit_hint is None:
+                            identifications[reg.id] = identify_text_language(
+                                alt_item.text,
+                                allowed_script=(
+                                    script_info.script if script_info.script != "unknown" else None
+                                ),
+                                observed_language=script_info.unambiguous_language,
+                            )
+
+            self._check_cancelled(cancellation_event)
+            detected_langs = {
+                reg_id: ident.language
+                for reg_id, ident in identifications.items()
+                if ident.language is not None and not ident.ambiguous
+            }
+            with self._lock:
+                self._last_detected_languages = detected_langs
+                self._last_identifications = identifications
+
+            return [
+                results_by_id.get(region.id, OCRTextResult.empty(region, model_key=self.key))
+                for region in regions
+            ]
+        finally:
+            with self._lock:
+                self._active_leaf_engine = None

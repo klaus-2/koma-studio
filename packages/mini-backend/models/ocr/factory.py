@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from functools import partial
+import hashlib
 from importlib.util import find_spec
+import json
+import threading
+from typing import Any
 
 from core.device import (
     CPU_PROVIDER,
@@ -13,14 +17,17 @@ from core.device import (
     freeze_provider_specs,
     get_device_info,
     get_provider_specs,
+    is_low_vram_gpu,
     register_gpu_cache_releaser,
+    release_gpu_memory,
     resolve_torch_device,
     torch_device_cache_key,
 )
 from core.engine_idle import register_idle_cache
 from core.languages import normalize_language_code
-from core.models_store import model_is_installed, resolve_model_dir
+from core.models_store import model_is_installed, read_model_manifest, resolve_model_dir
 from models.engine_cache import LruEngineCache
+from models.errors import ModelNotInstalledError
 from models.ocr.base_ocr import BaseOCR
 from models.ocr.baberu import (
     BaberuOcrEngine,
@@ -89,16 +96,23 @@ from models.ocr.ppocr_v6 import (
     ppocr_v6_runtime_ready,
     resolve_ppocr_v6_model_dir,
 )
+from models.ocr.hibi_global import (
+    HIBI_GLOBAL_STRATEGY_VERSION,
+    HibiGlobalOcrEngine,
+)
 from models.ocr.registry import (
     AUTO_KEY as AUTO_KEY,
+    HIBI_GLOBAL_KEY as HIBI_GLOBAL_KEY,
     OCR_MODELS as OCR_MODELS,
     _SPEC_MIN_VRAM_GB as _SPEC_MIN_VRAM_GB,
     _default_model_candidates_for_language as _default_model_candidates_for_language,
     _model_supports_language as _model_supports_language,
     register_ocr_cache_clearer,
     register_ocr_engine_resolver,
+    register_ocr_readiness_checker,
 )
 from models.ocr.script_router import (
+    HIBI_GLOBAL_MODEL_ID,
     OSD_ROUTER_MODEL_ID,
     ROUTER_MODEL_KEYS,
     OsdScriptRouterOcrEngine,
@@ -178,9 +192,115 @@ _RUNTIME_READY: Mapping[str, _ReadyCheck] = {
 
 
 
+_NO_INSTALLED_OCR_ERROR = (
+    "No installed OCR model is available for this language. "
+    "Install at least one OCR model in the Model Manager."
+)
+
+_HIBI_STATE_LOCK = threading.Lock()
+_HIBI_LAST_READY_SNAPSHOTS: dict[str, tuple[bool, str, tuple[tuple[str, str], ...]]] = {}
+_HIBI_READINESS_EPOCH = 0
+
+
+def _model_install_stamp(model_key: str) -> str:
+    manifest = read_model_manifest(model_key)
+    model_dir = resolve_model_dir(model_key)
+    mtime_ns = 0
+    if model_dir is not None:
+        try:
+            mtime_ns = (model_dir / "manifest.json").stat().st_mtime_ns
+        except OSError:
+            mtime_ns = 0
+    if not manifest and not mtime_ns:
+        return ""
+    parts = (
+        str(manifest.get("version", "")) if manifest else "",
+        str(manifest.get("installedAt", "")) if manifest else "",
+        str(manifest.get("checksumSHA256", "")) if manifest else "",
+        str(manifest.get("sizeBytes", "")) if manifest else "",
+        str(mtime_ns),
+    )
+    return "|".join(parts)
+
+
+def _observe_hibi_global_readiness(
+    language: str | None,
+) -> tuple[str, tuple[tuple[str, str], ...], bool, str, int]:
+    global _HIBI_READINESS_EPOCH
+
+    normalized = normalize_language_code(language, default="auto", allow_auto=True).lower()
+    probe_language = "en" if normalized in {"", "auto"} else normalized
+    ready_entries: list[tuple[str, str]] = []
+    for key, meta in OCR_MODELS.items():
+        if key == AUTO_KEY or key in ROUTER_MODEL_KEYS:
+            continue
+        if normalized not in {"", "auto"} and not _model_supports_language(
+            meta["languages"], normalized
+        ):
+            continue
+        if _model_is_implemented(key, {**meta, "_runtime_language": probe_language}):
+            ready_entries.append((key, _model_install_stamp(key)))
+    ready_entries.sort(key=lambda item: item[0])
+    ready_tuple = tuple(ready_entries)
+    osd_ready = bool(osd_router_runtime_ready())
+    osd_stamp = _model_install_stamp(OSD_ROUTER_MODEL_ID) if osd_ready else ""
+    snapshot = (osd_ready, osd_stamp, ready_tuple)
+
+    with _HIBI_STATE_LOCK:
+        previous = _HIBI_LAST_READY_SNAPSHOTS.get(normalized)
+        if previous is None:
+            _HIBI_LAST_READY_SNAPSHOTS[normalized] = snapshot
+        elif previous != snapshot:
+            _HIBI_LAST_READY_SNAPSHOTS[normalized] = snapshot
+            _HIBI_READINESS_EPOCH += 1
+        epoch = _HIBI_READINESS_EPOCH
+
+    return normalized, ready_tuple, osd_ready, osd_stamp, epoch
+
+
+def list_ready_hibi_global_executors(language: str | None = None) -> tuple[str, ...]:
+    """Return sorted ready non-router local OCR leaf keys compatible with ``language``."""
+    _normalized, ready_entries, _osd_ready, _osd_stamp, _epoch = _observe_hibi_global_readiness(
+        language
+    )
+    return tuple(key for key, _stamp in ready_entries)
+
+
+def build_hibi_global_context_fingerprint(
+    language: str,
+    *,
+    device_info: DeviceInfo | None = None,
+    has_gpu: bool = False,
+) -> str:
+    """Build a deterministic fingerprint capturing language, strategy, device tier, and ready deps."""
+    normalized, ready_entries, osd_ready, osd_stamp, epoch = _observe_hibi_global_readiness(
+        language
+    )
+    effective_has_gpu = device_info.has_gpu if device_info is not None else bool(has_gpu)
+    low_vram = is_low_vram_gpu(device_info) if device_info is not None else False
+    payload: dict[str, object] = {
+        "strategy": HIBI_GLOBAL_STRATEGY_VERSION,
+        "language": normalized,
+        "has_gpu": bool(effective_has_gpu),
+        "low_vram": bool(low_vram),
+        "osd_ready": osd_ready,
+        "osd_stamp": osd_stamp,
+        "ready_executors": [list(item) for item in ready_entries],
+        "epoch": epoch,
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()[:32]
+
+
 def _model_is_implemented(model_key: str, meta: Mapping[str, Any]) -> bool:
     if model_key == AUTO_KEY:
         return True
+    if model_key == HIBI_GLOBAL_MODEL_ID:
+        if not bool(meta.get("implemented", False)):
+            return False
+        return bool(
+            list_ready_hibi_global_executors(str(meta.get("_runtime_language") or "auto"))
+        )
     if not bool(meta.get("implemented", False)):
         return False
     if not model_is_installed(model_key):
@@ -205,17 +325,35 @@ def is_ocr_model_ready(model_key: str, language: str = "en") -> bool:
 def _resolve_engine_for_router(
     language: str, has_gpu: bool, model_key: str | None, *, device_info: DeviceInfo | None = None
 ) -> tuple[str, BaseOCR]:
-    if model_key is None or model_key in ROUTER_MODEL_KEYS:
+    if model_key is None or model_key == AUTO_KEY or model_key in ROUTER_MODEL_KEYS:
         selected = _resolve_auto_model(language, has_gpu)
+        if not selected or selected in ROUTER_MODEL_KEYS:
+            raise ModelNotInstalledError(_NO_INSTALLED_OCR_ERROR)
+        target_key = selected
     else:
-        meta = OCR_MODELS.get(model_key)
-        implemented = meta is not None and _model_is_implemented(
-            model_key, {**meta, "_runtime_language": language}
-        )
-        selected = model_key if implemented else None
-    return selected or "", get_ocr_engine(
-        language, has_gpu=has_gpu, model_key=selected or model_key, device_info=device_info
+        selected = model_key if is_ocr_model_ready(model_key, language) else None
+        target_key = selected or model_key
+    engine = get_ocr_engine(
+        language, has_gpu=has_gpu, model_key=target_key, device_info=device_info
     )
+    resolved_key = selected or getattr(engine, "key", "")
+    if resolved_key in ROUTER_MODEL_KEYS or getattr(engine, "key", "") in ROUTER_MODEL_KEYS:
+        raise RuntimeError(
+            f"Router recursion blocked: target '{target_key}' resolved to router '{engine.key}'."
+        )
+    return selected or "", engine
+
+
+def _release_competing_engines_for_router(
+    prev_key: str,
+    next_key: str,
+    *,
+    use_gpu: bool,
+) -> None:
+    if prev_key == next_key or not use_gpu:
+        return
+    clear_ocr_cache()
+    release_gpu_memory(force=True)
 
 
 type _OcrCacheKey = tuple[str, tuple[FrozenOnnxProviderSpec, ...], str, str]
@@ -265,7 +403,7 @@ def _effective_torch_target(model_key: str, device_info: DeviceInfo) -> str:
         return resolve_torch_device(device_info)
     if model_key == "hunyuan_ocr_1_5_gguf":
         return "gguf_gpu" if device_info.has_gpu else "cpu"
-    if model_key == OSD_ROUTER_MODEL_ID:
+    if model_key in ROUTER_MODEL_KEYS:
         return resolve_torch_device(device_info)
     return "cpu"
 
@@ -275,7 +413,11 @@ def _cache_key(model_key: str, device_info: DeviceInfo, language: str) -> _OcrCa
     frozen_providers = freeze_provider_specs(_plain_providers(effective_device))
     target = _effective_torch_target(model_key, effective_device)
     torch_target = torch_device_cache_key(effective_device, target)
-    if model_key in {"easyocr", "pororo"}:
+    if model_key == HIBI_GLOBAL_MODEL_ID:
+        language_key = build_hibi_global_context_fingerprint(
+            language, device_info=effective_device
+        )
+    elif model_key in {"easyocr", "pororo"}:
         language_key = normalize_language_code(language, default="en", allow_auto=False)
     else:
         language_key = "multi"
@@ -360,6 +502,20 @@ def _build_ocr_engine(model_key: str, device_info: DeviceInfo, language: str) ->
             use_gpu=device_info.has_gpu,
             resolve_engine=partial(_resolve_engine_for_router, device_info=device_info),
         )
+    if model_key == HIBI_GLOBAL_MODEL_ID:
+        return HibiGlobalOcrEngine(
+            use_gpu=device_info.has_gpu,
+            device_info=device_info,
+            resolve_engine=partial(_resolve_engine_for_router, device_info=device_info),
+            is_ready_fn=is_ocr_model_ready,
+            release_competing_fn=partial(
+                _release_competing_engines_for_router,
+                use_gpu=device_info.has_gpu,
+            ),
+            context_fingerprint_fn=lambda lang: build_hibi_global_context_fingerprint(
+                lang, device_info=device_info
+            ),
+        )
     if model_key == "pororo":
         return PororoOCREngine(
             language="ko",
@@ -413,10 +569,7 @@ def get_ocr_engine(
     if requested_key in {"", "auto", "default"}:
         resolved_key = _resolve_auto_model(language=language, has_gpu=effective_gpu)
         if not resolved_key:
-            raise RuntimeError(
-                "No installed OCR model is available for this language. "
-                "Install at least one OCR model in the Model Manager.",
-            )
+            raise ModelNotInstalledError(_NO_INSTALLED_OCR_ERROR)
         selected_key = resolved_key
     else:
         selected_key = requested_key
@@ -424,7 +577,9 @@ def get_ocr_engine(
         if meta is None or selected_key == AUTO_KEY:
             raise RuntimeError(f"Invalid OCR model: {selected_key}")
         if not _model_is_implemented(selected_key, {**meta, "_runtime_language": language}):
-            raise RuntimeError(
+            if selected_key == HIBI_GLOBAL_MODEL_ID:
+                raise ModelNotInstalledError(_NO_INSTALLED_OCR_ERROR)
+            raise ModelNotInstalledError(
                 f"OCR model '{selected_key}' is not installed. "
                 "Install it in the Model Manager before using it.",
             )
@@ -450,6 +605,10 @@ def list_ocr_models(has_gpu: bool, language: str | None = None) -> list[dict[str
             )
             implemented = True
             available = auto_resolved_model is not None
+        elif key == HIBI_GLOBAL_MODEL_ID:
+            probe_language = language or "auto"
+            implemented = _model_is_implemented(key, {**meta, "_runtime_language": probe_language})
+            available = implemented
         else:
             implemented = _model_is_implemented(key, {**meta, "_runtime_language": language or "en"})
             available = implemented
@@ -475,6 +634,7 @@ def clear_ocr_cache() -> None:
 
 register_ocr_cache_clearer(clear_ocr_cache)
 register_ocr_engine_resolver(_resolve_engine_for_router)
+register_ocr_readiness_checker(is_ocr_model_ready)
 register_idle_cache("ocr", _OCR_CACHE)
 
 
