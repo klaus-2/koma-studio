@@ -16,6 +16,7 @@ from models.errors import InvalidModelOutputError
 from pipelines.batch.records import (
     DetectionRecord,
     OCRSeed,
+    StageSource,
     normalize_bbox,
     normalize_stage_source,
 )
@@ -25,7 +26,7 @@ from services.device_fallback import should_skip_gpu_release
 @dataclass(frozen=True, slots=True)
 class DetectorFields:
     bbox: list[int]
-    source: str
+    source: StageSource
     model_key: str
 
 
@@ -82,6 +83,21 @@ async def detect_text_seeds(
             f"Text detector returned {rejected} detection(s) with no usable bbox"
         )
     return seeds
+
+
+def hibi_bubble_seeds(image: Image.Image, *, rtl: bool = False) -> list[OCRSeed]:
+    """Discover page crops only for the opt-in Hibi OCR path."""
+    from models.ocr.hibi_geometry import detect_hibi_bubbles
+
+    return [
+        OCRSeed(
+            id=f"hibi-bubble-{x1}-{y1}-{x2}-{y2}",
+            bbox=[x1, y1, x2, y2],
+            source="model",
+            detector_model_key="hibi_global",
+        )
+        for x1, y1, x2, y2 in detect_hibi_bubbles(image, rtl=rtl)
+    ]
 
 
 def ocr_seeds_from_detections(
