@@ -130,10 +130,9 @@ export function useCleanerAiStageOptions({ cleanCustomProfiles }: { cleanCustomP
   const aioStageOptions = useAioPipelineStore((s) => s.aioStageOptions);
   const { entries: modelEntries } = useModelManagerStatusSnapshot();
   const filteredCleanerOcrStageOptions = useMemo(() => {
-    const compatible = aioStageOptions.recognizeText.filter((option) =>
+    return aioStageOptions.recognizeText.filter((option) =>
       ocrModelSupportsLanguage(option, cleanerSrcLang),
     );
-    return compatible.length > 0 ? compatible : aioStageOptions.recognizeText;
   }, [cleanerSrcLang, aioStageOptions.recognizeText]);
   const cleanerAiLocalOptionsForSelect = useMemo<AioStageOption[]>(
     () =>

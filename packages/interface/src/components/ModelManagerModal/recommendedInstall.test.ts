@@ -4,6 +4,7 @@ import {
   AIO_LOCAL_MODELS_BY_STAGE,
   LOCAL_AIO_MODELS_BY_ID,
   listRegistryLanguages,
+  modelSupportsLanguage,
 } from '../../models/translation-models-registry';
 import { buildInstallState, createMockModel } from '../../models/model-install-fixtures';
 import type { AioLocalModelStage, InstallAllSummary, ModelInstallState } from '../../models/types';
@@ -24,6 +25,22 @@ const estimateBytes = (model: { id: string }): number =>
   model.id === 'manga_ocr' ? 300 : 500;
 
 describe('getRecommendedModelIdsForStage', () => {
+  it.each([['en', 'yue'], ['ast', 'en'], ['yue', 'hu'], ['es', 'ceb']])(
+    'checks both directions before recommending a translator for %s to %s', (source, target) => {
+      const ids = getRecommendedModelIdsForStage('translation', source, target);
+      expect(ids).toHaveLength(1);
+      for (const id of ids ?? []) {
+        const model = LOCAL_AIO_MODELS_BY_ID[id];
+        if (!model) throw new Error(id);
+        expect(modelSupportsLanguage(model, source, target)).toBe(true);
+      }
+    },
+  );
+
+  it('keeps recommendations empty for an unsupported pair', () => {
+    expect(getRecommendedModelIdsForStage('translation', 'ast', 'yue')).toEqual([]);
+  });
+
   it('recommends the stage-wide model for any language', () => {
     expect(getRecommendedModelIdsForStage('detectText', 'ru')).toEqual(['font_rtdetr_v2']);
     expect(getRecommendedModelIdsForStage('segmentText', 'zh-tw')).toEqual(['ctd_text_seg']);

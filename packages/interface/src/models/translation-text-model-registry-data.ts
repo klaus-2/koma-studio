@@ -1,9 +1,26 @@
 import type { TranslationModel } from "./types";
 import { SOTA_OCR_MODELS_REGISTRY } from "./ocr-sota-registry-data";
-import { SOTA_GGUF_TRANSLATION_MODELS_REGISTRY } from "./translation-gguf-sota-registry-data";
+import { HUNYUAN_LANGUAGES, SOTA_GGUF_TRANSLATION_MODELS_REGISTRY } from "./translation-gguf-sota-registry-data";
 import { PHASE2_DETECT_MODELS_REGISTRY } from "./vision-phase2-registry-data";
 
 const REGISTRY_VERSION = "1.1.0";
+
+const NLLB_LANGUAGES = [
+  "ar", "de", "en", "es", "fa", "fi", "fr", "hu", "id", "it", "ja", "ko",
+  "nl", "pl", "pt", "pt-br", "ru", "th", "tr", "vi", "zh", "zh-cn", "zh-tw",
+];
+
+const M2M100_LANGUAGES = [
+  "af", "am", "ar", "ast", "az", "ba", "be", "bg", "bn", "br", "bs", "ca",
+  "ceb", "cs", "cy", "da", "de", "el", "en", "es", "et", "fa", "ff", "fi",
+  "fr", "fy", "ga", "gd", "gl", "gu", "ha", "he", "hi", "hr", "ht", "hu",
+  "hy", "id", "ig", "ilo", "is", "it", "ja", "jv", "ka", "kk", "km", "kn",
+  "ko", "lb", "lg", "ln", "lo", "lt", "lv", "mg", "mk", "ml", "mn", "mr",
+  "ms", "my", "ne", "nl", "no", "ns", "oc", "or", "pa", "pl", "ps", "pt",
+  "pt-br", "ro", "ru", "sd", "si", "sk", "sl", "so", "sq", "sr", "ss", "su",
+  "sv", "sw", "ta", "th", "tl", "tn", "tr", "uk", "ur", "uz", "vi", "wo",
+  "xh", "yi", "yo", "zh", "zh-cn", "zh-tw", "zu",
+];
 
 export const BASE_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
   {
@@ -36,8 +53,8 @@ export const BASE_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     description: "model.nllb-200-600m-int8.description",
     version: "1.2.0",
     stage: "translation",
-    sourceLanguages: ["*"],
-    targetLanguages: ["*"],
+    sourceLanguages: NLLB_LANGUAGES,
+    targetLanguages: NLLB_LANGUAGES,
     requirements: {
       gpu: false,
       vramMin: "0",
@@ -82,8 +99,8 @@ export const BASE_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     description: "model.nllb-200-1.3b.description",
     version: "1.2.0",
     stage: "translation",
-    sourceLanguages: ["*"],
-    targetLanguages: ["*"],
+    sourceLanguages: NLLB_LANGUAGES,
+    targetLanguages: NLLB_LANGUAGES,
     requirements: {
       gpu: true,
       vramMin: "6GB",
@@ -106,8 +123,8 @@ export const BASE_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     description: "model.nllb-200-1.3b-int8-ct2.description",
     version: "1.2.0",
     stage: "translation",
-    sourceLanguages: ["*"],
-    targetLanguages: ["*"],
+    sourceLanguages: NLLB_LANGUAGES,
+    targetLanguages: NLLB_LANGUAGES,
     requirements: {
       gpu: false,
       vramMin: "0",
@@ -130,8 +147,8 @@ export const BASE_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     description: "model.nllb-200-3.3b.description",
     version: "1.2.0",
     stage: "translation",
-    sourceLanguages: ["*"],
-    targetLanguages: ["*"],
+    sourceLanguages: NLLB_LANGUAGES,
+    targetLanguages: NLLB_LANGUAGES,
     requirements: {
       gpu: true,
       vramMin: "16GB",
@@ -180,8 +197,8 @@ export const BASE_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     description: "model.m2m100_1_2b_ct2.description",
     version: REGISTRY_VERSION,
     stage: "translation",
-    sourceLanguages: ["*"],
-    targetLanguages: ["*"],
+    sourceLanguages: M2M100_LANGUAGES,
+    targetLanguages: M2M100_LANGUAGES,
     requirements: {
       gpu: false,
       vramMin: "0",
@@ -307,20 +324,8 @@ export const BASE_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     description: "model.hunyuan_7b_mt_v1_0.description",
     version: REGISTRY_VERSION,
     stage: "translation",
-    sourceLanguages: [
-      "zh", "zh-cn", "zh-tw", "en", "fr", "pt", "pt-br", "es", "ja",
-      "tr", "ru", "ar", "ko", "th", "it", "de", "vi", "ms", "id",
-      "hi", "pl", "nl", "km", "my", "fa", "gu", "ur", "te", "mr",
-      "he", "bn", "ta", "uk", "bo", "kk", "mn", "ug", "yue", "tl",
-      "cs",
-    ],
-    targetLanguages: [
-      "zh", "zh-cn", "zh-tw", "en", "fr", "pt", "pt-br", "es", "ja",
-      "tr", "ru", "ar", "ko", "th", "it", "de", "vi", "ms", "id",
-      "hi", "pl", "nl", "km", "my", "fa", "gu", "ur", "te", "mr",
-      "he", "bn", "ta", "uk", "bo", "kk", "mn", "ug", "yue", "tl",
-      "cs",
-    ],
+    sourceLanguages: HUNYUAN_LANGUAGES,
+    targetLanguages: HUNYUAN_LANGUAGES,
     requirements: {
       gpu: true,
       vramMin: "6GB",
@@ -438,6 +443,11 @@ export const DETECT_TEXT_MODELS_REGISTRY: TranslationModel[] = [
     docsUrl: "https://huggingface.co/mednasserallah/manga109-segmentation-bubble-onnx",
     tooltipKey: "model.tooltip.yolo_bubble",
   },
+];
+
+export const EASYOCR_LANGUAGES = [
+  "en", "ko", "ja", "zh", "zh-cn", "zh-tw", "ru", "fr", "de", "nl", "es", "it",
+  "tr", "pl", "pt", "pt-br", "th", "vi", "id", "hu", "ar",
 ];
 
 export const RECOGNIZE_TEXT_MODELS_REGISTRY: TranslationModel[] = [
@@ -742,15 +752,7 @@ export const RECOGNIZE_TEXT_MODELS_REGISTRY: TranslationModel[] = [
     description: "model.easyocr.description",
     version: REGISTRY_VERSION,
     stage: "recognizeText",
-    sourceLanguages: [
-      "en",
-      "ko",
-      "ja",
-      "zh",
-      "zh-cn",
-      "zh-tw",
-      "ru",
-    ],
+    sourceLanguages: EASYOCR_LANGUAGES,
     targetLanguages: ["*"],
     requirements: {
       gpu: false,

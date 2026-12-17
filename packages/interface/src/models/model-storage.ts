@@ -228,18 +228,18 @@ export const buildModelInstallStates = (
   const versionByModel = new Map(versionCheck.map((item) => [item.modelId, item]));
 
   const state: Record<string, ModelInstallState> = {};
-  const normalizedSourceLanguage = sourceLanguage
-    ? normalizeLanguageCode(sourceLanguage)
-    : "";
+  const normalizedSourceLanguage = normalizeLanguageCode(sourceLanguage ?? "");
+  const easyocrLanguage = normalizedSourceLanguage === "pt-br" ? "pt" : normalizedSourceLanguage;
 
   models.forEach((model) => {
     const installed = installedById.get(model.id);
     const versionMeta = versionByModel.get(model.id);
     const easyocrLanguageInstalled =
       model.id !== EASYOCR_MODEL_ID ||
-      !normalizedSourceLanguage ||
+      !easyocrLanguage ||
       (installed?.installedLanguages ?? []).some(
-        (language) => normalizeLanguageCode(language) === normalizedSourceLanguage,
+        (language) => normalizeLanguageCode(language) === easyocrLanguage ||
+          normalizeLanguageCode(language) === normalizedSourceLanguage,
       );
     const incomplete =
       installed?.status === "incomplete" ||
@@ -247,7 +247,7 @@ export const buildModelInstallStates = (
 
     let status: ModelInstallState["status"] = "not_installed";
 
-    if (installed?.status === "installed" && versionMeta?.updateAvailable) {
+    if (installed?.status === "installed" && easyocrLanguageInstalled && versionMeta?.updateAvailable) {
       status = "update_available";
     } else if (installed?.status === "installed" && easyocrLanguageInstalled) {
       status = "installed";

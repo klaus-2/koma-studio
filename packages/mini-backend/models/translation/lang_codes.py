@@ -50,21 +50,24 @@ _SOURCE_AUTO_EMPTY = {"auto": "", "": ""}
 
 _google_lang = LangCodeMap(
     allow_auto=True,
-    exact={"auto": "auto", "": "auto", "pt-br": "pt",
+    exact={"auto": "auto", "": "auto", "pt-br": "pt", "ns": "nso",
            "zh": "zh-CN", "zh-cn": "zh-CN", "zh-tw": "zh-TW"},
 )
+_MICROSOFT_CODES = {
+    "zh": "zh-Hans", "zh-cn": "zh-Hans", "zh-tw": "zh-Hant",
+    "ns": "nso", "no": "nb", "pt-br": "pt",
+}
 _microsoft_source_lang = LangCodeMap(
     allow_auto=True,
-    exact={**_SOURCE_AUTO_EMPTY, "zh": "zh-Hans", "zh-cn": "zh-Hans", "zh-tw": "zh-Hant"},
+    exact={**_SOURCE_AUTO_EMPTY, **_MICROSOFT_CODES},
 )
 _microsoft_target_lang = LangCodeMap(
     allow_auto=False,
-    exact={"zh": "zh-Hans", "zh-cn": "zh-Hans", "zh-tw": "zh-Hant",
-           "pt": "pt-pt", "pt-br": "pt"},
+    exact={**_MICROSOFT_CODES, "pt": "pt-pt"},
 )
 _yandex_source_lang = LangCodeMap(
     allow_auto=True,
-    exact={**_SOURCE_AUTO_EMPTY, "zh-cn": "zh", "zh-tw": "zh"},
+    exact={**_SOURCE_AUTO_EMPTY, "zh-cn": "zh", "zh-tw": "zh", "pt-br": "pt"},
 )
 _yandex_target_lang = LangCodeMap(
     allow_auto=False,
@@ -72,14 +75,14 @@ _yandex_target_lang = LangCodeMap(
 )
 _deepl_source_lang = LangCodeMap(
     allow_auto=True,
-    exact={**_SOURCE_AUTO_EMPTY, "pt-br": "PT-BR"},
+    exact={**_SOURCE_AUTO_EMPTY, "pt-br": "PT", "no": "NB"},
     prefixes=(("zh", "ZH"),),          # original: lang.startswith("zh")
     fallback=str.upper,
 )
 _deepl_target_lang = LangCodeMap(
     allow_auto=False,
     exact={"pt-br": "PT-BR", "pt": "PT-PT", "zh-cn": "ZH-HANS", "zh": "ZH-HANS",
-           "zh-tw": "ZH-HANT", "en": "EN-US"},
+           "zh-tw": "ZH-HANT", "en": "EN-US", "no": "NB"},
     fallback=str.upper,                # note: no zh-prefix rule here — "zh-hk" → "ZH-HK", as before
 )
 # LibreTranslate serves plain ISO 639-1 codes with the literal "auto" as

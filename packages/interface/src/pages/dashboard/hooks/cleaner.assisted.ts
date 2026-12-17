@@ -5,6 +5,7 @@ import {
 } from '../../../utils/managedBlobUrl';
 import { useLlmProvidersStore } from '../stores/llm-providers-store';
 import { getAioStageLabels } from '../../../constants/dashboard.constants';
+import { ocrStageOptionSupportsLanguage } from '../../../models/aioStageCatalog';
 import {
   ensureStageModelReadiness,
   resolveUpstreamRegions,
@@ -108,11 +109,14 @@ export async function runAssistedCleanerWorkflow(ctx: CleanerRunContext): Promis
     return;
   }
 
+  const ocrOption = getAioStageOption('recognizeText', selectedOcrKey);
   const ocrReadiness = ensureReady({
     stage: 'recognizeText',
     stageLabel: stageLabels.recognizeText,
     modelKey: selectedOcrKey,
-    catalog: stageCatalogOption(getAioStageOption('recognizeText', selectedOcrKey)),
+    catalog: stageCatalogOption(
+      ocrOption && ocrStageOptionSupportsLanguage(ocrOption, sourceLanguage) ? ocrOption : null,
+    ),
     modelEntries,
     customProfile: selectedCustomOcrProfile,
     t,

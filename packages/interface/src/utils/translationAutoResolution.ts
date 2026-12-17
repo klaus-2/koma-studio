@@ -1,4 +1,4 @@
-import { modelSupportsLanguage } from "../models/translation-models-registry";
+import { isDownloadOnlyModel, modelSupportsLanguage, normalizeLanguage } from "../models/translation-models-registry";
 import type { TranslationModel } from "../models/types";
 
 /**
@@ -63,9 +63,6 @@ const OTHER_PAIRS_PREFERENCE: readonly string[] = [
   "m2m100_1_2b_ct2",
 ];
 
-const normalizeLanguageKey = (value: string): string =>
-  value.trim().toLowerCase();
-
 const isInstalledEntry = (
   entry: TranslationAutoInstallEntryLike | undefined,
 ): boolean => entry?.status === "installed" || entry?.status === "update_available";
@@ -76,8 +73,8 @@ const preferenceTableFor = (
   deviceInfo: TranslationAutoDeviceInfo | null,
 ): readonly string[] => {
   const isJaToEn =
-    normalizeLanguageKey(sourceLanguage) === "ja" &&
-    normalizeLanguageKey(targetLanguage) === "en";
+    normalizeLanguage(sourceLanguage) === "ja" &&
+    normalizeLanguage(targetLanguage) === "en";
   if (!isJaToEn) {
     return OTHER_PAIRS_PREFERENCE;
   }
@@ -107,7 +104,7 @@ export function resolveTranslationAutoModel(
   );
   for (const modelId of preference) {
     const model = byId.get(modelId);
-    if (model === undefined) {
+    if (!model || isDownloadOnlyModel(model)) {
       continue;
     }
     if (

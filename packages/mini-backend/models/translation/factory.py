@@ -620,7 +620,7 @@ def _model_language_support(key: str, meta: TranslationModelMeta) -> tuple[list[
     if kind == "local_gguf":
         from models.translation.local_gguf import GGUF_MODEL_CONFIGS  # noqa: PLC0415
 
-        cfg = GGUF_MODEL_CONFIGS.get(key)
+        cfg = GGUF_MODEL_CONFIGS.get(key) or load_custom_gguf_configs().get(key)
         if cfg is not None:
             return sorted(cfg.source_languages), sorted(cfg.target_languages)
     if key == "sugoi_v4_ja_en_ct2" or key == "opus-mt-ja-en":

@@ -9,6 +9,7 @@ import type {
 } from '@/models/aioStageCatalog.types';
 import { FREE_AI_PROVIDER_CATALOG_ENTRIES } from '@/models/freeAiProviderCatalog';
 import { OFFICIAL_CLOUD_STAGE_OPTIONS } from '@/models/officialModelCatalog';
+import { normalizeLanguage } from '@/models/translation-models-registry';
 import type { ModelInstallState } from '@/models/types';
 import {
   FULL_LLM_CAPABILITIES,
@@ -276,17 +277,13 @@ export function mergeStageOptions(
   return [...byKey.values()];
 }
 
-function normalizeLanguageCode(value: string): string {
-  return value.trim().toLowerCase().replaceAll('_', '-');
-}
-
 export function ocrStageOptionSupportsLanguage(
   option: AioStageOption,
   sourceLanguage: string,
 ): boolean {
-  const source = normalizeLanguageCode(sourceLanguage);
+  const source = normalizeLanguage(sourceLanguage);
   const languages = (option.languages ?? [])
-    .map(normalizeLanguageCode)
+    .map(normalizeLanguage)
     .filter(Boolean);
 
   if (languages.length === 0 || languages.includes('multi')) {
@@ -302,7 +299,7 @@ export function ocrStageOptionSupportsLanguage(
   }
 
   if (source === 'zh-cn' || source === 'zh-tw') {
-    return languages.includes('zh');
+    return languages.includes('zh') && !languages.some((code) => code.startsWith('zh-'));
   }
 
   return source === 'pt-br' && languages.includes('pt');

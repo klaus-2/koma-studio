@@ -22,6 +22,29 @@ except Exception as exc:  # pragma: no cover - optional runtime deps
 
 @unittest.skipIf(IMPORT_ERROR is not None, f"optional runtime dependencies missing: {IMPORT_ERROR}")
 class OCRFactoryTests(unittest.TestCase):
+    def test_auto_only_uses_ocr_candidates_for_the_requested_language(self) -> None:
+        from core.languages import get_source_language_options
+        from models.ocr.easyocr.storage import _EASYOCR_LANGUAGE_MAP
+
+        self.assertEqual(set(ocr_factory.OCR_MODELS["easyocr"]["languages"]), set(_EASYOCR_LANGUAGE_MAP))
+        for option in get_source_language_options():
+            language = option["value"]
+            for key in ocr_factory._default_model_candidates_for_language(language):
+                self.assertIn(language, ocr_factory.OCR_MODELS[key]["languages"], key)
+
+        def only_easyocr(key: str, meta: object) -> bool:
+            return key == "easyocr"
+
+        with patch.object(ocr_factory, "_model_is_implemented", side_effect=only_easyocr):
+            for language in ("id", "pt-br", "th", "ar"):
+                self.assertEqual(ocr_factory._resolve_auto_model(language, False), "easyocr")
+            for language in ("fi", "yue", "ast"):
+                self.assertIsNone(ocr_factory._resolve_auto_model(language, False))
+        with patch.object(ocr_factory, "_model_is_implemented", return_value=True):
+            options = ocr_factory.list_ocr_models(has_gpu=False, language="yue")
+            self.assertFalse(next(item for item in options if item["key"] == "auto")["available"])
+            self.assertNotIn("paddleocr_en_v5", {item["key"] for item in options})
+
     def test_easyocr_metadata_supports_multiple_languages(self) -> None:
         self.assertIn("ja", ocr_factory.OCR_MODELS["easyocr"]["languages"])
 

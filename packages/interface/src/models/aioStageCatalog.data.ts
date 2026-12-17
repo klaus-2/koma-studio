@@ -2,6 +2,7 @@ import {
   getModelRuntimeSupport,
   TRANSLATION_MODELS_REGISTRY,
 } from '@/models/translation-models-registry';
+import { EASYOCR_LANGUAGES } from '@/models/translation-text-model-registry-data';
 import type {
   AioLanguageOption,
   AioStageOptionMap,
@@ -170,7 +171,7 @@ export const BASE_AIO_STAGE_OPTIONS: AioStageOptionMap = {
       name: 'EasyOCR',
       device: 'cpu_gpu',
       use_case: 'Local multi-language OCR (requires the weights installed locally)',
-      languages: ['en', 'ko', 'ja', 'zh', 'zh-cn', 'zh-tw', 'ru'],
+      languages: [...EASYOCR_LANGUAGES],
       available: true,
       implemented: true,
     },

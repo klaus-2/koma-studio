@@ -11,6 +11,7 @@ import {
   isDownloadOnlyModel,
   listRegistryLanguages,
   modelSupportsLanguage,
+  normalizeLanguage,
 } from '../../models/translation-models-registry';
 import {
   evaluateAndRankStageModels,
@@ -41,6 +42,8 @@ const RECOGNIZE_TEXT_RECOMMENDED_BY_LANGUAGE: Record<string, string[]> = {
   'zh-cn': ['paddleocr_ch_v5'],
   'zh-tw': ['paddleocr_ch_v5'],
   ru: ['paddleocr'],
+  ar: ['easyocr'],
+  th: ['easyocr'],
   fr: ['paddleocr_latin_v5'],
   de: ['paddleocr_latin_v5'],
   nl: ['paddleocr_latin_v5'],
@@ -68,16 +71,7 @@ const JAPANESE_TRANSLATION_RECOMMENDED_BY_TARGET: Record<string, string[]> = {
   en: ['sugoi_v4_ja_en_ct2'],
 };
 
-const HUNYUAN_TARGET_LANGUAGES = new Set(
-  TRANSLATION_MODELS_BY_ID['hy_mt3_7b']?.targetLanguages ?? [],
-);
-
-const UNIVERSAL_TRANSLATION_FALLBACK = 'm2m100_1_2b_ct2';
-
 const KNOWN_LANGUAGE_SET = new Set(listRegistryLanguages());
-
-const normalizeLanguage = (language: string | undefined): string =>
-  (language ?? '').trim().toLowerCase();
 
 const getRecognizeTextRecommendation = (language: string): string[] => {
   const source = normalizeLanguage(language);
@@ -92,31 +86,22 @@ const getTranslationRecommendation = (
   const source = normalizeLanguage(language);
   if (!source || !KNOWN_LANGUAGE_SET.has(source)) return [];
 
-  const target = normalizeLanguage(targetLanguage);
+  const target = normalizeLanguage(targetLanguage ?? '');
   if (!target) {
     if (source === 'ja') return ['sakura_1_5b_qwen2_5_v1_0'];
     if (source === 'ko') return ['hy_mt3_7b'];
     return TRANSLATION_RECOMMENDED_BY_LANGUAGE[source] ?? [];
   }
 
-  if (source === 'ja') {
-    return (
-      JAPANESE_TRANSLATION_RECOMMENDED_BY_TARGET[target] ??
-      (HUNYUAN_TARGET_LANGUAGES.has(target)
-        ? ['hy_mt3_7b']
-        : [UNIVERSAL_TRANSLATION_FALLBACK])
-    );
-  }
-
-  if (source === 'ko' && !HUNYUAN_TARGET_LANGUAGES.has(target)) {
-    return [UNIVERSAL_TRANSLATION_FALLBACK];
-  }
-
-  const staticPick = TRANSLATION_RECOMMENDED_BY_LANGUAGE[source];
-  if (staticPick) return staticPick;
-
-  if (HUNYUAN_TARGET_LANGUAGES.has(target)) return ['hy_mt3_7b'];
-  return [UNIVERSAL_TRANSLATION_FALLBACK];
+  const preferred = source === 'ja'
+    ? JAPANESE_TRANSLATION_RECOMMENDED_BY_TARGET[target]
+    : TRANSLATION_RECOMMENDED_BY_LANGUAGE[source];
+  const candidates = [...(preferred ?? []), 'hy_mt3_7b', 'm2m100_1_2b_ct2'];
+  const supportsPair = (model: TranslationModel | undefined) =>
+    model !== undefined && !isDownloadOnlyModel(model) && modelSupportsLanguage(model, source, target);
+  const match = candidates.map((id) => TRANSLATION_MODELS_BY_ID[id]).find(supportsPair)
+    ?? AIO_LOCAL_MODELS_BY_STAGE.translation.find(supportsPair);
+  return match ? [match.id] : [];
 };
 
 function adaptRecommendedIdsForHardware(
@@ -139,7 +124,7 @@ function adaptRecommendedIdsForHardware(
   if (allFit) return curatedIds;
 
   const source = normalizeLanguage(language);
-  const target = normalizeLanguage(targetLanguage);
+  const target = normalizeLanguage(targetLanguage ?? '');
   const stageModels = AIO_LOCAL_MODELS_BY_STAGE[stage] ?? [];
   const languageMatched = stageModels.filter((model) => {
     if (isDownloadOnlyModel(model) || model.nonCommercial) return false;
@@ -154,9 +139,8 @@ function adaptRecommendedIdsForHardware(
     return true;
   });
 
-  const pool = languageMatched.length > 0 ? languageMatched : stageModels;
-  const evaluations = evaluateAndRankStageModels(pool, hardware);
-  const best = [...pool]
+  const evaluations = evaluateAndRankStageModels(languageMatched, hardware);
+  const best = languageMatched
     .filter((model) => {
       const ev = evaluations.get(model.id);
       return ev !== undefined && !ev.aboveHardware && ev.status !== 'cannot-run';

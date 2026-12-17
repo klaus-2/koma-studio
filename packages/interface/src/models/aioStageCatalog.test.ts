@@ -45,6 +45,7 @@ describe('ocrStageOptionSupportsLanguage', () => {
     [['ZH_CN'], ' zh ', true],
     [['zh'], 'ZH_TW', true],
     [['zh-cn'], 'zh-tw', false],
+    [['zh', 'zh-cn'], 'zh-Hant', false],
     [['pt'], 'PT_BR', true],
     [['pt-br'], 'pt', false],
   ])(
@@ -185,6 +186,17 @@ describe('buildAioStageCatalog', () => {
         ocrStageOptionSupportsLanguage(option, 'en'),
       ),
     ).toBe(true);
+  });
+
+  it.each(['pt-br', 'id', 'ar', 'th'])('offers the EasyOCR language pack for %s', (sourceLanguage) => {
+    const catalog = buildAioStageCatalog({ sourceLanguage });
+    expect(catalog.recognizeText.map((option) => option.key)).toContain('easyocr');
+  });
+
+  it('keeps unrelated installed OCR models out of the Cantonese selection', () => {
+    const catalog = buildAioStageCatalog({ sourceLanguage: 'yue' });
+    const entries = { easyocr: { status: 'installed', model: { id: 'easyocr', name: 'EasyOCR' } } } as const;
+    expect(catalog.recognizeText.filter((option) => isStageOptionSelectable(option, entries))).toEqual([]);
   });
 
   it('does not leak mutations between builds', () => {

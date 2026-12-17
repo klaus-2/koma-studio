@@ -48,6 +48,25 @@ const registryModel = (modelId: string): TranslationModel => {
 };
 
 describe("resolveTranslationAutoModel — GATE-2 preference table (option a)", () => {
+  it.each([
+    ["id", "PT_BR", "nllb-200-600m-int8"],
+    ["ast", "en", "m2m100_1_2b_ct2"],
+    ["pt-br", "ceb", "m2m100_1_2b_ct2"],
+    ["yue", "en", null],
+    ["en", "yue", null],
+  ] as const)("checks both codes before choosing an installed model for %s to %s", (sourceLanguage, targetLanguage, expected) => {
+    const result = resolveTranslationAutoModel(input({
+      sourceLanguage,
+      targetLanguage,
+      installEntries: entriesFor({
+        "nllb-200-600m-int8": "installed",
+        "nllb-200-1.3b-int8-ct2": "installed",
+        m2m100_1_2b_ct2: "installed",
+      }),
+    }));
+    expect(result.modelKey).toBe(expected);
+  });
+
   it("JA→EN with GPU vram ≥ 3.5 resolves sugoi first", () => {
     const result = resolveTranslationAutoModel(
       input({

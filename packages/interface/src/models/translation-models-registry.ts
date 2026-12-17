@@ -69,9 +69,11 @@ export const modelStageLabel = (stage: AioLocalModelStage): string => {
   return "Enhance Image";
 };
 
-const normalizeLanguage = (value: string): string => {
+export const normalizeLanguage = (value: string): string => {
   const normalized = value.trim().toLowerCase().replace(/_/g, "-");
   if (normalized === "jp") return "ja";
+  if (normalized === "zh-hant") return "zh-tw";
+  if (normalized === "zh-hans") return "zh-cn";
   return normalized;
 };
 
