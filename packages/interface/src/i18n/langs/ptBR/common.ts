@@ -460,4 +460,7 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "fontPicker.noMatches": "Nenhuma fonte encontrada.",
   "fontPicker.searchAria": "Buscar fontes",
   "fontPicker.searchPlaceholder": "Buscar fontes...",
+  "aioModel.status.hibiGlobalReady": "pronto (composto local)",
+  "aioModel.status.hibiGlobalNoEngines": "nenhum motor OCR local compatível instalado",
+  "aioExec.installHibiGlobalOcr": "Instale ao menos um modelo de OCR local compatível para usar o Hibi Global OCR.",
 };

@@ -480,4 +480,7 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "modelCard.badge.downloadOnly": "للتنزيل فقط — لا توجد بيئة تشغيل محلية بعد",
   "modelCard.badge.autoExtension": "إضافة تلقائية",
   "modelCard.status.activeAutomatically": "نشط تلقائياً",
+  "model.hibi_global.description": "محرك OCR محلي مركّب يوجّه كل منطقة حسب نظام الكتابة واللغة بين المحركات المحلية المثبتة مع استعادة الصفحات الفارغة.",
+  "model.hibi_ocr_space.description": "تعرف ضوئي عن بُعد منظّم عبر واجهة OCR.Space (اختياري؛ يتطلب إعداداً صريحاً).",
+  "model.hibi_google_lens.description": "تعرف ضوئي عن بُعد منظّم عبر بروتوكول protobuf لخدمة Google Lens (اختياري؛ يتطلب إعداداً صريحاً).",
 };

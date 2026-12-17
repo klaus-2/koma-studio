@@ -464,4 +464,7 @@ export const commonMessages = {
   "aioManual.status.runningStage": "Manual mode: running \"{stageLabel}\" on \"{fileName}\"...",
   "aioManual.status.stageTimedOut": "Timed out during the \"{stageLabel}\" stage. The local backend took too long to respond.",
   "aioManual.status.stageSelected": "Manual mode: stage \"{stageLabel}\" selected.",
+  "aioModel.status.hibiGlobalReady": "ready (local composite)",
+  "aioModel.status.hibiGlobalNoEngines": "no compatible local OCR engine installed",
+  "aioExec.installHibiGlobalOcr": "Install at least one compatible local OCR model to use Hibi Global OCR.",
 } as const;

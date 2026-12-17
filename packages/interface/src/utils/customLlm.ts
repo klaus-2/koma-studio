@@ -75,8 +75,6 @@ const LLM_SETTINGS_STORAGE_KEY = "koma-studio.llm-settings.v1";
 const GUEST_CUSTOM_LLM_PROFILE_SCOPE = "__guest__";
 const SHARED_CUSTOM_LLM_PROFILE_SCOPE = "__shared__";
 
-
-
 import {
   CLOUD_OCR_MODEL_SLUGS,
   CLOUD_TRANSLATION_MODEL_SLUGS,
@@ -90,6 +88,7 @@ export {
   CLEAN_PROTOCOL_OPTIONS,
   isCleanProtocol,
   isCloudflareNativeCleanApiBase,
+  isRemoteHibiOcrModelKey,
   resolveCleanProtocolForApiBase,
 } from './customLlmCatalog';
 export type { CleanProtocol };

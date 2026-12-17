@@ -3,6 +3,7 @@ import type {
   AioDeviceInfo,
   AioLanguageOption,
   AioStageOptionMap,
+  OcrServiceAvailability,
   TranslationServiceAvailability,
 } from '@/models/aioStageCatalog';
 import type { DesktopMiniBackendRuntimeState } from '@/types';
@@ -71,6 +72,7 @@ export interface AioEditableState {
   aioAiBakedImageIds: Record<string, boolean>;
   aioDeviceInfo: AioDeviceInfo | null;
   aioTranslationServiceAvailability: TranslationServiceAvailability;
+  aioOcrServiceAvailability: OcrServiceAvailability;
   aioMiniBackendRuntimeState: DesktopMiniBackendRuntimeState | null;
   aioExecutionStatus: AioExecutionStatus | null;
   batchThreadsEnabled: boolean;

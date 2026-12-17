@@ -501,4 +501,7 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "model.tooltip.qwen_controlnet_inpaint": "4,23 GB Apache-2.0 Qwen-Image ControlNet Inpainting.",
   "modelCard.badge.autoExtension": "Extensão Automática",
   "modelCard.status.activeAutomatically": "Ativa automaticamente",
+  "model.hibi_global.description": "OCR local composto que roteia cada região por escrita e idioma entre motores locais instalados, com recuperação de páginas vazias.",
+  "model.hibi_ocr_space.description": "OCR remoto estruturado via API OCR.Space (opcional; requer configuração explícita).",
+  "model.hibi_google_lens.description": "OCR remoto estruturado via protocolo protobuf do Google Lens (opcional; requer configuração explícita).",
 };

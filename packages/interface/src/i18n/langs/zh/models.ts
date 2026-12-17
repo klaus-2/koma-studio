@@ -480,4 +480,7 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "modelCard.badge.downloadOnly": "仅限下载 — 尚无本地运行时",
   "modelCard.badge.autoExtension": "自动扩展",
   "modelCard.status.activeAutomatically": "自动启用",
+  "model.hibi_global.description": "本地复合 OCR，按文字体系与语言将各区域路由到已安装的本地引擎，并支持空页恢复。",
+  "model.hibi_ocr_space.description": "通过 OCR.Space API 进行结构化远程 OCR（可选，需要显式配置）。",
+  "model.hibi_google_lens.description": "通过 Google Lens protobuf 协议进行结构化远程 OCR（可选，需要显式配置）。",
 };

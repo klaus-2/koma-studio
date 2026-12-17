@@ -174,6 +174,7 @@ export function useTranslatorExecutionResolvers({
         catalog: stageCatalogOption(selectedOcrOption),
         modelEntries,
         customProfile: selectedCustomOcrProfile,
+        languages: { source: srcLang, target: tgtLang },
         t,
       },
       readinessSink,
@@ -190,7 +191,9 @@ export function useTranslatorExecutionResolvers({
     ocrSelectionKey,
     openModelManagerForStage,
     selectedCustomOcrProfile,
+    srcLang,
     t,
+    tgtLang,
     translatorOcrStageOptionsForSelect,
   ]);
 

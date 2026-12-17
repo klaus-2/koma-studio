@@ -499,4 +499,7 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "modelCard.compat.scoreTooltip": "Pontuação de compatibilidade {score}/100",
   "modelCard.badge.autoExtension": "Extensão Automática",
   "modelCard.status.activeAutomatically": "Ativa automaticamente",
+  "model.hibi_global.description": "OCR local composto que encaminha cada região por escrita e idioma entre motores locais instalados, com recuperação de páginas vazias.",
+  "model.hibi_ocr_space.description": "OCR remoto estruturado via API OCR.Space (opcional; requer configuração explícita).",
+  "model.hibi_google_lens.description": "OCR remoto estruturado via protocolo protobuf do Google Lens (opcional; requer configuração explícita).",
 };

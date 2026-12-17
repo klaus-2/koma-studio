@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useI18n } from '../../../i18n';
 import type { AioStageOption } from '../../../models/aioStageCatalog';
+import { resolveTranslatorAllowAutoSource } from './autoSourceLanguage';
 import {
   AUTO_SOURCE_LANGUAGE_OPTIONS,
   DEFAULT_SOURCE_LANGUAGE,
@@ -168,10 +169,7 @@ export default function TranslatorToolsPanelSection({
     (s) => s.translatorTextRunning,
   );
   const aioStageSelection = useAioPipelineStore((s) => s.aioStageSelection);
-  const allowAutoSource = translatorWorkspaceMode === 'text' &&
-    availableTranslationStageOptions.some((option) =>
-      option.key === aioStageSelection.getTranslations && option.available && option.supportsAutoSource,
-    );
+  const allowAutoSource = resolveTranslatorAllowAutoSource(translatorWorkspaceMode, aioStageSelection.recognizeText, aioStageSelection.getTranslations, translatorAvailableOcrStageOptions, availableTranslationStageOptions);
   useEffect(() => {
     if (srcLang === 'auto' && !allowAutoSource) setSrcLang(DEFAULT_SOURCE_LANGUAGE);
   }, [allowAutoSource, setSrcLang, srcLang]);

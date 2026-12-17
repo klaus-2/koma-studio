@@ -449,4 +449,7 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "runtime.engineUpdate.updateNow": "Обновить среду",
   "runtime.engineUpdate.updating": "Запуск обновления...",
   "translatorRetranslate.regionRetranslated": "Область переведена заново",
+  "aioModel.status.hibiGlobalReady": "готов (локальный составной)",
+  "aioModel.status.hibiGlobalNoEngines": "нет установленного совместимого локального OCR-движка",
+  "aioExec.installHibiGlobalOcr": "Установите хотя бы одну совместимую локальную модель OCR для использования Hibi Global OCR.",
 };

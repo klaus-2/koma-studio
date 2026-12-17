@@ -136,6 +136,7 @@ export function useAioExecutionPreparation({
         catalog: stageCatalogOption(selectedOcrOption),
         modelEntries,
         customProfile: selectedCustomOcrProfile,
+        languages: { source: aioSrcLang, target: aioTgtLang },
         t,
       });
       if (!ocrReadiness) {

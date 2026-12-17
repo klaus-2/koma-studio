@@ -480,4 +480,7 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "modelCard.badge.downloadOnly": "Только загрузка — локальной среды пока нет",
   "modelCard.badge.autoExtension": "Авторасширение",
   "modelCard.status.activeAutomatically": "Активно автоматически",
+  "model.hibi_global.description": "Локальный составной OCR, направляющий каждую область по письменности и языку в установленные локальные движки, с восстановлением пустых страниц.",
+  "model.hibi_ocr_space.description": "Структурированный удалённый OCR через API OCR.Space (по выбору; требуется явная настройка).",
+  "model.hibi_google_lens.description": "Структурированный удалённый OCR через protobuf-протокол Google Lens (по выбору; требуется явная настройка).",
 };

@@ -151,11 +151,32 @@ export const AUTO_SOURCE_LANGUAGE_OPTIONS: AioLanguageOption[] = [
 
 export const DEFAULT_SOURCE_LANGUAGE = 'ja';
 export const DEFAULT_TARGET_LANGUAGE = 'pt-br';
+export const HIBI_GLOBAL_OCR_MODEL_KEY = 'hibi_global';
+export const HIBI_OCR_SPACE_MODEL_KEY = 'hibi_ocr_space';
+export const HIBI_GOOGLE_LENS_MODEL_KEY = 'hibi_google_lens';
+
+export function isHibiGlobalOcrModelKey(
+  value: string | null | undefined,
+): boolean {
+  return typeof value === 'string' && value.trim().toLowerCase() === HIBI_GLOBAL_OCR_MODEL_KEY;
+}
 
 export function parseAioLanguage(value: unknown): LanguageCode | undefined {
   if (typeof value !== 'string') return undefined;
   const normalized = normalizeLanguage(value);
   return LANGUAGE_OPTIONS.find((option) => option.value === normalized)?.value;
+}
+
+export function parseAioSourceLanguage(
+  value: unknown,
+  allowAuto = false,
+): LanguageCode | 'auto' | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = normalizeLanguage(value);
+  if (allowAuto && normalized === 'auto') {
+    return 'auto';
+  }
+  return parseAioLanguage(normalized);
 }
 
 export const BASE_AIO_STAGE_OPTIONS: AioStageOptionMap = {
@@ -456,6 +477,42 @@ export const BASE_AIO_STAGE_OPTIONS: AioStageOptionMap = {
       available: false,
       implemented: true,
     },
+    {
+      key: HIBI_GLOBAL_OCR_MODEL_KEY,
+      name: 'Hibi Global OCR (Auto-Router)',
+      device: 'cpu_gpu',
+      use_case: 'model.hibi_global.description',
+      languages: ['multi'],
+      supportsAutoSource: true,
+      available: false,
+      implemented: true,
+    },
+    {
+      key: HIBI_OCR_SPACE_MODEL_KEY,
+      name: 'OCR.Space (Structured)',
+      device: 'cloud',
+      use_case: 'model.hibi_ocr_space.description',
+      languages: ['multi'],
+      available: false,
+      implemented: true,
+      provider_id: 'hibi_ocr_space',
+      provider_name: 'OCR.Space',
+      requires_user_api_key: true,
+      default_api_base: 'https://api.ocr.space/parse/image',
+    },
+    {
+      key: HIBI_GOOGLE_LENS_MODEL_KEY,
+      name: 'Google Lens (Chromium Proto)',
+      device: 'cloud',
+      use_case: 'model.hibi_google_lens.description',
+      languages: ['multi'],
+      available: false,
+      implemented: true,
+      provider_id: 'hibi_google_lens',
+      provider_name: 'Google Lens',
+      requires_user_api_key: true,
+      default_api_base: 'https://lensfrontend-pa.googleapis.com/v1/crupload',
+    },
   ],
   getTranslations: [
     {
@@ -612,10 +669,18 @@ export const BASE_AIO_STAGE_OPTIONS: AioStageOptionMap = {
   ],
 };
 
+const NON_WEIGHT_OCR_OPTION_KEYS: ReadonlySet<string> = new Set([
+  HIBI_GLOBAL_OCR_MODEL_KEY,
+  HIBI_OCR_SPACE_MODEL_KEY,
+  HIBI_GOOGLE_LENS_MODEL_KEY,
+]);
+
 const localModelKeys: ReadonlySet<string> = new Set([
   ...TRANSLATION_MODELS_REGISTRY.map((model) => model.id),
   ...BASE_AIO_STAGE_OPTIONS.detectText.map((option) => option.key),
-  ...BASE_AIO_STAGE_OPTIONS.recognizeText.map((option) => option.key),
+  ...BASE_AIO_STAGE_OPTIONS.recognizeText
+    .filter((option) => option.device !== 'cloud' && !NON_WEIGHT_OCR_OPTION_KEYS.has(option.key))
+    .map((option) => option.key),
   ...BASE_AIO_STAGE_OPTIONS.segmentText.map((option) => option.key),
   ...BASE_AIO_STAGE_OPTIONS.cleanImage.map((option) => option.key),
 ]);

@@ -449,4 +449,7 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "runtime.engineUpdate.updateNow": "更新執行階段",
   "runtime.engineUpdate.updating": "正在開始更新...",
   "translatorRetranslate.regionRetranslated": "已重新翻譯此區域",
+  "aioModel.status.hibiGlobalReady": "就緒（本機複合）",
+  "aioModel.status.hibiGlobalNoEngines": "未安裝相容的本機 OCR 引擎",
+  "aioExec.installHibiGlobalOcr": "請至少安裝一個相容的本機 OCR 模型以使用 Hibi Global OCR。",
 };

@@ -443,4 +443,7 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "updater.rateLimited": "La vérification des mises à jour est temporairement limitée. Réessayez plus tard ou ouvrez les versions.",
   "updater.checkFailed": "Échec de la vérification des mises à jour",
   "updater.mandatoryUpdate": "Cette mise à jour est obligatoire. Téléchargez-la et installez-la pour continuer.",
+  "aioModel.status.hibiGlobalReady": "prêt (composite local)",
+  "aioModel.status.hibiGlobalNoEngines": "aucun moteur OCR local compatible installé",
+  "aioExec.installHibiGlobalOcr": "Installez au moins un modèle OCR local compatible pour utiliser Hibi Global OCR.",
 };

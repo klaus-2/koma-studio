@@ -13,7 +13,9 @@ import {
 import {
   DEFAULT_SOURCE_LANGUAGE,
   DEFAULT_TARGET_LANGUAGE,
+  isHibiGlobalOcrModelKey,
   parseAioLanguage,
+  parseAioSourceLanguage,
 } from '@/models/aioStageCatalog.data';
 import type {
   AioStageOption,
@@ -128,6 +130,12 @@ export function useAioStageCatalogBuild({
   const translationServiceAvailability = useAioPipelineStore(
     (state) => state.aioTranslationServiceAvailability,
   );
+  const ocrServiceAvailability = useAioPipelineStore(
+    (state) => state.aioOcrServiceAvailability,
+  );
+  const recognizeTextSelection = useAioPipelineStore(
+    (state) => state.aioStageSelection.recognizeText,
+  );
   const runtimeServing = useAioPipelineStore(
     (state) =>
       state.aioMiniBackendRuntimeState !== null &&
@@ -140,7 +148,10 @@ export function useAioStageCatalogBuild({
     if (mode !== 'aio') return;
 
     try {
-      const nextSourceLanguage = parseAioLanguage(sourceLanguage) ?? DEFAULT_SOURCE_LANGUAGE;
+      const allowAutoSource = isHibiGlobalOcrModelKey(recognizeTextSelection);
+      const nextSourceLanguage =
+        parseAioSourceLanguage(sourceLanguage, allowAutoSource) ??
+        DEFAULT_SOURCE_LANGUAGE;
       const nextTargetLanguage = parseAioLanguage(targetLanguage) ?? DEFAULT_TARGET_LANGUAGE;
 
       const built = buildAioStageCatalog({
@@ -148,6 +159,7 @@ export function useAioStageCatalogBuild({
         localModelEntries: modelEntries,
         customProfiles,
         translationServiceAvailability,
+        ocrServiceAvailability,
       });
 
       const options: AioStageOptionMap = {
@@ -224,8 +236,10 @@ export function useAioStageCatalogBuild({
     customTranslationStageOptions,
     mode,
     modelEntries,
+    ocrServiceAvailability,
     pendingOcr,
     pendingTranslation,
+    recognizeTextSelection,
     sourceLanguage,
     t,
     targetLanguage,

@@ -420,4 +420,184 @@ describe('mapBatchReportToAioResults', () => {
       }),
     ).toThrow(BatchMappingError);
   });
+
+  it('discovers editable regions from hibi_global OCR when detect is empty, including lazy pages', () => {
+    const lazyImage: BatchMappingImage = {
+      ...makeImage(0),
+      width: 0,
+      height: 0,
+    };
+    const emptyDetect: NonNullable<PipelineBatchItemResult['detect']> = {
+      regions_count: 0,
+      model_used: 'detector',
+      image_width: 0,
+      image_height: 0,
+      detections: [],
+    };
+    const hibiOcr: NonNullable<PipelineBatchItemResult['ocr']> = {
+      regions_count: 2,
+      model_used: 'hibi_global',
+      image_width: 400,
+      image_height: 300,
+      regions: [
+        {
+          id: 'g1',
+          bbox: [10, 10, 110, 60],
+          text: 'こんにちは',
+          score: 0.94,
+          source: 'model',
+          detector_model_key: 'hibi_global',
+          ocr_model_key: 'hibi_global',
+        },
+        {
+          id: 'g2',
+          bbox: [20, 120, 120, 170],
+          text: '世界',
+          score: 0.91,
+          source: 'model',
+          detector_model_key: 'hibi_global',
+          ocr_model_key: 'hibi_global',
+        },
+      ],
+    };
+    const hibiTranslation: NonNullable<PipelineBatchItemResult['translation']> = {
+      regions_count: 2,
+      model_used: 'translator',
+      source_language: 'auto',
+      target_language: 'en',
+      regions: [
+        {
+          id: 'g1',
+          source_text: 'こんにちは',
+          translated_text: 'Hello',
+          source: 'model',
+          detector_model_key: 'hibi_global',
+          ocr_model_key: 'hibi_global',
+          translator_model_key: 'translator',
+        },
+        {
+          id: 'g2',
+          source_text: '世界',
+          translated_text: 'World',
+          source: 'model',
+          detector_model_key: 'hibi_global',
+          ocr_model_key: 'hibi_global',
+          translator_model_key: 'translator',
+        },
+      ],
+    };
+    const hibiSegment: NonNullable<PipelineBatchItemResult['segment']> = {
+      regions_count: 2,
+      model_used: 'segmenter',
+      image_width: 400,
+      image_height: 300,
+      regions: [
+        {
+          id: 'g1',
+          bbox: [10, 10, 110, 60],
+          segment_boxes: [[10, 10, 110, 60]],
+          merged_boxes: [[10, 10, 110, 60]],
+          source: 'model',
+          detector_model_key: 'hibi_global',
+          ocr_model_key: 'hibi_global',
+          translator_model_key: 'translator',
+          segment_model_key: 'segmenter',
+          mask_base64: 'mask-g1',
+        },
+      ],
+    };
+
+    const mapped = mapBatchReportToAioResults({
+      ...baseInput([
+        makeResult(0, {
+          detect: emptyDetect,
+          ocr: hibiOcr,
+          translation: hibiTranslation,
+          segment: hibiSegment,
+        }),
+      ]),
+      images: [lazyImage],
+      ocrModelKey: 'hibi_global',
+      zipEntries: { 'cleaned/000-page-0.png': new Uint8Array([1, 2]) },
+    });
+
+    const first = mapped[0];
+    expect(first?.detectDetections).toEqual([]);
+    expect(first?.ocrDetections.map((region) => region.id)).toEqual(['g1', 'g2']);
+    expect(first?.ocrDetections[0]).toMatchObject({
+      bbox: [10, 10, 110, 60],
+      recognizedText: 'こんにちは',
+      ocrModelKey: 'hibi_global',
+    });
+    expect(first?.translationDetections.map((region) => region.translatedText)).toEqual([
+      'Hello',
+      'World',
+    ]);
+    expect(first?.segmentDetections[0]?.maskBase64).toBe('mask-g1');
+    expect(first?.renderDetections[0]?.renderText).toBe('Hello');
+  });
+
+  it('does not fabricate regions when detect is empty for a conventional OCR model', () => {
+    const emptyDetect: NonNullable<PipelineBatchItemResult['detect']> = {
+      regions_count: 0,
+      model_used: 'detector',
+      image_width: 400,
+      image_height: 300,
+      detections: [],
+    };
+    const mapped = mapBatchReportToAioResults({
+      ...baseInput([
+        makeResult(0, {
+          detect: emptyDetect,
+          ocr: { ...ocrPayload(), model_used: 'manga_ocr' },
+        }),
+      ]),
+      images: [makeImage(0)],
+      ocrModelKey: 'manga_ocr',
+      zipEntries: { 'cleaned/000-page-0.png': new Uint8Array([1]) },
+    });
+
+    expect(mapped[0]?.detectDetections).toEqual([]);
+    expect(mapped[0]?.ocrDetections).toEqual([]);
+  });
+
+  it('does not shift OCR text onto another region when a batch OCR payload has a missing id', () => {
+    const partialOcr: NonNullable<PipelineBatchItemResult['ocr']> = {
+      regions_count: 2,
+      model_used: 'ocr',
+      image_width: 400,
+      image_height: 300,
+      regions: [
+        {
+          id: 'r2',
+          bbox: [20, 120, 120, 170],
+          text: 'two',
+          score: 0.8,
+          source: 'model',
+          detector_model_key: 'detector',
+          ocr_model_key: 'ocr',
+        },
+        {
+          id: 'unknown-id',
+          bbox: [30, 180, 130, 230],
+          text: 'stray',
+          score: 0.7,
+          source: 'model',
+          detector_model_key: 'detector',
+          ocr_model_key: 'ocr',
+        },
+      ],
+    };
+
+    const mapped = mapBatchReportToAioResults({
+      ...baseInput([makeResult(0, { ocr: partialOcr })]),
+      images: [makeImage(0)],
+      ocrModelKey: 'ocr',
+      zipEntries: { 'cleaned/000-page-0.png': new Uint8Array([1]) },
+    });
+
+    expect(mapped[0]?.ocrDetections.map((region) => region.id)).toEqual(['r1', 'r2']);
+    expect(mapped[0]?.ocrDetections[0]?.recognizedText).toBeUndefined();
+    expect(mapped[0]?.ocrDetections[1]?.recognizedText).toBe('two');
+  });
 });

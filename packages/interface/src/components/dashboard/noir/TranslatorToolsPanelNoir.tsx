@@ -112,7 +112,7 @@ export default function TranslatorToolsPanel(props: TranslatorToolsPanelProps) {
     onSheetExport, sheetImportRef, handleSheetImportFile, sheetReport, onApplySheetConflict,
   } = props;
 
-  const { t } = useI18n();
+  const { t, translateDynamic } = useI18n();
   const isVisualSfxMode = translatorWorkspaceMode === 'visual' && translatorVisualProcessingMode === 'ai_sfx';
   const selectVal = (opts: Array<{ key: string }>, v: string) => (opts.some((o) => o.key === v) ? v : '');
 
@@ -160,7 +160,7 @@ export default function TranslatorToolsPanel(props: TranslatorToolsPanelProps) {
               <div className="space-y-1 pt-1">
                 <Hint>{t('dashboard.translator.tier')}: {selectedTranslatorOcrCloudOption?.tier?.join(', ') ?? '-'} | {t('dashboard.translator.device')}: {selectedTranslatorOcrCloudOption?.device ?? '-'}</Hint>
                 <Hint>{t('dashboard.translator.languages')}: {(selectedTranslatorOcrCloudOption?.languages ?? []).join(', ') || t('dashboard.translator.multi')}</Hint>
-                <Hint>{selectedTranslatorOcrCloudOption?.use_case ?? t('dashboard.translator.noDescription')}</Hint>
+                <Hint>{selectedTranslatorOcrCloudOption?.use_case ? translateDynamic(selectedTranslatorOcrCloudOption.use_case) : t('dashboard.translator.noDescription')}</Hint>
                 {selectedOcrStatusText ? <Hint tone="mint">{t('dashboard.translator.localStatus', { value: selectedOcrStatusText })}</Hint> : null}
               </div>
             )}

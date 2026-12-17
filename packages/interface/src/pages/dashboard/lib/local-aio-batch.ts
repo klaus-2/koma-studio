@@ -687,6 +687,7 @@ export async function runLocalAioBatch({
       images,
       zipEntries,
       aioSteps: options.aioSteps,
+      ocrModelKey: options.ocrModelKey,
       targetLanguage: options.targetLanguage,
       renderDefaultStyle: options.renderDefaultStyle,
       typographyPresetState: options.typographyPresetState,

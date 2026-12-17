@@ -480,4 +480,7 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "modelCard.badge.downloadOnly": "다운로드 전용 — 아직 로컬 런타임 미지원",
   "modelCard.badge.autoExtension": "자동 확장",
   "modelCard.status.activeAutomatically": "자동 활성화됨",
+  "model.hibi_global.description": "설치된 로컬 엔진 사이에서 문자 체계와 언어별로 각 영역을 자동 라우팅하며 빈 페이지 복구를 지원하는 로컬 복합 OCR.",
+  "model.hibi_ocr_space.description": "OCR.Space API를 통한 구조화 원격 OCR (선택 사항, 명시적 설정 필요).",
+  "model.hibi_google_lens.description": "Google Lens protobuf 프로토콜을 통한 구조화 원격 OCR (선택 사항, 명시적 설정 필요).",
 };

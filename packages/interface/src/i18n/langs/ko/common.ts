@@ -449,4 +449,7 @@ export const commonMessages: Readonly<Record<string, string>> = {
   "runtime.engineUpdate.updateNow": "런타임 업데이트",
   "runtime.engineUpdate.updating": "업데이트 시작 중...",
   "translatorRetranslate.regionRetranslated": "영역이 재번역되었습니다",
+  "aioModel.status.hibiGlobalReady": "준비됨 (로컬 복합)",
+  "aioModel.status.hibiGlobalNoEngines": "호환되는 로컬 OCR 엔진이 설치되지 않음",
+  "aioExec.installHibiGlobalOcr": "Hibi Global OCR을 사용하려면 호환되는 로컬 OCR 모델을 하나 이상 설치하세요.",
 };

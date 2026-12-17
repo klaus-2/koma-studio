@@ -61,7 +61,7 @@ const StageModelSelectBase = ({
   onUseDefaultModel,
   children,
 }: StageModelSelectProps) => {
-  const { t } = useI18n();
+  const { t, translateDynamic } = useI18n();
   const tokens = useStageControlTokens();
   const selectedValue = options.some((option) => option.key === value) ? value : "";
   const aboveHardware =
@@ -124,7 +124,9 @@ const StageModelSelectBase = ({
       ) : null}
       {hints.includes("useCase") ? (
         <p className="koma-field__hint">
-          {selectedModel?.use_case ?? t("aio.model.noDescription")}
+          {selectedModel?.use_case
+            ? translateDynamic(selectedModel.use_case)
+            : t("aio.model.noDescription")}
         </p>
       ) : null}
       {hints.includes("status") && statusText ? (

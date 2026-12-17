@@ -276,6 +276,71 @@ describe('runRecognizeTextStage form shape', () => {
       'llm_settings',
     ]);
   });
+
+  it('posts hibi_global empty-region auto-source form with bypass_cache and no remote config', () => {
+    void runRecognizeTextStage(
+      {
+        image,
+        modelKey: 'hibi_global',
+        sourceLanguage: 'auto',
+        regions: [],
+        useGpu: true,
+        useCloudOcr: false,
+        llmSettings: null,
+        customProfile: null,
+        bypassCache: true,
+      },
+      runtime,
+      stageOptions,
+    );
+
+    expect(capturedSpec().path).toBe('/ocr');
+    const form = capturedSpec().form;
+    expectFieldSet(form, [
+      'file',
+      'model_key',
+      'language',
+      'regions',
+      'use_gpu',
+      'bypass_cache',
+    ]);
+    expect(fieldString(form, 'model_key')).toBe('hibi_global');
+    expect(fieldString(form, 'language')).toBe('auto');
+    expect(fieldString(form, 'regions')).toBe('[]');
+    expect(fieldString(form, 'use_gpu')).toBe('true');
+    expect(fieldString(form, 'bypass_cache')).toBe('true');
+  });
+
+  it('posts custom_llm without llm_settings or use_gpu for explicit remote Hibi OCR', () => {
+    void runRecognizeTextStage(
+      {
+        image,
+        modelKey: 'hibi_ocr_space',
+        sourceLanguage: 'ja',
+        regions: [region('r1')],
+        useGpu: true,
+        useCloudOcr: true,
+        llmSettings: null,
+        customProfile: {
+          apiBase: 'https://api.ocr.space/parse/image',
+          apiKey: 'ocr-space-key',
+          model: '',
+        },
+      },
+      runtime,
+      stageOptions,
+    );
+
+    expect(capturedSpec().path).toBe('/ocr');
+    const form = capturedSpec().form;
+    expectFieldSet(form, ['file', 'model_key', 'language', 'regions', 'custom_llm']);
+    expect(fieldString(form, 'model_key')).toBe('hibi_ocr_space');
+    expect(expectJsonField(form, 'custom_llm')).toEqual({
+      api_base: 'https://api.ocr.space/parse/image',
+      model: '',
+      api_key: 'ocr-space-key',
+    });
+  });
 });
 
 describe('runGetTranslationsStage form shape', () => {

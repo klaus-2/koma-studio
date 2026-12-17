@@ -260,6 +260,154 @@ describe('resolveStageModelReadiness', () => {
     });
     expect(result).toMatchObject({ ok: true, useCloud: true, modelKey: 'gpt_4o_mini' });
   });
+
+  it('derives hibi_global readiness from compatible installed local OCR leaves only', () => {
+    const hibiOption = option({
+      key: 'hibi_global',
+      name: 'Hibi Global OCR (Auto-Router)',
+      device: 'cpu_gpu',
+      languages: ['multi'],
+      supportsAutoSource: true,
+      available: false,
+    });
+
+    const empty = resolveStageModelReadiness({
+      stage: 'recognizeText',
+      stageLabel: 'Recognize Text',
+      modelKey: 'hibi_global',
+      catalog: stageCatalogOption(hibiOption),
+      modelEntries: {
+        osd_script_router: {
+          status: 'installed',
+          model: { id: 'osd_script_router', name: 'OSD Script Router' },
+        },
+      },
+      languages: { source: 'ja', target: 'pt-br' },
+      t,
+    });
+    expect(empty).toMatchObject({
+      ok: false,
+      kind: 'local_not_ready',
+      message: 'aioExec.installHibiGlobalOcr',
+      openModelManager: { stage: 'recognizeText', language: 'ja' },
+    });
+
+    const wrongLang = resolveStageModelReadiness({
+      stage: 'recognizeText',
+      stageLabel: 'Recognize Text',
+      modelKey: 'hibi_global',
+      catalog: stageCatalogOption(hibiOption),
+      modelEntries: {
+        manga_ocr: {
+          status: 'installed',
+          model: { id: 'manga_ocr', name: 'Manga OCR' },
+        },
+      },
+      languages: { source: 'ko', target: 'pt-br' },
+      t,
+    });
+    expect(wrongLang).toMatchObject({
+      ok: false,
+      kind: 'local_not_ready',
+      openModelManager: { stage: 'recognizeText', language: 'ko' },
+    });
+
+    const ready = resolveStageModelReadiness({
+      stage: 'recognizeText',
+      stageLabel: 'Recognize Text',
+      modelKey: 'hibi_global',
+      catalog: stageCatalogOption({ ...hibiOption, available: true }),
+      modelEntries: {
+        manga_ocr: {
+          status: 'installed',
+          model: { id: 'manga_ocr', name: 'Manga OCR' },
+        },
+      },
+      customProfile: { apiBase: 'https://remote.example', apiKey: 'leaked', model: 'x' },
+      languages: { source: 'auto', target: 'pt-br' },
+      t,
+    });
+    expect(ready).toEqual({
+      ok: true,
+      modelKey: 'hibi_global',
+      useCloud: false,
+      useLlmSettings: false,
+      customProfile: null,
+    });
+  });
+
+  it('gates remote Hibi OCR services on configuration and forwards explicit remote config only', () => {
+    const unconfigured = resolveStageModelReadiness({
+      stage: 'recognizeText',
+      stageLabel: 'Recognize Text',
+      modelKey: 'hibi_ocr_space',
+      catalog: stageCatalogOption(
+        option({
+          key: 'hibi_ocr_space',
+          name: 'OCR.Space (Structured)',
+          device: 'cloud',
+          available: false,
+        }),
+      ),
+      modelEntries: {},
+      customProfile: null,
+      t,
+    });
+    expect(unconfigured).toMatchObject({ ok: false, kind: 'requires_config' });
+
+    const remoteProfile = {
+      apiBase: 'https://api.ocr.space/parse/image',
+      apiKey: 'secret-key',
+      model: '',
+    };
+    const configured = resolveStageModelReadiness({
+      stage: 'recognizeText',
+      stageLabel: 'Recognize Text',
+      modelKey: 'hibi_ocr_space',
+      catalog: stageCatalogOption(
+        option({
+          key: 'hibi_ocr_space',
+          name: 'OCR.Space (Structured)',
+          device: 'cloud',
+          available: false,
+        }),
+      ),
+      modelEntries: {},
+      customProfile: remoteProfile,
+      t,
+    });
+    expect(configured).toEqual({
+      ok: true,
+      modelKey: 'hibi_ocr_space',
+      useCloud: true,
+      useLlmSettings: false,
+      customProfile: remoteProfile,
+    });
+
+    const envConfigured = resolveStageModelReadiness({
+      stage: 'recognizeText',
+      stageLabel: 'Recognize Text',
+      modelKey: 'hibi_google_lens',
+      catalog: stageCatalogOption(
+        option({
+          key: 'hibi_google_lens',
+          name: 'Google Lens (Chromium Proto)',
+          device: 'cloud',
+          available: true,
+        }),
+      ),
+      modelEntries: {},
+      customProfile: null,
+      t,
+    });
+    expect(envConfigured).toEqual({
+      ok: true,
+      modelKey: 'hibi_google_lens',
+      useCloud: true,
+      useLlmSettings: false,
+      customProfile: null,
+    });
+  });
 });
 
 describe('ensure / require / apply', () => {

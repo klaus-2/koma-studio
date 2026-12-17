@@ -161,6 +161,46 @@ describe('isChapterPresetRunnable', () => {
       ),
     ).toBe(false);
   });
+
+  it('accepts hibi_global when available and rejects remote Hibi OCR models', () => {
+    const hibiGlobalReady = makeStageOptions({
+      recognizeText: [option('hibi_global', { device: 'cpu_gpu', available: true })],
+    });
+    const hibiGlobalUnavailable = makeStageOptions({
+      recognizeText: [option('hibi_global', { device: 'cpu_gpu', available: false })],
+    });
+    const remoteHibi = makeStageOptions({
+      recognizeText: [
+        option('hibi_ocr_space', { device: 'cloud', available: true }),
+        option('hibi_google_lens', { device: 'cloud', available: true }),
+      ],
+    });
+
+    expect(
+      isChapterPresetRunnable(
+        makePreset({ stageModels: { ...SELECTION, recognizeText: 'hibi_global' } }),
+        hibiGlobalReady,
+      ),
+    ).toBe(true);
+    expect(
+      isChapterPresetRunnable(
+        makePreset({ stageModels: { ...SELECTION, recognizeText: 'hibi_global' } }),
+        hibiGlobalUnavailable,
+      ),
+    ).toBe(false);
+    expect(
+      isChapterPresetRunnable(
+        makePreset({ stageModels: { ...SELECTION, recognizeText: 'hibi_ocr_space' } }),
+        remoteHibi,
+      ),
+    ).toBe(false);
+    expect(
+      isChapterPresetRunnable(
+        makePreset({ stageModels: { ...SELECTION, recognizeText: 'hibi_google_lens' } }),
+        remoteHibi,
+      ),
+    ).toBe(false);
+  });
 });
 
 describe('resolveChapterBatchOptions', () => {

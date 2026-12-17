@@ -6,6 +6,10 @@
  * refusal (always a non-empty `message`). Model-manager opens ride on
  * `openModelManager`.
  */
+import {
+  isHibiGlobalAvailable,
+  isHibiGlobalOcrModelKey,
+} from '../models/aioStageCatalog';
 import type { AioStageOption } from '../models/aioStageCatalog.types';
 import {
   TRANSLATION_MODELS_BY_ID,
@@ -20,6 +24,7 @@ import {
   isCloudTranslationModelKey,
   isCustomModelSelectionKey,
   isLocalCustomLlmApiBase,
+  isRemoteHibiOcrModelKey,
   requiresCustomLlmApiKey,
   shouldUseLocalDesktopTranslationForCustomProfile,
 } from '../utils/customLlm';
@@ -128,10 +133,15 @@ const localReadyPlan = (modelKey: string): StageReadinessReady => ({
   customProfile: null,
 });
 
+const hasExplicitRemoteOcrConfig = (
+  customProfile: ReadinessCustomProfile | null,
+): boolean => Boolean(customProfile && customProfile.apiKey.trim().length > 0);
+
 function refuseCatalogOption(
   stage: StageReadinessStage,
   option: AioStageOption | null,
   t: Translate,
+  allowUnavailable = false,
 ): StageReadinessRefusal | null {
   if (!option) {
     return {
@@ -148,7 +158,7 @@ function refuseCatalogOption(
       name: option.name,
     };
   }
-  if (!option.available) {
+  if (!option.available && !allowUnavailable) {
     return {
       ok: false,
       kind: 'requires_config',
@@ -224,12 +234,16 @@ function readyPlanFor(
         option?.llm_capabilities
         ?? inferLlmCapabilitiesForModelSelection('ocr', modelKey),
       );
+    const remoteConfigProfile =
+      isRemoteHibiOcrModelKey(modelKey) && hasExplicitRemoteOcrConfig(customProfile)
+        ? customProfile
+        : null;
     return {
       ok: true,
       modelKey,
       useCloud,
       useLlmSettings,
-      customProfile: useLlmSettings ? customProfile : null,
+      customProfile: useLlmSettings ? customProfile : remoteConfigProfile,
     };
   }
   if (stage === 'getTranslations') {
@@ -269,7 +283,7 @@ export function resolveStageModelReadiness(args: {
   catalog: StageCatalogInput;
   modelEntries: Readonly<Record<string, LocalModelEntry | null | undefined>>;
   customProfile?: ReadinessCustomProfile | null;
-  languages?: { source: string; target: string };
+  languages?: { source: string; target?: string };
   t: Translate;
 }): StageReadiness {
   const {
@@ -303,6 +317,33 @@ export function resolveStageModelReadiness(args: {
     };
   }
 
+  if (stage === 'recognizeText' && isHibiGlobalOcrModelKey(modelKey)) {
+    if (option && !option.implemented) {
+      return {
+        ok: false,
+        kind: 'in_roadmap',
+        message: t('aioModel.status.inRoadmap', { name: option.name }),
+        name: option.name,
+      };
+    }
+    const sourceLanguage = args.languages?.source;
+    if (!isHibiGlobalAvailable(modelEntries, sourceLanguage)) {
+      return {
+        ok: false,
+        kind: 'local_not_ready',
+        message: t('aioExec.installHibiGlobalOcr'),
+        name: option?.name,
+        openModelManager: {
+          stage: 'recognizeText',
+          ...(sourceLanguage && sourceLanguage !== 'auto'
+            ? { language: sourceLanguage }
+            : {}),
+        },
+      };
+    }
+    return localReadyPlan(modelKey);
+  }
+
   const localEntry = modelEntries[modelKey];
   const requiresLocal = LOCAL_ONLY_STAGES.has(stage) || localEntry != null;
 
@@ -324,7 +365,7 @@ export function resolveStageModelReadiness(args: {
       const modelDefinition = TRANSLATION_MODELS_BY_ID[localEntry.model.id] ?? null;
       if (
         modelDefinition
-        && args.languages
+        && args.languages?.target
         && !modelSupportsLanguage(
           modelDefinition,
           args.languages.source,
@@ -368,7 +409,16 @@ export function resolveStageModelReadiness(args: {
     return localReadyPlan(modelKey);
   }
 
-  const catalogRefusal = refuseCatalogOption(stage, option ?? null, t);
+  const allowExplicitRemote =
+    stage === 'recognizeText' &&
+    isRemoteHibiOcrModelKey(modelKey) &&
+    hasExplicitRemoteOcrConfig(customProfile);
+  const catalogRefusal = refuseCatalogOption(
+    stage,
+    option ?? null,
+    t,
+    allowExplicitRemote,
+  );
   if (catalogRefusal) return catalogRefusal;
 
   const customRefusal = refuseCustomProfile(stage, modelKey, customProfile, t);

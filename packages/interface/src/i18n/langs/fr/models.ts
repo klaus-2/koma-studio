@@ -480,4 +480,7 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "modelCard.badge.downloadOnly": "Téléchargement uniquement — aucun runtime local pour l'instant",
   "modelCard.badge.autoExtension": "Extension Automatique",
   "modelCard.status.activeAutomatically": "Active automatiquement",
+  "model.hibi_global.description": "OCR local composite qui achemine chaque région par écriture et langue vers les moteurs locaux installés, avec récupération des pages vides.",
+  "model.hibi_ocr_space.description": "OCR distant structuré via l’API OCR.Space (optionnel ; nécessite une configuration explicite).",
+  "model.hibi_google_lens.description": "OCR distant structuré via le protocole protobuf de Google Lens (optionnel ; nécessite une configuration explicite).",
 };

@@ -53,6 +53,7 @@ import type {
   RuntimeExecutionNotice,
 } from '../types/dashboard.types';
 import type { AioStageOption } from '../models/aioStageCatalog';
+import { isHibiGlobalOcrModelKey } from '../models/aioStageCatalog.data';
 import { TRANSLATION_MODELS_REGISTRY } from '../models/translation-models-registry';
 import { resolveTranslationStageExecutionKey } from '../utils/translationAutoResolution';
 import { useAioPipelineStore } from '../pages/dashboard/stores/aio-pipeline-store';
@@ -218,7 +219,12 @@ export function useAioManualStageExecutor({
       segmentText: getAioRegionsFromSnapshot('segmentText', activeId),
       cleanImage: getAioRegionsFromSnapshot('cleanImage', activeId),
     });
-    const readiness = getAioStageReadiness(stageKey, stageRegionsFromSnapshot());
+    const selectedOcrKey = aioStageSelection.recognizeText;
+    const readiness = getAioStageReadiness(
+      stageKey,
+      stageRegionsFromSnapshot(),
+      { ocrModelKey: selectedOcrKey },
+    );
     if (!readiness.runnable) {
       if (isPreviousManualStageFinished(stageIndex, progress.statusByStage)) {
         patchAioSnapshotStageForImage(activeId, stageIndex, []);
@@ -243,7 +249,6 @@ export function useAioManualStageExecutor({
       );
     };
     const selectedDetectorKey = aioStageSelection.detectText;
-    const selectedOcrKey = aioStageSelection.recognizeText;
     const selectedTranslationKey = resolveTranslationStageExecutionKey(
       aioStageSelection.getTranslations,
       {
@@ -354,10 +359,13 @@ export function useAioManualStageExecutor({
           stageLabel: t(AIO_STAGE_LABEL_KEYS.recognizeText),
           modelKey: selectedOcrKey,
           catalog: stageCatalogOption(
-            aioStageOptions.recognizeText.find((item) => item.key === selectedOcrKey) ?? null,
+            aioStageOptions.recognizeText.find((item) => item.key === selectedOcrKey)
+            ?? getAioStageOption('recognizeText', selectedOcrKey)
+            ?? null,
           ),
           modelEntries,
           customProfile: selectedCustomOcrProfile,
+          languages: { source: aioSrcLang, target: aioTgtLang },
           t,
         });
         if (!ocrReadiness) {
@@ -365,7 +373,7 @@ export function useAioManualStageExecutor({
         }
 
         const detectRegions = getAioRegionsFromSnapshot('detectText', activeId);
-        if (detectRegions.length === 0) {
+        if (detectRegions.length === 0 && !isHibiGlobalOcrModelKey(selectedOcrKey)) {
           patchAioSnapshotStageForImage(activeId, stageIndex, []);
         } else {
           const ocrDone = await runRecognizeTextStage(
@@ -374,10 +382,11 @@ export function useAioManualStageExecutor({
               modelKey: selectedOcrKey,
               sourceLanguage: aioSrcLang,
               regions: detectRegions,
+              minRegionSize,
               useGpu: gpuStages?.recognizeText,
               useCloudOcr: ocrReadiness.useCloud,
               llmSettings: ocrReadiness.useLlmSettings ? useLlmProvidersStore.getState().llmSettings : null,
-              customProfile: ocrReadiness.useLlmSettings ? ocrReadiness.customProfile : null,
+              customProfile: ocrReadiness.customProfile,
               bypassCache: isRerun || detectRegions.some((r) => r.ocrModelKey && r.ocrModelKey !== selectedOcrKey),
             },
             stageRuntime,

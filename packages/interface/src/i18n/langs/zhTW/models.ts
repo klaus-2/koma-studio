@@ -480,4 +480,7 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "modelCard.badge.downloadOnly": "僅限下載 — 尚無本機執行階段",
   "modelCard.badge.autoExtension": "自動擴充",
   "modelCard.status.activeAutomatically": "自動啟用",
+  "model.hibi_global.description": "本機複合 OCR，依文字系統與語言將各區域路由至已安裝的本機引擎，並支援空頁復原。",
+  "model.hibi_ocr_space.description": "透過 OCR.Space API 進行結構化遠端 OCR（選用，需明確設定）。",
+  "model.hibi_google_lens.description": "透過 Google Lens protobuf 協定進行結構化遠端 OCR（選用，需明確設定）。",
 };

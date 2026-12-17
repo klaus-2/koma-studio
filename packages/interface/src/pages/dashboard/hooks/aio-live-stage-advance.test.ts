@@ -282,4 +282,155 @@ describe('advanceLiveStageView', () => {
       useRegionEditorStore.getState().aioDetectionsByImage['img-1']?.[0]?.translatedText,
     ).toBe('Olá');
   });
+
+  it('materializes hibi_global discovered regions during live SSE streaming when detect is empty', () => {
+    const img1 = makeLoadedImage('img-1', 'p1.png');
+    useImageCollectionStore.setState({ images: [img1], activeId: 'img-1' });
+
+    const baseOpts = {
+      labels: STAGE_LABELS,
+      image: img1,
+      ocrModelKey: 'hibi_global',
+      aioSteps: {
+        recognizeText: true,
+        getTranslations: true,
+        segmentText: false,
+        cleanImage: false,
+        render: true,
+      },
+      targetLanguage: 'pt-BR',
+      renderDefaultStyle: cloneRenderStyle(),
+      typographyPresetState: {
+        version: 1 as const,
+        folders: [],
+        presets: [],
+        modeBindings: {},
+        defaultPresetId: null,
+      },
+      applyDetectedGradientToStyle,
+      minRegionSize: 4,
+      maxAreaRatio: 0.75,
+    };
+
+    const emptyDetect = {
+      image_width: 800,
+      image_height: 1200,
+      detections: [],
+    };
+    const hibiOcr = {
+      model_used: 'hibi_global',
+      image_width: 800,
+      image_height: 1200,
+      regions: [
+        {
+          id: 'g1',
+          bbox: [40, 80, 240, 180] as [number, number, number, number],
+          text: '発見',
+          score: 0.93,
+          source: 'model' as const,
+          detector_model_key: 'hibi_global',
+          ocr_model_key: 'hibi_global',
+        },
+      ],
+    };
+
+    applyBatchLiveStageResult({
+      ...baseOpts,
+      event: {
+        chunkNumber: 1,
+        chunkCount: 1,
+        imageIndex: 0,
+        stage: 'detect',
+        item: {
+          index: 0,
+          filename: 'p1.png',
+          status: 'success',
+          detect: emptyDetect,
+          ocr: null,
+          translation: null,
+          segment: null,
+          clean: null,
+          errors: [],
+        },
+        hasCleaned: false,
+        cleanedUrl: null,
+        cleanedAbsoluteUrl: null,
+      },
+    });
+
+    expect(useRegionEditorStore.getState().aioDetectionsByImage['img-1']).toEqual([]);
+
+    applyBatchLiveStageResult({
+      ...baseOpts,
+      event: {
+        chunkNumber: 1,
+        chunkCount: 1,
+        imageIndex: 0,
+        stage: 'ocr',
+        item: {
+          index: 0,
+          filename: 'p1.png',
+          status: 'success',
+          detect: emptyDetect,
+          ocr: hibiOcr,
+          translation: null,
+          segment: null,
+          clean: null,
+          errors: [],
+        },
+        hasCleaned: false,
+        cleanedUrl: null,
+        cleanedAbsoluteUrl: null,
+      },
+    });
+
+    const afterOcr = useRegionEditorStore.getState().aioDetectionsByImage['img-1'];
+    expect(afterOcr).toHaveLength(1);
+    expect(afterOcr?.[0]).toMatchObject({
+      id: 'g1',
+      bbox: [40, 80, 240, 180],
+      recognizedText: '発見',
+      ocrModelKey: 'hibi_global',
+    });
+
+    applyBatchLiveStageResult({
+      ...baseOpts,
+      event: {
+        chunkNumber: 1,
+        chunkCount: 1,
+        imageIndex: 0,
+        stage: 'translation',
+        item: {
+          index: 0,
+          filename: 'p1.png',
+          status: 'success',
+          detect: emptyDetect,
+          ocr: hibiOcr,
+          translation: {
+            regions: [
+              {
+                id: 'g1',
+                source_text: '発見',
+                translated_text: 'Descoberto',
+                source: 'model',
+                detector_model_key: 'hibi_global',
+                ocr_model_key: 'hibi_global',
+                translator_model_key: 'nllb',
+              },
+            ],
+          },
+          segment: null,
+          clean: null,
+          errors: [],
+        },
+        hasCleaned: false,
+        cleanedUrl: null,
+        cleanedAbsoluteUrl: null,
+      },
+    });
+
+    expect(
+      useRegionEditorStore.getState().aioDetectionsByImage['img-1']?.[0]?.translatedText,
+    ).toBe('Descoberto');
+  });
 });
