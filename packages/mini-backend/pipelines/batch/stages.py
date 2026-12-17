@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from collections.abc import Awaitable, Callable
 from typing import cast
 
@@ -35,6 +35,7 @@ from pipelines.detection_seeds import (
     detect_text_seeds,
     normalize_detector_fields,
     ocr_seeds_from_detections as ocr_seeds_from_detections,
+    resolve_ocr_seeds,
     run_text_detector,
 )
 from models.segmentation.base_segmenter import SegmentInputRegion
@@ -99,6 +100,7 @@ class StageOutput[T]:
     fallback_reason: str | None = None
     provider_status: str | None = None
     active_providers: tuple[str, ...] = ()
+    detected_languages: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -299,18 +301,25 @@ async def run_ocr_stage(
     has_gpu: bool,
     default_detection_model: str,
     seeds: Sequence[OCRSeed] | None = None,
+    detector_already_ran: bool = False,
     cancellation_event: asyncio.Event | None = None,
     device_info: DeviceInfo | None = None,
     bypass_cache: bool = False,
 ) -> StageOutput[OCRRecord]:
     """Thin adapter over the Recognize Text stage module (``pipelines.ocr_stage``).
-    Detects regions when none are supplied; the stage module owns the cache,
-    fallback recognition, cancellation and enrichment."""
-    resolved_seeds = list(seeds) if seeds is not None else []
-    if not resolved_seeds:
-        resolved_seeds = await detect_text_seeds(
-            image, has_gpu=has_gpu, model_key=default_detection_model
-        )
+    Delegates empty-seed discovery to ``resolve_ocr_seeds``; the stage module
+    owns the cache, fallback recognition, cancellation and enrichment."""
+    resolved_seeds = await resolve_ocr_seeds(
+        image,
+        model_key=model_key,
+        language=source_language,
+        has_gpu=has_gpu,
+        default_detection_model=default_detection_model,
+        explicit_seeds=seeds,
+        detector_already_ran=detector_already_ran,
+        cancellation_event=cancellation_event,
+        detect_fn=detect_text_seeds,
+    )
     if not resolved_seeds:
         return StageOutput(model_used=model_key or "", regions=[])
 
@@ -337,6 +346,7 @@ async def run_ocr_stage(
         fallback_reason=result.device_decision or onnx_fallback_reason,
         provider_status=provider_status,
         active_providers=active_providers,
+        detected_languages=dict(result.detected_languages),
     )
 
 
@@ -350,6 +360,7 @@ async def run_translation_stage(
     ocr_regions: Sequence[OCRRecord],
     custom_llm: Mapping[str, object] | None,
     neighbor_context: str,
+    region_source_languages: Mapping[str, str] | None = None,
     bypass_cache: bool = False,
 ) -> StageOutput[TranslationRecord]:
     """Batch adapter over the Get Translations stage module."""
@@ -376,6 +387,7 @@ async def run_translation_stage(
                 settings=settings,
                 custom_llm=dict(custom_llm) if custom_llm is not None else None,
                 neighbor_context=neighbor_context,
+                region_source_languages=dict(region_source_languages or {}),
                 bypass_cache=bypass_cache,
             )
         )

@@ -708,5 +708,210 @@ class WorkingResolutionOCRTests(_DedupIsolatedTestCase):
             self.assertEqual(by_id[seed["id"]]["bbox"], seed["bbox"])
 
 
+class HibiSeedDiscoveryTests(_DedupIsolatedTestCase):
+    async def test_explicit_seeds_are_preserved_without_calling_discovery(self) -> None:
+        from pipelines.detection_seeds import resolve_ocr_seeds
+
+        explicit = (_seed_at("manual-1", [10, 10, 90, 40]),)
+        detect_called = False
+        bubble_called = False
+        structured_called = False
+
+        async def _unexpected_detect(*_args: object, **_kwargs: object) -> list[OCRSeed]:
+            nonlocal detect_called
+            detect_called = True
+            return []
+
+        def _unexpected_bubbles(*_args: object, **_kwargs: object) -> list[OCRSeed]:
+            nonlocal bubble_called
+            bubble_called = True
+            return []
+
+        async def _unexpected_structured(*_args: object, **_kwargs: object) -> list[object]:
+            nonlocal structured_called
+            structured_called = True
+            return []
+
+        with (
+            patch("pipelines.detection_seeds.hibi_bubble_seeds", side_effect=_unexpected_bubbles),
+            patch(
+                "pipelines.detection_seeds.discover_structured_page_lines",
+                side_effect=_unexpected_structured,
+            ),
+        ):
+            resolved = await resolve_ocr_seeds(
+                Image.new("RGB", (200, 200), (255, 255, 255)),
+                model_key="hibi_global",
+                language="auto",
+                has_gpu=False,
+                default_detection_model="det",
+                explicit_seeds=explicit,
+                detect_fn=_unexpected_detect,
+            )
+
+        self.assertEqual(resolved, list(explicit))
+        self.assertFalse(detect_called)
+        self.assertFalse(bubble_called)
+        self.assertFalse(structured_called)
+
+    async def test_only_hibi_global_recovers_empty_detector_with_bubbles_then_structured_lines(
+        self,
+    ) -> None:
+        from models.ocr.hibi_geometry import HibiLine
+        from pipelines.detection_seeds import resolve_ocr_seeds
+
+        # Non-blank page (contains dark text-like stroke so blank-page guard does not trip)
+        page = Image.new("RGB", (300, 200), (255, 255, 255))
+        page.paste((20, 20, 20), (30, 40, 150, 70))
+
+        detect_calls = 0
+
+        async def _empty_detect(*_args: object, **_kwargs: object) -> list[OCRSeed]:
+            nonlocal detect_calls
+            detect_calls += 1
+            return []
+
+        # 1. Legacy model keeps empty result without invoking Hibi discovery.
+        with (
+            patch(
+                "pipelines.detection_seeds.hibi_bubble_seeds",
+                side_effect=AssertionError("legacy model must not run hibi bubbles"),
+            ),
+            patch(
+                "pipelines.detection_seeds.discover_structured_page_lines",
+                side_effect=AssertionError("legacy model must not run structured discovery"),
+            ),
+        ):
+            legacy = await resolve_ocr_seeds(
+                page,
+                model_key="manga_ocr",
+                language="ja",
+                has_gpu=False,
+                default_detection_model="det",
+                detect_fn=_empty_detect,
+            )
+        self.assertEqual(legacy, [])
+        self.assertEqual(detect_calls, 1)
+
+        # 2. hibi_global with detector_already_ran=True skips re-running detector,
+        # falls through empty bubbles to real structured lines and groups orphan lines.
+        orphan_lines = [
+            HibiLine("Não acredito", (30, 40, 140, 56)),
+            HibiLine("que você veio!", (32, 58, 148, 72)),
+        ]
+        with (
+            patch("pipelines.detection_seeds.hibi_bubble_seeds", return_value=[]),
+            patch(
+                "pipelines.detection_seeds.discover_structured_page_lines",
+                return_value=orphan_lines,
+            ),
+        ):
+            recovered = await resolve_ocr_seeds(
+                page,
+                model_key="hibi_global",
+                language="auto",
+                has_gpu=False,
+                default_detection_model="det",
+                detector_already_ran=True,
+                detect_fn=_empty_detect,
+            )
+        self.assertEqual(detect_calls, 1)  # detector was NOT called a second time
+        self.assertEqual(len(recovered), 1)
+        self.assertEqual(recovered[0]["id"], "hibi-text-30-40-148-72")
+        self.assertEqual(recovered[0]["detector_model_key"], "hibi_global")
+
+        # 3. Blank white page returns empty seeds (never fabricates a full-page box).
+        blank = Image.new("RGB", (300, 200), (255, 255, 255))
+        blank_seeds = await resolve_ocr_seeds(
+            blank,
+            model_key="hibi_global",
+            language="auto",
+            has_gpu=False,
+            default_detection_model="det",
+            detector_already_ran=True,
+        )
+        self.assertEqual(blank_seeds, [])
+
+    async def test_detector_error_propagates_without_hibi_fallback_and_cancellation_stops(
+        self,
+    ) -> None:
+        import asyncio
+        from core.cancellation import ExecutionCancelledError
+        from pipelines.detection_seeds import resolve_ocr_seeds
+
+        page = Image.new("RGB", (200, 200), (255, 255, 255))
+        page.paste((10, 10, 10), (20, 20, 80, 60))
+
+        async def _broken_detect(*_args: object, **_kwargs: object) -> list[OCRSeed]:
+            raise RuntimeError("detector crashed")
+
+        with (
+            patch(
+                "pipelines.detection_seeds.hibi_bubble_seeds",
+                side_effect=AssertionError("must not fall back after detector failure"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "detector crashed"),
+        ):
+            await resolve_ocr_seeds(
+                page,
+                model_key="hibi_global",
+                language="auto",
+                has_gpu=False,
+                default_detection_model="det",
+                detect_fn=_broken_detect,
+            )
+
+        cancelled = asyncio.Event()
+        cancelled.set()
+        with self.assertRaises(ExecutionCancelledError):
+            await resolve_ocr_seeds(
+                page,
+                model_key="hibi_global",
+                language="auto",
+                has_gpu=False,
+                default_detection_model="det",
+                detector_already_ran=True,
+                cancellation_event=cancelled,
+            )
+
+    async def test_cached_hibi_global_auto_run_recovers_detected_languages_on_cache_hit(
+        self,
+    ) -> None:
+        cached = {
+            "hibi-text-10-10-100-40": {
+                "id": "hibi-text-10-10-100-40",
+                "bbox": [10, 10, 100, 40],
+                "text": "Não acredito que você está aqui!",
+                "score": 0.94,
+                "source": "model",
+                "detector_model_key": "hibi_global",
+                "ocr_model_key": "paddleocr_latin_v5",
+                "foreground_gradient": None,
+            }
+        }
+        cache = _FakeCache(cached_by_id=cached)
+        seed = OCRSeed(
+            id="hibi-text-10-10-100-40",
+            bbox=[10, 10, 100, 40],
+            source="model",
+            detector_model_key="hibi_global",
+        )
+        request = CachedOcrRequest(
+            image=Image.new("RGB", (200, 100), (255, 255, 255)),
+            image_bytes=b"cached-hibi-auto",
+            language="auto",
+            model_key="hibi_global",
+            has_gpu=False,
+            seeds=(seed,),
+        )
+        result = await run_cached_ocr(
+            request,
+            cache=cache,
+            resolve_engine=lambda **_: _FakeEngine(key="hibi_global"),
+        )
+        self.assertEqual(result.engine_key, "hibi_global")
+        self.assertEqual(result.detected_languages, {"hibi-text-10-10-100-40": "pt-br"})
+
+
 if __name__ == "__main__":
     unittest.main()

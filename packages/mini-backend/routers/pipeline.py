@@ -51,6 +51,7 @@ from pipelines.batch.orchestrator import (
 )
 from pipelines.batch.progress import get_batch_progress_registry
 from pipelines.batch.stages import CleanSettings
+from pipelines.detection_seeds import is_hibi_global_model
 from schemas.pipeline_batch import BatchStageConfig
 from services.device_fallback import resolve_use_gpu
 
@@ -360,9 +361,12 @@ async def pipeline_batch(  # noqa: PLR0913
         else:
             parsed_bypass_stages.update(s.strip().lower() for s in raw_bypass.split(",") if s.strip())
 
+    is_hibi_global = is_hibi_global_model(ocr_model_key)
     run_config = BatchRunConfig(
         stages=stage_config,
-        source_language=normalize_language_code(source_language, default="ja", allow_auto=False),
+        source_language=normalize_language_code(
+            source_language, default="ja", allow_auto=is_hibi_global
+        ),
         target_language=normalize_language_code(target_language, default="en", allow_auto=False),
         llm_settings=settings,
         extra_context=settings.extra_context or (extra_context or ""),

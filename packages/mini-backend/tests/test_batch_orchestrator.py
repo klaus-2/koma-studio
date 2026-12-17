@@ -1154,6 +1154,316 @@ class LowVramStageEvictionTests(unittest.TestCase):
         self.assertEqual(len(res.errors), 1)
         self.assertIn("host RAM exhausted", res.errors[0].message)
 
+    def test_hibi_global_recovers_empty_detect_through_translation_segment_and_clean_on_two_pages(
+        self,
+    ) -> None:
+        from models.ocr.hibi_geometry import HibiLine
+        from pipelines.ocr_stage import CachedOcrResult
+
+        # Page 0: free-text page (non-blank); Page 1: blank white page.
+        page0_img = Image.new("RGB", (320, 240), (255, 255, 255))
+        page0_img.paste((25, 25, 25), (30, 40, 180, 90))
+        buf0 = BytesIO()
+        page0_img.save(buf0, format="PNG")
+        page0_bytes = buf0.getvalue()
+
+        page1_img = Image.new("RGB", (200, 180), (255, 255, 255))
+        buf1 = BytesIO()
+        page1_img.save(buf1, format="PNG")
+        page1_bytes = buf1.getvalue()
+
+        detect_calls = 0
+        seen_translate_langs: list[dict[str, str]] = []
+        seen_segment_seeds: list[list[dict[str, object]]] = []
+        seen_clean_regions: list[list[dict[str, object]]] = []
+
+        async def fake_detect(**kwargs: object) -> StageOutput[DetectionRecord]:
+            nonlocal detect_calls
+            _ = kwargs
+            detect_calls += 1
+            return StageOutput("det", [])
+
+        async def fake_structured_lines(
+            image: Image.Image, *, language: str = "auto", cancellation_event: object = None
+        ) -> list[HibiLine]:
+            _ = language, cancellation_event
+            if image.size == (320, 240):
+                return [
+                    HibiLine("Não acredito", (30, 40, 160, 62)),
+                    HibiLine("que funcionou!", (32, 64, 178, 86)),
+                ]
+            return []
+
+        async def fake_run_cached_ocr(request: object, **_kwargs: object) -> CachedOcrResult:
+            seeds = getattr(request, "seeds")
+            records = tuple(
+                OCRRecord(
+                    id=seed["id"],
+                    bbox=list(seed["bbox"]),
+                    text="Não acredito que funcionou!",
+                    score=0.95,
+                    source=seed["source"],
+                    detector_model_key=seed["detector_model_key"],
+                    ocr_model_key="paddleocr_latin_v5",
+                )
+                for seed in seeds
+            )
+            return CachedOcrResult(
+                engine_key="hibi_global",
+                records=records,
+                detected_languages={seed["id"]: "pt-br" for seed in seeds},
+            )
+
+        async def fake_translate(**kwargs: object) -> StageOutput[TranslationRecord]:
+            regions = cast(list[OCRRecord], kwargs["ocr_regions"])
+            seen_translate_langs.append(dict(cast(dict[str, str], kwargs.get("region_source_languages") or {})))
+            return StageOutput(
+                "m2m100_1_2b_ct2",
+                [
+                    TranslationRecord(
+                        id=r["id"],
+                        source_text=r["text"],
+                        translated_text="I cannot believe it worked!",
+                        translation_notes=[],
+                        source="model",
+                        detector_model_key=r["detector_model_key"],
+                        ocr_model_key=r["ocr_model_key"],
+                        translator_model_key="m2m100_1_2b_ct2",
+                    )
+                    for r in regions
+                ],
+            )
+
+        async def fake_segment(**kwargs: object) -> StageOutput[object]:
+            seeds = list(cast(list[dict[str, object]], kwargs["seeds"]))
+            seen_segment_seeds.append(seeds)
+            return StageOutput(
+                "ctd_text_seg",
+                [
+                    {
+                        "id": s["id"],
+                        "bbox": list(cast(list[int], s["bbox"])),
+                        "segment_boxes": [list(cast(list[int], s["bbox"]))],
+                        "merged_boxes": [list(cast(list[int], s["bbox"]))],
+                        "source": s["source"],
+                        "detector_model_key": s["detector_model_key"],
+                        "ocr_model_key": s["ocr_model_key"],
+                        "translator_model_key": s["translator_model_key"],
+                        "segment_model_key": "ctd_text_seg",
+                        "mask_base64": None,
+                    }
+                    for s in seeds
+                ],
+            )
+
+        async def fake_clean(**kwargs: object) -> CleanStageResult:
+            regions = [dict(r) for r in cast(list[dict[str, object]], kwargs["regions_for_mask"])]
+            seen_clean_regions.append(regions)
+            return CleanStageResult(
+                "lama_manga" if regions else "no-op",
+                b"\x89PNG\r\n\x1a\n",
+                "resize",
+            )
+
+        cfg = dataclasses.replace(
+            _config(neighbor=False, clean=True),
+            source_language="auto",
+            ocr_model_key="hibi_global",
+            concurrency=1,
+            stages=BatchStageConfig(
+                detect=True, ocr=True, translation=True, segment=True, clean=True
+            ),
+        )
+        p0 = _spool(page0_bytes)
+        p1 = _spool(page1_bytes)
+        self.addCleanup(p0.unlink, missing_ok=True)
+        self.addCleanup(p1.unlink, missing_ok=True)
+        tasks = [
+            BatchImageTask(0, "free_text.png", str(p0)),
+            BatchImageTask(1, "blank.png", str(p1)),
+        ]
+
+        with (
+            patch.object(stages, "run_detect_stage", fake_detect),
+            patch.object(stages, "run_cached_ocr", fake_run_cached_ocr),
+            patch.object(stages, "run_translation_stage", fake_translate),
+            patch.object(stages, "run_segment_stage", fake_segment),
+            patch.object(stages, "run_clean_stage", fake_clean),
+            patch.object(
+                detection_seeds,
+                "detect_text_seeds",
+                side_effect=AssertionError("detector must not be called twice when run_detect=True"),
+            ),
+            patch.object(detection_seeds, "hibi_bubble_seeds", return_value=[]),
+            patch.object(
+                detection_seeds,
+                "discover_structured_page_lines",
+                side_effect=fake_structured_lines,
+            ),
+        ):
+            outcome = _run(BatchOrchestrator(cfg, asyncio.Event()).run(tasks))
+
+        self.assertEqual(detect_calls, 2)  # once per page, never duplicated
+        self.assertEqual(outcome.report.succeeded, 2)
+        self.assertEqual(outcome.report.failed, 0)
+
+        r0, r1 = outcome.report.results
+        expected_id = "hibi-text-30-40-178-86"
+        # Page 0: detect was empty, yet OCR, translation, segment, and clean all succeeded!
+        assert r0.detect is not None and r0.ocr is not None and r0.translation is not None
+        assert r0.segment is not None and r0.clean is not None
+        self.assertEqual(r0.detect["regions_count"], 0)
+        self.assertEqual(r0.ocr["model_used"], "hibi_global")
+        self.assertEqual(r0.ocr["image_width"], 320)
+        self.assertEqual(r0.ocr["image_height"], 240)
+        self.assertEqual(r0.ocr["regions"][0]["id"], expected_id)
+        self.assertEqual(seen_translate_langs, [{expected_id: "pt-br"}])
+        self.assertEqual(r0.translation["regions"][0]["id"], expected_id)
+        self.assertEqual(r0.segment["image_width"], 320)
+        self.assertEqual(r0.segment["image_height"], 240)
+        self.assertEqual(seen_segment_seeds[0][0]["id"], expected_id)
+        self.assertEqual(seen_clean_regions[0][0]["id"], expected_id)
+
+        # Page 1: blank page stays empty and completes downstream without work.
+        assert r1.ocr is not None
+        self.assertEqual(r1.ocr["regions"], [])
+        self.assertEqual(r1.completed_without_work, ["translation", "segment"])
+        self.assertEqual(seen_clean_regions[1], [])
+
+    def test_hibi_global_detect_error_and_cancellation_isolate_only_affected_page(self) -> None:
+        from core.cancellation import ExecutionCancelledError
+        from models.ocr.hibi_geometry import HibiLine
+        from pipelines.ocr_stage import CachedOcrResult
+
+        page_img = Image.new("RGB", (240, 160), (255, 255, 255))
+        page_img.paste((20, 20, 20), (20, 20, 120, 60))
+        buf = BytesIO()
+        page_img.save(buf, format="PNG")
+        page_bytes = buf.getvalue()
+
+        # 1. Detector failure on page 0 must fail page 0 OCR (never run Hibi discovery),
+        # while page 1 (empty detect) recovers cleanly via Hibi discovery.
+        page_idx = 0
+
+        async def detect_fail_first(**kwargs: object) -> StageOutput[DetectionRecord]:
+            nonlocal page_idx
+            _ = kwargs
+            current = page_idx
+            page_idx += 1
+            if current == 0:
+                raise RuntimeError("detector exploded on page 0")
+            return StageOutput("det", [])
+
+        async def fake_run_cached_ocr(request: object, **_kwargs: object) -> CachedOcrResult:
+            seeds = getattr(request, "seeds")
+            return CachedOcrResult(
+                engine_key="hibi_global",
+                records=tuple(
+                    OCRRecord(
+                        id=s["id"],
+                        bbox=list(s["bbox"]),
+                        text="Hola mundo",
+                        score=0.92,
+                        source="model",
+                        detector_model_key="hibi_global",
+                        ocr_model_key="paddleocr_latin_v5",
+                    )
+                    for s in seeds
+                ),
+                detected_languages={s["id"]: "es" for s in seeds},
+            )
+
+        cfg = dataclasses.replace(
+            _config(neighbor=False, clean=False),
+            source_language="auto",
+            ocr_model_key="hibi_global",
+            concurrency=1,
+            stages=BatchStageConfig(
+                detect=True, ocr=True, translation=False, segment=False, clean=False
+            ),
+        )
+        p0 = _spool(page_bytes)
+        p1 = _spool(page_bytes)
+        self.addCleanup(p0.unlink, missing_ok=True)
+        self.addCleanup(p1.unlink, missing_ok=True)
+
+        with (
+            patch.object(stages, "run_detect_stage", detect_fail_first),
+            patch.object(stages, "run_cached_ocr", fake_run_cached_ocr),
+            patch.object(detection_seeds, "hibi_bubble_seeds", return_value=[]),
+            patch.object(
+                detection_seeds,
+                "discover_structured_page_lines",
+                return_value=[HibiLine("Hola mundo", (20, 20, 120, 60))],
+            ),
+        ):
+            outcome = _run(
+                BatchOrchestrator(cfg, asyncio.Event()).run(
+                    [
+                        BatchImageTask(0, "bad.png", str(p0)),
+                        BatchImageTask(1, "good.png", str(p1)),
+                    ]
+                )
+            )
+
+        bad_res, good_res = outcome.report.results
+        self.assertEqual(bad_res.status, "failed")
+        self.assertEqual([e.stage for e in bad_res.errors], ["detect", "ocr"])
+        self.assertIn("detection failed", bad_res.errors[1].message)
+        self.assertIsNone(bad_res.ocr)
+        self.assertEqual(good_res.status, "success")
+        assert good_res.ocr is not None
+        self.assertEqual(good_res.ocr["regions"][0]["id"], "hibi-text-20-20-120-60")
+
+        # 2. Cancellation during page 1 discovery isolates page 1 without touching page 0.
+        cancel_ev = asyncio.Event()
+        structured_calls = 0
+
+        async def cancel_on_second_page(
+            image: Image.Image, *, language: str = "auto", cancellation_event: object = None
+        ) -> list[HibiLine]:
+            nonlocal structured_calls
+            _ = image, language, cancellation_event
+            structured_calls += 1
+            if structured_calls == 2:
+                cancel_ev.set()
+                raise ExecutionCancelledError("Execution cancelled by client.")
+            return [HibiLine("Hola mundo", (20, 20, 120, 60))]
+
+        cfg_no_detect = dataclasses.replace(
+            cfg,
+            stages=BatchStageConfig(
+                detect=False, ocr=True, translation=False, segment=False, clean=False
+            ),
+        )
+        with (
+            patch.object(stages, "detect_text_seeds", return_value=[]),
+            patch.object(stages, "run_cached_ocr", fake_run_cached_ocr),
+            patch.object(detection_seeds, "hibi_bubble_seeds", return_value=[]),
+            patch.object(
+                detection_seeds,
+                "discover_structured_page_lines",
+                side_effect=cancel_on_second_page,
+            ),
+        ):
+            cancel_outcome = _run(
+                BatchOrchestrator(cfg_no_detect, cancel_ev).run(
+                    [
+                        BatchImageTask(0, "ok.png", str(p0)),
+                        BatchImageTask(1, "cancelled.png", str(p1)),
+                    ]
+                )
+            )
+
+        ok_res, cancelled_res = cancel_outcome.report.results
+        self.assertEqual(ok_res.status, "success")
+        assert ok_res.ocr is not None
+        self.assertEqual(ok_res.ocr["image_width"], 240)
+        self.assertEqual(ok_res.ocr["image_height"], 160)
+        self.assertEqual(ok_res.ocr["regions"][0]["id"], "hibi-text-20-20-120-60")
+        self.assertEqual(cancelled_res.status, "failed")
+        self.assertEqual([e.stage for e in cancelled_res.errors], ["ocr"])
+
 
 if __name__ == "__main__":
     unittest.main()

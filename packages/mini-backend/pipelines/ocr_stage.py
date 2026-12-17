@@ -174,10 +174,10 @@ def _original_bbox(
 
 
 def _raise_if_ocr_cancelled(request: CachedOcrRequest) -> None:
-    if is_current_execution_cancelled():
+    if is_current_execution_cancelled() or (
+        request.cancellation_event is not None and request.cancellation_event.is_set()
+    ):
         raise ExecutionCancelledError("Execution cancelled by client.")
-    if request.cancellation_event is not None and request.cancellation_event.is_set():
-        raise asyncio.CancelledError("OCR stage cancelled")
 
 
 def _engine_context_fingerprint(engine: BaseOCR, language: str) -> str:
@@ -529,9 +529,28 @@ async def run_cached_ocr(
                 merged.append(enrich_ocr_record_with_gradient(request.image, record))
         return merged
 
+    merged_records = tuple(await asyncio.to_thread(merge))
+    if (
+        engine.key == HIBI_GLOBAL_MODEL_ID
+        and request.language.strip().lower() == "auto"
+        and merged_records
+    ):
+        from models.ocr.hibi_global import identify_text_language
+
+        for record in merged_records:
+            rid = record["id"]
+            if rid in detected_languages:
+                continue
+            text = record["text"].strip()
+            if not text:
+                continue
+            ident = identify_text_language(text)
+            if ident.language is not None and not ident.ambiguous:
+                detected_languages[rid] = ident.language
+
     return CachedOcrResult(
         engine_key=engine.key,
-        records=tuple(await asyncio.to_thread(merge)),
+        records=merged_records,
         device_decision=_device_decision(engine),
         detected_languages=detected_languages,
     )

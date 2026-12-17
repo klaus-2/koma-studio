@@ -32,7 +32,11 @@ from models.errors import (
 )
 from models.execution import InferenceBusyError
 from models.ocr.factory import list_ocr_models
-from pipelines.detection_seeds import detect_text_seeds
+from pipelines.detection_seeds import (
+    detect_text_seeds,
+    is_hibi_global_model,
+    resolve_ocr_seeds,
+)
 from pipelines.ocr_stage import CachedOcrRequest, CachedOcrResult, run_cached_ocr
 from pipelines.batch.records import (
     OCRRecord,
@@ -84,7 +88,7 @@ def _parse_regions(raw: str | None) -> list[OCRRegionRequest]:
 
 def _seed_from_request(region: OCRRegionRequest) -> OCRSeed:
     bbox = normalize_bbox(region.bbox)
-    if bbox is None:
+    if bbox is None or bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
         raise HTTPException(status_code=400, detail=f"Invalid bbox for region '{region.id}'")
     return OCRSeed(
         id=region.id,
@@ -235,7 +239,12 @@ async def recognize_text(
     effective_has_gpu = (
         device.has_gpu if use_gpu is None else use_gpu.strip().lower() not in _FALSE_FLAGS
     )
-    source_language = normalize_language_code(language, default="en", allow_auto=False)
+    is_hibi_global = is_hibi_global_model(normalize_stage_model_key("ocr", model_key or ""))
+    source_language = normalize_language_code(
+        language,
+        default="auto" if is_hibi_global else "en",
+        allow_auto=is_hibi_global,
+    )
 
     image_bytes, image = await _read_image(file)
     seeds = [_seed_from_request(region) for region in _parse_regions(regions)]
@@ -265,14 +274,20 @@ async def recognize_text(
         nonlocal seeds
         if not seeds:
             try:
-                seeds = await detect_text_seeds(
-                    image, has_gpu=effective_has_gpu, model_key=config.default_detection_model
+                seeds = await resolve_ocr_seeds(
+                    image,
+                    model_key=model_key,
+                    language=source_language,
+                    has_gpu=effective_has_gpu,
+                    default_detection_model=config.default_detection_model,
+                    cancellation_event=cancel_async_event,
+                    detect_fn=detect_text_seeds,
                 )
             except InferenceBusyError as exc:
                 raise inference_busy_to_http(
                     exc, stage="ocr", model_key=model_key
                 ) from exc
-            except ExecutionCancelledError:
+            except (ExecutionCancelledError, asyncio.CancelledError):
                 raise
             except Exception as exc:  # noqa: BLE001 — HTTP boundary; detector backends raise heterogeneous errors
                 raise HTTPException(
