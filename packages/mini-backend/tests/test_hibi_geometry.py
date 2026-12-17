@@ -24,8 +24,9 @@ def _draw_dialogue(image: Image.Image, box: BBox, *, dark: bool) -> None:
         draw.rectangle(bounds, fill=20)
     else:
         draw.ellipse(bounds, fill=250)
+    inset = max(36, (y2 - y1) // 5)
     for x in range(x1 + 40, x2 - 40, 16):
-        draw.rectangle((x, y1 + 36, x + 6, y2 - 36), fill=250 if dark else 20)
+        draw.rectangle((x, y1 + inset, x + 6, y2 - inset), fill=250 if dark else 20)
 
 
 def test_35_dialogues_survive_overlaps_in_original_space() -> None:
@@ -56,6 +57,16 @@ def test_seam_sees_whole_dialogue_and_one_copy_of_the_line(dark: bool) -> None:
     (block,) = merge_hibi_lines([OCRInputRegion("bubble", box)], lines, image.size, discover=True)
     assert block.text == "one copy"
     assert block.region.bbox == box
+
+
+@pytest.mark.parametrize("dark", [True, False])
+def test_dialogue_taller_than_overlap_is_recovered_across_both_cuts(dark: bool) -> None:
+    image = Image.new("L", (400, 2000), 128)
+    # Both [0, 600) and [300, 900) cut this component.
+    annotated = (100, 260, 280, 640)
+    _draw_dialogue(image, annotated, dark=dark)
+    (box,) = detect_hibi_bubbles(image)
+    assert iou(box, annotated) > 0.94
 
 
 def test_page_tiers_follow_direction_and_ignore_empty_panels_and_margins() -> None:

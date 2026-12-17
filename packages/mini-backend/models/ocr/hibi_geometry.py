@@ -37,7 +37,7 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
-from models.detection.slicing import SliceParams, iter_slice_bounds
+from models.detection.slicing import SliceBounds, SliceParams, iter_slice_bounds
 from models.geometry import BBox, clip_bbox, iou
 from models.ocr.base_ocr import OCRInputRegion
 
@@ -107,7 +107,8 @@ def _rim_contrast(luma: NDArray[np.uint8], box: BBox) -> float:
 
 
 def _components(
-    luma: NDArray[np.uint8], *, dark: bool, start: int, end: int, image_height: int
+    luma: NDArray[np.uint8], *, dark: bool, start: int, end: int, image_height: int,
+    seam: SliceBounds | None,
 ) -> Iterator[tuple[float, BBox]]:
     height, width = luma.shape
     mask = luma <= 72 if dark else luma >= 234
@@ -119,9 +120,13 @@ def _components(
         ratio = w * h / (width * height)
         if not 0.006 <= ratio <= (0.52 if dark else 0.34) or max(w / h, h / w) > 7.5:
             continue
-        # A cut component belongs to the overlapping window that sees its full rim.
+        # Only a window that sees the full component can supply its crop.
         if (y == 0 and start > 0) or (y + h == height and end < image_height):
             continue
+        if seam is not None:
+            step = (end - start) / height
+            if start + y * step > seam[0] or start + (y + h) * step < seam[1]:
+                continue
         edge = x == 0 or y == 0 or x + w == width or y + h == height
         if edge and (not dark or ratio > 0.42):
             continue
@@ -188,12 +193,22 @@ def _reading_order(boxes: Sequence[BBox], width: int, height: int, rtl: bool) ->
     return [i for _, _, tier in tiers for i in sorted(tier, key=cmp_to_key(compare))]
 
 
+def _analysis_windows(height: int, width: int) -> Iterator[tuple[int, int, SliceBounds | None]]:
+    previous: SliceBounds | None = None
+    for start, end in iter_slice_bounds(height, width, _SLICE_PARAMS):
+        yield start, end, None
+        if previous is not None:
+            # A component spanning the entire overlap is clipped in both bands.
+            yield previous[0], end, (start, previous[1])
+        previous = start, end
+
+
 def detect_hibi_bubbles(image: Image.Image, *, rtl: bool = False) -> list[BBox]:
     width, height = image.size
     if min(width, height) < 32:
         return []
     candidates: list[tuple[float, BBox]] = []
-    for start, end in iter_slice_bounds(height, width, _SLICE_PARAMS):
+    for start, end, seam in _analysis_windows(height, width):
         scale = min(1.0, 340 / max(width, end - start))
         aw, ah = max(16, round(width * scale)), max(16, round((end - start) * scale))
         band = image.crop((0, start, width, end)).convert("L")
@@ -203,7 +218,9 @@ def detect_hibi_bubbles(image: Image.Image, *, rtl: bool = False) -> list[BBox]:
         local = [
             candidate
             for dark in (False, True)
-            for candidate in _components(luma, dark=dark, start=start, end=end, image_height=height)
+            for candidate in _components(
+                luma, dark=dark, start=start, end=end, image_height=height, seam=seam
+            )
         ]
         for score, (x1, y1, x2, y2) in _suppress(local)[:32]:
             box = clip_bbox(
