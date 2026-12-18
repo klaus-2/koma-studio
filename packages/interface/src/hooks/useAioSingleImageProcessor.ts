@@ -232,6 +232,7 @@ export function useAioSingleImageProcessor({
             targetLanguage,
             regions: translationSourceRegions,
             fallbackOcrModelKey: ocrSelectionKey,
+            glossary: imageLlmSettings.glossary,
             llmSettings: useLlmSettingsForTranslation ? imageLlmSettings : null,
             customProfile: useLlmSettingsForTranslation ? selectedCustomTranslationProfile : null,
           },

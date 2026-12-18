@@ -4,6 +4,7 @@ export interface GlossaryTerm {
   source: string;
   target: string;
   never_translate: boolean;
+  enforce?: boolean;
   is_regex?: boolean;
   aliases?: string[];
   note?: string;
@@ -31,6 +32,8 @@ export const clampGlossary = (terms: unknown): GlossaryTerm[] => {
       .slice(0, GLOSSARY_TARGET_MAX_CHARS);
     if (!source || !target || seen.has(source)) continue;
     seen.add(source);
+    const neverTranslate = entry.never_translate === true;
+    const enforce = entry.enforce === true && !neverTranslate;
     const aliases = Array.isArray(entry.aliases)
       ? entry.aliases.map((item) => String(item ?? "").trim()).filter(Boolean)
       : undefined;
@@ -40,7 +43,8 @@ export const clampGlossary = (terms: unknown): GlossaryTerm[] => {
     result.push({
       source,
       target,
-      never_translate: entry.never_translate === true,
+      never_translate: neverTranslate,
+      ...(enforce ? { enforce: true } : {}),
       ...(entry.is_regex === true ? { is_regex: true } : {}),
       ...(aliases && aliases.length > 0 ? { aliases } : {}),
       ...(note ? { note } : {}),
@@ -51,21 +55,20 @@ export const clampGlossary = (terms: unknown): GlossaryTerm[] => {
   return result;
 };
 
-/**
- * Merge a work's glossary over the global one for a single request: work terms
- * win on NFKC-duplicate sources, then the merged list is truncated to `clamp`
- * entries. Pure — neither input is mutated.
- */
 export const mergeWorkGlossary = (
   globalTerms: GlossaryTerm[],
   workTerms: GlossaryTerm[],
   clamp: number,
 ): GlossaryTerm[] => {
-  const normalize = (term: GlossaryTerm): GlossaryTerm => ({
-    source: term.source.trim().slice(0, GLOSSARY_SOURCE_MAX_CHARS),
-    target: term.target.trim().slice(0, GLOSSARY_TARGET_MAX_CHARS),
-    never_translate: term.never_translate === true,
-  });
+  const normalize = (term: GlossaryTerm): GlossaryTerm => {
+    const neverTranslate = term.never_translate === true;
+    return {
+      source: term.source.trim().slice(0, GLOSSARY_SOURCE_MAX_CHARS),
+      target: term.target.trim().slice(0, GLOSSARY_TARGET_MAX_CHARS),
+      never_translate: neverTranslate,
+      ...(term.enforce === true && !neverTranslate ? { enforce: true } : {}),
+    };
+  };
   const merged: GlossaryTerm[] = [];
   const seen = new Set<string>();
   for (const term of [...workTerms, ...globalTerms]) {

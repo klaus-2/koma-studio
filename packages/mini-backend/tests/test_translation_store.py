@@ -194,7 +194,6 @@ class TranslationStoreTests(unittest.TestCase):
                 self.assertNotIn(("ausente", "ja", "pt-br"), found)
 
                 class _CommitSpy:
-                    """Forwards to the real connection while counting commits."""
 
                     def __init__(self, conn: sqlite3.Connection) -> None:
                         self._inner = conn
@@ -339,6 +338,24 @@ class StoreKeyHelperTests(unittest.TestCase):
         self.assertNotEqual(first, flagged)
         self.assertEqual(glossary_hash([]), glossary_hash([]))
         self.assertNotEqual(glossary_hash([]), "")
+
+    def test_glossary_hash_keeps_false_enforce_compatible_and_splits_true(self) -> None:
+        legacy = glossary_hash([("선배", "sunbae", False), ("Rin", "Rin", True)])
+        explicit_default = glossary_hash(
+            [("선배", "sunbae", False, False), ("Rin", "Rin", True, False)]
+        )
+        enforced = glossary_hash(
+            [("선배", "sunbae", False, True), ("Rin", "Rin", True, False)]
+        )
+        conflicting = glossary_hash(
+            [("선배", "sunbae", True, True), ("Rin", "Rin", True, False)]
+        )
+        self.assertEqual(legacy, explicit_default)
+        self.assertNotEqual(legacy, enforced)
+        self.assertEqual(
+            conflicting,
+            glossary_hash([("선배", "sunbae", True), ("Rin", "Rin", True)]),
+        )
 
     def test_persistent_cache_key_shape_and_inputs(self) -> None:
         base = persistent_cache_key("m", "JA", "pt-br ", "default", "texto", "gh")

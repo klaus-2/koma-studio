@@ -253,6 +253,7 @@ export function useAioAiImageProcessor({
                 targetLanguage: config.targetLanguage,
                 regions: guidanceRegions,
                 fallbackOcrModelKey: config.ocrSelectionKey,
+                glossary: imageLlmSettings.glossary,
                 llmSettings: config.useLlmSettingsForTranslation
                   ? imageLlmSettings
                   : null,

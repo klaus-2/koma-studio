@@ -162,6 +162,8 @@ export const dashboardToolsMessages: Readonly<Record<string, string>> = {
   "dashboard.aio.glossary.add": "Добавить термин",
   "dashboard.aio.glossary.remove": "Удалить термин",
   "dashboard.aio.glossary.neverTranslate": "Не переводить",
+  "dashboard.aio.glossary.enforceTranslation": "Принудительно использовать перевод",
+  "dashboard.aio.glossary.enforceHelp": "Принудительный перевод всегда использует заданное написание в целевом языке, например: 선배 → sunbae.",
   "dashboard.aio.works.title": "Глоссарий работы",
   "dashboard.aio.works.empty": "Работ пока нет. Создайте работу, чтобы вести глоссарий по названию.",
   "dashboard.aio.works.namePlaceholder": "Название работы",

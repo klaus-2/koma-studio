@@ -3,6 +3,11 @@ import { memo, useState } from 'react';
 import { useI18n } from '@/i18n';
 import { aioPanelClasses } from './AioRightPanel.skin';
 import { clampGlossary, type GlossaryTerm } from '../../../utils/glossary';
+import {
+  GlossaryTermRow,
+  glossaryTermsEqual,
+  type GlossaryDraftRow,
+} from './GlossaryTermRow';
 
 interface AioGlossaryEditorProps {
   glossary: GlossaryTerm[];
@@ -10,38 +15,18 @@ interface AioGlossaryEditorProps {
   onChange: (next: GlossaryTerm[]) => void;
 }
 
-interface GlossaryDraftRow {
-  id: number;
-  term: GlossaryTerm;
-}
-
-const glossaryEquals = (a: GlossaryTerm[], b: GlossaryTerm[]): boolean =>
-  a.length === b.length &&
-  a.every((term, index) => {
-    const other = b[index];
-    return (
-      other !== undefined &&
-      term.source === other.source &&
-      term.target === other.target &&
-      term.never_translate === other.never_translate
-    );
-  });
-
 let nextAioGlossaryRowId = 0;
 
 export const AioGlossaryEditor = memo(({ glossary, noir, onChange }: AioGlossaryEditorProps) => {
   const { t } = useI18n();
   const classes = aioPanelClasses(noir);
-  // Draft rows may be incomplete; only complete pairs reach the store.
   const [draft, setDraft] = useState<GlossaryDraftRow[]>(() =>
     glossary.map((term) => ({ id: nextAioGlossaryRowId++, term })),
   );
   const [syncedGlossary, setSyncedGlossary] = useState<GlossaryTerm[]>(glossary);
 
-  // Resync only when the prop changes for a reason other than this editor's own commit;
-  // comparing by content keeps an unstable-ref-but-identical prop from looping the sync.
-  if (!glossaryEquals(glossary, syncedGlossary)) {
-    if (!glossaryEquals(glossary, clampGlossary(draft.map((row) => row.term)))) {
+  if (!glossaryTermsEqual(glossary, syncedGlossary)) {
+    if (!glossaryTermsEqual(glossary, clampGlossary(draft.map((row) => row.term)))) {
       setDraft(glossary.map((term) => ({ id: nextAioGlossaryRowId++, term })));
     }
     setSyncedGlossary(glossary);
@@ -59,72 +44,31 @@ export const AioGlossaryEditor = memo(({ glossary, noir, onChange }: AioGlossary
   return (
     <div className="koma-aio-llm-panel">
       <span className={classes.label}>{t('dashboard.aio.glossary.title')}</span>
-      {draft.length === 0 ? (
-        <p className={classes.hint}>{t('dashboard.aio.glossary.empty')}</p>
-      ) : (
-        draft.map((row) => (
-          <div key={row.id} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-            <input
-              className={inputClass}
-              value={row.term.source}
-              placeholder={t('dashboard.aio.glossary.sourcePlaceholder')}
-              onChange={(event) =>
+      <div className="flex flex-col gap-2">
+        {draft.length === 0 ? (
+          <p className={classes.hint}>{t('dashboard.aio.glossary.empty')}</p>
+        ) : (
+          draft.map((row) => (
+            <GlossaryTermRow
+              key={row.id}
+              noir={noir}
+              row={row}
+              inputClass={inputClass}
+              removeButtonClass={classes.ghostButton}
+              onChange={(term) =>
                 commit(
                   draft.map((candidate) =>
-                    candidate.id === row.id
-                      ? { ...candidate, term: { ...candidate.term, source: event.target.value } }
-                      : candidate,
+                    candidate.id === row.id ? { ...candidate, term } : candidate,
                   ),
                 )
               }
-            />
-            <input
-              className={inputClass}
-              value={row.term.target}
-              placeholder={t('dashboard.aio.glossary.targetPlaceholder')}
-              onChange={(event) =>
-                commit(
-                  draft.map((candidate) =>
-                    candidate.id === row.id
-                      ? { ...candidate, term: { ...candidate.term, target: event.target.value } }
-                      : candidate,
-                  ),
-                )
+              onRemove={() =>
+                commit(draft.filter((candidate) => candidate.id !== row.id))
               }
             />
-            <label
-              className={classes.hint}
-              style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', whiteSpace: 'nowrap' }}
-            >
-              <input
-                type="checkbox"
-                checked={row.term.never_translate}
-                onChange={(event) =>
-                  commit(
-                    draft.map((candidate) =>
-                      candidate.id === row.id
-                        ? {
-                            ...candidate,
-                            term: { ...candidate.term, never_translate: event.target.checked },
-                          }
-                        : candidate,
-                    ),
-                  )
-                }
-              />
-              {t('dashboard.aio.glossary.neverTranslate')}
-            </label>
-            <button
-              type="button"
-              className={classes.ghostButton}
-              aria-label={t('dashboard.aio.glossary.remove')}
-              onClick={() => commit(draft.filter((candidate) => candidate.id !== row.id))}
-            >
-              ×
-            </button>
-          </div>
-        ))
-      )}
+          ))
+        )}
+      </div>
       <button
         type="button"
         className={classes.ghostButton}

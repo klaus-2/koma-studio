@@ -1,17 +1,9 @@
-"""Never-translate masking — prose-run split for local engines.
-
-The protected terms are the glossary's ``never_translate`` sources. The text is split into steps — protected term occurrences, literal
-free runs (no alnum content) and translatable runs carrying their original
-pre/post whitespace — so the model only ever sees pure prose runs, never
-sentinels or tokens. Reassembly restores the terms verbatim with the exact
-original whitespace (parity).
-"""
-
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import re
+import unicodedata
 from typing import Literal
 
 
@@ -21,12 +13,19 @@ class MaskStep:
     text: str
     pre: str = ""
     post: str = ""
+    replacement: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class MaskedSegment:
     steps: tuple[MaskStep, ...]
     run_texts: tuple[str, ...]
+
+
+_KOREAN_SUFFIX = re.compile(
+    r"(?:으로부터|에게서|한테서|이라고|이라는|입니다|이에요|예요|에서|에게|한테|까지|부터|처럼|보다|으로|께서|[은는이가을를의에께도만와과로라야아])"
+    r"(?:도|만|는|은)?(?!\w)"
+)
 
 
 def _compile_regex_fragment(raw: str) -> str | None:
@@ -42,12 +41,19 @@ def _compile_regex_fragment(raw: str) -> str | None:
         return None
 
 
+def _literal_term_fragment(term: str) -> str:
+    escaped = r"\s+".join(re.escape(word) for word in term.split())
+    if any("가" <= char <= "힣" for char in term):
+        return rf"(?<!\w){escaped}(?=$|\W|{_KOREAN_SUFFIX.pattern})"
+    return rf"(?<!\w){escaped}(?!\w)"
+
+
 def build_term_pattern(
     terms: Sequence[str],
     *,
     regex_patterns: Sequence[str] = (),
+    literal_sources: frozenset[str] = frozenset(),
 ) -> re.Pattern[str]:
-    """Case-insensitive word-boundary alternation, longest term first."""
     fragments: list[str] = []
     literal_terms = sorted(
         (term.strip() for term in terms if term.strip()),
@@ -55,12 +61,12 @@ def build_term_pattern(
         reverse=True,
     )
     for term in literal_terms:
-        if len(term) >= 3 and term.startswith("/") and term.endswith("/"):
+        if term not in literal_sources and len(term) >= 3 and term.startswith("/") and term.endswith("/"):
             compiled = _compile_regex_fragment(term)
             if compiled is not None:
                 fragments.append(compiled)
             continue
-        fragments.append(rf"(?<!\w){re.escape(term)}(?!\w)")
+        fragments.append(_literal_term_fragment(term))
     for raw_pat in regex_patterns:
         compiled = _compile_regex_fragment(raw_pat)
         if compiled is not None:
@@ -76,9 +82,6 @@ def _add_plain(
     run_pos: dict[str, int],
     run_texts: list[str],
 ) -> None:
-    """Register a free chunk: no alnum content becomes a literal; otherwise
-    the stripped core becomes a (deduplicated) translatable run that carries
-    the chunk's original pre/post whitespace."""
     core = chunk.strip()
     if not core or not any(ch.isalnum() for ch in core):
         steps.append(MaskStep(kind="literal", text=chunk))
@@ -96,19 +99,35 @@ def plan_masked_segment(
     terms: Sequence[str],
     *,
     regex_patterns: Sequence[str] = (),
+    replacements: Mapping[str, str] | None = None,
 ) -> MaskedSegment:
-    """Split ``text`` around the never-translate term occurrences."""
     steps: list[MaskStep] = []
     run_texts: list[str] = []
     run_pos: dict[str, int] = {}
+    if replacements:
+        text = unicodedata.normalize("NFC", text)
+    replacement_by_fold = {
+        source.casefold(): target
+        for source, target in (replacements or {}).items()
+    }
     if any(term.strip() for term in terms) or any(pat.strip() for pat in regex_patterns):
-        pattern = build_term_pattern(terms, regex_patterns=regex_patterns)
+        pattern = build_term_pattern(
+            terms, regex_patterns=regex_patterns, literal_sources=frozenset(replacements or ())
+        )
         pos = 0
         for match in pattern.finditer(text):
+            if match.start() < pos:
+                continue
             if match.start() > pos:
                 _add_plain(text[pos : match.start()], steps, run_pos, run_texts)
-            steps.append(MaskStep(kind="term", text=match.group(0)))
             pos = match.end()
+            matched = match.group(0)
+            replacement = replacement_by_fold.get(" ".join(matched.split()).casefold())
+            if matched and "가" <= matched[-1] <= "힣":
+                suffix = _KOREAN_SUFFIX.match(text, pos)
+                if suffix:
+                    pos = suffix.end()
+            steps.append(MaskStep(kind="term", text=text[match.start():pos], replacement=replacement))
         if pos < len(text):
             _add_plain(text[pos:], steps, run_pos, run_texts)
     else:
@@ -119,13 +138,13 @@ def plan_masked_segment(
 def reassemble_masked(
     steps: Sequence[MaskStep], run_translations: Sequence[str]
 ) -> str:
-    """Restore literals and protected terms verbatim; runs receive their
-    translations in first-occurrence order, wrapped in the original
-    whitespace."""
     parts: list[str] = []
     run_index = 0
     translation_by_core: dict[str, str] = {}
     for step in steps:
+        if step.kind == "term":
+            parts.append(step.replacement if step.replacement is not None else step.text)
+            continue
         if step.kind != "run":
             parts.append(step.text)
             continue
