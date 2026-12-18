@@ -11,7 +11,13 @@ const term = (
   source: string,
   target: string,
   never_translate = false,
-): GlossaryTerm => ({ source, target, never_translate });
+  enforce = false,
+): GlossaryTerm => ({
+  source,
+  target,
+  never_translate,
+  ...(enforce ? { enforce: true } : {}),
+});
 
 describe("clampGlossary", () => {
   it("trims both sides and drops incomplete or non-string pairs", () => {
@@ -38,6 +44,22 @@ describe("clampGlossary", () => {
       term("c", "d", false),
       term("e", "f", false),
       term("g", "h", true),
+    ]);
+  });
+
+  it("keeps enforce when true and lets never_translate win conflicts", () => {
+    expect(
+      clampGlossary([
+        { source: "先輩", target: "sunbae", never_translate: false, enforce: true },
+        { source: "alpha", target: "beta", never_translate: false, enforce: false },
+        { source: "部長", target: "manager", never_translate: true, enforce: true },
+        { source: "gamma", target: "delta", enforce: "yes" },
+      ]),
+    ).toEqual([
+      term("先輩", "sunbae", false, true),
+      term("alpha", "beta"),
+      term("部長", "manager", true),
+      term("gamma", "delta"),
     ]);
   });
 
@@ -104,6 +126,23 @@ describe("mergeWorkGlossary", () => {
       term("gamma", "work-gamma"),
       term("alpha", "global-alpha"),
       term("beta", "global-beta"),
+    ]);
+  });
+
+  it("preserves enforce through the work merge and resolves conflicts", () => {
+    const globalTerms = [
+      term("先輩", "senpai", false, true),
+      term("部長", "manager", false, true),
+    ];
+    const workTerms = [
+      term("先輩", "sunbae", false, true),
+      term("課長", "chief", true, true),
+    ];
+
+    expect(mergeWorkGlossary(globalTerms, workTerms, GLOSSARY_MAX_TERMS)).toEqual([
+      term("先輩", "sunbae", false, true),
+      term("課長", "chief", true),
+      term("部長", "manager", false, true),
     ]);
   });
 

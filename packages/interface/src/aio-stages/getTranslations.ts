@@ -1,4 +1,3 @@
-/** Get Translations stage-run. */
 import type { AioTextRegion, TranslationApiResponse } from '../types/dashboard.types';
 import {
   toCustomLlmRequestPayload,
@@ -23,10 +22,9 @@ export interface GetTranslationsStageArgs {
   targetLanguage: string;
   regions: RegionList;
   fallbackOcrModelKey: string;
-  /** Presence sends image + llm_settings + custom_llm (LLM / custom providers). */
+  glossary?: LlmRequestSettings['glossary'];
   llmSettings?: LlmRequestSettings | null;
   customProfile?: CustomLlmRequestProfile | null;
-  /** AI SFX mode: sets translation_mode + extra_context on the form. */
   sfx?: { extraContext: string };
   bypassCache?: boolean;
 }
@@ -36,7 +34,6 @@ export function runGetTranslationsStage(
   runtime: StageRuntime,
   options: StageRunOptions,
 ): Promise<FinishedStageRun<AioTextRegion[]>> {
-  // file stays out of the shared prep: it is appended below, only in LLM mode.
   const form = createStageForm({ file: undefined, modelKey: args.modelKey });
   form.append('source_language', args.sourceLanguage);
   form.append('target_language', args.targetLanguage);
@@ -49,6 +46,8 @@ export function runGetTranslationsStage(
     form.append('llm_settings', JSON.stringify(args.llmSettings));
     const customPayload = toCustomLlmRequestPayload(args.customProfile);
     if (customPayload) form.append('custom_llm', JSON.stringify(customPayload));
+  } else if (args.glossary?.length) {
+    form.append('llm_settings', JSON.stringify({ glossary: args.glossary }));
   }
   form.append('regions', toTranslateRegionsJson(args.regions, args.fallbackOcrModelKey));
   if (args.bypassCache) {

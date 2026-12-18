@@ -20,6 +20,7 @@ vi.mock('@/utils/page-source', () => ({
 const stageSpies = vi.hoisted(() => ({
   runDetectTextStage: vi.fn(),
   runRecognizeTextStage: vi.fn(),
+  runGetTranslationsStage: vi.fn(),
   runCleanImageStage: vi.fn(),
   getAioStageReadiness: vi.fn(),
   ensureStageModelReadiness: vi.fn(),
@@ -43,10 +44,14 @@ vi.mock('@/utils/detectTextRegions', () => ({
 
 import { AIO_MANUAL_STAGE_ORDER } from '@/constants/dashboard.constants';
 import { useAioManualStageExecutor } from '@/hooks/useAioManualStageExecutor';
+import { DIRECT_IMAGES_CHAPTER_ID } from '@/pages/dashboard/lib/aio-chapters';
 import { useAioPipelineStore } from '@/pages/dashboard/stores/aio-pipeline-store';
+import { useLlmProvidersStore } from '@/pages/dashboard/stores/llm-providers-store';
 import { useManualToolsStore } from '@/pages/dashboard/stores/manual-tools-store';
 import { useRegionEditorStore } from '@/pages/dashboard/stores/region-editor-store';
+import { useWorksStore } from '@/pages/dashboard/stores/works-store';
 import type { LoadedImage } from '@/types/dashboard.types';
+import { DEFAULT_LLM_REQUEST_SETTINGS } from '@/utils/customLlm';
 
 const initialPipeline = useAioPipelineStore.getState();
 const initialRegions = useRegionEditorStore.getState();
@@ -121,6 +126,10 @@ beforeEach(() => {
   useAioPipelineStore.setState(initialPipeline, true);
   useRegionEditorStore.setState(initialRegions, true);
   useManualToolsStore.setState(initialManual, true);
+  useLlmProvidersStore.setState({
+    llmSettings: DEFAULT_LLM_REQUEST_SETTINGS,
+  });
+  useWorksStore.setState({ works: [] });
   setProgress();
 });
 
@@ -178,6 +187,74 @@ describe('useAioManualStageExecutor characterization', () => {
     expect(stageSpies.runDetectTextStage).toHaveBeenCalled();
     expect(a.setProcessing).toHaveBeenCalledWith(true);
     expect(a.setProcessing).toHaveBeenCalledWith(false);
+  });
+
+  it('passes the per-work enforced glossary to manual translation', async () => {
+    stageSpies.getAioStageReadiness.mockReturnValue({ runnable: true });
+    stageSpies.ensureStageModelReadiness.mockReturnValue({
+      ok: true,
+      modelKey: 'translator',
+      useCloud: false,
+      useLlmSettings: false,
+      customProfile: null,
+    });
+    const regions = [
+      {
+        id: 'r1',
+        bbox: [0, 0, 10, 10],
+        recognizedText: '先輩',
+      },
+    ];
+    stageSpies.runGetTranslationsStage.mockResolvedValue({
+      value: regions,
+      notice: null,
+    });
+    useLlmProvidersStore.setState({
+      llmSettings: {
+        ...DEFAULT_LLM_REQUEST_SETTINGS,
+        glossary: [
+          { source: '先輩', target: 'senpai', never_translate: false, enforce: true },
+        ],
+      },
+    });
+    useWorksStore.setState({
+      works: [
+        {
+          id: 'work-direct',
+          name: 'One-shots',
+          chapterLabels: [DIRECT_IMAGES_CHAPTER_ID],
+          terms: [
+            { source: '先輩', target: 'sunbae', never_translate: false, enforce: true },
+            { source: '部長', target: 'manager', never_translate: true, enforce: true },
+          ],
+        },
+      ],
+    });
+    setProgress(2, {
+      detectText: 'done',
+      recognizeText: 'done',
+      getTranslations: 'pending',
+    });
+    const a = args({
+      getAioRegionsFromSnapshot: vi.fn((stageKey: string) =>
+        stageKey === 'recognizeText' ? regions : [],
+      ),
+    });
+    const { result } = renderHook(() => useAioManualStageExecutor(a));
+
+    await act(async () => { await result.current(); });
+
+    expect(stageSpies.runGetTranslationsStage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        llmSettings: null,
+        glossary: [
+          { source: '先輩', target: 'sunbae', never_translate: false, enforce: true },
+          { source: '部長', target: 'manager', never_translate: true },
+        ],
+      }),
+      expect.anything(),
+      expect.anything(),
+    );
   });
 
   it('releases processing on transport error while preserving regions', async () => {

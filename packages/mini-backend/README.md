@@ -126,7 +126,18 @@ A provider that was unreachable stays blocked **for the local calendar day** in
 the in-memory `QuotaBlocklist` (`models/translation/fallback.py`); the block is
 per process, resets on the next day or a restart, and is not a quota server.
 
-### Persistent store, QA, and never-translate terms
+### Glossary rules, persistent store and QA
+
+Each entry in `glossary` has a `source` and a `target`. Set `enforce` to `true` to
+insert the exact target in text translations, including chapter batches.
+For example, `{"source":"선배","target":"sunbae","enforce":true}` turns
+`선배!` into `sunbae!`. The translator receives the surrounding text in
+segments. Check the sentence for changes in grammar or word order.
+
+Both flags default to `false`. If both are set, `never_translate` takes
+precedence. Enforced rules contribute to the persistent cache key and
+isolate translation memory entries by glossary. Changing or removing a
+rule prevents a previous enforced result from overriding the new choice.
 
 - **Persistent store**: translations are also written to a stdlib-sqlite store
   at `<KOMA_APP_DATA_DIR>/translation-store.sqlite3` (dev fallback

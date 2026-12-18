@@ -1,10 +1,3 @@
-"""Get Translations stage — one deep module behind /translate and AIO batch.
-
-Owns seed mapping, cache key composition, chain/single engine execution and
-record mapping. The HTTP router only parses multipart and maps records onto
-the response schema; the batch orchestrator only maps OCR records to seeds.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -14,11 +7,15 @@ import json
 import logging
 import re
 import sqlite3
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Callable
 
-from core.config import LLMRequestSettings, normalize_stage_model_key
+from core.config import (
+    LLMRequestSettings,
+    normalize_stage_model_key,
+)
 from models.translation.base_translator import (
     BaseTranslator,
     TranslationInputRegion,
@@ -77,12 +74,8 @@ from schemas.translation import (
 
 logger = logging.getLogger(__name__)
 
-# Providers that were unreachable today; in-memory, process-wide.
 _TRANSLATION_QUOTA = QuotaBlocklist()
 
-# The persistent store is best-effort: the first failure warns once per
-# process and every later failure stays at debug. Requests degrade to the
-# in-memory layer, never fail, and writes are simply dropped.
 _store_degradation_warned = False
 
 
@@ -95,7 +88,6 @@ class CachedTranslationRequest:
     translation_mode: str
     settings: LLMRequestSettings
     custom_llm: dict[str, object] | None
-    # Batch AIO neighbouring-page context; HTTP leaves it empty.
     neighbor_context: str = ""
     bypass_cache: bool = False
 
@@ -110,7 +102,6 @@ class CachedTranslationResult:
 
 
 def seed_from_ocr(record: OCRRecord) -> TranslationSeed:
-    """Map a batch OCRRecord onto the translation seed shape."""
     return TranslationSeed(
         id=record["id"],
         text=record["text"],
@@ -174,7 +165,6 @@ def to_region_result(record: TranslationRecord) -> TranslationRegionResult:
 
 
 def fallback_candidates(requested_key: str, chain: Sequence[str]) -> list[str]:
-    """Requested engine first, then the configured chain, normalized and de-duplicated."""
     candidates: list[str] = []
     for raw_key in (requested_key or DEFAULT_TRANSLATION_MODEL, *chain):
         key = normalize_stage_model_key("translation", raw_key)
@@ -188,7 +178,6 @@ def _is_request_scoped(requested_key: str) -> bool:
 
 
 def _contains_protected_terms(text: str, terms: Sequence[str]) -> bool:
-    """Casefold word-boundary check used by the hit-path parity guard."""
     haystack = text.casefold()
     for term in terms:
         needle = re.escape(term.casefold())
@@ -197,8 +186,72 @@ def _contains_protected_terms(text: str, terms: Sequence[str]) -> bool:
     return True
 
 
+def _enforced_replacements(settings: LLMRequestSettings) -> dict[str, str]:
+    protected = {
+        normalize_source_text(term.source).casefold()
+        for term in settings.glossary if term.never_translate
+    }
+    replacements: dict[str, str] = {}
+    for term in settings.glossary:
+        if term.enforce:
+            source = normalize_source_text(term.source)
+            if source.casefold() not in protected:
+                replacements[source] = term.target
+    return replacements
+
+
+def _cache_entry_satisfies_protected_terms(
+    source_text: str,
+    translated_text: str,
+    engine_key: str,
+    settings: LLMRequestSettings,
+) -> bool:
+    protected = [term.source for term in settings.glossary if term.never_translate]
+    if protected and is_local_translation_engine_key(engine_key):
+        if not _contains_protected_terms(translated_text, protected):
+            return False
+    else:
+        protected = []
+    replacements = _enforced_replacements(settings)
+    if not replacements:
+        return True
+    segment = plan_masked_segment(
+        source_text, [*protected, *replacements], replacements=replacements
+    )
+    required = Counter(
+        step.replacement for step in segment.steps if step.replacement
+    )
+    return all(translated_text.count(word) >= count for word, count in required.items())
+
+
+def _glossary_hash_terms(
+    settings: LLMRequestSettings,
+) -> list[tuple[str, str, bool, bool]]:
+    return [
+        (term.source, term.target, term.never_translate, term.enforce)
+        for term in settings.glossary
+    ]
+
+
+def _cache_settings_payload(settings: LLMRequestSettings) -> dict[str, object]:
+    payload = dataclasses.asdict(settings)
+    payload["glossary"] = tuple(
+        {
+            "source": term.source,
+            "target": term.target,
+            "never_translate": term.never_translate,
+            **({"enforce": True} if term.enforce else {}),
+        }
+        for term in settings.glossary
+    )
+    return payload
+
+
+def _translation_memory_key(text: str, prefix: str) -> str:
+    return prefix + tm_key(normalize_source_text(text))
+
+
 def _warn_store_degraded(exc: Exception) -> None:
-    """Warn once per process; later store failures stay at debug level."""
     global _store_degradation_warned
     if not _store_degradation_warned:
         _store_degradation_warned = True
@@ -208,7 +261,6 @@ def _warn_store_degraded(exc: Exception) -> None:
 
 
 def _resolve_store_safely() -> TranslationStore | None:
-    """The lazy singleton, or None when the on-disk store cannot be opened."""
     try:
         return get_translation_store()
     except (TranslationStoreError, sqlite3.Error) as exc:
@@ -284,19 +336,7 @@ async def _consult_persistent_cache(
     store: TranslationStore | None,
     fallback_engine_key: str,
 ) -> tuple[dict[str, TranslationRecord], list[TranslationSeed], dict[str, str]]:
-    """Restart-safe lookup for the in-memory misses.
-
-    Returns (hit records by seed id, remaining misses, persistent key per seed
-    id for the post-engine write-back). The persistent key is context-free by
-    design (D1): model, languages, mode, normalized text and glossary hash —
-    page context is deliberately excluded. A hit row answered by a LOCAL
-    engine must carry every never-translate term verbatim (casefold, word
-    boundary) or it is discarded as a miss so the fresh re-run can mask the
-    terms (Parity Guard).
-    """
-    gloss_hash = glossary_hash(
-        [(term.source, term.target, term.never_translate) for term in settings.glossary]
-    )
+    gloss_hash = glossary_hash(_glossary_hash_terms(settings))
     mode = (request.translation_mode or "").strip().lower() or "default"
     keys_by_id = {
         seed["id"]: persistent_cache_key(
@@ -310,7 +350,6 @@ async def _consult_persistent_cache(
         for seed in missing
     }
     rows = await asyncio.to_thread(_store_get_cached, store, list(keys_by_id.values()))
-    protected = tuple(term.source for term in settings.glossary if term.never_translate)
     hits: dict[str, TranslationRecord] = {}
     remaining: list[TranslationSeed] = []
     for seed in missing:
@@ -318,10 +357,8 @@ async def _consult_persistent_cache(
         if row is None or not row.translated_text.strip():
             remaining.append(seed)
             continue
-        if (
-            protected
-            and is_local_translation_engine_key(row.engine_key)
-            and not _contains_protected_terms(row.translated_text, protected)
+        if not _cache_entry_satisfies_protected_terms(
+            seed["text"], row.translated_text, row.engine_key, settings
         ):
             logger.debug(
                 "translation.parity.discarded",
@@ -348,26 +385,19 @@ async def _consult_persistent_cache(
 
 async def _consult_translation_memory(
     *,
+    memory_prefix: str,
     request: CachedTranslationRequest,
     settings: LLMRequestSettings,
     missing: list[TranslationSeed],
     store: TranslationStore | None,
     fallback_engine_key: str,
 ) -> tuple[dict[str, TranslationRecord], list[TranslationSeed]]:
-    """Opt-in TM reads: exact NFKC key only, no fuzz matching.
-
-    Hits carry the stored engine key and are bumped in one batched statement.
-    A hit answered by a LOCAL engine obeys the same never-translate parity
-    guard as the persistent cache: a protected term missing verbatim discards
-    the hit so the fresh re-run masks the terms."""
-    protected = tuple(term.source for term in settings.glossary if term.never_translate)
     hits: dict[str, TranslationRecord] = {}
     remaining: list[TranslationSeed] = []
     bumped: dict[tuple[str, str, str], None] = {}
-    # One batched TM read for every in-memory miss (no N+1 queries).
     wanted_keys = [
         (
-            tm_key(normalize_source_text(seed["text"])),
+            _translation_memory_key(seed["text"], memory_prefix),
             request.source_language,
             request.target_language,
         )
@@ -379,10 +409,8 @@ async def _consult_translation_memory(
         if entry is None or not entry.translation.strip():
             remaining.append(seed)
             continue
-        if (
-            protected
-            and is_local_translation_engine_key(entry.model_key)
-            and not _contains_protected_terms(entry.translation, protected)
+        if not _cache_entry_satisfies_protected_terms(
+            seed["text"], entry.translation, entry.model_key, settings
         ):
             logger.debug(
                 "translation.parity.discarded",
@@ -416,7 +444,6 @@ async def _persist_fresh_results(
     keys_by_id: Mapping[str, str],
     fallback_engine_key: str,
 ) -> int:
-    """Write fresh engine answers into the persistent store; blank rows skipped."""
     rows = [
         CacheRow(
             key=keys_by_id[record["id"]],
@@ -447,23 +474,23 @@ async def _translate_masked(
     translation_notes_enabled: bool,
     translation_mode: str,
 ) -> list[TranslationTextResult]:
-    """Fresh dispatch through the never-translate mask (local engines only).
-
-    The unique prose runs of every representative go to the model in ONE
-    batched call; each representative is then reassembled with its protected
-    terms verbatim and the runs' original whitespace."""
-    global_runs: list[str] = []
+    global_regions: list[TranslationInputRegion] = []
     global_pos: dict[str, int] = {}
     for rep in reps:
+        base_region = to_input_region(rep)
         for run in masking_plans[rep["id"]].run_texts:
             if run not in global_pos:
-                global_pos[run] = len(global_runs)
-                global_runs.append(run)
+                index = len(global_regions)
+                global_pos[run] = index
+                global_regions.append(
+                    dataclasses.replace(
+                        base_region,
+                        id=f"mask-run-{index}",
+                        text=run,
+                    )
+                )
 
-    if not global_runs:
-        # Every seed's alnum content is protected terms: there is nothing for
-        # the engine. The reassembly is the verbatim source text — never an
-        # engine call and never an EmptyTranslationError.
+    if not global_regions:
         return [
             TranslationTextResult(
                 id=rep["id"],
@@ -478,37 +505,47 @@ async def _translate_masked(
             for rep in reps
         ]
 
-    results = await translator.translate(
-        regions=[
-            TranslationInputRegion(id=f"mask-run-{index}", text=run)
-            for index, run in enumerate(global_runs)
-        ],
-        source_language=source_language,
-        target_language=target_language,
-        extra_context=extra_context,
-        translation_notes_enabled=translation_notes_enabled,
-        translation_mode=translation_mode,
-    )
-    blank_runs = [result for result in results if not result.translated_text.strip()]
-    if blank_runs:
-        # A blank run spliced into the sentence would truncate it and persist
-        # the damage; fail the attempt so the fallback chain tries instead.
-        raise BlankRunTranslationError(translator.key, len(blank_runs))
-    text_by_region_id = {result.id: result.translated_text for result in results}
+    async def translate_runs(regions: list[TranslationInputRegion]) -> dict[str, TranslationTextResult]:
+        results = await translator.translate(
+            regions=regions,
+            source_language=source_language,
+            target_language=target_language,
+            extra_context=extra_context,
+            translation_notes_enabled=translation_notes_enabled,
+            translation_mode=translation_mode,
+        )
+        return {result.id: result for result in results if result.translated_text.strip()}
+
+    result_by_id = await translate_runs(global_regions)
+    missing = [region for region in global_regions if region.id not in result_by_id]
+    if missing and result_by_id and isinstance(translator, LocalTranslatorBase) and any(
+        step.replacement for plan in masking_plans.values() for step in plan.steps
+    ):
+        retry_size = (len(missing) + 3) // 4
+        for start in range(0, len(missing), retry_size):
+            result_by_id.update(await translate_runs(missing[start:start + retry_size]))
+    missing_count = sum(region.id not in result_by_id for region in missing)
+    if missing_count:
+        raise BlankRunTranslationError(translator.key, missing_count)
 
     translated: list[TranslationTextResult] = []
     for rep in reps:
         segment = masking_plans[rep["id"]]
-        run_translations = [
-            text_by_region_id[f"mask-run-{global_pos[run]}"]
-            for run in segment.run_texts
-        ]
+        run_translations: list[str] = []
+        run_notes: list[str] = []
+        for run in segment.run_texts:
+            region_id = f"mask-run-{global_pos[run]}"
+            result = result_by_id[region_id]
+            run_translations.append(result.translated_text)
+            for note in result.translation_notes:
+                if note.strip() and note not in run_notes:
+                    run_notes.append(note)
         translated.append(
             TranslationTextResult(
                 id=rep["id"],
                 source_text=rep["text"].strip(),
                 translated_text=reassemble_masked(segment.steps, run_translations),
-                translation_notes=[],
+                translation_notes=run_notes,
                 source=rep["source"],
                 detector_model_key=rep["detector_model_key"],
                 ocr_model_key=rep["ocr_model_key"],
@@ -526,13 +563,14 @@ async def run_cached_translation(
     resolve_engine: Callable[..., BaseTranslator] | None = None,
     store: TranslationStore | None = None,
 ) -> CachedTranslationResult:
-    """Translate regions through the cache + fallback chain behind one interface."""
-    # Resolved at call time so tests can patch `get_translation_engine` on this module.
     resolve = resolve_engine if resolve_engine is not None else get_translation_engine
     pipeline_cache = cache if cache is not None else get_pipeline_cache()
     quota = quota_blocklist if quota_blocklist is not None else _TRANSLATION_QUOTA
     settings = request.settings
-    settings_dict = dataclasses.asdict(settings)
+    settings_dict = _cache_settings_payload(settings)
+    memory_prefix = ""
+    if any(term.enforce for term in settings.glossary):
+        memory_prefix = f"enforce:{glossary_hash(_glossary_hash_terms(settings))}:"
     seeds = list(request.seeds)
     requested_key = (request.model_key or "").strip()
     request_scoped = _is_request_scoped(requested_key)
@@ -566,10 +604,6 @@ async def run_cached_translation(
     )
     cache_key_model = requested_key or provisional_engine_key
     engine_key = provisional_engine_key
-    # Request-scoped custom profiles are keyed by their resolved IDENTITY
-    # (engine kind + api base + model name — never the api key): editing the
-    # profile must stop serving the previous profile's cached answers, while
-    # rotating the key must not invalidate them.
     custom_identity_hash = ""
     if request_scoped:
         kind, api_base, model_name = request_scoped_custom_identity(request.custom_llm)
@@ -591,9 +625,6 @@ async def run_cached_translation(
     else:
         cached_by_id, missing = pipeline_cache.get_cached_translations_for_regions(cache_key, seeds)
 
-    # Symbol-only seeds carry nothing an engine can translate: they go straight
-    # to the output verbatim (no notes) — no engine call, no persistent/TM
-    # lookup or write, and they never reach QA as identical-to-source.
     passthrough_by_id: dict[str, TranslationRecord] = {
         seed["id"]: TranslationRecord(
             id=seed["id"],
@@ -610,9 +641,6 @@ async def run_cached_translation(
     }
     missing = [seed for seed in missing if seed["id"] not in passthrough_by_id]
 
-    # Restart-safe layer (consulted only for in-memory misses): key is
-    # context-free per D1; local-engine hits obey the never-translate parity
-    # guard, cloud-engine hits pass through unchecked.
     translation_store: TranslationStore | None = (
         store if store is not None else await asyncio.to_thread(_resolve_store_safely)
     )
@@ -636,6 +664,7 @@ async def run_cached_translation(
     tm_by_id: dict[str, TranslationRecord] = {}
     if missing and settings.translation_memory_enabled and not request.bypass_cache:
         tm_by_id, missing = await _consult_translation_memory(
+            memory_prefix=memory_prefix,
             request=request,
             settings=settings,
             missing=missing,
@@ -648,9 +677,6 @@ async def run_cached_translation(
                 extra={"blocks": len(tm_by_id), "model": engine_key},
             )
 
-    # One engine region per unique text: remaining seeds are grouped by their
-    # normalized text, the representative is translated once, and the answer is
-    # replicated to every group member keeping each seed's own metadata.
     dedup_reps: list[TranslationSeed] = []
     dedup_members: dict[str, list[TranslationSeed]] = {}
     rep_id_by_text: dict[str, str] = {}
@@ -664,25 +690,48 @@ async def run_cached_translation(
         else:
             dedup_members[rep_id].append(seed)
 
-    # Fresh-dispatch masking plan (applies to LOCAL engines only, mode
-    # independently): unique texts are split around the never-translate terms
-    # so the terms themselves never reach the model.
-    protected_terms = tuple(
+    never_sources = tuple(
         term.source for term in settings.glossary if term.never_translate
     )
-    masking_plans: dict[str, MaskedSegment] = (
+    enforced_replacements = _enforced_replacements(settings)
+    enforced_sources = tuple(enforced_replacements)
+    local_protected_sources = never_sources + enforced_sources
+    local_masking_plans: dict[str, MaskedSegment] = (
         {
-            rep["id"]: plan_masked_segment(rep["text"], protected_terms)
+            rep["id"]: plan_masked_segment(
+                rep["text"],
+                local_protected_sources,
+                replacements=enforced_replacements,
+            )
             for rep in dedup_reps
         }
-        if protected_terms
+        if local_protected_sources
         else {}
     )
+    enforced_masking_plans: dict[str, MaskedSegment]
+    if not enforced_sources:
+        enforced_masking_plans = {}
+    elif not never_sources:
+        enforced_masking_plans = local_masking_plans
+    else:
+        enforced_masking_plans = {
+            rep["id"]: plan_masked_segment(
+                rep["text"],
+                enforced_sources,
+                replacements=enforced_replacements,
+            )
+            for rep in dedup_reps
+        }
 
     async def translate_missing(
         translator: BaseTranslator,
     ) -> list[TranslationTextResult]:
-        if masking_plans and isinstance(translator, LocalTranslatorBase):
+        masking_plans = (
+            local_masking_plans
+            if isinstance(translator, LocalTranslatorBase)
+            else enforced_masking_plans
+        )
+        if masking_plans:
             results = await _translate_masked(
                 translator,
                 masking_plans,
@@ -702,10 +751,6 @@ async def run_cached_translation(
                 translation_notes_enabled=settings.translation_notes_enabled,
                 translation_mode=request.translation_mode,
             )
-        # A provider that gave up on every region answers with empty text. This
-        # has to fail inside the attempt so a fallback chain can try the next
-        # engine, instead of the stage reporting success with zero translations
-        # while the cause stays in the sidecar log.
         if any(seed["text"].strip() for seed in dedup_reps) and not any(
             item.translated_text.strip() for item in results
         ):
@@ -739,8 +784,6 @@ async def run_cached_translation(
                 )
         else:
             translated = await translate_missing(engine)
-        # Mandatory glossary post-check: local answering engines only (cloud
-        # engines get the glossary in the prompt instead), skipped in SFX.
         answered_local = (
             isinstance(engine, LocalTranslatorBase)
             if engine is not None
@@ -755,24 +798,21 @@ async def run_cached_translation(
                     item.source_text,
                     item.translated_text,
                     target_language=request.target_language,
+                    allow_echo_repair=not (
+                        item.id in enforced_masking_plans
+                        and any(step.replacement for step in enforced_masking_plans[item.id].steps)
+                    ),
                     translation_mode=request.translation_mode,
                 )
                 for item in translated
             ]
         )
         for item, outcome in zip(translated, qa_outcomes, strict=True):
-            # QA runs once per unique engine answer; the verdict (and any
-            # deterministic echo repair) is replicated to the group members.
             glossary_notes: tuple[str, ...] = ()
             if answered_local and not sfx_mode and settings.glossary:
                 glossary_notes = tuple(
                     glossary_missing(item.source_text, outcome.text, settings.glossary)
                 )
-            # TM writes are ALWAYS on outside SFX (D2) — only the reads are
-            # toggle-gated. Echo-REPAIRED results never enter the memory (the
-            # collapse already rewrote them); a merely flagged echo does not
-            # exclude a translation. Identical-to-source is a direct text
-            # comparison, deliberately not the heuristic detector verdict.
             if (
                 not sfx_mode
                 and not outcome.repaired
@@ -782,7 +822,9 @@ async def run_cached_translation(
             ):
                 tm_writes.append(
                     TMWrite(
-                        nfkc_key=tm_key(normalize_source_text(item.source_text)),
+                        nfkc_key=_translation_memory_key(
+                            item.source_text, memory_prefix
+                        ),
                         src_lang=request.source_language,
                         tgt_lang=request.target_language,
                         translation=outcome.text,
@@ -822,7 +864,6 @@ async def run_cached_translation(
             for item, outcome in zip(translated, qa_outcomes, strict=True)
             if outcome.repaired
         }
-        # Cache layers store one entry per unique text (the representative).
         unique_fresh = [
             record for record in fresh if record["id"] in dedup_members
         ]

@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   ArrowRight,
+  BookOpen,
   Box,
   Eye,
   FileDown,
@@ -31,6 +32,7 @@ import type { SheetReimportReport } from '../../utils/spreadsheet-bridge';
 import type { SheetExportFormat } from '../../pages/dashboard/hooks/exportSheetWorker';
 import type { TranslationAutoResolved } from '../../utils/translationAutoResolution';
 import SheetConflictReport from '../../pages/dashboard/sections/SheetConflictReport';
+import GlossarySettingsPanel from '../../pages/dashboard/sections/GlossarySettingsPanel';
 
 interface TranslatorToolsPanelProps {
   translatorWorkspaceMode: 'text' | 'visual';
@@ -107,7 +109,6 @@ interface TranslatorToolsPanelProps {
     imageId: string,
     regionIds?: string[],
   ) => Promise<void> | void;
-  /* ── Bilingual spreadsheet (Feature 3): export / import corrections ── */
   onSheetExport: (format: SheetExportFormat) => void;
   sheetImportRef: React.RefObject<HTMLInputElement | null>;
   handleSheetImportFile: React.ChangeEventHandler<HTMLInputElement>;
@@ -182,13 +183,11 @@ export default function TranslatorToolsPanelClassic({
     translatorVisualProcessingMode === 'ai_sfx';
   return (
     <div className="koma-mode-tools">
-      {/* Mode Tag */}
       <span className="koma-mode-tag" aria-hidden="true">
         <span className="koma-mode-tag__dot" />
         {t("dashboard.translator.modeLabel")}
       </span>
 
-      {/* ═══ Workspace ═══ */}
       <AioSection icon={Languages} title={t("dashboard.translator.modeLabel")}>
         <p className="koma-tools-hint">
           {translatorWorkspaceMode === 'text'
@@ -196,7 +195,6 @@ export default function TranslatorToolsPanelClassic({
             : t("dashboard.translator.workspace.visualHint")}
         </p>
 
-        {/* Workspace Toggle */}
         <TranslatorWorkspaceToggle
           value={translatorWorkspaceMode}
           onChange={setTranslatorWorkspaceMode}
@@ -222,7 +220,6 @@ export default function TranslatorToolsPanelClassic({
           </div>
         )}
 
-        {/* Languages */}
         <div className="koma-lang-pair">
           <select
             value={srcLang}
@@ -256,9 +253,7 @@ export default function TranslatorToolsPanelClassic({
         </div>
       </AioSection>
 
-      {/* ═══ Models ═══ */}
       <AioSection icon={Settings} title={t("dashboard.models.title")} defaultOpen={true}>
-        {/* OCR (visual only) */}
         {translatorWorkspaceMode === 'visual' && (
           <div className="koma-model-slot">
             <div className="koma-model-slot__head">
@@ -330,7 +325,6 @@ export default function TranslatorToolsPanelClassic({
           </div>
         )}
 
-        {/* Translation Model */}
         <TranslationModelControl
           selectedModelId={translationSelectedModelId}
           sourceLanguage={srcLang}
@@ -402,7 +396,14 @@ export default function TranslatorToolsPanelClassic({
         )}
       </AioSection>
 
-      {/* ═══ LLM Settings (conditional) ═══ */}
+      <AioSection
+        icon={BookOpen}
+        title={t('dashboard.aio.glossary.title')}
+        defaultOpen={false}
+      >
+        <GlossarySettingsPanel noir={false} />
+      </AioSection>
+
       {showLlmSettingsPanel && (
         <AioSection
           icon={Sliders}
@@ -503,7 +504,6 @@ export default function TranslatorToolsPanelClassic({
         </AioSection>
       )}
 
-      {/* ═══ Actions ═══ */}
       <AioSection icon={Zap} title={t("dashboard.translator.execute.title")}>
         {translatorWorkspaceMode === 'text' ? (
           <>
@@ -621,7 +621,6 @@ export default function TranslatorToolsPanelClassic({
               </button>
             </div>
 
-            {/* ═══ Bilingual spreadsheet: export / import corrections ═══ */}
             <div className="koma-translator-actions">
               <button
                 type="button"
@@ -678,7 +677,6 @@ export default function TranslatorToolsPanelClassic({
         )}
       </AioSection>
 
-      {/* ═══ Region Inspector (visual only) ═══ */}
       {translatorWorkspaceMode === 'visual' && (
         <AioSection
           icon={Box}

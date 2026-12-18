@@ -89,11 +89,13 @@ def _as_glossary(value: object) -> tuple[GlossaryTerm, ...]:
         if not source or not target or source in seen:
             continue
         seen.add(source)
+        never_translate = _as_bool(entry.get("never_translate"), False)
         terms.append(
             GlossaryTerm(
                 source=source,
                 target=target,
-                never_translate=_as_bool(entry.get("never_translate"), False),
+                never_translate=never_translate,
+                enforce=entry.get("enforce") is True and not never_translate,
             )
         )
         if len(terms) >= _GLOSSARY_MAX_TERMS:
@@ -197,6 +199,7 @@ class GlossaryTerm:
     source: str
     target: str
     never_translate: bool = False
+    enforce: bool = False
 
 
 @dataclass(frozen=True)

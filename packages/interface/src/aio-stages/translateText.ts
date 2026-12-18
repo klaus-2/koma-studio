@@ -1,4 +1,3 @@
-/** Free-text translation stage-run behind the shared transport seam. */
 import type {
   TranslationApiResponse,
   TranslatorTextRequestRegion,
@@ -16,11 +15,11 @@ export interface TranslateTextStageArgs {
   sourceLanguage: string;
   targetLanguage: string;
   requestRegions: readonly TranslatorTextRequestRegion[];
+  glossary?: LlmRequestSettings['glossary'];
   llmSettings?: LlmRequestSettings | null;
   customProfile?: CustomLlmRequestProfile | null;
 }
 
-/** POST /translate for free-text / structured text documents (no image). */
 export function runTranslateTextStage(
   args: TranslateTextStageArgs,
   runtime: StageRuntime,
@@ -37,6 +36,8 @@ export function runTranslateTextStage(
     if (customPayload) {
       form.append('custom_llm', JSON.stringify(customPayload));
     }
+  } else if (args.glossary?.length) {
+    form.append('llm_settings', JSON.stringify({ glossary: args.glossary }));
   }
 
   return runStageForm(runtime, options, {

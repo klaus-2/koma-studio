@@ -162,6 +162,8 @@ export const dashboardToolsMessages: Readonly<Record<string, string>> = {
   "dashboard.aio.glossary.add": "용어 추가",
   "dashboard.aio.glossary.remove": "용어 삭제",
   "dashboard.aio.glossary.neverTranslate": "번역하지 않음",
+  "dashboard.aio.glossary.enforceTranslation": "번역 강제",
+  "dashboard.aio.glossary.enforceHelp": "번역 강제는 항상 지정한 대상 표기를 사용합니다(예: 선배 → sunbae).",
   "dashboard.aio.works.title": "작품 용어집",
   "dashboard.aio.works.empty": "아직 작품이 없습니다. 작품을 만들면 제목별 용어집을 관리할 수 있습니다.",
   "dashboard.aio.works.namePlaceholder": "작품 이름",

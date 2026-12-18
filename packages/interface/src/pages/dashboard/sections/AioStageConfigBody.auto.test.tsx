@@ -130,6 +130,20 @@ describe("AioStageConfigBody TranslationModelControl Auto wiring", () => {
       name: nllbModel.name,
     });
   });
+
+  it("keeps the translation glossary available when Custom AI is hidden", () => {
+    useLlmProvidersStore.setState((prev) => ({
+      llmSettings: { ...prev.llmSettings, glossary: [] },
+    }));
+    render(
+      <I18nProvider>
+        <AioStageConfigBody {...baseProps()} showLlmSettingsPanel={false} />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByText("Glossary")).toBeInTheDocument();
+    expect(screen.queryByText("Custom AI")).not.toBeInTheDocument();
+  });
 });
 
 describe("AioStageConfigBody AI Clean toggle", () => {

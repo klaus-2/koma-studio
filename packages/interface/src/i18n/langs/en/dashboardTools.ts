@@ -187,6 +187,8 @@ export const dashboardToolsMessages = {
   "dashboard.aio.glossary.add": "Add term",
   "dashboard.aio.glossary.remove": "Remove term",
   "dashboard.aio.glossary.neverTranslate": "Never translate",
+  "dashboard.aio.glossary.enforceTranslation": "Enforce translation",
+  "dashboard.aio.glossary.enforceHelp": "Enforce translation always uses your target spelling, e.g. 선배 → sunbae.",
   "dashboard.aio.works.title": "Work glossary",
   "dashboard.aio.works.empty": "No works yet. Create a work to keep a per-title glossary.",
   "dashboard.aio.works.namePlaceholder": "Work name",

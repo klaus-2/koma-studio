@@ -5,7 +5,9 @@ import {
   clampLlmRequestSettings,
   DEFAULT_LLM_REQUEST_SETTINGS,
   inferCustomLlmTransport,
+  loadPersistedLlmSettings,
   loadCustomLlmProfiles,
+  persistLlmSettings,
   requiresCustomLlmApiKey,
   resolveCleanProtocolForApiBase,
   sanitizeCustomLlmDraft,
@@ -18,7 +20,13 @@ const term = (
   source: string,
   target: string,
   never_translate = false,
-): GlossaryTerm => ({ source, target, never_translate });
+  enforce = false,
+): GlossaryTerm => ({
+  source,
+  target,
+  never_translate,
+  ...(enforce ? { enforce: true } : {}),
+});
 
 beforeAll(() => {
   setDesktopBridgeProvider({ desktop: null });
@@ -43,6 +51,24 @@ describe("DEFAULT_LLM_REQUEST_SETTINGS", () => {
     expect(settings.glossary).toEqual([
       term("先輩", "senpai", true),
       term("部長", "manager", false),
+    ]);
+  });
+
+  it("persists enforce in settings and resolves never_translate conflicts", () => {
+    persistLlmSettings({
+      ...DEFAULT_LLM_REQUEST_SETTINGS,
+      glossary: [
+        term("先輩", "sunbae", false, true),
+        { source: "部長", target: "manager", never_translate: true, enforce: true },
+      ],
+    });
+
+    const loaded = loadPersistedLlmSettings();
+    window.localStorage.clear();
+
+    expect(loaded.glossary).toEqual([
+      term("先輩", "sunbae", false, true),
+      term("部長", "manager", true),
     ]);
   });
 

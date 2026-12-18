@@ -12,10 +12,16 @@ import type { GlossaryTerm } from "@/utils/glossary";
 import type { LoadedImage } from "@/types/dashboard.types";
 import { createDirectPageFile } from "@/utils/page-source";
 
-const term = (source: string, target: string): GlossaryTerm => ({
+const term = (
+  source: string,
+  target: string,
+  never_translate = false,
+  enforce = false,
+): GlossaryTerm => ({
   source,
   target,
-  never_translate: false,
+  never_translate,
+  ...(enforce ? { enforce: true } : {}),
 });
 
 const image = (chapterLabel?: string): LoadedImage => ({
@@ -57,16 +63,43 @@ describe("resolveWorkGlossarySettings", () => {
 
     const resolved = resolveWorkGlossarySettings(image("Chapter 01"), settings);
 
-    // Work term joined over the global term, in one request-local copy.
     expect(resolved.glossary.map((entry) => entry.source)).toEqual([
       "Kunai",
       "Senpai",
     ]);
-    // Persisted store untouched: same records, same identity, same terms.
     expect(useWorksStore.getState().works).toEqual([work]);
     expect(useWorksStore.getState().works[0]).toBe(work);
-    // Input settings object not mutated either.
     expect(settings.glossary.map((entry) => entry.source)).toEqual(["Senpai"]);
+  });
+
+  it("preserves enforce through the work merge and resolves conflicts", () => {
+    useWorksStore.setState({
+      works: [
+        {
+          id: "work-enforce",
+          name: "Enforced work",
+          chapterLabels: ["Chapter 01"],
+          terms: [
+            term("先輩", "sunbae", false, true),
+            term("課長", "chief", true, true),
+          ],
+        },
+      ],
+    });
+    const settings = clampLlmRequestSettings({
+      glossary: [
+        term("先輩", "senpai", false, true),
+        term("部長", "manager", false, true),
+      ],
+    });
+
+    const resolved = resolveWorkGlossarySettings(image("Chapter 01"), settings);
+
+    expect(resolved.glossary).toEqual([
+      term("先輩", "sunbae", false, true),
+      term("課長", "chief", true),
+      term("部長", "manager", false, true),
+    ]);
   });
 
   it("resolves a chapterless image to the shared direct-images group", () => {
@@ -124,13 +157,10 @@ describe("resolveWorkGlossaryForChapter", () => {
 
     const resolved = resolveWorkGlossaryForChapter("Chapter 01", settings);
 
-    // Chapter-queue sidecar batches send one llm_settings blob per chapter,
-    // so this single merge covers the chapter's whole batch.
     expect(resolved.glossary.map((entry) => entry.source)).toEqual([
       "Kunai",
       "Senpai",
     ]);
-    // Store and input settings stay untouched (request-local merge).
     expect(useWorksStore.getState().works[0]?.terms).toHaveLength(1);
     expect(settings.glossary.map((entry) => entry.source)).toEqual(["Senpai"]);
   });

@@ -18,13 +18,18 @@ import type { UseAioPipelineExecutionArgs } from '@/pages/dashboard/hooks/aio-pi
 import type { AioStageOption } from '@/models/aioStageCatalog';
 import { useAioPipelineStore } from '@/pages/dashboard/stores/aio-pipeline-store';
 import { useImageCollectionStore } from '@/pages/dashboard/stores/image-collection-store';
+import { useLlmProvidersStore } from '@/pages/dashboard/stores/llm-providers-store';
 import { useStatusStore } from '@/pages/dashboard/stores/status-store';
 import { useUiShellStore } from '@/pages/dashboard/stores/ui-shell-store';
+import { useWorksStore } from '@/pages/dashboard/stores/works-store';
 import type {
   AioBatchImageResult,
   LoadedImage,
 } from '@/types/dashboard.types';
-import type { CustomLlmProfile } from '@/utils/customLlm';
+import {
+  DEFAULT_LLM_REQUEST_SETTINGS,
+  type CustomLlmProfile,
+} from '@/utils/customLlm';
 import { cloneRenderStyle } from '@/utils/dashboard.utils';
 import { createDirectPageFile } from '@/utils/page-source';
 
@@ -255,6 +260,10 @@ beforeEach(() => {
     aioBatchProgress: null,
   });
   useUiShellStore.setState({ processing: false, progress: 0 });
+  useLlmProvidersStore.setState({
+    llmSettings: DEFAULT_LLM_REQUEST_SETTINGS,
+  });
+  useWorksStore.setState({ works: [] });
 });
 
 describe('useAioPipelineExecution local batch branch', () => {
@@ -307,8 +316,6 @@ describe('useAioPipelineExecution local batch branch', () => {
     expect(processImage).not.toHaveBeenCalled();
     expect(observed.progress).toBe(44);
     expect(observed.status).toBe('AIO batch 2/3 · page-1.png');
-    // The polled stage is what drives the same indicator the per-image path
-    // fed from onStageStart; without it the run sits on "Preparing…".
     expect(updateAioExecutionStage).toHaveBeenCalledWith(
       'auto',
       'getTranslations',
@@ -458,9 +465,6 @@ describe('useAioPipelineExecution multi-chapter local run', () => {
       hasEta: boolean;
     }> = [];
 
-    // The ETA only appears once elapsedMs > 0; a fast CI box can run the
-    // whole batch inside one wall-clock millisecond, so pin the clock and
-    // advance it on every read.
     let fakeNow = 1_700_000_000_000;
     const dateNowSpy = vi.spyOn(Date, 'now').mockImplementation(() => {
       fakeNow += 1;
@@ -535,7 +539,6 @@ describe('useAioPipelineExecution multi-chapter local run', () => {
     expect(mockedCapacity).not.toHaveBeenCalled();
     expect(mockedChunks.mock.calls[0]?.[0].capacity).toEqual(CAPACITY);
 
-    // One settle consolidation per chapter plus the end-of-run consolidate.
     expect(consolidate).toHaveBeenCalledTimes(3);
     expect(
       consolidate.mock.calls.at(-1)?.[0].map((result) => result.imageId),
@@ -553,6 +556,45 @@ describe('useAioPipelineExecution multi-chapter local run', () => {
     );
   });
 
+  it('sends the per-chapter glossary with enforce in each batch request', async () => {
+    useLlmProvidersStore.setState({
+      llmSettings: {
+        ...DEFAULT_LLM_REQUEST_SETTINGS,
+        glossary: [
+          { source: '先輩', target: 'senpai', never_translate: false, enforce: true },
+        ],
+      },
+    });
+    useWorksStore.setState({
+      works: [
+        {
+          id: 'work-a',
+          name: 'Work A',
+          chapterLabels: ['a.cbz'],
+          terms: [
+            { source: '先輩', target: 'sunbae', never_translate: false, enforce: true },
+            { source: '部長', target: 'manager', never_translate: true, enforce: true },
+          ],
+        },
+      ],
+    });
+    mockedChunks.mockImplementation(async (input) => ({
+      batchIds: [`batch-${input.images[0]?.id ?? 'unknown'}`],
+      results: input.images.map((image) => makeBatchResult(image.id)),
+    }));
+
+    await runProcess();
+
+    expect(mockedChunks).toHaveBeenCalledTimes(2);
+    expect(mockedChunks.mock.calls[0]?.[0].options.llmSettings?.glossary).toEqual([
+      { source: '先輩', target: 'sunbae', never_translate: false, enforce: true },
+      { source: '部長', target: 'manager', never_translate: true },
+    ]);
+    expect(mockedChunks.mock.calls[1]?.[0].options.llmSettings?.glossary).toEqual([
+      { source: '先輩', target: 'senpai', never_translate: false, enforce: true },
+    ]);
+  });
+
   it('keeps the next chapter running after one chapter fails', async () => {
     mockedChunks.mockImplementation(async (input) => {
       if (input.images[0]?.id === 'img-0') {
@@ -567,8 +609,6 @@ describe('useAioPipelineExecution multi-chapter local run', () => {
     await runProcess();
 
     expect(mockedChunks).toHaveBeenCalledTimes(2);
-    // The failed chapter never settles; the surviving chapter settles once,
-    // then the end-of-run consolidate runs on every result.
     expect(consolidate).toHaveBeenCalledTimes(2);
     const results = consolidate.mock.calls.at(-1)?.[0] ?? [];
     expect(results.map((result) => result.imageId)).toEqual([
@@ -614,8 +654,6 @@ describe('useAioPipelineExecution cloud branch', () => {
     await runProcess();
 
     expect(processImage).toHaveBeenCalledTimes(images.length);
-    // img-0 and img-2 settle into per-item consolidations; img-1 fails on
-    // onItemError (never settles); the last call is the end-of-run consolidate.
     expect(consolidate).toHaveBeenCalledTimes(3);
 
     const results = consolidate.mock.calls.at(-1)?.[0] ?? [];

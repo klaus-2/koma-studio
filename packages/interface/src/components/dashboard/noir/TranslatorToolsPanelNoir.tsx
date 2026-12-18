@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  ArrowRight, Box, Eye, FileDown, FileSpreadsheet, FileUp, FolderOpen,
+  ArrowRight, BookOpen, Box, Eye, FileDown, FileSpreadsheet, FileUp, FolderOpen,
   Languages, RefreshCcw, Settings, Sliders, Sparkles, Upload, Zap,
 } from 'lucide-react';
 
@@ -20,6 +20,7 @@ import type { SheetReimportReport } from '../../../utils/spreadsheet-bridge';
 import type { SheetExportFormat } from '../../../pages/dashboard/hooks/exportSheetWorker';
 import type { TranslationAutoResolved } from '../../../utils/translationAutoResolution';
 import SheetConflictReport from '../../../pages/dashboard/sections/SheetConflictReport';
+import GlossarySettingsPanel from '../../../pages/dashboard/sections/GlossarySettingsPanel';
 
 interface TranslatorToolsPanelProps {
   translatorWorkspaceMode: 'text' | 'visual';
@@ -86,7 +87,6 @@ interface TranslatorToolsPanelProps {
   activeTranslatorSelectedRegion: { id: string; recognizedText?: string; translatedText?: string } | null;
   activeTranslatorSelectedTranslationNotes: string[];
   retranslateTranslatorRegions: (imageId: string, regionIds?: string[]) => Promise<void> | void;
-  /* ── Bilingual spreadsheet (Feature 3): export / import corrections ── */
   onSheetExport: (format: SheetExportFormat) => void;
   sheetImportRef: React.RefObject<HTMLInputElement | null>;
   handleSheetImportFile: React.ChangeEventHandler<HTMLInputElement>;
@@ -120,7 +120,6 @@ export default function TranslatorToolsPanel(props: TranslatorToolsPanelProps) {
     <div className="font-display text-paper">
       <ModeTag>{t('dashboard.translator.modeLabel')}</ModeTag>
 
-      {/* ── WORKSPACE ── */}
       <AioSection icon={Languages} title={t('dashboard.translator.modeLabel')}>
         <Hint>{translatorWorkspaceMode === 'text' ? t('dashboard.translator.workspace.textHint') : t('dashboard.translator.workspace.visualHint')}</Hint>
         <TranslatorWorkspaceToggle value={translatorWorkspaceMode} onChange={setTranslatorWorkspaceMode} />
@@ -137,7 +136,6 @@ export default function TranslatorToolsPanel(props: TranslatorToolsPanelProps) {
           />
         )}
 
-        {/* Language pair */}
         <div className="flex items-center gap-2">
           <select value={srcLang} onChange={(e) => setSrcLang(e.target.value)} className="noir-select panel-cut-sm" aria-label={t('dashboard.language.source')}>
             {sourceLanguageOptions.map((opt) => (<option key={opt.value} value={opt.value}>{t(opt.label)}</option>))}
@@ -149,7 +147,6 @@ export default function TranslatorToolsPanel(props: TranslatorToolsPanelProps) {
         </div>
       </AioSection>
 
-      {/* ── MODELS ── */}
       <AioSection icon={Settings} title={t('dashboard.models.title')} defaultOpen>
         {translatorWorkspaceMode === 'visual' && (
           <ModelSlot icon={Eye} title={t('dashboard.translator.ocr')} onManage={openRecognizeTextManager} manageLabel={t('aio.model.manage')}>
@@ -185,7 +182,10 @@ export default function TranslatorToolsPanel(props: TranslatorToolsPanelProps) {
         )}
       </AioSection>
 
-      {/* ── LLM SETTINGS ── */}
+      <AioSection icon={BookOpen} title={t('dashboard.aio.glossary.title')} defaultOpen={false}>
+        <GlossarySettingsPanel noir />
+      </AioSection>
+
       {showLlmSettingsPanel && (
         <AioSection icon={Sliders} title={t('dashboard.aio.customAi.title')} defaultOpen={false}>
           <textarea value={llmSettings.extra_context} onChange={(e) => setLlmSettings((prev) => clampLlmRequestSettings({ ...prev, extra_context: e.target.value }))} className="noir-textarea panel-cut-sm" rows={3} placeholder={t('dashboard.translator.llm.contextPlaceholder')} />
@@ -201,7 +201,6 @@ export default function TranslatorToolsPanel(props: TranslatorToolsPanelProps) {
         </AioSection>
       )}
 
-      {/* ── ACTIONS ── */}
       <AioSection icon={Zap} title={t('dashboard.translator.execute.title')}>
         {translatorWorkspaceMode === 'text' ? (
           <>
@@ -238,7 +237,6 @@ export default function TranslatorToolsPanel(props: TranslatorToolsPanelProps) {
         )}
       </AioSection>
 
-      {/* ── REGION INSPECTOR ── */}
       {translatorWorkspaceMode === 'visual' && (
         <AioSection icon={Box} title={t('dashboard.translator.regionTitle')} defaultOpen={!!activeTranslatorSelectedRegion}>
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">

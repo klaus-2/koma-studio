@@ -20,7 +20,6 @@ describe("useWorksStore.assignChapterToWork", () => {
     expect(works.find((work) => work.id === secondId)?.chapterLabels).toEqual([
       "Chapter 01",
     ]);
-    // Exclusivity: a chapter belongs to at most one work.
     expect(works.find((work) => work.id === firstId)?.chapterLabels).toEqual(
       [],
     );
@@ -56,5 +55,20 @@ describe("useWorksStore.assignChapterToWork", () => {
     expect(
       works.every((work) => !work.chapterLabels.includes("Chapter 02")),
     ).toBe(true);
+  });
+
+  it("clamps per-work terms while preserving enforce and preventing conflicts", () => {
+    const id = useWorksStore.getState().createWork("Work A");
+    if (!id) throw new Error("fixture work missing");
+
+    useWorksStore.getState().setWorkTerms(id, [
+      { source: "先輩", target: "sunbae", never_translate: false, enforce: true },
+      { source: "部長", target: "manager", never_translate: true, enforce: true },
+    ]);
+
+    expect(useWorksStore.getState().works[0]?.terms).toEqual([
+      { source: "先輩", target: "sunbae", never_translate: false, enforce: true },
+      { source: "部長", target: "manager", never_translate: true },
+    ]);
   });
 });
