@@ -53,7 +53,6 @@ describe('AioGlossaryEditor', () => {
     expect(document.activeElement).toBe(rowCSource);
 
     const buttons = screen.getAllByRole('button');
-    // Rows render first; the last button is the add button.
     const removeButtons = buttons.slice(0, buttons.length - 1);
     expect(removeButtons).toHaveLength(3);
     const middleRemove = removeButtons[1];
@@ -64,7 +63,6 @@ describe('AioGlossaryEditor', () => {
 
     fireEvent.click(middleRemove);
 
-    // The focused input survived as the same DOM node — index keys would have unmounted it.
     expect(document.activeElement).toBe(rowCSource);
     const survivingInputs = screen.getAllByRole('textbox').map((element) => {
       const input = expectInput(element);
@@ -94,7 +92,6 @@ describe('AioGlossaryEditor', () => {
 
     const reloaded = screen.getAllByRole('textbox').map((element) => expectInput(element).value);
     expect(reloaded).toEqual(['new-source', 'new-target']);
-    // The resync replaces the draft without committing back to the store.
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -116,7 +113,6 @@ describe('AioGlossaryEditor', () => {
     const src0 = expectInput(screen.getAllByRole('textbox').at(0) ?? null);
     await userEvent.type(src0, 'x');
 
-    // The store now holds the clamped commit; the parent echoes it back.
     expect(onChange).toHaveBeenCalledWith([{ source: 'ax', target: 'b', never_translate: false }]);
     rerender(
       <I18nProvider>
@@ -128,9 +124,74 @@ describe('AioGlossaryEditor', () => {
       </I18nProvider>,
     );
 
-    // Echo ignored: the draft-only empty row survives and the typed value stays.
     const inputs = screen.getAllByRole('textbox').map((element) => expectInput(element).value);
     expect(inputs).toEqual(['ax', 'b', '', '']);
     expect(document.activeElement).toBe(src0);
+  });
+
+  it('enforces the target term and mutually excludes Never translate', () => {
+    const term: GlossaryTerm = {
+      source: '선배',
+      target: 'sunbae',
+      never_translate: false,
+      note: 'keep this note',
+      aliases: ['先輩'],
+      category: 'honorific',
+    };
+    const onChange = vi.fn<(next: GlossaryTerm[]) => void>();
+    renderEditor([term], onChange);
+
+    const enforce = screen.getByRole('checkbox', { name: 'Enforce translation' });
+    const neverTranslate = screen.getByRole('checkbox', { name: 'Never translate' });
+    expect(enforce).not.toBeChecked();
+    expect(neverTranslate).not.toBeChecked();
+
+    fireEvent.click(enforce);
+    expect(onChange).toHaveBeenLastCalledWith([{ ...term, enforce: true }]);
+    expect(enforce).toBeChecked();
+    expect(neverTranslate).not.toBeChecked();
+
+    fireEvent.click(neverTranslate);
+    expect(onChange).toHaveBeenLastCalledWith([
+      {
+        source: term.source,
+        target: term.target,
+        never_translate: true,
+        note: term.note,
+        aliases: term.aliases,
+        category: term.category,
+      },
+    ]);
+    expect(neverTranslate).toBeChecked();
+    expect(enforce).not.toBeChecked();
+  });
+
+  it('renders conflicting saved flags as Never translate only', () => {
+    const conflicting: GlossaryTerm = {
+      source: '先輩',
+      target: 'sunbae',
+      never_translate: true,
+      enforce: true,
+    };
+    const onChange = vi.fn<(next: GlossaryTerm[]) => void>();
+    renderEditor([conflicting], onChange);
+
+    const enforce = screen.getByRole('checkbox', { name: 'Enforce translation' });
+    const neverTranslate = screen.getByRole('checkbox', { name: 'Never translate' });
+    expect(neverTranslate).toBeChecked();
+    expect(enforce).not.toBeChecked();
+
+    fireEvent.click(neverTranslate);
+    expect(onChange).toHaveBeenLastCalledWith([
+      { source: '先輩', target: 'sunbae', never_translate: false },
+    ]);
+    expect(enforce).not.toBeChecked();
+
+    fireEvent.click(enforce);
+    expect(onChange).toHaveBeenLastCalledWith([
+      { source: '先輩', target: 'sunbae', never_translate: false, enforce: true },
+    ]);
+    expect(enforce).toBeChecked();
+    expect(neverTranslate).not.toBeChecked();
   });
 });

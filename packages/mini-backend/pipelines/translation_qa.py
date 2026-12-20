@@ -1,13 +1,3 @@
-"""Translation QA — pure detectors, deterministic echo collapse.
-
-Findings are NOTES for the editor ("NT: " prefix per the parsing
-convention), never rewrites and never failures — the only rewrite is the
-deterministic echo collapse, adopted solely when the candidate re-passes the
-same detectors that accused the original. SFX mode skips the heuristic
-detectors (2/4/5) and, with them, the echo repair (its acceptance re-checks
-detector 4); the empty/residue detectors stay mode-independent.
-"""
-
 from __future__ import annotations
 
 from collections import Counter
@@ -23,7 +13,6 @@ from core.config import GlossaryTerm
 _WS_RUN_RE = re.compile(r"\s+")
 _WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
 _NON_SPACE_RE = re.compile(r"\S+")
-# CJK kana/Han and Hangul runs of 2+ characters (untranslated source residue).
 _CJK_HANGUL_RUN_RE = re.compile(
     "[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]{2,}"
 )
@@ -32,10 +21,6 @@ _CJK_SCRIPT_TAGS = frozenset({"CJK", "HIRAGANA", "KATAKANA", "HANGUL"})
 
 NOTE_ECHO_REPAIRED = "NT: Eco do modelo reparado (colapso de duplicatas)"
 
-# EN contractions — a source repeating "I'm ... I'm" tokenizes below the
-# repetition cut, hiding its own repetition behind an honest-looking target.
-# Closed table (straight and typographic apostrophes); the four specific
-# forms precede the generic n't for their semantic expansion shape.
 _EN_CONTRACTIONS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bwon['’]t\b", re.IGNORECASE), "will not"),
     (re.compile(r"\bcan['’]t\b", re.IGNORECASE), "can not"),
@@ -51,12 +36,8 @@ _EN_CONTRACTIONS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bi['’]m\b", re.IGNORECASE), "i am"),
 )
 
-# Function words (EN + PT-BR, stored WITHOUT diacritics) whose repetition in
-# the target is honest grammar — "Não, não estou...", "por que ... sabem
-# que". Lexical verbs and 'sim' ("Sim, sim." is the echo signature) stay out.
 _FUNCTION_WORDS = frozenset(
     {
-        # EN
         "a", "an", "the", "and", "or", "but", "if", "of", "to", "in", "on",
         "at", "by", "for", "with", "from", "as", "is", "are", "was", "were",
         "be", "been", "being", "am", "do", "does", "did", "have", "has",
@@ -66,7 +47,6 @@ _FUNCTION_WORDS = frozenset(
         "his", "her", "their", "our", "your", "my", "me", "us", "who",
         "what", "which", "there", "here", "when", "then", "than", "so",
         "very", "just", "now",
-        # PT-BR (unaccented)
         "o", "a", "os", "as", "um", "uma", "uns", "umas", "de", "do", "da",
         "dos", "das", "em", "no", "na", "nos", "nas", "ao", "aos", "pelo",
         "pela", "que", "nao", "se", "e", "ou", "mas", "para", "por", "com",
@@ -89,7 +69,6 @@ class QAOutcome:
 
 
 def scripts_de(text: str) -> frozenset[str]:
-    """Script tags (first word of the Unicode name) of the text's letters."""
     tags: set[str] = set()
     for ch in text:
         if ch.isalpha():
@@ -98,7 +77,6 @@ def scripts_de(text: str) -> frozenset[str]:
 
 
 def _fold_for_identity(text: str) -> str:
-    """Comparable identity form: NFKC, casefold, collapsed whitespace."""
     return _WS_RUN_RE.sub(" ", unicodedata.normalize("NFKC", text).casefold()).strip()
 
 
@@ -122,7 +100,6 @@ def _repeated_words(text: str, min_length: int) -> set[str]:
 
 
 def _echo_signal(source: str, target: str) -> tuple[str, int] | None:
-    """The echoed content word and how many times it appears in the target."""
     if not target or source == target:
         return None
     if _repeated_words(_expand_en_contractions(source), 2):
@@ -133,8 +110,6 @@ def _echo_signal(source: str, target: str) -> tuple[str, int] | None:
     if content:
         word = min(content)
         return word, counts[word]
-    # Degenerate echo: the repeated word is the target's only >= 3-letter word
-    # ("No." -> "Não. Não.") — reported so the collapse can cure it.
     forms = Counter(
         _strip_accents(w.casefold())
         for w in _WORD_RE.findall(target)
@@ -147,20 +122,11 @@ def _echo_signal(source: str, target: str) -> tuple[str, int] | None:
 
 
 def repeated_word_echo(source: str, target: str) -> str | None:
-    """A content word (>= 3 letters) repeated >= 2x in the target while the
-    source repeats nothing — the model-echo signature on short UI strings.
-
-    Exemptions: the source's own repetition is checked with EN contractions
-    expanded; a repetition made only of EN/PT function words is honest
-    grammar; and the degenerate all-echo target (the repeated word is the
-    only >= 3-letter word) is still reported so the collapse can cure it.
-    """
     signal = _echo_signal(source, target)
     return signal[0] if signal is not None else None
 
 
 def foreign_residue(target: str, target_language: str) -> str | None:
-    """CJK/Hangul run (>= 2 chars) surviving in a non-CJK/Hangul target."""
     prefix = target_language.strip().lower().split("-")[0]
     if prefix in {"ja", "zh", "ko"}:
         return None
@@ -171,8 +137,6 @@ def foreign_residue(target: str, target_language: str) -> str | None:
 def _length_ratio_bounds(
     source: str, target: str
 ) -> tuple[float, float] | None:
-    """Pair-aware bounds: CJK->latin is generous, latin->latin is tight;
-    any other script pair is not judged."""
     source_scripts = scripts_de(source)
     target_scripts = scripts_de(target)
     if "LATIN" not in target_scripts:
@@ -185,7 +149,6 @@ def _length_ratio_bounds(
 
 
 def length_ratio_flag(source: str, target: str) -> float | None:
-    """Ratio outside the pair bounds, or None (includes the len >= 8 gate)."""
     if len(source) < 8:
         return None
     bounds = _length_ratio_bounds(source, target)
@@ -204,9 +167,6 @@ def _identical_to_source(
     *,
     target_language: str | None = None,
 ) -> bool:
-    """The target is the source re-encoded in another script (fullwidth vs
-    ASCII) — or a verbatim CJK/Hangul echo when translating into a non-CJK/Hangul
-    target language — so nothing was translated."""
     if not source or not target:
         return False
     if not any(ch.isalpha() for ch in source):
@@ -225,10 +185,6 @@ def _identical_to_source(
 def glossary_missing(
     source: str, target: str, terms: Sequence[GlossaryTerm]
 ) -> list[str]:
-    """Mandatory-term post-check, notes only: a glossary term whose source
-    occurs in the source (case-insensitive, word-bounded) but whose expected
-    target is absent from the output. Never-translate terms are excluded —
-    their presence is proven by masking parity, not by the output text."""
     notes: list[str] = []
     for term in terms:
         if term.never_translate or not term.source or not term.target:
@@ -247,11 +203,7 @@ def glossary_missing(
     return notes
 
 
-# --------------------------------------------------------------------- echo
-
-
 def _keep_xx(tokens: list[str]) -> list[int] | None:
-    """R1 — exact X+X: even count, first half == second half in casefold."""
     n = len(tokens)
     if n == 0 or n % 2:
         return None
@@ -264,7 +216,6 @@ def _keep_xx(tokens: list[str]) -> list[int] | None:
 
 
 def _keep_collapsed(tokens: list[str]) -> list[int] | None:
-    """R2 — one pass collapsing adjacent casefold-equal alpha-only tokens."""
     keep: list[int] = []
     for i, tok in enumerate(tokens):
         if (
@@ -278,8 +229,6 @@ def _keep_collapsed(tokens: list[str]) -> list[int] | None:
 
 
 def _render(target: str, spans: Sequence[tuple[int, int]], keep: list[int]) -> str:
-    """Rebuild the target keeping `keep` tokens with their ORIGINAL leading
-    separators and the target's own lead/trail whitespace."""
     parts = [target[: spans[0][0]], target[spans[keep[0]][0] : spans[keep[0]][1]]]
     for k in keep[1:]:
         parts.append(target[spans[k - 1][1] : spans[k][0]])
@@ -289,18 +238,6 @@ def _render(target: str, spans: Sequence[tuple[int, int]], keep: list[int]) -> s
 
 
 def repair_echo(source: str, target: str, target_language: str) -> str | None:
-    """Echo-free candidate for (source, target), or None when no repair is
-    trustworthy. A word repeated exactly twice can be honest PT-BR emphatic
-    reduplication ("Devagar devagar", "Nunca, nunca") — those are flagged,
-    never rewritten; only a >= 3x repetition is structural echo and may adopt
-    R1 (exact X+X half-split) then R2 (adjacent collapse). The candidate must
-    be non-empty, differ from the source, and re-run clean on the
-    empty/residue/repetition detectors.
-
-    Under the >= 3x gate an R1 candidate can no longer survive that mandatory
-    re-check: a clean half implies every word count of exactly 2 in the
-    target, which the gate itself blocks. R2 therefore performs all
-    adoptions; R1 is kept as a guarded candidate ordered first, as today."""
     signal = _echo_signal(source, target)
     if signal is None or signal[1] < 3:
         return None
@@ -322,9 +259,6 @@ def repair_echo(source: str, target: str, target_language: str) -> str | None:
     return None
 
 
-# ------------------------------------------------------------------- public
-
-
 def run_translation_qa(
     source: str,
     target: str,
@@ -333,18 +267,15 @@ def run_translation_qa(
     translation_mode: str,
     region_role: str | None = None,
     check_structure: bool = False,
+    allow_echo_repair: bool = True,
 ) -> QAOutcome:
-    """Detectors + deterministic echo collapse for one (source, target) pair.
-
-    The source side of every check is script-derived (not language-code
-    derived), so an ``auto`` source language works unchanged."""
     sfx = translation_mode.strip().lower() == "sfx"
     flags: set[str] = set()
     notes: list[str] = []
     repaired = False
     text = target
 
-    if not sfx and repeated_word_echo(source, text) is not None:
+    if allow_echo_repair and not sfx and repeated_word_echo(source, text) is not None:
         candidate = repair_echo(source, text, target_language)
         if candidate is not None:
             text = candidate

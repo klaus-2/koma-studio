@@ -1,5 +1,3 @@
-"""Glossary term base: settings clamp, prompt block, stage wiring and cache key."""
-
 from __future__ import annotations
 
 import asyncio
@@ -107,6 +105,59 @@ class GlossaryClampTests(unittest.TestCase):
                 GlossaryTerm("Kaito", "Kaito", True),
                 GlossaryTerm("Nao", "Nao", False),
                 GlossaryTerm("Rin", "Rin", False),
+            ),
+        )
+
+    def test_enforce_flag_is_clamped_and_never_translate_wins(self) -> None:
+        settings = clamp_llm_request_settings(
+            {
+                "glossary": [
+                    {"source": "선배", "target": "sunbae", "enforce": True},
+                    {"source": "Rin", "target": "Rin", "enforce": "false"},
+                    {
+                        "source": "둘 다",
+                        "target": "ambos",
+                        "never_translate": True,
+                        "enforce": True,
+                    },
+                    {"source": "기본", "target": "default"},
+                ]
+            }
+        )
+        self.assertEqual(
+            settings.glossary,
+            (
+                GlossaryTerm("선배", "sunbae", False, True),
+                GlossaryTerm("Rin", "Rin", False, False),
+                GlossaryTerm("둘 다", "ambos", True, False),
+                GlossaryTerm("기본", "default", False, False),
+            ),
+        )
+
+    def test_first_rule_wins_across_duplicate_sources(self) -> None:
+        settings = clamp_llm_request_settings(
+            {
+                "glossary": [
+                    {"source": "선배", "target": "sunbae", "enforce": True},
+                    {
+                        "source": "선배",
+                        "target": "senior",
+                        "never_translate": True,
+                    },
+                    {
+                        "source": "후배",
+                        "target": "hoobae",
+                        "never_translate": True,
+                    },
+                    {"source": "후배", "target": "junior", "enforce": True},
+                ]
+            }
+        )
+        self.assertEqual(
+            settings.glossary,
+            (
+                GlossaryTerm("선배", "sunbae", False, True),
+                GlossaryTerm("후배", "hoobae", True, False),
             ),
         )
 

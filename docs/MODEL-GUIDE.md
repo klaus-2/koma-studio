@@ -36,11 +36,28 @@ Verified defaults as of commit `20c53ddd` (reconciled and validated on desktop +
 | **Editable Text & Layered PSD Export** | **Yes** — full editable text layers, fonts, outlines, and masks | **Yes** — AI cleans the canvas, KŌMA typesets editable layers | **No** — text is baked into pixels inside the generated image |
 | **Artwork Preservation Outside Text** | **Exact (`unmasked_max_diff = 0`)** outside crop masks | Subject to model decode unless masked / composited | Whole-frame redraw by default (use **Hybrid Guided + Preserve Artwork** to lock background pixels outside `bbox`) |
 | **Translucent Halftones & Outlined SFX** | Good with `LaMa`; soft streaks possible with `AOT` | **Strongest raw cleanup** on rays, textures, and complex SFX | **Native typography matching** directly over SFX, gradients, and rays |
-| **Glossary & Translation Memory Fidelity** | **100% deterministic** via LLM translation + glossary QA | **100% deterministic** | Use **`Script Guided`** mode to enforce exact glossary strings inside `inner_box`; **`Direct`** can hallucinate pronouns on ambiguous panels |
+| **Glossary & Translation Memory** | Enforce selected terms during text translation | Uses the same translation stage | **`Script Guided`** supplies the translated script to the image model. **`Direct`** skips the text translation stage. |
 | **White Balloon Cleanliness** | **Pure `#FFFFFF` fill** via hybrid pre-fill + `LaMa` | Occasional faint ghost stroke residue in plain white bubbles | Re-rendered cleanly while refilling translated letters |
 | **Hardware & Cost** | 100% offline / zero API cost | Requires image-edit API (or local edit model) | Requires image-edit API (or local edit model), `~16–19s` per image/panel |
 
 ---
+
+## Keeping names and honorifics consistent
+
+Open **Glossary** in the AIO translation stage or the Translator. Select **Add term**, enter `선배` as the source and `sunbae` as the target, then select **Enforce translation**. Translate the page again to apply the rule. For example, `선배!` becomes `sunbae!`. The rule matches the Korean source, so it leaves unrelated uses of “senior” alone.
+
+Leave both options off to suggest a translation to models that accept glossary instructions. Choose **Never translate** to keep the original spelling with a local model. Use **Work glossary** for names specific to one series. When a chapter belongs to that work, its entry takes precedence over a global entry with the same source.
+
+When you enforce a term, the model translates the words around it separately. Check the sentence for word order and extra pronouns before typesetting.
+
+<details>
+<summary>Where to find the glossary in Get Translations</summary>
+
+| v1.8.0 with Custom AI hidden | With the glossary available |
+| --- | --- |
+| ![Previous translation panel](media/glossary-v1.8.0.png) | ![Source and target fields with Enforce translation selected](media/glossary-enforce.png) |
+
+</details>
 
 ## Clean Image Comparison (Local Inpainting vs. Automatic AI Clean)
 

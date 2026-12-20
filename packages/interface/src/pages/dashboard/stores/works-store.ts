@@ -5,12 +5,6 @@ import { devtools } from 'zustand/middleware';
 import { clampGlossary, type GlossaryTerm } from '../../../utils/glossary';
 import { isRecord } from '../../../utils/guards';
 
-/**
- * User-named work ("obra") registry with its per-work glossary terms and the
- * chapter labels assigned to it. Chapter assignment is by chapter LABEL (the
- * labels carried by loaded images; the implicit direct-images group uses the
- * `DIRECT_IMAGES_CHAPTER_ID` constant) — no separate chapter system.
- */
 export type CharacterRegister = 'formal' | 'informal' | 'neutral';
 
 export interface WorkCharacterProfile {
@@ -40,18 +34,11 @@ export interface WorkRecord {
 }
 
 export interface WorksStore {
-  /* ── Work registry (persisted) ── */
   works: WorkRecord[];
 
-  /** Creates a work from a trimmed non-empty name and returns its id. */
   createWork: (name: string) => string | null;
   renameWork: (workId: string, name: string) => void;
   deleteWork: (workId: string) => void;
-  /**
-   * Attaches a chapter label to a work (workId) or detaches it from every
-   * work (null). A chapter belongs to at most one work, so attaching also
-   * removes the label from the other works.
-   */
   assignChapterToWork: (chapterLabel: string, workId: string | null) => void;
   setWorkTerms: (workId: string, terms: GlossaryTerm[]) => void;
   setWorkCharacters: (workId: string, characters: WorkCharacterProfile[]) => void;
@@ -64,9 +51,6 @@ const WORKS_STORAGE_KEY = 'koma-studio.works.v1';
 
 const isBrowser = (): boolean => typeof window !== 'undefined';
 
-/* Mirrors the clampGlossary/clampLlmRequestSettings persistence boundary in
-   utils/customLlm.ts: untrusted localStorage JSON is narrowed through
-   isRecord before any field is read. */
 const sanitizeWorkRecords = (value: unknown): WorkRecord[] => {
   if (!Array.isArray(value)) {
     return [];
@@ -115,8 +99,6 @@ const persistWorks = (works: WorkRecord[]): void => {
   try {
     window.localStorage.setItem(WORKS_STORAGE_KEY, JSON.stringify(works));
   } catch (error) {
-    // Mirrors the load-side guard: a quota-blocked localStorage must not take
-    // the sync down — the in-memory registry stays the source of truth.
     console.warn('Failed to persist the works registry.', error);
   }
 };
@@ -124,8 +106,6 @@ const persistWorks = (works: WorkRecord[]): void => {
 export const useWorksStore = create<WorksStore>()(
   devtools(
     (set) => ({
-      // Same lazy initialization the llm-providers store had: reads (and
-      // sanitizes) the persisted localStorage registry on first use.
       works: loadPersistedWorks(),
 
       createWork: (name) => {
@@ -185,7 +165,7 @@ export const useWorksStore = create<WorksStore>()(
       setWorkTerms: (workId, terms) =>
         set((state) => ({
           works: state.works.map((work) =>
-            work.id === workId ? { ...work, terms } : work,
+            work.id === workId ? { ...work, terms: clampGlossary(terms) } : work,
           ),
         })),
       setWorkCharacters: (workId, characters) =>
@@ -243,12 +223,6 @@ export const useWorksStore = create<WorksStore>()(
   ),
 );
 
-/**
- * SYNC-EXTERNAL: mirrors the works registry to localStorage on every change.
- * Same subscribe-outside-render wiring as useLlmSettingsPersistence (no persist
- * middleware — the explicit sync stays the source of truth); the identity guard
- * keeps the write frequency to actual works changes.
- */
 export function useWorksPersistence(): void {
   useEffect(() => {
     persistWorks(useWorksStore.getState().works);

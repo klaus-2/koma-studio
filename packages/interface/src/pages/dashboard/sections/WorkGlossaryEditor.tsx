@@ -10,42 +10,23 @@ import {
 import { useImageCollectionStore } from '../stores/image-collection-store';
 import { useWorksStore, type WorkRecord } from '../stores/works-store';
 import { AioChecklistOption, aioPanelClasses } from './AioRightPanel.skin';
+import { GlossaryTermRow } from './GlossaryTermRow';
+import {
+  glossaryTermsEqual,
+  type GlossaryDraftRow,
+} from './glossaryTermDraft';
 
 interface WorkGlossaryEditorProps {
   noir: boolean;
 }
 
-interface GlossaryDraftRow {
-  id: number;
-  term: GlossaryTerm;
-}
-
 interface EditorChapter {
-  /** Assignment key stored in the works registry. */
   readonly key: string;
-  /** Displayed label (the sidebar's localized label for the direct group). */
   readonly label: string;
 }
 
-const glossaryEquals = (a: GlossaryTerm[], b: GlossaryTerm[]): boolean =>
-  a.length === b.length &&
-  a.every((term, index) => {
-    const other = b[index];
-    return (
-      other !== undefined &&
-      term.source === other.source &&
-      term.target === other.target &&
-      term.never_translate === other.never_translate
-    );
-  });
-
 let nextWorkGlossaryRowId = 0;
 
-// SKIN-AGNOSTIC section (noir-prop mechanism, aioPanelClasses — no Classic/Noir
-// twins): the per-work glossary registry. Work identity + chapter assignment
-// live in the works store; the term rows clone the AioGlossaryEditor draft
-// pattern and chapters reuse the labels assigned to loaded images by the
-// existing sidebar chapter tooling.
 export const WorkGlossaryEditor = memo(({ noir }: WorkGlossaryEditorProps) => {
   const { t } = useI18n();
   const classes = aioPanelClasses(noir);
@@ -80,16 +61,13 @@ export const WorkGlossaryEditor = memo(({ noir }: WorkGlossaryEditorProps) => {
   const selectedWork = works.find((work) => work.id === selectedWorkId) ?? null;
   const selectedTerms = selectedWork?.terms ?? [];
 
-  // Draft rows may be incomplete; only complete pairs reach the store. Same
-  // content-compared resync as AioGlossaryEditor, keyed on the selected work's
-  // committed terms.
   const [draft, setDraft] = useState<GlossaryDraftRow[]>(() =>
     selectedTerms.map((term) => ({ id: nextWorkGlossaryRowId++, term })),
   );
   const [syncedTerms, setSyncedTerms] = useState<GlossaryTerm[]>(selectedTerms);
 
-  if (!glossaryEquals(selectedTerms, syncedTerms)) {
-    if (!glossaryEquals(selectedTerms, clampGlossary(draft.map((row) => row.term)))) {
+  if (!glossaryTermsEqual(selectedTerms, syncedTerms)) {
+    if (!glossaryTermsEqual(selectedTerms, clampGlossary(draft.map((row) => row.term)))) {
       setDraft(selectedTerms.map((term) => ({ id: nextWorkGlossaryRowId++, term })));
     }
     setSyncedTerms(selectedTerms);
@@ -98,7 +76,6 @@ export const WorkGlossaryEditor = memo(({ noir }: WorkGlossaryEditorProps) => {
   const inputClass = noir
     ? 'panel-cut-sm min-w-0 flex-1 border border-paper/12 bg-ink px-2.5 py-2 font-mono text-[11px] text-paper placeholder:text-paper/25 focus-visible:outline focus-visible:outline-2 focus-visible:outline-crimson'
     : 'koma-input koma-input--sm';
-  const rowInputClass = noir ? inputClass : 'koma-input koma-input--sm';
   const iconButtonClass = noir
     ? 'grid h-5 w-5 shrink-0 place-items-center text-paper-dim transition-colors hover:bg-crimson hover:text-ink'
     : 'koma-iconbtn koma-iconbtn--xs';
@@ -207,72 +184,31 @@ export const WorkGlossaryEditor = memo(({ noir }: WorkGlossaryEditorProps) => {
       {selectedWork ? (
         <>
           <span className={classes.label}>{t('dashboard.aio.works.termsTitle')}</span>
-          {draft.length === 0 ? (
-            <p className={classes.hint}>{t('dashboard.aio.glossary.empty')}</p>
-          ) : (
-            draft.map((row) => (
-              <div
-                key={row.id}
-                style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}
-              >
-                <input
-                  className={rowInputClass}
-                  value={row.term.source}
-                  placeholder={t('dashboard.aio.glossary.sourcePlaceholder')}
-                  onChange={(event) =>
-                    commitTerms(
-                      draft.map((candidate) =>
-                        candidate.id === row.id
-                          ? { ...candidate, term: { ...candidate.term, source: event.target.value } }
-                          : candidate,
-                      ),
-                    )
-                  }
-                />
-                <input
-                  className={rowInputClass}
-                  value={row.term.target}
-                  placeholder={t('dashboard.aio.glossary.targetPlaceholder')}
-                  onChange={(event) =>
-                    commitTerms(
-                      draft.map((candidate) =>
-                        candidate.id === row.id
-                          ? { ...candidate, term: { ...candidate.term, target: event.target.value } }
-                          : candidate,
-                      ),
-                    )
-                  }
-                />
-                <AioChecklistOption
+          <div className="flex flex-col gap-2">
+            {draft.length === 0 ? (
+              <p className={classes.hint}>{t('dashboard.aio.glossary.empty')}</p>
+            ) : (
+              draft.map((row) => (
+                <GlossaryTermRow
+                  key={row.id}
                   noir={noir}
-                  checked={row.term.never_translate}
-                  label={t('dashboard.aio.glossary.neverTranslate')}
-                  onChange={(checked) =>
+                  row={row}
+                  inputClass={inputClass}
+                  removeButtonClass={iconButtonClass}
+                  onChange={(term) =>
                     commitTerms(
                       draft.map((candidate) =>
-                        candidate.id === row.id
-                          ? {
-                              ...candidate,
-                              term: { ...candidate.term, never_translate: checked },
-                            }
-                          : candidate,
+                        candidate.id === row.id ? { ...candidate, term } : candidate,
                       ),
                     )
                   }
-                />
-                <button
-                  type="button"
-                  className={classes.ghostButton}
-                  aria-label={t('dashboard.aio.glossary.remove')}
-                  onClick={() =>
+                  onRemove={() =>
                     commitTerms(draft.filter((candidate) => candidate.id !== row.id))
                   }
-                >
-                  ×
-                </button>
-              </div>
-            ))
-          )}
+                />
+              ))
+            )}
+          </div>
           <button
             type="button"
             className={classes.ghostButton}

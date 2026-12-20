@@ -39,6 +39,7 @@ import {
 import {
   DIRECT_IMAGES_CHAPTER_ID,
   groupImagesIntoAioChapters,
+  partitionChaptersByGlossary,
 } from '@/pages/dashboard/lib/aio-chapters';
 import type { AioChapterGroup } from '@/pages/dashboard/lib/aio-chapters';
 import {
@@ -608,33 +609,33 @@ export function useAioPipelineExecution(
         const runAsChapterQueue =
           pipeline.batchModeEnabled && chapterGroups.length > 1;
         if (!runAsChapterQueue) {
-          const localRun = await runLocalAioBatchChunks({
-            localApiUrl: args.localApiUrl,
-            images: executionImages,
-            options: localOptions,
-            capacity: prepared.batchCapacity,
-            signal: executionController.signal,
-            onProgress: (startedUnits, totalUnits) => {
-              useAioPipelineStore
-                .getState()
-                .setAioExecutionUnitsStarted(startedUnits, totalUnits);
-              publishBatchRunning(startedUnits, totalUnits);
-              singleBatchProgress.report(startedUnits, totalUnits);
-            },
-            onChunkState: (state) => handleChunkState(null, '', state),
-            onStageResult: (event) =>
-              applyChunkStageResult(executionImages[event.imageIndex], event),
-            onWireProgress: (progress) => {
-              useAioStageTimingStore
-                .getState()
-                .ingestWireProgress(progress, 'batch', '');
-            },
-            beforeChunk: runBatchPauseBoundaryAtBoundary,
-            onChunkSettled: (chunkResults) => {
-              consolidateSettledResults(chunkResults);
-            },
-          });
-          results = localRun.results;
+          const runGroups = partitionChaptersByGlossary(chapterGroups, executionImages, localOptions.llmSettings, resolveWorkGlossaryForChapter);
+          const collectedResults: typeof results = [];
+          let unitOffset = 0;
+          for (const group of runGroups) {
+            const groupTotalScale = executionImages.length / Math.max(1, group.images.length);
+            let groupUnits = 0;
+            const localRun = await runLocalAioBatchChunks({
+              localApiUrl: args.localApiUrl, images: group.images, options: { ...localOptions, llmSettings: group.llmSettings },
+              capacity: prepared.batchCapacity, signal: executionController.signal,
+              onProgress: (startedUnits, totalUnits) => {
+                groupUnits = totalUnits;
+                const started = runGroups.length === 1 ? startedUnits : unitOffset + startedUnits;
+                const total = runGroups.length === 1 ? totalUnits : Math.round(totalUnits * groupTotalScale);
+                useAioPipelineStore.getState().setAioExecutionUnitsStarted(started, total);
+                publishBatchRunning(started, total);
+                singleBatchProgress.report(started, total);
+              },
+              onChunkState: (state) => handleChunkState(null, '', state),
+              onStageResult: (event) => applyChunkStageResult(group.images[event.imageIndex], event),
+              onWireProgress: (progress) => useAioStageTimingStore.getState().ingestWireProgress(progress, 'batch', ''),
+              beforeChunk: runBatchPauseBoundaryAtBoundary,
+              onChunkSettled: consolidateSettledResults,
+            });
+            collectedResults.push(...localRun.results);
+            unitOffset += groupUnits;
+          }
+          results = collectedResults;
         } else {
           const chapterById = new Map(
             chapterGroups.map((chapter) => [chapter.id, chapter]),

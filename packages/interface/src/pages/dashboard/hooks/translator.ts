@@ -2,12 +2,6 @@ import {
   registerManagedBlobUrl,
   releaseManagedBlobUrls,
 } from '../../../utils/managedBlobUrl';
-/**
- * Translator domain — entry point. Hosts the visual batch run (detect →
- * [sfx classify] → ocr → translate → [sfx clean]) and re-exports the
- * per-concern sibling modules split out in T10, so consumer imports from
- * 'hooks/translator' stay valid.
- */
 import { useCallback } from 'react';
 
 import { useI18n } from '../../../i18n';
@@ -71,8 +65,6 @@ export {
 } from './translator.execution';
 export { useTranslatorSfxOptions } from './translator.options';
 
-/* ── Visual batch run (detect → [sfx classify] → ocr → translate → [sfx clean]) ── */
-
 interface OcrExecutionResult {
   selectedOcrKey: string;
   useCloudOcr: boolean;
@@ -80,7 +72,6 @@ interface OcrExecutionResult {
 }
 
 interface UseTranslatorVisualActionsArgs {
-  /* Cross-domain values (image-collection, page memos & callbacks, export-download T10) */
   images: LoadedImage[];
   modelEntries: Record<string, { status: string; model: { id: string; name: string } } | null | undefined>;
   selectedCustomOcrProfile: CustomLlmProfile | null;
@@ -154,7 +145,6 @@ export function useTranslatorVisualActions({
   const setTranslatorProcessedBaseByImage = useTranslatorStore(
     (s) => s.setTranslatorProcessedBaseByImage,
   );
-  // Store is typed as LlmRequestSettings — no cast.
   const setProcessing = useUiShellStore((s) => s.setProcessing);
   const setProgress = useUiShellStore((s) => s.setProgress);
   const setStatusMessage = useStatusStore((s) => s.setStatusMessage);
@@ -218,7 +208,6 @@ export function useTranslatorVisualActions({
           : t('translatorVisual.running.standard'),
       );
 
-      // ponytail: sequential by design — per-page pipeline: ordered per-page progress and a failure stops the batch
       for (let index = 0; index < images.length; index += 1) {
         const imgData = images[index];
     if (!imgData) continue;
@@ -226,8 +215,6 @@ export function useTranslatorVisualActions({
         const stageRuntime = { localApiUrl } satisfies StageRuntime;
 
         try {
-          // One page's bytes live only for this iteration: materialized on
-          // demand, released in `finally` even when a stage throws.
           const stageImage = await materializePageForProcessing(imgData);
           const detectDone = await runDetectTextStage(
             {
@@ -339,8 +326,6 @@ export function useTranslatorVisualActions({
                   translatorSfxAdditionalInstructions,
               )
             : undefined;
-            // Per-image request-local merge: the page's chapter selects the
-            // work whose glossary rides on THIS image's translation request.
             const imageLlmSettings = resolveWorkGlossarySettings(imgData, llmSettings);
 
             const translateDone = await runGetTranslationsStage(
@@ -351,8 +336,8 @@ export function useTranslatorVisualActions({
                 targetLanguage: tgtLang,
                 regions: detectedRegions,
                 fallbackOcrModelKey: selectedOcrKey,
-                glossary: imageLlmSettings.glossary,
                 sfx: sfxExtraContext != null ? { extraContext: sfxExtraContext } : undefined,
+                glossary: imageLlmSettings.glossary,
                 llmSettings: useLlmSettingsForTranslation
                   ? (isSfxTranslate && sfxExtraContext != null
                       ? withSfxTranslationSettings(imageLlmSettings, sfxExtraContext)
@@ -403,7 +388,6 @@ export function useTranslatorVisualActions({
           nextDetections[imgData.id] = cloneAioRegions(detectedRegions, cloneRenderStyle);
           nextSelections[imgData.id] = resolveSelectedRegionForRegions(
             detectedRegions,
-            // Event-time read of the active translator selection
             activeId === imgData.id
               ? (useTranslatorStore.getState().translatorSelectedRegionByImage[imgData.id] ?? null)
               : null,

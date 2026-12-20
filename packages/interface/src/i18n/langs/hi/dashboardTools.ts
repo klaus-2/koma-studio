@@ -163,6 +163,8 @@ export const dashboardToolsMessages: Readonly<Record<string, string>> = {
   "dashboard.aio.glossary.add": "शब्द जोड़ें",
   "dashboard.aio.glossary.remove": "शब्द हटाएँ",
   "dashboard.aio.glossary.neverTranslate": "कभी अनुवाद न करें",
+  "dashboard.aio.glossary.enforceTranslation": "अनुवाद लागू करें",
+  "dashboard.aio.glossary.enforceHelp": "अनुवाद लागू करें हमेशा आपके चुने हुए लक्ष्य शब्द की वर्तनी का उपयोग करता है, उदा. 선배 → sunbae।",
   "dashboard.aio.works.title": "कृति शब्दावली",
   "dashboard.aio.works.empty": "अभी कोई कृति नहीं है। प्रति-शीर्षक शब्दावली रखने के लिए कृति बनाएं।",
   "dashboard.aio.works.namePlaceholder": "कृति का नाम",

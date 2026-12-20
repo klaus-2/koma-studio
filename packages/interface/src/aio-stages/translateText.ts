@@ -1,4 +1,3 @@
-/** Free-text translation stage-run behind the shared transport seam. */
 import type {
   TranslationApiResponse,
   TranslatorTextRequestRegion,
@@ -18,7 +17,6 @@ export interface TranslateTextStageArgs {
   customProfile?: CustomLlmRequestProfile | null;
 }
 
-/** POST /translate for free-text / structured text documents (no image). */
 export function runTranslateTextStage(
   args: TranslateTextStageArgs,
   runtime: StageRuntime,

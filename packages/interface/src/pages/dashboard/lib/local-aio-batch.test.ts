@@ -123,7 +123,10 @@ const makeOptions = (
     translation_notes_enabled: false,
     neighbor_image_context_enabled: false,
     translation_memory_enabled: false,
-    glossary: [],
+    glossary: [
+      { source: '先輩', target: 'sunbae', never_translate: false, enforce: true },
+      { source: '部長', target: 'manager', never_translate: true },
+    ],
   },
   maskDilation: 5,
   hdStrategy: 'original',
@@ -356,6 +359,14 @@ describe('runLocalAioBatch', () => {
     expect(stringField(form, 'hd_strategy_crop_trigger_size')).toBe('512');
     const llmPayload: unknown = JSON.parse(stringField(form, 'llm_settings'));
     expect(llmPayload).toEqual(options.llmSettings);
+    expect(llmPayload).toEqual(
+      expect.objectContaining({
+        glossary: [
+          { source: '先輩', target: 'sunbae', never_translate: false, enforce: true },
+          { source: '部長', target: 'manager', never_translate: true },
+        ],
+      }),
+    );
     expect(stringField(form, 'use_gpu_detect')).toBe('true');
     expect(stringField(form, 'use_gpu_ocr')).toBe('false');
     expect(stringField(form, 'use_gpu_segment')).toBe('true');
@@ -821,8 +832,6 @@ describe('runLocalAioBatchChunks', () => {
       if (url.includes('/pipeline/batch/progress')) {
         return Promise.resolve(jsonResponse({ detail: 'unknown' }, 404));
       }
-      // buildBatchForm is async (each page's bytes are materialized as they
-      // are appended), so the form is read once the request is dispatched.
       const readChunk = async (): Promise<number> =>
         formFrom(init).getAll('files').length;
       void readChunk().then((size) => {
@@ -846,7 +855,6 @@ describe('runLocalAioBatchChunks', () => {
       onChunkState,
     });
 
-    // Let the first chunk's form build (async) complete before asserting.
     await vi.waitFor(() => {
       expect(chunkSizes).toEqual([20]);
     });
@@ -904,8 +912,6 @@ describe('runLocalAioBatchChunks', () => {
           jsonResponse(makeProgress({ total: 1, finished: true })),
         );
       }
-      // buildBatchForm is async; the body is complete once the request is
-      // dispatched, so the batch id is readable directly from the form.
       formBatchId = stringField(formFrom(init), 'batch_id');
       return post.promise;
     });
@@ -919,8 +925,6 @@ describe('runLocalAioBatchChunks', () => {
       signal: controller.signal,
     });
 
-    // The form build is async (one page's bytes are materialized), so let the
-    // fetch dispatch settle before asserting.
     await vi.advanceTimersByTimeAsync(0);
     await Promise.resolve();
     expect(formBatchId).not.toBe('');
@@ -1160,8 +1164,6 @@ describe('batch progress units', () => {
 
     await vi.advanceTimersByTimeAsync(BATCH_PROGRESS_POLL_INTERVAL_MS);
 
-    // 1 image × 5 stages = 5 units; entering clean (started=5, finished=false)
-    // must report 4.5/5 (90%) rather than 5/5 (99%).
     expect(onProgress).toHaveBeenCalledWith(4.5, 5);
 
     const zip = zipSync({

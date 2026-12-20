@@ -163,6 +163,8 @@ export const dashboardToolsMessages: Readonly<Record<string, string>> = {
   "dashboard.aio.glossary.add": "添加术语",
   "dashboard.aio.glossary.remove": "删除术语",
   "dashboard.aio.glossary.neverTranslate": "不翻译",
+  "dashboard.aio.glossary.enforceTranslation": "强制使用译文",
+  "dashboard.aio.glossary.enforceHelp": "强制使用译文始终采用你指定的目标术语写法，例如：선배 → sunbae。",
   "dashboard.aio.works.title": "作品术语表",
   "dashboard.aio.works.empty": "还没有作品。创建作品即可按标题维护术语表。",
   "dashboard.aio.works.namePlaceholder": "作品名称",

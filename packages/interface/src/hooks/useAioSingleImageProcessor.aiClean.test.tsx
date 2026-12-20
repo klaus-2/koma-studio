@@ -152,6 +152,7 @@ describe('useAioSingleImageProcessor AI Clean branch', () => {
   beforeEach(() => {
     vi.mocked(runCleanImageAiStage).mockClear();
     vi.mocked(runCleanImageStage).mockClear();
+    vi.mocked(runGetTranslationsStage).mockClear();
     vi.mocked(runSegmentTextStage).mockClear();
     sessionMocks.ensureStageImageBlob.mockClear();
     sessionMocks.buildCleanDownloadName.mockClear();
@@ -201,6 +202,39 @@ describe('useAioSingleImageProcessor AI Clean branch', () => {
     expect(runCleanImageStage).toHaveBeenCalledTimes(1);
     expect(runSegmentTextStage).toHaveBeenCalledTimes(1);
     expect(runCleanImageAiStage).not.toHaveBeenCalled();
+  });
+
+  it('passes the enforced glossary to single-image translation', async () => {
+    const { result } = renderProcessor();
+    const llmSettings = {
+      ...DEFAULT_LLM_REQUEST_SETTINGS,
+      glossary: [
+        { source: '先輩', target: 'sunbae', never_translate: false, enforce: true },
+      ],
+    };
+
+    await result.current(image, 0, {
+      ...baseRunConfig,
+      aioSteps: {
+        recognizeText: false,
+        getTranslations: true,
+        segmentText: false,
+        cleanImage: false,
+        render: false,
+      },
+      useLlmSettingsForTranslation: false,
+      llmSettings,
+      cleanViaAi: false,
+      cleanAiModelKey: '',
+      cleanAiInstructions: '',
+      cleanAiCustomProfile: null,
+    } satisfies RunConfig);
+
+    expect(runGetTranslationsStage).toHaveBeenCalledWith(
+      expect.objectContaining({ llmSettings: null, glossary: llmSettings.glossary }),
+      expect.anything(),
+      expect.objectContaining({ stageLabel: expect.any(String) }),
+    );
   });
 });
 

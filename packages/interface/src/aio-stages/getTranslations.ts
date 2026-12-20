@@ -1,4 +1,3 @@
-/** Get Translations stage-run. */
 import { getTranslationModelById } from '../models/translation-models-registry';
 import type { AioTextRegion, TranslationApiResponse } from '../types/dashboard.types';
 import {
@@ -27,7 +26,6 @@ export interface GetTranslationsStageArgs {
   glossary?: LlmRequestSettings['glossary'];
   llmSettings?: LlmRequestSettings | null;
   customProfile?: CustomLlmRequestProfile | null;
-  /** AI SFX mode: sets translation_mode + extra_context on the form. */
   sfx?: { extraContext: string };
   bypassCache?: boolean;
 }
@@ -42,11 +40,14 @@ export function appendTranslationSettings(
     if (glossary?.length) form.append('llm_settings', JSON.stringify({ glossary }));
     return;
   }
-  if (!args.llmSettings) return;
-  if (file) form.append('file', file);
-  form.append('llm_settings', JSON.stringify(args.llmSettings));
-  const customPayload = toCustomLlmRequestPayload(args.customProfile);
-  if (customPayload) form.append('custom_llm', JSON.stringify(customPayload));
+  if (args.llmSettings) {
+    if (file) form.append('file', file);
+    form.append('llm_settings', JSON.stringify(args.llmSettings));
+    const customPayload = toCustomLlmRequestPayload(args.customProfile);
+    if (customPayload) form.append('custom_llm', JSON.stringify(customPayload));
+  } else if (args.glossary?.length) {
+    form.append('llm_settings', JSON.stringify({ glossary: args.glossary }));
+  }
 }
 
 export function runGetTranslationsStage(
@@ -54,7 +55,6 @@ export function runGetTranslationsStage(
   runtime: StageRuntime,
   options: StageRunOptions,
 ): Promise<FinishedStageRun<AioTextRegion[]>> {
-  // file stays out of the shared prep: it is appended below, only in LLM mode.
   const form = createStageForm({ file: undefined, modelKey: args.modelKey });
   form.append('source_language', args.sourceLanguage);
   form.append('target_language', args.targetLanguage);

@@ -163,6 +163,8 @@ export const dashboardToolsMessages: Readonly<Record<string, string>> = {
   "dashboard.aio.glossary.add": "إضافة مصطلح",
   "dashboard.aio.glossary.remove": "إزالة المصطلح",
   "dashboard.aio.glossary.neverTranslate": "لا تُترجم",
+  "dashboard.aio.glossary.enforceTranslation": "فرض الترجمة",
+  "dashboard.aio.glossary.enforceHelp": "يفرض «فرض الترجمة» دائمًا كتابة المصطلح الهدف التي حددتها، مثل: 선배 → sunbae.",
   "dashboard.aio.works.title": "مسرد العمل",
   "dashboard.aio.works.empty": "لا توجد أعمال بعد. أنشئ عملاً للاحتفاظ بمسرد لكل عنوان.",
   "dashboard.aio.works.namePlaceholder": "اسم العمل",

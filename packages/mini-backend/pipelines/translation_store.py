@@ -1,12 +1,3 @@
-"""Persistent translation store — sqlite-backed cache + translation memory.
-
-One connection, one lock, WAL journal. The file lives under KOMA_APP_DATA_DIR
-(dev fallback ``~/.koma-studio``), never under the models root, and is never
-touched by the in-memory cache-clear path: surviving a restart is the whole
-point of this layer. Key helpers here are pure so the stage and tests can
-compose keys without touching the database.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -29,11 +20,8 @@ logger = logging.getLogger(__name__)
 
 _SCHEMA_VERSION = 1
 _DEFAULT_MAX_ROWS = 200_000
-# sqlite's host-parameter cap is 999 on older builds; stay well under it so
-# very large IN (...) batches never fail (or silently drop) at the boundary.
 _QUERY_CHUNK = 500
 
-# \s on str patterns already covers NBSP and other Unicode whitespace.
 _WS_RUN_RE = re.compile(r"\s+")
 
 _SCHEMA_SQL = """
@@ -69,7 +57,7 @@ CREATE INDEX IF NOT EXISTS idx_compact_memory_updated_at ON compact_memory(updat
 
 
 class TranslationStoreError(RuntimeError):
-    """The on-disk store exists at a schema version this build cannot read."""
+    pass
 
 
 @dataclass(frozen=True)
@@ -106,25 +94,32 @@ class CompactMemoryRow:
 
 
 def normalize_source_text(text: str) -> str:
-    """NFC, strip, and collapse internal whitespace runs to single spaces."""
     return _WS_RUN_RE.sub(" ", unicodedata.normalize("NFC", text).strip())
 
 
 def tm_key(text: str) -> str:
-    """NFKC variant of the source normalization, used as the TM lookup key."""
     return _WS_RUN_RE.sub(" ", unicodedata.normalize("NFKC", text).strip())
 
 
-def glossary_hash(terms: Sequence[tuple[str, str, bool]]) -> str:
-    """SHA1 of the pinned ``(source, target, never_translate)`` triples.
+type GlossaryHashTerm = tuple[str, str, bool] | tuple[str, str, bool, bool]
 
-    Input must be the clamped request glossary in request order: both the
-    order and the never-translate flag are part of the hash.
-    """
-    payload = [
-        {"source": source, "target": target, "never_translate": never}
-        for source, target, never in terms
-    ]
+
+def glossary_hash(terms: Sequence[GlossaryHashTerm]) -> str:
+    payload: list[dict[str, object]] = []
+    for term in terms:
+        if len(term) == 4:
+            source, target, never, enforce = term
+        else:
+            source, target, never = term
+            enforce = False
+        entry: dict[str, object] = {
+            "source": source,
+            "target": target,
+            "never_translate": never,
+        }
+        if enforce and not never:
+            entry["enforce"] = True
+        payload.append(entry)
     canonical = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha1(canonical.encode("utf-8")).hexdigest()
 
@@ -137,7 +132,6 @@ def persistent_cache_key(
     normalized_text: str,
     gloss_hash: str,
 ) -> str:
-    """SHA256 of the version-pinned key tuple; page context is deliberately absent."""
     payload: list[str | int] = [
         1,
         model_key,
@@ -170,12 +164,6 @@ def _parse_notes(raw: object) -> tuple[str, ...]:
 
 
 class TranslationStore:
-    """sqlite persistence for translated blocks and the translation memory.
-
-    All access is serialized through a single lock around the single shared
-    connection (``check_same_thread=False``): the shared inference executor
-    can interleave stage calls from different HTTP requests.
-    """
 
     def __init__(self, db_path: Path) -> None:
         self._lock = threading.Lock()
@@ -201,7 +189,6 @@ class TranslationStore:
             raise
         logger.info("translation_store.opened", extra={"path": str(db_path)})
 
-    # ---------------------------------------------------------------- cache
 
     def get_cached(self, keys: Sequence[str]) -> dict[str, CacheRow]:
         wanted = [key for key in keys if key]
@@ -256,12 +243,10 @@ class TranslationStore:
 
         return len(payload)
 
-    # ------------------------------------------------------------------- tm
 
     def lookup_tm(
         self, keys: Sequence[tuple[str, str, str]]
     ) -> dict[tuple[str, str, str], TMEntry]:
-        """Batched exact TM lookup: one query per language pair, one lock."""
         wanted = [key for key in keys if key[0]]
         if not wanted:
             return {}
@@ -293,7 +278,6 @@ class TranslationStore:
         return found
 
     def put_tm(self, rows: Sequence[TMWrite]) -> None:
-        """Upsert a batch of TM translations: one executemany, one commit."""
         payload = [
             (
                 row.nfkc_key,
@@ -334,8 +318,6 @@ class TranslationStore:
             self._conn.commit()
 
 
-    # ------------------------------------------------------------- lifecycle
-
     def usage(self) -> CacheStoreUsage:
         translation_tables: tuple[tuple[str, str], ...] = (
             (
@@ -375,7 +357,6 @@ class TranslationStore:
         return (before, self._db_path.stat().st_size)
 
     def prune(self, max_rows: int = _DEFAULT_MAX_ROWS) -> int:
-        """Keep the newest ``max_rows`` rows per table; return removed count."""
         bounded = max(0, max_rows)
         with self._lock:
             removed_cache = self._conn.execute(
@@ -441,7 +422,6 @@ class TranslationStore:
 
 
 class _TranslationStoreAccessor:
-    """Thread-safe lazy singleton preserving ``functools.cache`` test hooks."""
 
     __slots__ = ("_lock", "_instance")
 
@@ -450,7 +430,6 @@ class _TranslationStoreAccessor:
         self._instance: TranslationStore | None = None
 
     def __call__(self) -> TranslationStore:
-        """Lazy process-wide store under KOMA_APP_DATA_DIR (dev: ~/.koma-studio)."""
         instance = self._instance
         if instance is not None:
             return instance
@@ -485,5 +464,4 @@ get_translation_store = _TranslationStoreAccessor()
 
 
 def close_translation_store() -> None:
-    """Close the process-wide store (lifespan shutdown); no-op when unopened."""
     get_translation_store.close()

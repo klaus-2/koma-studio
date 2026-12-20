@@ -163,6 +163,8 @@ export const dashboardToolsMessages: Readonly<Record<string, string>> = {
   "dashboard.aio.glossary.add": "Aggiungi termine",
   "dashboard.aio.glossary.remove": "Rimuovi termine",
   "dashboard.aio.glossary.neverTranslate": "Non tradurre mai",
+  "dashboard.aio.glossary.enforceTranslation": "Forza la traduzione",
+  "dashboard.aio.glossary.enforceHelp": "Forza la traduzione usa sempre la tua grafia di destinazione, ad es. 선배 → sunbae.",
   "dashboard.aio.works.title": "Glossario dell’opera",
   "dashboard.aio.works.empty": "Ancora nessuna opera. Crea un’opera per mantenere un glossario per titolo.",
   "dashboard.aio.works.namePlaceholder": "Nome dell’opera",

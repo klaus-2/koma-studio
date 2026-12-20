@@ -516,8 +516,8 @@ export function useTranslatorRetranslate({
         targetLanguage: tgtLang,
         regions: targetRegions,
         fallbackOcrModelKey: ocrSelectionKey,
-        glossary: llmSettings.glossary,
         sfx: sfxExtraContext != null ? { extraContext: sfxExtraContext } : undefined,
+        glossary: llmSettings.glossary,
         llmSettings: useLlmSettingsForTranslation
           ? (isSfxRetranslate && sfxExtraContext != null
               ? withSfxTranslationSettings(llmSettings, sfxExtraContext)

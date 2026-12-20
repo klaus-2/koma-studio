@@ -1,15 +1,3 @@
-/**
- * Form-shape pin: the exact multipart field set each AIO stage-run posts.
- *
- * Written against the pre-refactor per-module FormData builds and kept green
- * through the shared form-prep seam as the equivalence proof. Asserts the
- * FIELD MAP (name → value) and presence/absence semantics — never the append
- * order, which is multipart-insensitive on the FastAPI side.
- *
- * The transport seam is stubbed (the error/busy/notice contract lives in
- * transport.test.ts), so stage promises never settle here; only the captured
- * spec (path + form) is asserted and the parse step is never invoked.
- */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AioTextRegion } from '../types/dashboard.types';
@@ -23,9 +11,9 @@ import { runCleanImageAiStage, runSfxClassifyStage } from './cleanImageAi';
 import { runCleanImageStage } from './cleanImage';
 import { runDetectTextStage } from './detectText';
 import { runGetTranslationsStage } from './getTranslations';
-import { runTranslateTextStage } from './translateText';
 import { runRecognizeTextStage } from './recognizeText';
 import { runSegmentTextStage } from './segmentText';
+import { runTranslateTextStage } from './translateText';
 import type { StageRunOptions } from './transport';
 import type { FinishedStageRun, StageRuntime } from './types';
 
@@ -48,8 +36,6 @@ const { capturedSpecs, runStageFormStub } = vi.hoisted(() => {
     },
   ): Promise<FinishedStageRun<T>> => {
     captured.push({ path: spec.path, form: spec.form, timeoutMs: spec.timeoutMs });
-    // Stage values are irrelevant to form-shape assertions; the returned
-    // promise intentionally never settles and parse is never invoked.
     return new Promise<FinishedStageRun<T>>(() => undefined);
   };
   return { capturedSpecs: captured, runStageFormStub: stub };
@@ -92,7 +78,10 @@ const llmSettings: LlmRequestSettings = {
   translation_notes_enabled: true,
   neighbor_image_context_enabled: false,
   translation_memory_enabled: false,
-  glossary: [],
+  glossary: [
+    { source: "先輩", target: "sunbae", never_translate: false, enforce: true },
+    { source: "部長", target: "manager", never_translate: true },
+  ],
 };
 
 const customProfile: CustomLlmRequestProfile = {
@@ -141,7 +130,6 @@ const expectJsonField = (form: FormData, name: string): Record<string, unknown> 
   return parsed;
 };
 
-/** Regions fields are single-element JSON arrays in these fixtures. */
 const expectFirstRegionJson = (form: FormData): Record<string, unknown> => {
   const parsed: unknown = JSON.parse(fieldString(form, 'regions'));
   if (!Array.isArray(parsed) || parsed.length !== 1) {
@@ -426,6 +414,25 @@ describe('runGetTranslationsStage form shape', () => {
     );
   });
 
+  it('sends only the glossary settings for a local translation', () => {
+    void runGetTranslationsStage(
+      {
+        image,
+        modelKey: 'tr-model',
+        sourceLanguage: 'ko',
+        targetLanguage: 'en',
+        regions: [region('r1')],
+        fallbackOcrModelKey: 'ocr-fb',
+        glossary: llmSettings.glossary,
+      },
+      runtime,
+      stageOptions,
+    );
+    const form = capturedSpec().form;
+    expectFieldSet(form, ['model_key', 'source_language', 'target_language', 'regions', 'llm_settings']);
+    expect(expectJsonField(form, 'llm_settings')).toEqual({ glossary: llmSettings.glossary });
+  });
+
   it('never sends use_gpu, and sends file only in LLM mode', () => {
     void runGetTranslationsStage(
       {
@@ -446,6 +453,44 @@ describe('runGetTranslationsStage form shape', () => {
     expect(fieldString(form, 'model_key')).toBe('tr-model');
     const regions = expectFirstRegionJson(form);
     expect(regions.ocr_model_key).toBe('ocr-fb');
+  });
+});
+
+describe('runTranslateTextStage form shape', () => {
+  it('posts enforced glossary in llm_settings without an image for free text', () => {
+    void runTranslateTextStage(
+      {
+        modelKey: 'tr-model',
+        sourceLanguage: 'ja',
+        targetLanguage: 'en',
+        requestRegions: [
+          {
+            id: 'doc-1',
+            text: '先輩',
+            source: 'manual',
+            detector_model_key: 'translator_text',
+            ocr_model_key: 'translator_text',
+          },
+        ],
+        glossary: llmSettings.glossary,
+      },
+      runtime,
+      stageOptions,
+    );
+
+    expect(capturedSpecs).toHaveLength(1);
+    expect(capturedSpec().path).toBe('/translate');
+    const form = capturedSpec().form;
+    expectFieldSet(form, [
+      'model_key',
+      'source_language',
+      'target_language',
+      'regions',
+      'llm_settings',
+    ]);
+    expect(expectJsonField(form, 'llm_settings').glossary).toEqual(
+      llmSettings.glossary,
+    );
   });
 });
 
@@ -568,9 +613,6 @@ describe('runCleanImageStage form shape', () => {
       'hd_strategy_crop_trigger_size',
       'regions',
     ]);
-    // The brush_mask presence branch (brushDataUrl → decoded blob appended as
-    // 'brush_mask.png') requires a canvas decode and is covered by the
-    // brushDataUrlToMaskBlob contract, not by this environment-bound pin.
   });
 });
 
