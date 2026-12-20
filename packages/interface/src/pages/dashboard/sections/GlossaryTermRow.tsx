@@ -1,11 +1,7 @@
 import { useI18n } from '@/i18n';
 import type { GlossaryTerm } from '../../../utils/glossary';
 import { AioChecklistOption } from './AioRightPanel.skin';
-
-export interface GlossaryDraftRow {
-  id: number;
-  term: GlossaryTerm;
-}
+import type { GlossaryDraftRow } from './glossaryTermDraft';
 
 interface GlossaryTermRowProps {
   noir: boolean;
@@ -15,22 +11,6 @@ interface GlossaryTermRowProps {
   onChange: (next: GlossaryTerm) => void;
   onRemove: () => void;
 }
-
-export const glossaryTermsEqual = (
-  a: GlossaryTerm[],
-  b: GlossaryTerm[],
-): boolean =>
-  a.length === b.length &&
-  a.every((term, index) => {
-    const other = b[index];
-    return (
-      other !== undefined &&
-      term.source === other.source &&
-      term.target === other.target &&
-      term.never_translate === other.never_translate &&
-      term.enforce === other.enforce
-    );
-  });
 
 export function GlossaryTermRow({
   noir,

@@ -595,6 +595,54 @@ describe('useAioPipelineExecution multi-chapter local run', () => {
     ]);
   });
 
+  it('applies the work glossary on single-chapter and batch-off multi-chapter local runs', async () => {
+    useLlmProvidersStore.setState({
+      llmSettings: {
+        ...DEFAULT_LLM_REQUEST_SETTINGS,
+        glossary: [
+          { source: '先輩', target: 'senpai', never_translate: false, enforce: true },
+        ],
+      },
+    });
+    useWorksStore.setState({
+      works: [
+        {
+          id: 'work-a',
+          name: 'Work A',
+          chapterLabels: ['a.cbz'],
+          terms: [
+            { source: '先輩', target: 'sunbae', never_translate: false, enforce: true },
+          ],
+        },
+      ],
+    });
+    mockedChunks.mockImplementation(async (input) => ({
+      batchIds: [`batch-${input.images[0]?.id ?? 'unknown'}`],
+      results: input.images.map((image) => makeBatchResult(image.id)),
+    }));
+
+    useAioPipelineStore.setState({ batchModeEnabled: false });
+    useImageCollectionStore.setState({ images: chapteredImages.slice(0, 2) });
+    await runProcess();
+
+    expect(mockedChunks).toHaveBeenCalledTimes(1);
+    expect(mockedChunks.mock.calls[0]?.[0].options.llmSettings?.glossary).toEqual([
+      { source: '先輩', target: 'sunbae', never_translate: false, enforce: true },
+    ]);
+
+    mockedChunks.mockClear();
+    useImageCollectionStore.setState({ images: chapteredImages });
+    await runProcess();
+
+    expect(mockedChunks).toHaveBeenCalledTimes(2);
+    expect(mockedChunks.mock.calls[0]?.[0].options.llmSettings?.glossary).toEqual([
+      { source: '先輩', target: 'sunbae', never_translate: false, enforce: true },
+    ]);
+    expect(mockedChunks.mock.calls[1]?.[0].options.llmSettings?.glossary).toEqual([
+      { source: '先輩', target: 'senpai', never_translate: false, enforce: true },
+    ]);
+  });
+
   it('keeps the next chapter running after one chapter fails', async () => {
     mockedChunks.mockImplementation(async (input) => {
       if (input.images[0]?.id === 'img-0') {

@@ -41,11 +41,24 @@ def _compile_regex_fragment(raw: str) -> str | None:
         return None
 
 
+def _is_cjk_char(char: str) -> bool:
+    code = ord(char)
+    return (
+        0x3040 <= code <= 0x30FF
+        or 0x3400 <= code <= 0x4DBF
+        or 0x4E00 <= code <= 0x9FFF
+        or 0xF900 <= code <= 0xFAFF
+        or 0xFF66 <= code <= 0xFF9F
+    )
+
+
 def _literal_term_fragment(term: str) -> str:
     escaped = r"\s+".join(re.escape(word) for word in term.split())
     if any("가" <= char <= "힣" for char in term):
         return rf"(?<!\w){escaped}(?=$|\W|{_KOREAN_SUFFIX.pattern})"
-    return rf"(?<!\w){escaped}(?!\w)"
+    left = "" if _is_cjk_char(term[0]) else r"(?<!\w)"
+    right = "" if _is_cjk_char(term[-1]) else r"(?!\w)"
+    return f"{left}{escaped}{right}"
 
 
 def build_term_pattern(

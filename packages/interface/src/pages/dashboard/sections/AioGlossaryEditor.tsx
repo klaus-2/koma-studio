@@ -3,11 +3,11 @@ import { memo, useState } from 'react';
 import { useI18n } from '@/i18n';
 import { aioPanelClasses } from './AioRightPanel.skin';
 import { clampGlossary, type GlossaryTerm } from '../../../utils/glossary';
+import { GlossaryTermRow } from './GlossaryTermRow';
 import {
-  GlossaryTermRow,
   glossaryTermsEqual,
   type GlossaryDraftRow,
-} from './GlossaryTermRow';
+} from './glossaryTermDraft';
 
 interface AioGlossaryEditorProps {
   glossary: GlossaryTerm[];

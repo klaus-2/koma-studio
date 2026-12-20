@@ -10,11 +10,11 @@ import {
 import { useImageCollectionStore } from '../stores/image-collection-store';
 import { useWorksStore, type WorkRecord } from '../stores/works-store';
 import { AioChecklistOption, aioPanelClasses } from './AioRightPanel.skin';
+import { GlossaryTermRow } from './GlossaryTermRow';
 import {
-  GlossaryTermRow,
   glossaryTermsEqual,
   type GlossaryDraftRow,
-} from './GlossaryTermRow';
+} from './glossaryTermDraft';
 
 interface WorkGlossaryEditorProps {
   noir: boolean;

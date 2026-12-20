@@ -114,6 +114,29 @@ class MaskPlanTests(unittest.TestCase):
         self.assertEqual(segment.run_texts, ("왔다",))
         self.assertEqual(reassemble_masked(segment.steps, ["came"]), "선배가 came")
 
+    def test_cjk_terms_match_inside_japanese_prose_while_latin_keeps_word_boundaries(self) -> None:
+        jp_segment = _plan(
+            "先輩が来た。山田さん。",
+            ["先輩", "山田"],
+            replacements={"先輩": "senpai", "山田": "Yamada"},
+        )
+        self.assertEqual(jp_segment.run_texts, ("が来た。", "さん。"))
+        self.assertEqual(
+            reassemble_masked(jp_segment.steps, [" arrived. ", "-san."]),
+            "senpai arrived. Yamada-san.",
+        )
+
+        latin_segment = _plan(
+            "category cat",
+            ["cat"],
+            replacements={"cat": "feline"},
+        )
+        self.assertEqual(latin_segment.run_texts, ("category",))
+        self.assertEqual(
+            reassemble_masked(latin_segment.steps, ["category"]),
+            "category feline",
+        )
+
 
 class _FakeLocalEngine(LocalTranslatorBase):
     key = "fake_local"
