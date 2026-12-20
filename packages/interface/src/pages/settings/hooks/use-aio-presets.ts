@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import type { useI18n } from '../../../i18n';
 import { useModelManager } from '../../../hooks/useModelManager';
-import { SOURCE_LANGUAGE_OPTIONS } from '../../../models/aioStageCatalog';
+import { DEFAULT_SOURCE_LANGUAGE, DEFAULT_TARGET_LANGUAGE, parseAioLanguage } from '../../../models/aioStageCatalog.data';
 import type {
   AioLanguageModelPreset,
   AioModelPresetStateV2,
@@ -39,8 +39,8 @@ export interface UseAioPresetsArgs {
 
 export const useAioPresets = ({ t, userId }: UseAioPresetsArgs) => {
   const { state: modelManagerState } = useModelManager({
-    sourceLanguage: SOURCE_LANGUAGE_OPTIONS[0]?.value ?? "ja",
-    targetLanguage: "pt-br",
+    sourceLanguage: DEFAULT_SOURCE_LANGUAGE,
+    targetLanguage: DEFAULT_TARGET_LANGUAGE,
   });
 
   const [presetState, setPresetState] = useState<AioModelPresetStateV2>(() => loadPresetState());
@@ -100,7 +100,7 @@ export const useAioPresets = ({ t, userId }: UseAioPresetsArgs) => {
   }, []);
 
   const openCreatePresetForm = useCallback(() => {
-    const sourceLanguage = normalizeLanguageCode(presetLanguageOptions[0]?.value ?? SOURCE_LANGUAGE_OPTIONS[0]?.value ?? "ja");
+    const sourceLanguage = DEFAULT_SOURCE_LANGUAGE;
     const stageCatalog = getSelectableStageCatalog(sourceLanguage);
     setPresetError(null);
     setPresetFeedback(null);
@@ -122,7 +122,6 @@ export const useAioPresets = ({ t, userId }: UseAioPresetsArgs) => {
     getSelectableStageCatalog,
     loadPresetCatalogForLanguage,
     mergePresetCatalogWithCustomOptions,
-    presetLanguageOptions,
   ]);
 
   const openEditPresetForm = useCallback((preset: AioLanguageModelPreset) => {
@@ -159,7 +158,7 @@ export const useAioPresets = ({ t, userId }: UseAioPresetsArgs) => {
   ]);
 
   const handlePresetSourceLanguageChange = useCallback((sourceLanguage: string) => {
-    const normalizedLanguage = normalizeLanguageCode(sourceLanguage);
+    const normalizedLanguage = parseAioLanguage(sourceLanguage) ?? DEFAULT_SOURCE_LANGUAGE;
     const stageCatalog = getSelectableStageCatalog(normalizedLanguage);
     setPresetForm((prev) => {
       if (!prev) return prev;
@@ -196,7 +195,11 @@ export const useAioPresets = ({ t, userId }: UseAioPresetsArgs) => {
       return;
     }
 
-    const normalizedLanguage = normalizeLanguageCode(presetForm.sourceLanguage);
+    const normalizedLanguage = parseAioLanguage(presetForm.sourceLanguage);
+    if (!normalizedLanguage) {
+      setPresetError(t("settings.presets.aio.error"));
+      return;
+    }
     const stageCatalog = getSelectableStageCatalog(normalizedLanguage);
     const normalizedSelection = sanitizeStageSelection(presetForm.stageModels, stageCatalog);
     const missingStage = AIO_STAGE_KEYS.find((stageKey) => !normalizedSelection[stageKey]);
@@ -204,8 +207,8 @@ export const useAioPresets = ({ t, userId }: UseAioPresetsArgs) => {
       setPresetError(t("settings.presets.aio.error"));
       return;
     }
-    let nextState = presetState;
-    let presetId: string | null = null;
+    let nextState: AioModelPresetStateV2;
+    let presetId: string;
 
     if (presetForm.presetId) {
       const updated = updateAioPreset(

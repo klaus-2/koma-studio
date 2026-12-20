@@ -1,5 +1,40 @@
 export type ModelSpeedRating = "fast" | "ok" | "good" | "excellent";
 
+export type ModelQualityRating = "excellent" | "good" | "ok" | "bad";
+
+export type ModelBenchmarkScope =
+  | "detectText"
+  | "recognizeText"
+  | "translation"
+  | "segmentText"
+  | "cleanImage";
+
+export type ModelBenchmarkReviewStatus =
+  | "verified"
+  | "pending_human_review"
+  | "unreviewed"
+  | "not_applicable";
+
+export type ModelQualityEvidence =
+  | {
+      readonly state: "measured";
+      readonly stage: ModelBenchmarkScope;
+      readonly rating: ModelQualityRating;
+      readonly score: number;
+      readonly coveredPages: number;
+      readonly failedPages?: number;
+      readonly coveredLanguages: readonly string[];
+      readonly profile: string;
+      readonly reviewStatus: ModelBenchmarkReviewStatus;
+      readonly caveat?: string;
+    }
+  | {
+      readonly state: "untested";
+      readonly stage?: ModelBenchmarkScope;
+      readonly reason: string;
+      readonly reviewStatus?: ModelBenchmarkReviewStatus;
+    };
+
 export type AioLocalModelStage =
   | "translation"
   | "detectText"

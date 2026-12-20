@@ -1,3 +1,5 @@
+import { parseAioLanguage } from '@/models/aioStageCatalog.data';
+
 export type AioStageKey =
   | 'detectText'
   | 'recognizeText'
@@ -107,12 +109,13 @@ const parsePreset = (value: unknown): AioLanguageModelPreset => {
     return invalid('Invalid AIO preset.');
   }
 
-  const { id, name, description, sourceLanguage, createdAt, updatedAt } = value;
+  const { id, name, description, createdAt, updatedAt } = value;
+  const sourceLanguage = parseAioLanguage(value.sourceLanguage);
   if (
     !isNonEmptyString(id) ||
     !isNonEmptyString(name) ||
     typeof description !== 'string' ||
-    !isNonEmptyString(sourceLanguage) ||
+    !sourceLanguage ||
     typeof createdAt !== 'number' ||
     !Number.isInteger(createdAt) ||
     createdAt < 0 ||
@@ -127,7 +130,7 @@ const parsePreset = (value: unknown): AioLanguageModelPreset => {
     id: id.trim(),
     name: name.trim(),
     description,
-    sourceLanguage: sourceLanguage.trim(),
+    sourceLanguage,
     stageModels: parseStageSelection(value.stageModels),
     createdAt,
     updatedAt,
@@ -158,14 +161,15 @@ const parsePresetState = (value: unknown): AioModelPresetStateV2 => {
   for (const [language, presetId] of Object.entries(
     value.activePresetBySourceLanguage,
   )) {
-    if (!isNonEmptyString(language) || !isNonEmptyString(presetId)) {
+    const code = parseAioLanguage(language);
+    if (!code || !isNonEmptyString(presetId)) {
       return invalid('Invalid active preset entry.');
     }
     const preset = presetsById.get(presetId);
-    if (!preset || preset.sourceLanguage !== language) {
+    if (!preset || preset.sourceLanguage !== code) {
       return invalid('The active preset must belong to the source language.');
     }
-    activePresetBySourceLanguage[language] = presetId;
+    activePresetBySourceLanguage[code] = presetId;
   }
 
   return { version: 2, presets, activePresetBySourceLanguage };
@@ -179,7 +183,8 @@ const parseCreateInput = (value: unknown): CreateAioPresetInput => {
     return invalid('Invalid preset input.');
   }
 
-  if (!isNonEmptyString(value.name) || !isNonEmptyString(value.sourceLanguage)) {
+  const sourceLanguage = parseAioLanguage(value.sourceLanguage);
+  if (!isNonEmptyString(value.name) || !sourceLanguage) {
     return invalid('A preset needs a name and a source language.');
   }
   if (value.description !== undefined && typeof value.description !== 'string') {
@@ -191,7 +196,7 @@ const parseCreateInput = (value: unknown): CreateAioPresetInput => {
     ...(typeof value.description === 'string'
       ? { description: value.description }
       : {}),
-    sourceLanguage: value.sourceLanguage.trim(),
+    sourceLanguage,
     stageModels: parseStageSelection(value.stageModels),
   };
 };
@@ -216,10 +221,11 @@ const parseUpdateInput = (value: unknown): UpdateAioPresetInput => {
     update.description = value.description;
   }
   if (value.sourceLanguage !== undefined) {
-    if (!isNonEmptyString(value.sourceLanguage)) {
+    const sourceLanguage = parseAioLanguage(value.sourceLanguage);
+    if (!sourceLanguage) {
       return invalid('Invalid preset source language.');
     }
-    update.sourceLanguage = value.sourceLanguage.trim();
+    update.sourceLanguage = sourceLanguage;
   }
   if (value.stageModels !== undefined) {
     if (!isRecord(value.stageModels)) {

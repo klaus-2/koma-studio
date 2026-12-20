@@ -408,7 +408,7 @@ export default function CleanerToolsPanelClassic({
                 max={50}
                 step={1}
                 onChange={setAioMaskDilation}
-                resetVal={5}
+                resetVal={3}
               />
 
               <div className="koma-hd-strategy">

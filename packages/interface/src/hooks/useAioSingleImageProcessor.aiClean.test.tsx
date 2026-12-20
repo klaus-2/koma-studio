@@ -66,11 +66,20 @@ vi.mock('../utils/dashboard.utils', () => ({
 }));
 
 import {
+  getAioStageReadiness,
+  resolveUpstreamRegions,
   runCleanImageAiStage,
   runCleanImageStage,
+  runDetectTextStage,
   runGetTranslationsStage,
+  runRecognizeTextStage,
   runSegmentTextStage,
 } from '../aio-stages';
+import {
+  getAioStageReadiness as realGetAioStageReadiness,
+  resolveUpstreamRegions as realResolveUpstreamRegions,
+} from '../aio-stages/upstreamRegions';
+import type { AioTextRegion } from '../types/dashboard.types';
 
 const PNG_BLOB = new Blob(['png'], { type: 'image/png' });
 const LOCAL_API_URL = 'http://127.0.0.1:8765';
@@ -226,5 +235,108 @@ describe('useAioSingleImageProcessor AI Clean branch', () => {
       expect.anything(),
       expect.objectContaining({ stageLabel: expect.any(String) }),
     );
+  });
+});
+
+describe('useAioSingleImageProcessor hibi_global discovery', () => {
+  const discoveredRegion: AioTextRegion = {
+    id: 'g1',
+    bbox: [10, 12, 70, 42],
+    score: 0.94,
+    source: 'model',
+    modelKey: 'hibi_global',
+    ocrModelKey: 'hibi_global',
+    recognizedText: '発見',
+  };
+
+  beforeEach(() => {
+    vi.mocked(getAioStageReadiness).mockImplementation(realGetAioStageReadiness);
+    vi.mocked(resolveUpstreamRegions).mockImplementation(realResolveUpstreamRegions);
+    vi.mocked(runDetectTextStage).mockReset();
+    vi.mocked(runRecognizeTextStage).mockReset();
+    vi.mocked(runGetTranslationsStage).mockReset();
+    vi.mocked(runDetectTextStage).mockResolvedValue({
+      value: [],
+      response: new Response(null),
+      notice: null,
+    });
+    vi.mocked(runRecognizeTextStage).mockResolvedValue({
+      value: [discoveredRegion],
+      response: new Response(null),
+      notice: null,
+    });
+    vi.mocked(runGetTranslationsStage).mockResolvedValue({
+      value: [{ ...discoveredRegion, translatedText: 'Discovered' }],
+      response: new Response(null),
+      notice: null,
+    });
+  });
+
+  it('discovers regions via hibi_global on empty detect and forwards them to translation', async () => {
+    const { result } = renderProcessor();
+
+    const processed = await result.current(image, 0, {
+      ...baseRunConfig,
+      sourceLanguage: 'auto',
+      ocrSelectionKey: 'hibi_global',
+      aioSteps: {
+        recognizeText: true,
+        getTranslations: true,
+        segmentText: false,
+        cleanImage: false,
+        render: false,
+      },
+      cleanViaAi: false,
+      cleanAiModelKey: '',
+      cleanAiInstructions: '',
+      cleanAiCustomProfile: null,
+    } satisfies RunConfig);
+
+    expect(runRecognizeTextStage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelKey: 'hibi_global',
+        sourceLanguage: 'auto',
+        regions: [],
+        minRegionSize: 64,
+      }),
+      expect.any(Object),
+      expect.any(Object),
+    );
+    expect(runGetTranslationsStage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        regions: [discoveredRegion],
+      }),
+      expect.any(Object),
+      expect.any(Object),
+    );
+    expect(processed.detectDetections).toEqual([]);
+    expect(processed.ocrDetections).toEqual([discoveredRegion]);
+    expect(processed.translationDetections[0]?.translatedText).toBe('Discovered');
+  });
+
+  it('skips recognizeText and translation on empty detect for conventional local OCR', async () => {
+    const { result } = renderProcessor();
+
+    const processed = await result.current(image, 0, {
+      ...baseRunConfig,
+      sourceLanguage: 'ja',
+      ocrSelectionKey: 'manga_ocr',
+      aioSteps: {
+        recognizeText: true,
+        getTranslations: true,
+        segmentText: false,
+        cleanImage: false,
+        render: false,
+      },
+      cleanViaAi: false,
+      cleanAiModelKey: '',
+      cleanAiInstructions: '',
+      cleanAiCustomProfile: null,
+    } satisfies RunConfig);
+
+    expect(runRecognizeTextStage).not.toHaveBeenCalled();
+    expect(runGetTranslationsStage).not.toHaveBeenCalled();
+    expect(processed.ocrDetections).toEqual([]);
+    expect(processed.translationDetections).toEqual([]);
   });
 });

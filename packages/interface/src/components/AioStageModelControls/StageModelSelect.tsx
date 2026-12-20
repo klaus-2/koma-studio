@@ -2,6 +2,8 @@ import { memo, type ReactNode } from "react";
 import { HardDrive, ShieldAlert } from "lucide-react";
 
 import { useI18n } from "../../i18n";
+import { ModelQualityBadge } from "../ModelManagerModal/ModelQualityBadge";
+import type { AioStageKey } from "../../types/aioModelPresets";
 import type { StageModelRefusalDetail } from "../../aio-stages/transport";
 import FieldInfoTooltip from "../dashboard/FieldInfoTooltip";
 import type { AioStageModelOption } from "./types";
@@ -12,6 +14,7 @@ export type StageModelHint = "device" | "languages" | "useCase" | "status";
 
 export interface StageModelSelectProps {
   label: string;
+  stage?: AioStageKey;
   labelTooltip?: { content: string; ariaLabel: string };
   value: string;
   options: AioStageModelOption[];
@@ -47,6 +50,7 @@ export const STAGE_HINTS_CLEAN: readonly StageModelHint[] = ["useCase", "status"
  */
 const StageModelSelectBase = ({
   label,
+  stage,
   labelTooltip,
   value,
   options,
@@ -61,7 +65,7 @@ const StageModelSelectBase = ({
   onUseDefaultModel,
   children,
 }: StageModelSelectProps) => {
-  const { t } = useI18n();
+  const { t, translateDynamic } = useI18n();
   const tokens = useStageControlTokens();
   const selectedValue = options.some((option) => option.key === value) ? value : "";
   const aboveHardware =
@@ -124,13 +128,22 @@ const StageModelSelectBase = ({
       ) : null}
       {hints.includes("useCase") ? (
         <p className="koma-field__hint">
-          {selectedModel?.use_case ?? t("aio.model.noDescription")}
+          {selectedModel?.use_case
+            ? translateDynamic(selectedModel.use_case)
+            : t("aio.model.noDescription")}
         </p>
       ) : null}
       {hints.includes("status") && statusText ? (
         <p className="koma-field__hint">
           {t("aio.model.localStatus", { value: statusText })}
         </p>
+      ) : null}
+      {selectedModel ? (
+        <ModelQualityBadge
+          modelKey={selectedModel.key}
+          stage={stage}
+          classNameForRating={tokens.qualityBadgeClass}
+        />
       ) : null}
       {aboveHardware ? (
         <p className={styles.vramWarning} role="status">

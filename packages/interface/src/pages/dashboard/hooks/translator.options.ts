@@ -71,10 +71,9 @@ export function useTranslatorSfxOptions({
     return modelSupportsLanguage(modelDefinition, srcLang, tgtLang);
   }, [selectedTranslationModelState, srcLang, tgtLang]);
   const filteredTranslatorOcrStageOptions = useMemo(() => {
-    const compatible = aioStageOptions.recognizeText.filter((option) =>
+    return aioStageOptions.recognizeText.filter((option) =>
       ocrModelSupportsLanguage(option, srcLang),
     );
-    return compatible.length > 0 ? compatible : aioStageOptions.recognizeText;
   }, [aioStageOptions.recognizeText, srcLang]);
   const translatorOcrStageOptionsForSelect = useMemo(() => {
     const selectedKey = aioStageSelection.recognizeText;

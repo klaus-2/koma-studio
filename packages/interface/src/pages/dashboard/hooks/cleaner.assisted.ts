@@ -6,6 +6,10 @@ import {
 import { useLlmProvidersStore } from '../stores/llm-providers-store';
 import { getAioStageLabels } from '../../../constants/dashboard.constants';
 import {
+  isHibiGlobalOcrModelKey,
+  ocrStageOptionSupportsLanguage,
+} from '../../../models/aioStageCatalog';
+import {
   ensureStageModelReadiness,
   resolveUpstreamRegions,
   runCleanImageStage,
@@ -108,13 +112,17 @@ export async function runAssistedCleanerWorkflow(ctx: CleanerRunContext): Promis
     return;
   }
 
+  const ocrOption = getAioStageOption('recognizeText', selectedOcrKey);
   const ocrReadiness = ensureReady({
     stage: 'recognizeText',
     stageLabel: stageLabels.recognizeText,
     modelKey: selectedOcrKey,
-    catalog: stageCatalogOption(getAioStageOption('recognizeText', selectedOcrKey)),
+    catalog: stageCatalogOption(
+      ocrOption && ocrStageOptionSupportsLanguage(ocrOption, sourceLanguage) ? ocrOption : null,
+    ),
     modelEntries,
     customProfile: selectedCustomOcrProfile,
+    languages: { source: sourceLanguage },
     t,
   });
   if (!ocrReadiness) {
@@ -214,7 +222,7 @@ export async function runAssistedCleanerWorkflow(ctx: CleanerRunContext): Promis
 
           let enrichedDetections = cloneAioRegions(detectDetections, cloneRenderStyle);
 
-          if (detectDetections.length > 0) {
+          if (detectDetections.length > 0 || isHibiGlobalOcrModelKey(selectedOcrKey)) {
             session.assertNotAborted();
             const ocrDone = await runRecognizeTextStage(
               {
@@ -222,8 +230,10 @@ export async function runAssistedCleanerWorkflow(ctx: CleanerRunContext): Promis
                 modelKey: selectedOcrKey,
                 sourceLanguage,
                 regions: detectDetections,
+                minRegionSize,
+                useCloudOcr: ocrReadiness.useCloud,
                 llmSettings: useLlmSettingsForOcr ? useLlmProvidersStore.getState().llmSettings : null,
-                customProfile: useLlmSettingsForOcr ? ocrReadiness.customProfile : null,
+                customProfile: ocrReadiness.customProfile,
               },
               stageRuntime,
               {
@@ -300,7 +310,7 @@ export async function runAssistedCleanerWorkflow(ctx: CleanerRunContext): Promis
             blob,
             baseImageDataUrl: registerManagedBlobUrl(blob),
             regions: cloneAioRegions(segmentDetections, cloneRenderStyle),
-            detectCount: detectDetections.length,
+            detectCount: detectDetections.length > 0 ? detectDetections.length : enrichedDetections.length,
             ocrCount: enrichedDetections.filter((region) => (region.recognizedText ?? '').trim().length > 0).length,
             segmentedCount: segmentDetections.filter((region) => (
               (region.mergedSegmentBoxes?.length ?? region.segmentBoxes?.length ?? 0) > 0

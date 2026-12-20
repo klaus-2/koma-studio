@@ -2,15 +2,27 @@ import type { TranslationModel } from "./types";
 
 const SOTA_REGISTRY_VERSION = "1.0.0";
 
-const HUNYUAN_TARGET_LANGUAGES = [
-  "zh", "zh-cn", "zh-tw", "en", "fr", "pt", "pt-br", "es", "ja", "tr",
-  "ru", "ar", "fa", "ko", "th", "it", "de", "vi", "ms", "id", "tl", "hi",
-  "pl", "nl", "cs", "uk",
+export const HUNYUAN_LANGUAGES = [
+  "ar", "bn", "bo", "cs", "de", "en", "es", "fa", "fr", "gu", "he", "hi",
+  "id", "it", "ja", "kk", "km", "ko", "mn", "mr", "ms", "my", "nl", "pl",
+  "pt", "pt-br", "ru", "ta", "te", "th", "tl", "tr", "ug", "uk", "ur", "vi",
+  "yue", "zh", "zh-cn", "zh-tw",
+];
+
+const SOTA_MULTILINGUAL_LANGUAGES = [
+  ...HUNYUAN_LANGUAGES, "hu", "fi", "sv", "no", "da", "ro", "el",
+];
+
+const INDEX_LANGUAGES = [
+  "ar", "bg", "cs", "da", "de", "el", "en", "es", "fa", "fi", "fr", "hi",
+  "hu", "id", "it", "ja", "ko", "ms", "nl", "no", "pl", "pt", "pt-br", "ro",
+  "ru", "sk", "sv", "th", "tr", "uk", "vi", "zh", "zh-cn", "zh-tw",
 ];
 
 const EUROLLM_LANGUAGES = [
-  "en", "pt", "pt-br", "es", "fr", "de", "it", "nl", "pl", "ru",
-  "uk", "cs", "tr", "hu", "fi", "ja", "zh", "zh-cn", "zh-tw", "ko", "ar",
+  "ar", "cs", "da", "de", "el", "en", "es", "fi", "fr", "hu", "it", "ja",
+  "ko", "nl", "no", "pl", "pt", "pt-br", "ro", "ru", "sv", "tr", "uk", "zh",
+  "zh-cn", "zh-tw",
 ];
 
 export const SOTA_GGUF_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
@@ -20,8 +32,8 @@ export const SOTA_GGUF_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     description: "model.hy_mt3_1_8b.description",
     version: SOTA_REGISTRY_VERSION,
     stage: "translation",
-    sourceLanguages: HUNYUAN_TARGET_LANGUAGES,
-    targetLanguages: HUNYUAN_TARGET_LANGUAGES,
+    sourceLanguages: HUNYUAN_LANGUAGES,
+    targetLanguages: HUNYUAN_LANGUAGES,
     requirements: {
       gpu: false,
       vramMin: "0",
@@ -41,13 +53,39 @@ export const SOTA_GGUF_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     tooltipKey: "model.tooltip.hy_mt3_1_8b",
   },
   {
+    id: "index_translate_9b",
+    name: "Index-Translate 9B (Q4_K_M)",
+    description: "model.index_translate_9b.description",
+    version: SOTA_REGISTRY_VERSION,
+    stage: "translation",
+    sourceLanguages: ["auto", ...INDEX_LANGUAGES],
+    targetLanguages: INDEX_LANGUAGES,
+    requirements: {
+      gpu: false,
+      vramMin: "0",
+      ramMin: "12GB RAM",
+      diskSpace: "5.38GB",
+    },
+    minVramGb: 8,
+    speed: "ok",
+    downloadUrl: "https://huggingface.co/IndexTeam/Index-Translate-9B-GGUF/resolve/645939fbab839a656f1bc39975a872bc8ad749f8/Index-Translate-9B.Q4_K_M.gguf",
+    checksumSHA256: "9cc6758b0007f4cbf42ea3400768cbff91ae74ef8d640e467158348426d33713",
+    fileSize: "5.38GB",
+    installStrategy: "backend_managed",
+    runtimeFamily: "gguf",
+    backendInstallEndpoint: "/models/install",
+    docsUrl: "https://huggingface.co/IndexTeam/Index-Translate-9B-GGUF",
+    licenseNotes: "Apache-2.0. Official IndexTeam Q4_K_M GGUF.",
+    tooltipKey: "model.tooltip.index_translate_9b",
+  },
+  {
     id: "hy_mt3_7b",
     name: "Hy-MT3 7B (GGUF)",
     description: "model.hy_mt3_7b.description",
     version: SOTA_REGISTRY_VERSION,
     stage: "translation",
-    sourceLanguages: HUNYUAN_TARGET_LANGUAGES,
-    targetLanguages: HUNYUAN_TARGET_LANGUAGES,
+    sourceLanguages: HUNYUAN_LANGUAGES,
+    targetLanguages: HUNYUAN_LANGUAGES,
     requirements: {
       gpu: true,
       vramMin: "6GB",
@@ -73,8 +111,8 @@ export const SOTA_GGUF_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     description: "model.hy_mt3_30b_a3b.description",
     version: SOTA_REGISTRY_VERSION,
     stage: "translation",
-    sourceLanguages: HUNYUAN_TARGET_LANGUAGES,
-    targetLanguages: HUNYUAN_TARGET_LANGUAGES,
+    sourceLanguages: HUNYUAN_LANGUAGES,
+    targetLanguages: HUNYUAN_LANGUAGES,
     requirements: {
       gpu: true,
       vramMin: "8GB",
@@ -99,8 +137,8 @@ export const SOTA_GGUF_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     description: "model.gemma4_e4b_mt.description",
     version: SOTA_REGISTRY_VERSION,
     stage: "translation",
-    sourceLanguages: ["*"],
-    targetLanguages: ["*"],
+    sourceLanguages: SOTA_MULTILINGUAL_LANGUAGES,
+    targetLanguages: SOTA_MULTILINGUAL_LANGUAGES,
     requirements: {
       gpu: true,
       vramMin: "8GB",
@@ -125,8 +163,8 @@ export const SOTA_GGUF_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     description: "model.gemma4_12b_mt.description",
     version: SOTA_REGISTRY_VERSION,
     stage: "translation",
-    sourceLanguages: ["*"],
-    targetLanguages: ["*"],
+    sourceLanguages: SOTA_MULTILINGUAL_LANGUAGES,
+    targetLanguages: SOTA_MULTILINGUAL_LANGUAGES,
     requirements: {
       gpu: true,
       vramMin: "10GB",
@@ -151,8 +189,8 @@ export const SOTA_GGUF_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     description: "model.gemma4_26b_a4b_mt.description",
     version: SOTA_REGISTRY_VERSION,
     stage: "translation",
-    sourceLanguages: ["*"],
-    targetLanguages: ["*"],
+    sourceLanguages: SOTA_MULTILINGUAL_LANGUAGES,
+    targetLanguages: SOTA_MULTILINGUAL_LANGUAGES,
     requirements: {
       gpu: true,
       vramMin: "8GB",
@@ -177,8 +215,8 @@ export const SOTA_GGUF_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     description: "model.qwen3_8b_mt.description",
     version: SOTA_REGISTRY_VERSION,
     stage: "translation",
-    sourceLanguages: ["*"],
-    targetLanguages: ["*"],
+    sourceLanguages: SOTA_MULTILINGUAL_LANGUAGES,
+    targetLanguages: SOTA_MULTILINGUAL_LANGUAGES,
     requirements: {
       gpu: true,
       vramMin: "6GB",
@@ -229,8 +267,8 @@ export const SOTA_GGUF_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     description: "model.translategemma_4b.description",
     version: SOTA_REGISTRY_VERSION,
     stage: "translation",
-    sourceLanguages: ["*"],
-    targetLanguages: ["*"],
+    sourceLanguages: SOTA_MULTILINGUAL_LANGUAGES,
+    targetLanguages: SOTA_MULTILINGUAL_LANGUAGES,
     requirements: {
       gpu: true,
       vramMin: "6GB",
@@ -255,8 +293,8 @@ export const SOTA_GGUF_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     description: "model.hunyuan_mt_chimera_7b.description",
     version: SOTA_REGISTRY_VERSION,
     stage: "translation",
-    sourceLanguages: HUNYUAN_TARGET_LANGUAGES,
-    targetLanguages: HUNYUAN_TARGET_LANGUAGES,
+    sourceLanguages: HUNYUAN_LANGUAGES,
+    targetLanguages: HUNYUAN_LANGUAGES,
     requirements: {
       gpu: true,
       vramMin: "6GB",

@@ -32,6 +32,11 @@ export const CLOUD_TRANSLATION_MODEL_SLUGS = new Set([
   "z_ai_glm_4_5v",
 ]);
 
+export const HIBI_REMOTE_OCR_MODEL_SLUGS = new Set([
+  "hibi_ocr_space",
+  "hibi_google_lens",
+]);
+
 export const CLOUD_OCR_MODEL_SLUGS = new Set([
   "gpt_4o",
   "gpt_4_1_mini",
@@ -47,6 +52,7 @@ export const CLOUD_OCR_MODEL_SLUGS = new Set([
   "grok_2_vision_ocr",
   "z_ai_glm_4_5v",
   "z_ai_glm_4_5v_ocr",
+  ...HIBI_REMOTE_OCR_MODEL_SLUGS,
 ]);
 
 export const OCR_MODELS_WITH_LLM_SETTINGS = new Set([
@@ -114,4 +120,13 @@ export const resolveCleanProtocolForApiBase = (apiBase: string): CleanProtocol =
   }
 
   return "auto";
+};
+
+export const isRemoteHibiOcrModelKey = (value: string): boolean => {
+  const slug = value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return HIBI_REMOTE_OCR_MODEL_SLUGS.has(slug);
 };

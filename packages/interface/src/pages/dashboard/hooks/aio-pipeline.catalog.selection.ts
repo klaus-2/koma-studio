@@ -3,6 +3,8 @@ import { useCallback } from 'react';
 import { AIO_STAGE_LABEL_KEYS } from '@/constants/dashboard.constants';
 import { useI18n } from '@/i18n';
 import {
+  isHibiGlobalAvailable,
+  isHibiGlobalOcrModelKey,
   isInstalledLocalModel,
   isStageOptionSelectable,
   ocrStageOptionSupportsLanguage,
@@ -219,6 +221,16 @@ export function useAioModelSelection({
       }
 
       if (!isStageOptionSelectable(option, modelEntries)) {
+        if (isHibiGlobalOcrModelKey(modelKey)) {
+          setStatusMessage(t('aioExec.installHibiGlobalOcr'));
+          openModelManagerForStage('recognizeText', {
+            focusedModelId: resolveLocalModelFocusForStage('recognizeText', modelKey),
+            ...(sourceLanguage && sourceLanguage !== 'auto'
+              ? { language: sourceLanguage }
+              : {}),
+          });
+          return;
+        }
         setStatusMessage(
           t('aioModel.status.requiresConfig', { name: option.name }),
         );
@@ -231,6 +243,8 @@ export function useAioModelSelection({
       commitSelection,
       getAioStageOption,
       modelEntries,
+      openModelManagerForStage,
+      resolveLocalModelFocusForStage,
       selectAioLocalStageModel,
       setStatusMessage,
       t,
@@ -244,8 +258,16 @@ export function useAioModelSelection({
     [commitSelection],
   );
 
+  const sourceLanguage = useAioPipelineStore((state) => state.aioSrcLang);
+
   const getLocalStageStatusText = useCallback(
     (modelKey: string): string | null => {
+      if (isHibiGlobalOcrModelKey(modelKey)) {
+        return isHibiGlobalAvailable(modelEntries, sourceLanguage)
+          ? t('aioModel.status.hibiGlobalReady')
+          : t('aioModel.status.hibiGlobalNoEngines');
+      }
+
       const entry = modelEntries[modelKey];
       if (!entry) return null;
 
@@ -259,7 +281,7 @@ export function useAioModelSelection({
 
       return entry.status;
     },
-    [modelEntries, t],
+    [modelEntries, sourceLanguage, t],
   );
 
   return {

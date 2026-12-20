@@ -1,8 +1,9 @@
 import type { GpuStagePreferences } from '@/hooks/useAioSingleImageProcessor';
 import {
-  SOURCE_LANGUAGE_OPTIONS,
-  TARGET_LANGUAGE_OPTIONS,
-} from '@/models/aioStageCatalog';
+  DEFAULT_SOURCE_LANGUAGE,
+  DEFAULT_TARGET_LANGUAGE,
+  parseAioLanguage,
+} from '@/models/aioStageCatalog.data';
 import { reportAioEvent } from '@/pages/dashboard/lib/aio-observability';
 import {
   aioModelPresetStateV2Schema,
@@ -17,6 +18,7 @@ export const AIO_TGT_LANG_STORAGE_KEY = 'koma-aio-tgt-lang';
 const GPU_STAGE_KEYS = [
   'detectText',
   'recognizeText',
+  'getTranslations',
   'segmentText',
   'cleanImage',
 ] as const;
@@ -32,6 +34,7 @@ const parseGpuStagePreferences = (
   const preferences = {} as GpuStagePreferences;
   for (const key of GPU_STAGE_KEYS) {
     const entry = record[key];
+    if (key === 'getTranslations' && entry === undefined) continue;
     if (entry !== undefined && typeof entry !== 'boolean') {
       return null;
     }
@@ -111,15 +114,10 @@ export function loadValidatedPresetState(): AioModelPresetStateV2 {
   };
 }
 
-const VALID_SOURCE_LANGUAGES = new Set(SOURCE_LANGUAGE_OPTIONS.map((o) => o.value));
-const VALID_TARGET_LANGUAGES = new Set(TARGET_LANGUAGE_OPTIONS.map((o) => o.value));
-
 export function loadStoredAioSrcLang(): string {
-  const saved = readAioStorage(AIO_SRC_LANG_STORAGE_KEY);
-  return saved !== null && VALID_SOURCE_LANGUAGES.has(saved) ? saved : 'ja';
+  return parseAioLanguage(readAioStorage(AIO_SRC_LANG_STORAGE_KEY)) ?? DEFAULT_SOURCE_LANGUAGE;
 }
 
 export function loadStoredAioTgtLang(): string {
-  const saved = readAioStorage(AIO_TGT_LANG_STORAGE_KEY);
-  return saved !== null && VALID_TARGET_LANGUAGES.has(saved) ? saved : 'pt-br';
+  return parseAioLanguage(readAioStorage(AIO_TGT_LANG_STORAGE_KEY)) ?? DEFAULT_TARGET_LANGUAGE;
 }

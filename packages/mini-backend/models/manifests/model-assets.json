@@ -141,6 +141,10 @@
       "endpoint": "/models/install",
       "strategy": "backend_managed"
     },
+    "index_translate_9b": {
+      "endpoint": "/models/install",
+      "strategy": "backend_managed"
+    },
     "instruct_pix2pix": {
       "endpoint": "/models/install",
       "strategy": "backend_managed"
@@ -1600,6 +1604,16 @@
         }
       ],
       "totalBytes": 5145531232
+    },
+    "index_translate_9b": {
+      "assets": [
+        {
+          "path": "Index-Translate-9B.Q4_K_M.gguf",
+          "sha256": "9cc6758b0007f4cbf42ea3400768cbff91ae74ef8d640e467158348426d33713",
+          "size": 5780090304
+        }
+      ],
+      "totalBytes": 5780090304
     },
     "instruct_pix2pix": {
       "assets": [

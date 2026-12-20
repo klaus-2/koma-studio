@@ -2,10 +2,12 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect } from 'react';
 
 import { desktopBridge } from '@/lib/desktop-bridge';
-import type {
-  AioDeviceInfo,
-  AioStageOption,
+import {
+  parseOcrServiceAvailability,
+  type AioDeviceInfo,
+  type AioStageOption,
 } from '@/models/aioStageCatalog';
+import { isMiniBackendRuntimeServing } from '@/utils/miniBackendRuntime';
 import { reportAioEvent } from '@/pages/dashboard/lib/aio-observability';
 import { useAioPipelineStore } from '@/pages/dashboard/stores/aio-pipeline-store';
 import { useImageCollectionStore } from '@/pages/dashboard/stores/image-collection-store';
@@ -107,6 +109,7 @@ export function useAioDeviceInfoSync(
   localApiUrl: string,
   deviceInfoSchema: AioDeviceInfoParser,
 ): void {
+  useAioOcrServiceAvailabilitySync(localApiUrl);
   const mode = useUiShellStore((state) => state.mode);
   const setDeviceInfo = useAioPipelineStore(
     (state) => state.setAioDeviceInfo,
@@ -146,6 +149,55 @@ export function useAioDeviceInfoSync(
       reportAioEvent('device-info-failed');
     }
   }, [mode, query.isError, query.errorUpdatedAt]);
+}
+
+let ocrServiceAvailabilityHydrated = false;
+
+export function useAioOcrServiceAvailabilitySync(localApiUrl: string): void {
+  const mode = useUiShellStore((state) => state.mode);
+  const runtimeServing = useAioPipelineStore(
+    (state) =>
+      state.aioMiniBackendRuntimeState !== null &&
+      isMiniBackendRuntimeServing(state.aioMiniBackendRuntimeState.status),
+  );
+
+  useEffect(() => {
+    if (
+      (mode !== 'aio' && mode !== 'cleaner' && mode !== 'translator') ||
+      ocrServiceAvailabilityHydrated
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const endpoint = new URL(
+          'ocr/models',
+          `${localApiUrl.replace(/\/+$/u, '')}/`,
+        ).toString();
+        const response = await fetch(endpoint);
+        if (!response.ok) {
+          return;
+        }
+        const payload: unknown = await response.json();
+        const availability = parseOcrServiceAvailability(payload);
+        if (cancelled || availability === null) {
+          return;
+        }
+        useAioPipelineStore
+          .getState()
+          .setAioOcrServiceAvailability(availability);
+        ocrServiceAvailabilityHydrated = true;
+      } catch {
+        // Keep static defaults (remote services unavailable until configured).
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [localApiUrl, mode, runtimeServing]);
 }
 
 interface UseAioStageSelectionFallbacksArgs {

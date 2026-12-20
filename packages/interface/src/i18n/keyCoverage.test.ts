@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { defaultMessages } from "@/i18n/messages";
 import type { TranslationCatalog } from "@/i18n/messages";
+import { AUTO_SOURCE_LANGUAGE_OPTIONS } from "@/models/aioStageCatalog.data";
 import { arMessages } from "@/i18n/langs/ar";
 import { deMessages } from "@/i18n/langs/de";
 import { enMessages } from "@/i18n/langs/en";
@@ -98,6 +99,14 @@ const usedKeys = ((): Set<string> => {
 })();
 
 describe("i18n key coverage", () => {
+  it.each(Object.entries(localeCatalogs))("localizes every pipeline language in %s", (_, catalog) => {
+    const missing = AUTO_SOURCE_LANGUAGE_OPTIONS.filter(({ label, value }) => {
+      const name = catalog[label]?.trim();
+      return !name || name === label || name === value;
+    });
+    expect(missing).toEqual([]);
+  });
+
   it("finds statically referenced translation keys", () => {
     expect(usedKeys.size).toBeGreaterThan(1000);
   });

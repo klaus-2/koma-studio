@@ -10,12 +10,11 @@ import sqlite3
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import Callable
 
-from core.config import (
-    LLMRequestSettings,
-    normalize_stage_model_key,
-)
+from core.config import GlossaryTerm, LLMRequestSettings, normalize_stage_model_key
+from core.languages import normalize_language_code
 from models.translation.base_translator import (
     BaseTranslator,
     TranslationInputRegion,
@@ -27,6 +26,8 @@ from models.translation.errors import (
 )
 from models.translation.factory import (
     DEFAULT_TRANSLATION_MODEL,
+    TRANSLATION_MODELS,
+    _model_language_support,
     get_translation_engine,
     is_local_translation_engine_key,
 )
@@ -36,6 +37,7 @@ from models.translation.fallback import (
     validate_translation_chain_keys,
 )
 from models.translation.local_base import LocalTranslatorBase
+from models.translation.index_translate import INDEX_KEY
 from models.translation.providers import (
     build_current_image_translation_context,
     build_request_scoped_custom_translation_engine,
@@ -90,6 +92,49 @@ class CachedTranslationRequest:
     custom_llm: dict[str, object] | None
     neighbor_context: str = ""
     bypass_cache: bool = False
+    # Optional per-region detected source languages (used ONLY when source_language == "auto").
+    region_source_languages: Mapping[str, str] = dataclasses.field(default_factory=dict)
+    prefer_cpu: bool = False
+
+
+def model_supports_translation_pair(
+    model_key: str, source_language: str, target_language: str
+) -> bool:
+    """Return True when ``model_key`` supports translating ``source -> target``."""
+    src = normalize_language_code(source_language, default="", allow_auto=False)
+    tgt = normalize_language_code(target_language, default="", allow_auto=False)
+    if not src or not tgt or src == tgt:
+        return False
+    canonical = normalize_stage_model_key("translation", model_key)
+    if _is_request_scoped(canonical):
+        return True
+    meta = TRANSLATION_MODELS.get(canonical)
+    if meta is None:
+        return True
+    src_langs, tgt_langs = _model_language_support(canonical, meta)
+    src_supported = "*" in src_langs or src in src_langs
+    tgt_supported = "*" in tgt_langs or tgt in tgt_langs
+    return src_supported and tgt_supported
+
+
+def resolve_region_source_language(
+    requested_source: str,
+    detected_language: str | None,
+    *,
+    target_language: str,
+    model_key: str,
+) -> str:
+    """Use per-region detected language ONLY in automatic source mode for supported pairs."""
+    if requested_source.strip().lower() != "auto":
+        return requested_source
+    if not detected_language:
+        return requested_source
+    normalized = normalize_language_code(detected_language, default="", allow_auto=False)
+    if not normalized:
+        return requested_source
+    if model_supports_translation_pair(model_key, normalized, target_language):
+        return normalized
+    return requested_source
 
 
 @dataclass(frozen=True, slots=True)
@@ -473,6 +518,7 @@ async def _translate_masked(
     extra_context: str,
     translation_notes_enabled: bool,
     translation_mode: str,
+    glossary: tuple[GlossaryTerm, ...] = (),
 ) -> list[TranslationTextResult]:
     global_regions: list[TranslationInputRegion] = []
     global_pos: dict[str, int] = {}
@@ -513,6 +559,7 @@ async def _translate_masked(
             extra_context=extra_context,
             translation_notes_enabled=translation_notes_enabled,
             translation_mode=translation_mode,
+            **({"glossary": glossary} if glossary else {}),
         )
         return {result.id: result for result in results if result.translated_text.strip()}
 
@@ -564,6 +611,8 @@ async def run_cached_translation(
     store: TranslationStore | None = None,
 ) -> CachedTranslationResult:
     resolve = resolve_engine if resolve_engine is not None else get_translation_engine
+    if request.prefer_cpu:
+        resolve = partial(resolve, prefer_cpu=True)
     pipeline_cache = cache if cache is not None else get_pipeline_cache()
     quota = quota_blocklist if quota_blocklist is not None else _TRANSLATION_QUOTA
     settings = request.settings
@@ -603,6 +652,8 @@ async def run_cached_translation(
         else (engine.key if engine is not None else (requested_key or DEFAULT_TRANSLATION_MODEL))
     )
     cache_key_model = requested_key or provisional_engine_key
+    if request.prefer_cpu and not request_scoped:
+        cache_key_model = f"cpu:{cache_key_model}"
     engine_key = provisional_engine_key
     custom_identity_hash = ""
     if request_scoped:
@@ -662,7 +713,15 @@ async def run_cached_translation(
             )
 
     tm_by_id: dict[str, TranslationRecord] = {}
-    if missing and settings.translation_memory_enabled and not request.bypass_cache:
+    index_has_glossary = engine_key == INDEX_KEY and any(
+        not term.never_translate for term in settings.glossary
+    )
+    if (
+        missing
+        and settings.translation_memory_enabled
+        and not request.bypass_cache
+        and not index_has_glossary
+    ):
         tm_by_id, missing = await _consult_translation_memory(
             memory_prefix=memory_prefix,
             request=request,
@@ -677,14 +736,18 @@ async def run_cached_translation(
                 extra={"blocks": len(tm_by_id), "model": engine_key},
             )
 
+    auto_source_mode = request.source_language.strip().lower() == "auto"
+    per_region_langs = request.region_source_languages if auto_source_mode else {}
     dedup_reps: list[TranslationSeed] = []
     dedup_members: dict[str, list[TranslationSeed]] = {}
-    rep_id_by_text: dict[str, str] = {}
+    rep_id_by_key: dict[tuple[str, str], str] = {}
     for seed in missing:
         normalized = normalize_source_text(seed["text"])
-        rep_id = rep_id_by_text.get(normalized)
+        seed_lang_hint = per_region_langs.get(seed["id"], "") if per_region_langs else ""
+        dedup_key = (seed_lang_hint, normalized)
+        rep_id = rep_id_by_key.get(dedup_key)
         if rep_id is None:
-            rep_id_by_text[normalized] = seed["id"]
+            rep_id_by_key[dedup_key] = seed["id"]
             dedup_members[seed["id"]] = [seed]
             dedup_reps.append(seed)
         else:
@@ -731,26 +794,47 @@ async def run_cached_translation(
             if isinstance(translator, LocalTranslatorBase)
             else enforced_masking_plans
         )
-        if masking_plans:
-            results = await _translate_masked(
-                translator,
-                masking_plans,
-                dedup_reps,
-                source_language=request.source_language,
-                target_language=request.target_language,
-                extra_context=effective_context,
-                translation_notes_enabled=settings.translation_notes_enabled,
-                translation_mode=request.translation_mode,
-            )
+        if per_region_langs:
+            grouped_reps: dict[str, list[TranslationSeed]] = {}
+            for seed in dedup_reps:
+                eff_src = resolve_region_source_language(
+                    request.source_language,
+                    per_region_langs.get(seed["id"]),
+                    target_language=request.target_language,
+                    model_key=translator.key,
+                )
+                grouped_reps.setdefault(eff_src, []).append(seed)
         else:
-            results = await translator.translate(
-                regions=[to_input_region(seed) for seed in dedup_reps],
-                source_language=request.source_language,
-                target_language=request.target_language,
-                extra_context=effective_context,
-                translation_notes_enabled=settings.translation_notes_enabled,
-                translation_mode=request.translation_mode,
-            )
+            grouped_reps = {request.source_language: dedup_reps}
+
+        results_by_id: dict[str, TranslationTextResult] = {}
+        glossary = settings.glossary if translator.key == INDEX_KEY else ()
+        for eff_src, grp_reps in grouped_reps.items():
+            if masking_plans:
+                grp_results = await _translate_masked(
+                    translator,
+                    masking_plans,
+                    grp_reps,
+                    source_language=eff_src,
+                    target_language=request.target_language,
+                    extra_context=effective_context,
+                    translation_notes_enabled=settings.translation_notes_enabled,
+                    translation_mode=request.translation_mode,
+                    glossary=glossary,
+                )
+            else:
+                grp_results = await translator.translate(
+                    regions=[to_input_region(seed) for seed in grp_reps],
+                    source_language=eff_src,
+                    target_language=request.target_language,
+                    extra_context=effective_context,
+                    translation_notes_enabled=settings.translation_notes_enabled,
+                    translation_mode=request.translation_mode,
+                    **({"glossary": glossary} if glossary else {}),
+                )
+            for item in grp_results:
+                results_by_id[item.id] = item
+        results = [results_by_id[seed["id"]] for seed in dedup_reps if seed["id"] in results_by_id]
         if any(seed["text"].strip() for seed in dedup_reps) and not any(
             item.translated_text.strip() for item in results
         ):
@@ -825,7 +909,12 @@ async def run_cached_translation(
                         nfkc_key=_translation_memory_key(
                             item.source_text, memory_prefix
                         ),
-                        src_lang=request.source_language,
+                        src_lang=resolve_region_source_language(
+                            request.source_language,
+                            per_region_langs.get(item.id),
+                            target_language=request.target_language,
+                            model_key=item.translator_model_key or engine_key,
+                        ),
                         tgt_lang=request.target_language,
                         translation=outcome.text,
                         model_key=item.translator_model_key or engine_key,

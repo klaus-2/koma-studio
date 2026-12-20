@@ -1,3 +1,4 @@
+import { parseAioLanguage } from "../models/aioStageCatalog.data";
 import {
   AIO_MODEL_PRESET_STORAGE_KEY,
   type AioLanguageModelPreset,
@@ -8,8 +9,11 @@ import {
   type UpdateAioPresetInput,
 } from "../types/aioModelPresets";
 import {
+  AIO_DEFAULT_PRESETS_REVISION,
+  AIO_DEFAULT_PRESETS_REVISION_STORAGE_KEY,
   AIO_DEFAULT_PRESETS_SEEDED_STORAGE_KEY,
   buildDefaultAioPresetState,
+  reconcileDefaultAioPresets,
   seedDefaultAioPresets,
 } from "./aioModelPresetDefaults";
 
@@ -73,7 +77,7 @@ const parsePreset = (value: unknown): AioLanguageModelPreset | null => {
 
   const id = sanitizeText(typeof value.id === "string" ? value.id : "");
   const name = sanitizeText(typeof value.name === "string" ? value.name : "");
-  const sourceLanguage = normalizeLanguage(typeof value.sourceLanguage === "string" ? value.sourceLanguage : "");
+  const sourceLanguage = parseAioLanguage(value.sourceLanguage);
   if (!id || !name || !sourceLanguage) {
     return null;
   }
@@ -110,15 +114,15 @@ const sanitizeState = (value: unknown): AioModelPresetStateV2 => {
   const presets = Array.isArray(value.presets)
     ? value.presets.map((preset) => parsePreset(preset)).filter((preset): preset is AioLanguageModelPreset => Boolean(preset))
     : [];
-  const presetsById = new Set(presets.map((preset) => preset.id));
+  const presetsById = new Map(presets.map((preset) => [preset.id, preset.sourceLanguage]));
 
   const activeRaw = isRecord(value.activePresetBySourceLanguage)
     ? value.activePresetBySourceLanguage
     : {};
   const activePresetBySourceLanguage = Object.entries(activeRaw).reduce<Record<string, string>>((acc, [language, presetId]) => {
-    const normalizedLanguage = normalizeLanguage(language);
+    const normalizedLanguage = parseAioLanguage(language);
     const normalizedPresetId = sanitizeText(typeof presetId === "string" ? presetId : "");
-    if (!normalizedLanguage || !normalizedPresetId || !presetsById.has(normalizedPresetId)) {
+    if (!normalizedLanguage || presetsById.get(normalizedPresetId) !== normalizedLanguage) {
       return acc;
     }
     acc[normalizedLanguage] = normalizedPresetId;
@@ -147,10 +151,19 @@ const createId = (): string => {
 export const loadPresetState = (): AioModelPresetStateV2 => {
   if (typeof window === "undefined") return sanitizeState(buildDefaultAioPresetState());
   const state = sanitizeState(parseJson<unknown>(window.localStorage.getItem(AIO_MODEL_PRESET_STORAGE_KEY), DEFAULT_STATE));
-  if (window.localStorage.getItem(AIO_DEFAULT_PRESETS_SEEDED_STORAGE_KEY) !== null) return state;
-  const seeded = savePresetState(seedDefaultAioPresets(state));
-  window.localStorage.setItem(AIO_DEFAULT_PRESETS_SEEDED_STORAGE_KEY, "1");
-  return seeded;
+  if (window.localStorage.getItem(AIO_DEFAULT_PRESETS_SEEDED_STORAGE_KEY) === null) {
+    const seeded = savePresetState(seedDefaultAioPresets(state));
+    window.localStorage.setItem(AIO_DEFAULT_PRESETS_SEEDED_STORAGE_KEY, "1");
+    window.localStorage.setItem(AIO_DEFAULT_PRESETS_REVISION_STORAGE_KEY, AIO_DEFAULT_PRESETS_REVISION);
+    return seeded;
+  }
+  if (window.localStorage.getItem(AIO_DEFAULT_PRESETS_REVISION_STORAGE_KEY) === AIO_DEFAULT_PRESETS_REVISION) {
+    return state;
+  }
+  const reconciled = reconcileDefaultAioPresets(state);
+  const nextState = reconciled === state ? state : savePresetState(reconciled);
+  window.localStorage.setItem(AIO_DEFAULT_PRESETS_REVISION_STORAGE_KEY, AIO_DEFAULT_PRESETS_REVISION);
+  return nextState;
 };
 
 export const savePresetState = (state: AioModelPresetStateV2): AioModelPresetStateV2 => {

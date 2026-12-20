@@ -484,6 +484,22 @@ describe('runLocalAioBatch', () => {
     });
   });
 
+  it.each([true, false])('sends the batch translation GPU preference %s', async (getTranslations) => {
+    mockedFetch.mockResolvedValue(jsonResponse(reportForChunk(1, 0)));
+    await runLocalAioBatch({
+      localApiUrl: localBatchUrl,
+      images: [makeImage(0)],
+      options: {
+        ...jsonOnlyOptions,
+        gpuStages: { detectText: true, recognizeText: false, getTranslations, segmentText: true, cleanImage: false },
+      },
+      capacity: makeCapacity(),
+      signal: new AbortController().signal,
+    });
+    const [, init] = firstCall();
+    expect(formFrom(init).get('use_gpu_translation')).toBe(String(getTranslations));
+  });
+
   it('omits translation_custom_llm when no custom profile is in play', async () => {
     mockedFetch.mockResolvedValue(jsonResponse(reportForChunk(1, 0)));
 
@@ -497,6 +513,7 @@ describe('runLocalAioBatch', () => {
 
     const [, init] = firstCall();
     expect(formFrom(init).get('translation_custom_llm')).toBeNull();
+    expect(formFrom(init).get('use_gpu_translation')).toBeNull();
   });
 
   it('announces the caller batch id synchronously, before sending the request', async () => {

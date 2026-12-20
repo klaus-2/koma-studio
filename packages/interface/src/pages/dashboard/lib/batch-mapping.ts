@@ -16,6 +16,7 @@ import {
   resolveUpstreamRegions,
   type StageRegions,
 } from '@/aio-stages/upstreamRegions';
+import { isHibiGlobalOcrModelKey } from '@/models/aioStageCatalog.data';
 import { buildAioCleanDownloadName } from '@/pages/dashboard/hooks/aio-stage-runner';
 import type {
   AioBatchImageResult,
@@ -58,6 +59,7 @@ export interface MapBatchReportToAioResultsInput {
   images: ReadonlyArray<BatchMappingImage>;
   zipEntries: Readonly<Record<string, Uint8Array>> | null;
   aioSteps: BatchMappingAioSteps;
+  ocrModelKey?: string;
   targetLanguage: string;
   renderDefaultStyle: RenderTextStyle;
   typographyPresetState: TypographyPresetStateV1;
@@ -75,6 +77,7 @@ export interface BatchStageMappingInput {
   result: PipelineBatchItemResult;
   image: BatchMappingImage;
   aioSteps: BatchMappingAioSteps;
+  ocrModelKey?: string;
   targetLanguage: string;
   renderDefaultStyle: RenderTextStyle;
   typographyPresetState: TypographyPresetStateV1;
@@ -207,11 +210,12 @@ export function mapBatchStagePayloads(
   const stageRegions: StageRegions = {};
 
   const detectPayload: PipelineBatchDetectResult | null = result.detect ?? null;
+  const ocrPayload: PipelineBatchOcrResult | null = result.ocr ?? null;
   // An archive-backed page's dimensions stay 0 until it is decoded; the
-  // backend reports the real size in the detect payload, which is the
+  // backend reports the real size in the detect or OCR payload, which is the
   // authoritative source — otherwise every bbox would collapse to 1px.
-  const reportedWidth = detectPayload?.image_width ?? 0;
-  const reportedHeight = detectPayload?.image_height ?? 0;
+  const reportedWidth = detectPayload?.image_width ?? ocrPayload?.image_width ?? 0;
+  const reportedHeight = detectPayload?.image_height ?? ocrPayload?.image_height ?? 0;
   const targetSize =
     image.width > 0 && image.height > 0
       ? image
@@ -221,8 +225,8 @@ export function mapBatchStagePayloads(
     detectPayload && targetSize.width > 0 && targetSize.height > 0
       ? regionsFromDetectPayload(
           {
-            image_width: detectPayload.image_width ?? image.width,
-            image_height: detectPayload.image_height ?? image.height,
+            image_width: detectPayload.image_width ?? targetSize.width,
+            image_height: detectPayload.image_height ?? targetSize.height,
             detections: detectPayload.detections ?? [],
           },
           targetSize,
@@ -233,9 +237,17 @@ export function mapBatchStagePayloads(
   const detectDetections = cloneAioRegions(detectRegions, cloneRenderStyle);
 
   let enrichedRegions = detectRegions;
-  const ocrPayload: PipelineBatchOcrResult | null = result.ocr ?? null;
   if (aioSteps.recognizeText && ocrPayload) {
-    enrichedRegions = mergeOcrIntoRegions(detectRegions, ocrPayload);
+    const allowDiscovery =
+      detectRegions.length === 0 &&
+      (isHibiGlobalOcrModelKey(ocrPayload.model_used) ||
+        isHibiGlobalOcrModelKey(input.ocrModelKey));
+    enrichedRegions = mergeOcrIntoRegions(detectRegions, ocrPayload, {
+      allowDiscovery,
+      strictIdMatch: true,
+      targetSize,
+      minRegionSize: input.minRegionSize,
+    });
     stageRegions.recognizeText = enrichedRegions;
   }
   const ocrDetections = cloneAioRegions(enrichedRegions, cloneRenderStyle);
@@ -354,6 +366,7 @@ export function mapBatchReportToAioResults(
       result,
       image,
       aioSteps,
+      ocrModelKey: input.ocrModelKey,
       targetLanguage: input.targetLanguage,
       renderDefaultStyle: input.renderDefaultStyle,
       typographyPresetState: input.typographyPresetState,

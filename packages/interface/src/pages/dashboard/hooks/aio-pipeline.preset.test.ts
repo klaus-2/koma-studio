@@ -27,7 +27,7 @@ const setStatusMessage = vi.fn();
 
 const args = {
   availableDetectStageOptions: [stageOption('font_rtdetr_v2')],
-  availableOcrStageOptions: [stageOption('manga_ocr')],
+  availableOcrStageOptions: [stageOption('hayai_ocr_v2_7')],
   availableTranslationStageOptions: [stageOption('google_translate')],
   availableSegmentStageOptions: [stageOption('ctd_text_seg')],
   availableCleanStageOptions: [stageOption('lama_manga')],

@@ -9,14 +9,13 @@ import {
   mergeStageOptions,
   ocrStageOptionSupportsLanguage as ocrOptionSupportsLanguage,
   SOURCE_LANGUAGE_OPTIONS,
-  type AioLanguageOption,
   type AioStageOption,
   type AioStageOptionMap,
 } from '../../../models/aioStageCatalog';
+import { DEFAULT_SOURCE_LANGUAGE, parseAioLanguage } from '../../../models/aioStageCatalog.data';
 import { LOCAL_AIO_MODELS_BY_ID } from '../../../models/translation-models-registry';
 import type { ModelInstallState } from '../../../models/types';
 import type { CustomLlmProfile } from '../../../utils/customLlm';
-import { normalizeLanguageCode } from '../settings.constants';
 
 type TranslationFn = ReturnType<typeof useI18n>['t'];
 
@@ -34,7 +33,6 @@ export const useAioStageCatalog = ({
   setPresetError,
 }: UseAioStageCatalogArgs) => {
   const [presetCatalogByLanguage, setPresetCatalogByLanguage] = useState<Record<string, AioStageOptionMap>>({});
-  const [presetLanguageOptions, setPresetLanguageOptions] = useState<AioLanguageOption[]>(SOURCE_LANGUAGE_OPTIONS);
   const [presetCatalogLoading, setPresetCatalogLoading] = useState(false);
 
   const customTranslationStageOptions = useMemo(
@@ -45,7 +43,7 @@ export const useAioStageCatalog = ({
       }
       return options;
     },
-    [buildCustomStageOption, customLlmProfiles],
+    [customLlmProfiles],
   );
 
   const customOcrStageOptions = useMemo(
@@ -56,7 +54,7 @@ export const useAioStageCatalog = ({
       }
       return options;
     },
-    [buildCustomStageOption, customLlmProfiles],
+    [customLlmProfiles],
   );
 
   const isInstalledLocalAioEntry = useCallback((modelKey: string): boolean => {
@@ -103,7 +101,7 @@ export const useAioStageCatalog = ({
   }), [isPresetStageOptionSelectable]);
 
   const getSelectableStageCatalog = useCallback((sourceLanguage: string): AioStageOptionMap => {
-    const normalizedLanguage = normalizeLanguageCode(sourceLanguage);
+    const normalizedLanguage = parseAioLanguage(sourceLanguage) ?? DEFAULT_SOURCE_LANGUAGE;
     const catalog = presetCatalogByLanguage[normalizedLanguage] ?? DEFAULT_AIO_STAGE_OPTIONS;
     const mergedCatalog = mergePresetCatalogWithCustomOptions(catalog);
     return filterSelectableStageCatalog(mergedCatalog);
@@ -112,7 +110,7 @@ export const useAioStageCatalog = ({
   const loadPresetCatalogForLanguage = useCallback(async (
     sourceLanguage: string,
   ): Promise<AioStageOptionMap> => {
-    const normalizedLanguage = normalizeLanguageCode(sourceLanguage) || "ja";
+    const normalizedLanguage = parseAioLanguage(sourceLanguage) ?? DEFAULT_SOURCE_LANGUAGE;
 
     setPresetCatalogLoading(true);
     try {
@@ -121,7 +119,6 @@ export const useAioStageCatalog = ({
         localModelEntries: modelEntries,
         customProfiles: customLlmProfiles,
       });
-      setPresetLanguageOptions(SOURCE_LANGUAGE_OPTIONS);
       setPresetCatalogByLanguage((prev) => ({ ...prev, [normalizedLanguage]: nextCatalog }));
       return nextCatalog;
     } catch {
@@ -151,12 +148,12 @@ export const useAioStageCatalog = ({
   ]);
 
   useEffect(() => {
-    void loadPresetCatalogForLanguage(SOURCE_LANGUAGE_OPTIONS[0]?.value ?? "ja");
+    void loadPresetCatalogForLanguage(DEFAULT_SOURCE_LANGUAGE);
   }, [loadPresetCatalogForLanguage]);
 
   return {
     presetCatalogLoading,
-    presetLanguageOptions,
+    presetLanguageOptions: SOURCE_LANGUAGE_OPTIONS,
     getSelectableStageCatalog,
     loadPresetCatalogForLanguage,
     filterSelectableStageCatalog,

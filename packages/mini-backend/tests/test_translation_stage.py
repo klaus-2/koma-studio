@@ -101,9 +101,11 @@ class _Resolver:
     def __init__(self, engines: dict[str, _FakeEngine]) -> None:
         self._engines = engines
         self.resolved: list[str] = []
+        self.cpu_requests: list[bool] = []
 
-    def __call__(self, model_key: str | None = None) -> _FakeEngine:
+    def __call__(self, model_key: str | None = None, *, prefer_cpu: bool = False) -> _FakeEngine:
         key = (model_key or "").strip() or "google_translate"
+        self.cpu_requests.append(prefer_cpu)
         self.resolved.append(key)
         return self._engines[key]
 
@@ -214,6 +216,16 @@ class RunCachedTranslationSeamTests(unittest.TestCase):
         self.assertEqual(second.calls, 1)
         self.assertEqual(result.engine_key, "b")
         self.assertEqual(result.model_used, "b")
+
+    def test_device_preference_reaches_fallback_and_partitions_cached_answers(self) -> None:
+        resolver = _Resolver({"a": _SilentEngine("a"), "b": _FakeEngine("b")})
+        settings = clamp_llm_request_settings({"translation_fallback_chain": ["a", "b"]})
+        with patch.object(fallback, "list_translation_models", return_value=[_option("a"), _option("b")]):
+            for cpu in (True, False, True, False):
+                result = self._run(resolver, model_key="a", settings=settings, prefer_cpu=cpu)
+                self.assertEqual(result.records[0]["translator_model_key"], "b")
+        self.assertEqual(resolver.resolved, ["a", "b", "a", "b"])
+        self.assertEqual(resolver.cpu_requests, [True, True, False, False])
 
     def test_second_call_is_served_from_cache_without_resolver(self) -> None:
         engine = _FakeEngine("fake")

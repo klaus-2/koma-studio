@@ -7,6 +7,7 @@ export const STAGE_TIMEOUT_MS = {
   detectText: 90_000,
   recognizeText: 480_000,
   getTranslations: 120_000,
+  ctranslate2: 300_000,
   segmentText: 120_000,
   cleanImage: 180_000,
   cleanImageAi: 240_000,

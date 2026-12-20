@@ -162,6 +162,11 @@ TRANSLATION_MODELS: dict[str, TranslationModelMeta] = {
         "use_case": "Fast multilingual translation (102 languages) via GGUF (~1.3GB).",
         "implemented": True, "kind": "local_gguf", "requires": [],
     },
+    "index_translate_9b": {
+        "name": "Index-Translate 9B (Q4_K_M)", "device": "cpu_gpu",
+        "use_case": "Local multilingual text translation via GGUF (5.78 GB).",
+        "implemented": True, "kind": "local_gguf", "requires": [], "min_vram_gb": 8.0,
+    },
     "hy_mt3_7b": {
         "name": "Hy-MT3 7B (GGUF)", "device": "cpu_gpu",
         "use_case": "High-quality multilingual translation (102 languages) via GGUF (~5.0GB).",
@@ -348,11 +353,12 @@ def _claude(model_name: str) -> EngineBuilder:
     return lambda key: ClaudeTranslatorEngine(model_name=model_name, key=key)
 
 
-def _gguf(key: str) -> BaseTranslator:
+def _gguf(key: str, *, prefer_cpu: bool = False) -> BaseTranslator:
     return GGUFLocalTranslator(
         model_key=key,
         model_dir=resolve_local_translation_model_dir(key),
         on_invalidate=clear_translator_cache,
+        prefer_cpu=prefer_cpu,
     )
 
 
@@ -384,6 +390,7 @@ _ENGINE_BUILDERS: dict[str, EngineBuilder] = {
     "sakura_1_5b_qwen2_5_v1_0": _gguf,
     "hunyuan_7b_mt_v1_0": _gguf,
     "hy_mt3_1_8b": _gguf,
+    "index_translate_9b": _gguf,
     "hy_mt3_7b": _gguf,
     "hy_mt3_30b_a3b": _gguf,
     "gemma4_e4b_mt": _gguf,
@@ -496,7 +503,7 @@ if _unbuildable:
     )
 
 _TRANSLATOR_MAX_SIZE = 4
-_TRANSLATOR_CACHE: LruEngineCache[str, BaseTranslator] = LruEngineCache(
+_TRANSLATOR_CACHE: LruEngineCache[tuple[str, bool], BaseTranslator] = LruEngineCache(
     max_size=_TRANSLATOR_MAX_SIZE, exempt_mru=False
 )
 
@@ -582,7 +589,7 @@ def _resolve_requested_key(requested: str) -> str:
     return normalize_stage_model_key("translation", requested)
 
 
-def get_translation_engine(model_key: str | None = None) -> BaseTranslator:
+def get_translation_engine(model_key: str | None = None, *, prefer_cpu: bool = False) -> BaseTranslator:
     """Build or fetch the cached engine for the requested translation model.
 
     Empty and ``"auto"`` requests resolve to the default engine. Any other key
@@ -610,8 +617,11 @@ def get_translation_engine(model_key: str | None = None) -> BaseTranslator:
                 selected_key, _unavailable_reason(selected_key, meta)
             )
 
+    builder = _ENGINE_BUILDERS[selected_key]
+    cpu_gguf = prefer_cpu and TRANSLATION_MODELS[selected_key]["kind"] == "local_gguf"
     return _TRANSLATOR_CACHE.get_or_build(
-        selected_key, lambda: _ENGINE_BUILDERS[selected_key](selected_key)
+        (selected_key, cpu_gguf),
+        lambda: _gguf(selected_key, prefer_cpu=True) if cpu_gguf else builder(selected_key),
     )
 
 
@@ -620,7 +630,7 @@ def _model_language_support(key: str, meta: TranslationModelMeta) -> tuple[list[
     if kind == "local_gguf":
         from models.translation.local_gguf import GGUF_MODEL_CONFIGS  # noqa: PLC0415
 
-        cfg = GGUF_MODEL_CONFIGS.get(key)
+        cfg = GGUF_MODEL_CONFIGS.get(key) or load_custom_gguf_configs().get(key)
         if cfg is not None:
             return sorted(cfg.source_languages), sorted(cfg.target_languages)
     if key == "sugoi_v4_ja_en_ct2" or key == "opus-mt-ja-en":

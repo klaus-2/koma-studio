@@ -1,10 +1,4 @@
-import React, {
-  memo,
-  startTransition,
-  useCallback,
-  useMemo,
-  useRef,
-} from 'react';
+import React, { memo, startTransition, useCallback, useMemo, useRef } from 'react';
 import { useThemeStore } from '@koma/ui/stores/theme-store';
 import { useShallowStableObject } from '../../../utils/shallowStable';
 import { AioCloudPreviewMount } from './AioCloudPreviewMount';
@@ -60,6 +54,7 @@ import type {
 } from '../../../types/dashboard.types';
 import type { AioStageKey } from '../../../types/aioModelPresets';
 import type { AioStageOption } from '../../../models/aioStageCatalog';
+import { useAioAutoSourceLanguageOptions } from './autoSourceLanguage';
 import { useAioPipelineStore } from '../stores/aio-pipeline-store';
 import { useCleanerStore } from '../stores/cleaner-store';
 import { useImageCollectionStore } from '../stores/image-collection-store';
@@ -293,6 +288,9 @@ export default memo(function AioRightPanel({
   const setAioSrcLang = useAioPipelineStore((s) => s.setAioSrcLang);
   const aioTgtLang = useAioPipelineStore((s) => s.aioTgtLang);
   const setAioTgtLang = useAioPipelineStore((s) => s.setAioTgtLang);
+  const { aioSourceLanguageOptions, cleanerSourceLanguageOptions } = useAioAutoSourceLanguageOptions({
+    aioAiActive, translateStepEnabled: aioSteps.getTranslations, selectedOcrModel, selectedLegacyTranslationOption,
+  });
   const aioOptionsLoading = useAioPipelineStore((s) => s.aioOptionsLoading);
   const aioGpuStages = useAioPipelineStore((s) => s.aioGpuStages);
   const updateAioGpuStage = useAioPipelineStore((s) => s.updateAioGpuStage);
@@ -594,7 +592,7 @@ export default memo(function AioRightPanel({
               className={skin.select}
               aria-label={t('dashboard.cleaner.ocr.languageAria')}
             >
-              {aioLanguageOptions.source.map((opt) => (
+              {cleanerSourceLanguageOptions.map((opt) => (
                 <option key={opt.value} value={opt.value}>
                   {t(opt.label)}
                 </option>
@@ -611,7 +609,7 @@ export default memo(function AioRightPanel({
               className={skin.select}
               aria-label={t('dashboard.aio.config.sourceLanguage')}
             >
-              {aioLanguageOptions.source.map((opt) => (
+              {aioSourceLanguageOptions.map((opt) => (
                 <option key={opt.value} value={opt.value}>
                   {t(opt.label)}
                 </option>

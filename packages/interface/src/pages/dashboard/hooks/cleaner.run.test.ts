@@ -109,6 +109,17 @@ afterEach(() => {
 });
 
 describe('runCleaner seam', () => {
+  it('refuses a stale OCR selection before assisted cleaning starts', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const ctx = makeContext({ sourceLanguage: 'id' });
+    const ocr = ctx.getAioStageOption('recognizeText', 'ocr');
+    if (!ocr) throw new Error('Missing OCR fixture');
+    await runCleaner({ ...ctx, getAioStageOption: () => ({ ...ocr, languages: ['ja'] }) });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(ctx.setStatusMessage).toHaveBeenCalled();
+  });
+
   it('routes assisted mode to /detect and never to /sfx/classify', async () => {
     const fetchMock = vi.fn(async (..._args: Parameters<typeof fetch>) => new Response('bad', { status: 500 }));
     vi.stubGlobal('fetch', fetchMock);

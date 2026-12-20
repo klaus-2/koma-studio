@@ -23,6 +23,7 @@ export const dashboardToolsMessages: Readonly<Record<string, string>> = {
   "dashboard.aio.gpuStages.hint": "GPU 가속을 사용할 단계를 선택하세요. 체크 해제하면 CPU 실행을 강제합니다(GPU에 모든 단계를 위한 VRAM이 부족한 경우 유용).",
   "dashboard.aio.gpuStages.detect": "텍스트 감지 (GPU)",
   "dashboard.aio.gpuStages.ocr": "OCR / 인식 (GPU)",
+  "dashboard.aio.gpuStages.translation": "일괄 번역 (GPU)",
   "dashboard.aio.gpuStages.segment": "분할 (GPU)",
   "dashboard.aio.gpuStages.clean": "클리닝 / 인페인팅 (GPU)",
   "dashboard.aio.gpuStages.noActiveProfile": "현재 활성 GPU 프로필이 아직 확인되지 않았습니다. 이 섹션은 간헐적으로 사라지는 현상을 막기 위해 계속 표시되며, GPU 프로필을 사용할 수 있게 되는 즉시 토글이 다시 적용됩니다.",

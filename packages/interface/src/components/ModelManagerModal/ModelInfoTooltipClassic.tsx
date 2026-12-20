@@ -1,6 +1,11 @@
 import { Info } from "lucide-react";
 
 import type { TranslationModel } from "../../models/types";
+import { isDownloadOnlyModel } from "../../models/translation-models-registry";
+import {
+  formatModelQualityTooltip,
+  getModelQualityBadge,
+} from "../../models/untested-models";
 import { useI18n } from "../../i18n";
 import {
   Tooltip,
@@ -32,6 +37,14 @@ export const ModelInfoTooltipClassic = ({ model }: ModelInfoTooltipProps) => {
       : translateDynamic(model.description);
 
   const hasRichContent = highlights || unique || bestFor || performance || notes;
+  const qualityBadge = getModelQualityBadge(model.id, {
+    stage: model.stage,
+    downloadOnly: isDownloadOnlyModel(model),
+    extension: model.modelRole === "extension",
+  });
+  const qualityText = qualityBadge
+    ? formatModelQualityTooltip(qualityBadge, t(qualityBadge.labelKey), t)
+    : null;
 
   return (
     <TooltipProvider>
@@ -85,6 +98,13 @@ export const ModelInfoTooltipClassic = ({ model }: ModelInfoTooltipProps) => {
             </>
           ) : (
             <p className={styles.infoLine}>{fallbackTooltipText}</p>
+          )}
+
+          {qualityText && (
+            <div className={styles.richSection}>
+              <p className={styles.richSectionTitle}>🏅 {t("ranking.metric.quality")}</p>
+              <p className={styles.richText}>{qualityText}</p>
+            </div>
           )}
 
           {model.docsUrl && (

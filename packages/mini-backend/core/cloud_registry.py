@@ -91,6 +91,16 @@ _GROK = _ProviderAccount(
 _ZAI = _ProviderAccount(
     "MINI_BACKEND_ZAI_API_KEY", "MINI_BACKEND_ZAI_API_BASE", "https://api.z.ai/api/paas/v4"
 )
+_OCR_SPACE = _ProviderAccount(
+    "MINI_BACKEND_OCR_SPACE_API_KEY",
+    "MINI_BACKEND_OCR_SPACE_API_BASE",
+    "https://api.ocr.space/parse/image",
+)
+_GOOGLE_LENS = _ProviderAccount(
+    "MINI_BACKEND_GOOGLE_LENS_API_KEY",
+    "MINI_BACKEND_GOOGLE_LENS_API_BASE",
+    "https://lensfrontend-pa.googleapis.com/v1/crupload",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,6 +177,16 @@ _OCR_DEFINITIONS: tuple[_CloudModelDefinition, ...] = (
     _CloudModelDefinition(
         "custom_ocr", "Custom AI OCR", "OCR multimodal via endpoint custom OpenAI-compatible.",
         "custom_openai_compatible_vision", request_config_required=True,
+    ),
+    _CloudModelDefinition(
+        "hibi_ocr_space", "OCR.Space (Structured)",
+        "Structured OCR via OCR.Space API (explicit opt-in remote service).",
+        "hibi_ocr_space", _OCR_SPACE,
+    ),
+    _CloudModelDefinition(
+        "hibi_google_lens", "Google Lens (Chromium Proto)",
+        "Structured OCR via Chromium Google Lens protobuf protocol (explicit opt-in remote service).",
+        "hibi_google_lens", _GOOGLE_LENS,
     ),
 )
 

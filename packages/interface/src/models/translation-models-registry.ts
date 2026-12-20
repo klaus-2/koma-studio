@@ -69,9 +69,11 @@ export const modelStageLabel = (stage: AioLocalModelStage): string => {
   return "Enhance Image";
 };
 
-const normalizeLanguage = (value: string): string => {
+export const normalizeLanguage = (value: string): string => {
   const normalized = value.trim().toLowerCase().replace(/_/g, "-");
   if (normalized === "jp") return "ja";
+  if (normalized === "zh-hant") return "zh-tw";
+  if (normalized === "zh-hans") return "zh-cn";
   return normalized;
 };
 
@@ -125,7 +127,7 @@ export const listRegistryLanguages = (): string[] => {
   LOCAL_AIO_MODELS_REGISTRY.forEach((model) => {
     model.sourceLanguages.forEach((language) => {
       const normalized = normalizeLanguage(language);
-      if (normalized !== "*" && normalized !== "multi") {
+      if (normalized !== "*" && normalized !== "multi" && normalized !== "auto") {
         bucket.add(normalized);
       }
     });

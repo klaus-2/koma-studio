@@ -20,9 +20,14 @@ def _vram_gb(model_key: str) -> float:
 
 
 AUTO_KEY = "auto"
+HIBI_GLOBAL_KEY = "hibi_global"
 _MULTI = "multi"
 _LATIN_LANGUAGE_CODES: tuple[str, ...] = (
     "fr", "de", "nl", "es", "it", "pt", "pt-br", "tr", "pl", "vi", "id", "hu", "fi",
+)
+_EASYOCR_LANGUAGE_CODES: tuple[str, ...] = (
+    "en", "ko", "ja", "zh", "zh-cn", "zh-tw", "ru", "fr", "de", "nl", "es", "it",
+    "tr", "pl", "pt", "pt-br", "th", "vi", "id", "hu", "ar",
 )
 
 
@@ -41,8 +46,8 @@ class _OcrModelSpec:
 _SPECS: tuple[_OcrModelSpec, ...] = (
     _OcrModelSpec(
         AUTO_KEY, "Auto (Default)", (_MULTI,), "cpu_gpu", "Adaptive per language",
-        "Picks the OCR engine by language (ja->manga_ocr, ko->pororo, en->paddleocr_en_v5, "
-        "zh->paddleocr_ch_v5, ru->paddleocr, latin->paddleocr_latin_v5).",
+        "Picks the OCR engine by language (ja->hayai_ocr_v2_7, ko->pororo, en->baberu_ocr_v1_2, "
+        "zh->ppocr_v6_medium, ru->paddleocr, latin->paddleocr_latin_v5).",
     ),
     _OcrModelSpec("manga_ocr", "Manga OCR (ONNX)", ("ja",), "cpu_gpu", "Alta para japones",
                   "Japanese OCR (same base used by Baka)"),
@@ -57,7 +62,7 @@ _SPECS: tuple[_OcrModelSpec, ...] = (
                   "High for Chinese", "Chinese OCR with ch_PP-OCRv5_rec_mobile_infer."),
     _OcrModelSpec("paddleocr_en_v5", "PaddleOCR v5 English (ONNX)", ("en",), "cpu_gpu",
                   "High for English", "English OCR with en_PP-OCRv5_mobile_rec (updated model)"),
-    _OcrModelSpec("easyocr", "EasyOCR", ("en", "ko", "ja", "zh", "zh-cn", "zh-tw", "ru"), "cpu_gpu",
+    _OcrModelSpec("easyocr", "EasyOCR", _EASYOCR_LANGUAGE_CODES, "cpu_gpu",
                   "Fallback", "Local multi-language OCR"),
     _OcrModelSpec("pororo", "Pororo OCR", ("ko",), "cpu_gpu", "Alta para coreano",
                   "OCR coreano (estilo Example/comic-translate)"),
@@ -95,6 +100,8 @@ _SPECS: tuple[_OcrModelSpec, ...] = (
                   "Opt-in CC-BY-NC-SA single-pass heatmap Japanese OCR."),
     _OcrModelSpec("osd_script_router", "OSD Script Router (ONNX)", (_MULTI,), "cpu_gpu", "Auto-route per region",
                   "Detects each region's script via OSD LSTM and routes to the best installed OCR engine."),
+    _OcrModelSpec(HIBI_GLOBAL_KEY, "Hibi Global OCR (Auto-Router)", (_MULTI,), "cpu_gpu", "Auto-route per region",
+                  "Local composite OCR that routes each region by script and language across ready local engines."),
 )
 
 
@@ -160,41 +167,34 @@ def _model_supports_language(
 def _default_model_candidates_for_language(language: str) -> list[str]:
     normalized = normalize_language_code(language, default="en", allow_auto=False)
     if normalized == "ja":
-        return [
-            "hayai_ocr_v2_7",
-            "baberu_ocr_v1_2",
-            "ppocr_v6_manga",
-            "meiki_ocr",
-            "manga_ocr",
-            "manga_ocr_mobile",
-            "paddleocr_latin_v5",
-            "paddleocr_ch_v5",
-            "easyocr",
+        candidates = [
+            "hayai_ocr_v2_7", "baberu_ocr_v1_2", "manga_ocr", "ppocr_v6_manga",
+            "manga_ocr_mobile", "meiki_ocr",
         ]
-    if normalized == "ko":
-        return ["pororo", "paddleocr_latin_v5", "easyocr"]
-    if normalized == "en":
-        return ["paddleocr_en_v5", "paddleocr_latin_v5", "easyocr"]
-    if normalized in {"zh", "zh-cn", "zh-tw"}:
-        return ["ppocr_v6_medium", "paddleocr_ch_v5", "paddleocr_latin_v5", "easyocr"]
-    if normalized == "ru":
-        return ["paddleocr", "paddleocr_latin_v5", "easyocr"]
-    if normalized in _LATIN_LANGUAGE_CODES:
-        return ["paddleocr_latin_v5", "paddleocr_en_v5", "easyocr", "paddleocr"]
-    return [
-        "paddleocr_latin_v5",
-        "paddleocr_en_v5",
-        "paddleocr",
-        "paddleocr_ch_v5",
-        "easyocr",
-    ]
+    elif normalized == "ko":
+        candidates = ["pororo"]
+    elif normalized == "en":
+        candidates = ["baberu_ocr_v1_2", "paddleocr_en_v5"]
+    elif normalized in {"zh", "zh-cn", "zh-tw"}:
+        candidates = ["ppocr_v6_medium", "paddleocr_ch_v5"]
+    elif normalized == "ru":
+        candidates = ["paddleocr"]
+    elif normalized in _LATIN_LANGUAGE_CODES:
+        candidates = ["paddleocr_latin_v5"]
+    else:
+        candidates = []
+    if normalized in _EASYOCR_LANGUAGE_CODES:
+        candidates.append("easyocr")
+    return candidates
 
 
 type _OcrCacheClearer = Callable[[], None]
 type _OcrEngineResolver = Callable[[str, bool, str | None], tuple[str, Any]]
+type _OcrReadinessChecker = Callable[[str, str], bool]
 
 _OCR_CACHE_CLEARER: _OcrCacheClearer | None = None
 _OCR_ENGINE_RESOLVER: _OcrEngineResolver | None = None
+_OCR_READINESS_CHECKER: _OcrReadinessChecker | None = None
 
 
 def register_ocr_cache_clearer(clearer: _OcrCacheClearer) -> None:
@@ -213,3 +213,12 @@ def register_ocr_engine_resolver(resolver: _OcrEngineResolver) -> None:
 
 def get_ocr_engine_resolver() -> _OcrEngineResolver | None:
     return _OCR_ENGINE_RESOLVER
+
+
+def register_ocr_readiness_checker(checker: _OcrReadinessChecker) -> None:
+    global _OCR_READINESS_CHECKER
+    _OCR_READINESS_CHECKER = checker
+
+
+def get_ocr_readiness_checker() -> _OcrReadinessChecker | None:
+    return _OCR_READINESS_CHECKER

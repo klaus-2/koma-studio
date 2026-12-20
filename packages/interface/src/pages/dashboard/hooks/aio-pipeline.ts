@@ -118,6 +118,7 @@ export {
 export {
   useAioMiniBackendRuntimeSync,
   useAioDeviceInfoSync,
+  useAioOcrServiceAvailabilitySync,
   useAioStageSelectionFallbacks,
   useEffectiveBatchConcurrency,
 } from '@/pages/dashboard/hooks/aio-pipeline.runtime';
@@ -588,6 +589,7 @@ export function useAioPipelineExecution(
         const applyChunkStageResult = createBatchLiveStageResultHandler({
           labels: args.aioPipelineStageProgressLabels,
           aioSteps: localOptions.aioSteps,
+          ocrModelKey: localOptions.ocrModelKey,
           targetLanguage: localOptions.targetLanguage,
           renderDefaultStyle: localOptions.renderDefaultStyle,
           typographyPresetState: localOptions.typographyPresetState,

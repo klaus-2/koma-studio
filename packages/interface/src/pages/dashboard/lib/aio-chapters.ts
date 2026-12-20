@@ -9,7 +9,7 @@ export interface AioChapterGroup {
 
 export interface AioGlossaryRunGroup {
   readonly images: LoadedImage[];
-  readonly llmSettings: LlmRequestSettings | null | undefined;
+  readonly llmSettings: LlmRequestSettings;
 }
 
 export const DIRECT_IMAGES_CHAPTER_ID = 'direct-images';
@@ -44,11 +44,11 @@ export const groupImagesIntoAioChapters = (
 export const partitionChaptersByGlossary = (
   chapterGroups: readonly AioChapterGroup[],
   allImages: LoadedImage[],
-  baseLlmSettings: LlmRequestSettings | null | undefined,
+  baseLlmSettings: LlmRequestSettings,
   resolveForChapter: (
     chapterKey: string,
-    base: LlmRequestSettings | null | undefined,
-  ) => LlmRequestSettings | null | undefined,
+    base: LlmRequestSettings,
+  ) => LlmRequestSettings,
 ): AioGlossaryRunGroup[] => {
   const resolved = chapterGroups.map((chapter) => ({
     images: chapter.images,
@@ -58,7 +58,7 @@ export const partitionChaptersByGlossary = (
     ),
   }));
   const distinct = new Set(
-    resolved.map((entry) => JSON.stringify(entry.llmSettings?.glossary ?? [])),
+    resolved.map((entry) => JSON.stringify(entry.llmSettings.glossary ?? [])),
   );
   if (distinct.size <= 1) {
     return [{ images: allImages, llmSettings: resolved[0]?.llmSettings ?? baseLlmSettings }];

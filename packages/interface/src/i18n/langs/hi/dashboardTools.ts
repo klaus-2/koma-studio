@@ -23,6 +23,7 @@ export const dashboardToolsMessages: Readonly<Record<string, string>> = {
   "dashboard.aio.gpuStages.hint": "Pilih tahap mana yang harus menggunakan akselerasi GPU. Hapus centang untuk memaksa eksekusi CPU (berguna jika GPU tidak memiliki cukup VRAM untuk semua tahap).",
   "dashboard.aio.gpuStages.detect": "Deteksi teks (GPU)",
   "dashboard.aio.gpuStages.ocr": "OCR / Pengenalan (GPU)",
+  "dashboard.aio.gpuStages.translation": "बैच अनुवाद (GPU)",
   "dashboard.aio.gpuStages.segment": "Segmentasi (GPU)",
   "dashboard.aio.gpuStages.clean": "Pembersihan / Inpainting (GPU)",
   "dashboard.aio.gpuStages.noActiveProfile": "Belum ada profil GPU aktif yang terkonfirmasi saat ini. Bagian ini tetap terlihat untuk mencegah hilang-muncul; toggle akan kembali berlaku begitu profil GPU tersedia.",

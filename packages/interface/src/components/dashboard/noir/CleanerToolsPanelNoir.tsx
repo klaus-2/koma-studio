@@ -168,7 +168,7 @@ export default function CleanerToolsPanel(props: CleanerToolsPanelProps) {
           </AioSection>
 
           <AioSection icon={Wrench} title={t('dashboard.cleaner.settings.title')} defaultOpen>
-            <KlSlider label={t('dashboard.cleaner.settings.maskDilation')} value={aioMaskDilation} min={0} max={50} step={1} onChange={setAioMaskDilation} resetVal={5} />
+            <KlSlider label={t('dashboard.cleaner.settings.maskDilation')} value={aioMaskDilation} min={0} max={50} step={1} onChange={setAioMaskDilation} resetVal={3} />
             <Field label={t('dashboard.cleaner.settings.hdStrategy')}>
               <select value={aioHdStrategy} onChange={(e) => setAioHdStrategy(e.target.value as 'auto' | 'original' | 'resize' | 'crop')} className="noir-select panel-cut-sm">
                 <option value="auto">Auto</option>

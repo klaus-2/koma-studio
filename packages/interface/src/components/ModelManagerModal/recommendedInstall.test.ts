@@ -4,6 +4,7 @@ import {
   AIO_LOCAL_MODELS_BY_STAGE,
   LOCAL_AIO_MODELS_BY_ID,
   listRegistryLanguages,
+  modelSupportsLanguage,
 } from '../../models/translation-models-registry';
 import { buildInstallState, createMockModel } from '../../models/model-install-fixtures';
 import type { AioLocalModelStage, InstallAllSummary, ModelInstallState } from '../../models/types';
@@ -21,9 +22,25 @@ const makeEntry = (id: string, stage: AioLocalModelStage): ModelInstallState =>
   buildInstallState({ ...createMockModel(id), stage }, 'not_installed');
 
 const estimateBytes = (model: { id: string }): number =>
-  model.id === 'manga_ocr' ? 300 : 500;
+  model.id === 'hayai_ocr_v2_7' ? 300 : 500;
 
 describe('getRecommendedModelIdsForStage', () => {
+  it.each([['en', 'yue'], ['ast', 'en'], ['yue', 'hu'], ['es', 'ceb']])(
+    'checks both directions before recommending a translator for %s to %s', (source, target) => {
+      const ids = getRecommendedModelIdsForStage('translation', source, target);
+      expect(ids).toHaveLength(1);
+      for (const id of ids ?? []) {
+        const model = LOCAL_AIO_MODELS_BY_ID[id];
+        if (!model) throw new Error(id);
+        expect(modelSupportsLanguage(model, source, target)).toBe(true);
+      }
+    },
+  );
+
+  it('keeps recommendations empty for an unsupported pair', () => {
+    expect(getRecommendedModelIdsForStage('translation', 'ast', 'yue')).toEqual([]);
+  });
+
   it('recommends the stage-wide model for any language', () => {
     expect(getRecommendedModelIdsForStage('detectText', 'ru')).toEqual(['font_rtdetr_v2']);
     expect(getRecommendedModelIdsForStage('segmentText', 'zh-tw')).toEqual(['ctd_text_seg']);
@@ -31,10 +48,12 @@ describe('getRecommendedModelIdsForStage', () => {
   });
 
   it('curates recognizeText per language', () => {
-    expect(getRecommendedModelIdsForStage('recognizeText', 'ja')).toEqual(['manga_ocr']);
+    expect(getRecommendedModelIdsForStage('recognizeText', 'ja')).toEqual(['hayai_ocr_v2_7']);
     expect(getRecommendedModelIdsForStage('recognizeText', 'ko')).toEqual(['pororo']);
-    expect(getRecommendedModelIdsForStage('recognizeText', 'en')).toEqual(['paddleocr_en_v5']);
+    expect(getRecommendedModelIdsForStage('recognizeText', 'en')).toEqual(['baberu_ocr_v1_2']);
+    expect(getRecommendedModelIdsForStage('recognizeText', 'zh')).toEqual(['paddleocr_ch_v5']);
     expect(getRecommendedModelIdsForStage('recognizeText', 'zh-cn')).toEqual(['paddleocr_ch_v5']);
+    expect(getRecommendedModelIdsForStage('recognizeText', 'zh-tw')).toEqual(['ppocr_v6_medium']);
     expect(getRecommendedModelIdsForStage('recognizeText', 'ru')).toEqual(['paddleocr']);
     expect(getRecommendedModelIdsForStage('recognizeText', 'pt-BR')).toEqual([
       'paddleocr_latin_v5',
@@ -203,8 +222,8 @@ describe('buildScopedInstallSummary', () => {
 
   it('scopes the summary to the recommended ids of the stage and language', () => {
     const entries = {
-      manga_ocr: makeEntry('manga_ocr', 'recognizeText'),
-      paddleocr_en_v5: makeEntry('paddleocr_en_v5', 'recognizeText'),
+      hayai_ocr_v2_7: makeEntry('hayai_ocr_v2_7', 'recognizeText'),
+      baberu_ocr_v1_2: makeEntry('baberu_ocr_v1_2', 'recognizeText'),
       font_rtdetr_v2: makeEntry('font_rtdetr_v2', 'detectText'),
     };
 
@@ -217,7 +236,7 @@ describe('buildScopedInstallSummary', () => {
       estimateBytes,
     );
 
-    expect(summary.eligibleModelIds).toEqual(['manga_ocr']);
+    expect(summary.eligibleModelIds).toEqual(['hayai_ocr_v2_7']);
     expect(summary.totalBytes).toBe(300);
     expect(summary.requiredBytes).toBe(300);
   });
@@ -251,9 +270,9 @@ describe('buildScopedInstallSummary', () => {
 
   it('excludes models outside the eligible install statuses', () => {
     const entries = {
-      manga_ocr: makeEntry('manga_ocr', 'recognizeText'),
-      paddleocr_en_v5: buildInstallState(
-        { ...createMockModel('paddleocr_en_v5'), stage: 'recognizeText' },
+      hayai_ocr_v2_7: makeEntry('hayai_ocr_v2_7', 'recognizeText'),
+      baberu_ocr_v1_2: buildInstallState(
+        { ...createMockModel('baberu_ocr_v1_2'), stage: 'recognizeText' },
         'installed',
       ),
     };
@@ -266,7 +285,7 @@ describe('buildScopedInstallSummary', () => {
       fallback,
       estimateBytes,
     );
-    expect(summary.eligibleModelIds).toEqual(['manga_ocr']);
+    expect(summary.eligibleModelIds).toEqual(['hayai_ocr_v2_7']);
   });
 
   it('keeps the summary empty for the all language filter', () => {
@@ -327,12 +346,52 @@ describe('hardware-aware getRecommendedModelIdsForStage', () => {
       'hy_mt3_7b',
     ]);
 
+    // hayai_ocr_v2_7 needs 6GB VRAM -> 4GB GPU steps down to non-NC ONNX winner baberu_ocr_v1_2
+    expect(getRecommendedModelIdsForStage('recognizeText', 'ja', 'pt-br', gtx1050)).toEqual([
+      'baberu_ocr_v1_2',
+    ]);
+    expect(getRecommendedModelIdsForStage('recognizeText', 'ja', 'pt-br', rtx4080)).toEqual([
+      'hayai_ocr_v2_7',
+    ]);
+    expect(getRecommendedModelIdsForStage('recognizeText', 'en', 'pt-br', gtx1050)).toEqual([
+      'baberu_ocr_v1_2',
+    ]);
+
     // imageEdit: flux2_klein_4b_gguf_q4 needs 8GB -> 4GB GPU steps down to 4GB model
     const lowImg = getRecommendedModelIdsForStage('imageEdit', 'all', undefined, gtx1050);
     expect(lowImg).not.toEqual(['flux2_klein_4b_gguf_q4']);
     expect(lowImg).toEqual(['flux2_klein_4b_gguf_q2']);
     expect(getRecommendedModelIdsForStage('imageEdit', 'all', undefined, rtx4080)).toEqual([
       'flux2_klein_4b_gguf_q4',
+    ]);
+  });
+
+  it('steps down Japanese OCR on CPU-only hardware and honors the exact 6 GB VRAM boundary', () => {
+    const cpuOnly = applyHardwareOverrides(emptyHardware(), {
+      estimatedVRAM: null,
+      systemRAM: 16,
+      ramGB: 16,
+    });
+    const justBelow6Gb = applyHardwareOverrides(emptyHardware(), {
+      estimatedVRAM: 5.9,
+      systemRAM: 16,
+    });
+    const exact6Gb = applyHardwareOverrides(emptyHardware(), {
+      estimatedVRAM: 6.0,
+      systemRAM: 16,
+    });
+
+    expect(getRecommendedModelIdsForStage('recognizeText', 'ja', 'pt-br', cpuOnly)).toEqual([
+      'baberu_ocr_v1_2',
+    ]);
+    expect(getRecommendedModelIdsForStage('recognizeText', 'ja', 'pt-br', justBelow6Gb)).toEqual([
+      'baberu_ocr_v1_2',
+    ]);
+    expect(getRecommendedModelIdsForStage('recognizeText', 'ja', 'pt-br', exact6Gb)).toEqual([
+      'hayai_ocr_v2_7',
+    ]);
+    expect(getRecommendedModelIdsForStage('recognizeText', 'zh-tw', 'en', cpuOnly)).toEqual([
+      'ppocr_v6_medium',
     ]);
   });
 });

@@ -11,6 +11,7 @@ import {
   isDownloadOnlyModel,
   listRegistryLanguages,
   modelSupportsLanguage,
+  normalizeLanguage,
 } from '../../models/translation-models-registry';
 import {
   evaluateAndRankStageModels,
@@ -34,13 +35,15 @@ const STAGE_RECOMMENDED_MODEL_IDS: Partial<Record<AioLocalModelStage, string[]>>
 };
 
 const RECOGNIZE_TEXT_RECOMMENDED_BY_LANGUAGE: Record<string, string[]> = {
-  ja: ['manga_ocr'],
+  ja: ['hayai_ocr_v2_7'],
   ko: ['pororo'],
-  en: ['paddleocr_en_v5'],
+  en: ['baberu_ocr_v1_2'],
   zh: ['paddleocr_ch_v5'],
   'zh-cn': ['paddleocr_ch_v5'],
-  'zh-tw': ['paddleocr_ch_v5'],
+  'zh-tw': ['ppocr_v6_medium'],
   ru: ['paddleocr'],
+  ar: ['easyocr'],
+  th: ['easyocr'],
   fr: ['paddleocr_latin_v5'],
   de: ['paddleocr_latin_v5'],
   nl: ['paddleocr_latin_v5'],
@@ -56,6 +59,10 @@ const RECOGNIZE_TEXT_RECOMMENDED_BY_LANGUAGE: Record<string, string[]> = {
   fi: ['paddleocr_latin_v5'],
 };
 
+const RECOGNIZE_TEXT_HARDWARE_FALLBACKS: Record<string, string[]> = {
+  ja: ['baberu_ocr_v1_2'],
+};
+
 const TRANSLATION_RECOMMENDED_BY_LANGUAGE: Record<string, string[]> = {
   en: ['m2m100_1_2b_ct2'],
   de: ['m2m100_1_2b_ct2'],
@@ -68,16 +75,7 @@ const JAPANESE_TRANSLATION_RECOMMENDED_BY_TARGET: Record<string, string[]> = {
   en: ['sugoi_v4_ja_en_ct2'],
 };
 
-const HUNYUAN_TARGET_LANGUAGES = new Set(
-  TRANSLATION_MODELS_BY_ID['hy_mt3_7b']?.targetLanguages ?? [],
-);
-
-const UNIVERSAL_TRANSLATION_FALLBACK = 'm2m100_1_2b_ct2';
-
 const KNOWN_LANGUAGE_SET = new Set(listRegistryLanguages());
-
-const normalizeLanguage = (language: string | undefined): string =>
-  (language ?? '').trim().toLowerCase();
 
 const getRecognizeTextRecommendation = (language: string): string[] => {
   const source = normalizeLanguage(language);
@@ -92,31 +90,22 @@ const getTranslationRecommendation = (
   const source = normalizeLanguage(language);
   if (!source || !KNOWN_LANGUAGE_SET.has(source)) return [];
 
-  const target = normalizeLanguage(targetLanguage);
+  const target = normalizeLanguage(targetLanguage ?? '');
   if (!target) {
     if (source === 'ja') return ['sakura_1_5b_qwen2_5_v1_0'];
     if (source === 'ko') return ['hy_mt3_7b'];
     return TRANSLATION_RECOMMENDED_BY_LANGUAGE[source] ?? [];
   }
 
-  if (source === 'ja') {
-    return (
-      JAPANESE_TRANSLATION_RECOMMENDED_BY_TARGET[target] ??
-      (HUNYUAN_TARGET_LANGUAGES.has(target)
-        ? ['hy_mt3_7b']
-        : [UNIVERSAL_TRANSLATION_FALLBACK])
-    );
-  }
-
-  if (source === 'ko' && !HUNYUAN_TARGET_LANGUAGES.has(target)) {
-    return [UNIVERSAL_TRANSLATION_FALLBACK];
-  }
-
-  const staticPick = TRANSLATION_RECOMMENDED_BY_LANGUAGE[source];
-  if (staticPick) return staticPick;
-
-  if (HUNYUAN_TARGET_LANGUAGES.has(target)) return ['hy_mt3_7b'];
-  return [UNIVERSAL_TRANSLATION_FALLBACK];
+  const preferred = source === 'ja'
+    ? JAPANESE_TRANSLATION_RECOMMENDED_BY_TARGET[target]
+    : TRANSLATION_RECOMMENDED_BY_LANGUAGE[source];
+  const candidates = [...(preferred ?? []), 'hy_mt3_7b', 'm2m100_1_2b_ct2'];
+  const supportsPair = (model: TranslationModel | undefined) =>
+    model !== undefined && !isDownloadOnlyModel(model) && modelSupportsLanguage(model, source, target);
+  const match = candidates.map((id) => TRANSLATION_MODELS_BY_ID[id]).find(supportsPair)
+    ?? AIO_LOCAL_MODELS_BY_STAGE.translation.find(supportsPair);
+  return match ? [match.id] : [];
 };
 
 function adaptRecommendedIdsForHardware(
@@ -125,21 +114,28 @@ function adaptRecommendedIdsForHardware(
   language: string,
   targetLanguage: string | undefined,
   hardware: HardwareInfo | null | undefined,
+  fallbackIds: readonly string[] = [],
 ): string[] {
   if (!hardware || hardware.source === 'unknown' || curatedIds.length === 0) {
     return curatedIds;
   }
 
-  const allFit = curatedIds.every((id) => {
+  const fitsHardware = (id: string): boolean => {
     const model = LOCAL_AIO_MODELS_BY_ID[id];
     if (!model) return true;
     const ev = evaluateKomaModel(model, hardware);
     return !ev.aboveHardware && ev.status !== 'cannot-run';
+  };
+  if (curatedIds.every(fitsHardware)) return curatedIds;
+
+  const curatedFallback = fallbackIds.find((id) => {
+    const model = LOCAL_AIO_MODELS_BY_ID[id];
+    return model !== undefined && !isDownloadOnlyModel(model) && !model.nonCommercial && fitsHardware(id);
   });
-  if (allFit) return curatedIds;
+  if (curatedFallback) return [curatedFallback];
 
   const source = normalizeLanguage(language);
-  const target = normalizeLanguage(targetLanguage);
+  const target = normalizeLanguage(targetLanguage ?? '');
   const stageModels = AIO_LOCAL_MODELS_BY_STAGE[stage] ?? [];
   const languageMatched = stageModels.filter((model) => {
     if (isDownloadOnlyModel(model) || model.nonCommercial) return false;
@@ -154,9 +150,8 @@ function adaptRecommendedIdsForHardware(
     return true;
   });
 
-  const pool = languageMatched.length > 0 ? languageMatched : stageModels;
-  const evaluations = evaluateAndRankStageModels(pool, hardware);
-  const best = [...pool]
+  const evaluations = evaluateAndRankStageModels(languageMatched, hardware);
+  const best = languageMatched
     .filter((model) => {
       const ev = evaluations.get(model.id);
       return ev !== undefined && !ev.aboveHardware && ev.status !== 'cannot-run';
@@ -178,12 +173,14 @@ export const getRecommendedModelIdsForStage = (
   }
 
   if (stage === 'recognizeText') {
+    const source = normalizeLanguage(language);
     return adaptRecommendedIdsForHardware(
       stage,
       getRecognizeTextRecommendation(language),
       language,
       targetLanguage,
       hardware,
+      RECOGNIZE_TEXT_HARDWARE_FALLBACKS[source] ?? [],
     );
   }
 

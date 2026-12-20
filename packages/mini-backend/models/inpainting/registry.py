@@ -125,9 +125,9 @@ AUTO_PREFERENCE: tuple[str, ...] = (
     "lama_manga",
     "lama_large_onnx",
     "lama_fp32",
-    "lama_manga_int8",
     "migan_onnx",
     "aot",
+    "lama_manga_int8",
     "opencv_lama",
 )
 

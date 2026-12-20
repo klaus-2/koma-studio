@@ -85,9 +85,9 @@ class InpaintingFactoryTests(unittest.TestCase):
                 "lama_manga",
                 "lama_large_onnx",
                 "lama_fp32",
-                "lama_manga_int8",
                 "migan_onnx",
                 "aot",
+                "lama_manga_int8",
                 "opencv_lama",
             ),
         )
@@ -147,6 +147,13 @@ class InpaintingFactoryTests(unittest.TestCase):
                 True, model_key="lama_manga", device_info=fake_high_vram  # type: ignore[arg-type]
             )
             mock_release.assert_not_called()
+
+    def test_default_mask_dilation_is_three_while_explicit_mask_stays_zero(self) -> None:
+        from schemas.inpainting import CleanRequest, InpaintMaskForm, InpaintOptions
+
+        self.assertEqual(InpaintOptions().mask_dilation, 3)
+        self.assertEqual(CleanRequest().mask_dilation, 3)
+        self.assertEqual(InpaintMaskForm().mask_dilation, 0)
 
 
 if __name__ == "__main__":

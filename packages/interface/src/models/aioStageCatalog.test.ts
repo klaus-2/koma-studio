@@ -8,12 +8,14 @@ import {
   mergeStageOptions,
   ocrStageOptionSupportsLanguage,
   parseTranslationServiceAvailability,
+  SOURCE_LANGUAGE_OPTIONS,
+  TARGET_LANGUAGE_OPTIONS,
 } from '@/models/aioStageCatalog';
 import type {
   AioStageOption,
   LocalModelEntries,
 } from '@/models/aioStageCatalog';
-import { getTranslationModelById } from '@/models/translation-models-registry';
+import { getTranslationModelById, TRANSLATION_MODELS_REGISTRY } from '@/models/translation-models-registry';
 import type { ModelInstallState } from '@/models/types';
 
 const NLLB_LOCAL_IDS = [
@@ -36,6 +38,22 @@ function createOption(
   };
 }
 
+describe('AIO language options', () => {
+  it('offers every explicit translation language once in both directions', () => {
+    const codes = new Set(TRANSLATION_MODELS_REGISTRY.flatMap((model) => [
+      ...model.sourceLanguages.filter((code) => code !== 'auto'), ...model.targetLanguages,
+    ]).filter((code) => code !== '*'));
+    expect(codes.size).toBe(107);
+    for (const options of [SOURCE_LANGUAGE_OPTIONS, TARGET_LANGUAGE_OPTIONS]) {
+      expect(options).toHaveLength(codes.size);
+      expect(new Set(options.map((option) => option.value))).toEqual(codes);
+      for (const option of options) {
+        expect(option.label.toLowerCase()).toBe(`aiostage.lang.${option.value}`);
+      }
+    }
+  });
+});
+
 describe('ocrStageOptionSupportsLanguage', () => {
   it.each([
     [['ja'], 'ja', true],
@@ -45,6 +63,7 @@ describe('ocrStageOptionSupportsLanguage', () => {
     [['ZH_CN'], ' zh ', true],
     [['zh'], 'ZH_TW', true],
     [['zh-cn'], 'zh-tw', false],
+    [['zh', 'zh-cn'], 'zh-Hant', false],
     [['pt'], 'PT_BR', true],
     [['pt-br'], 'pt', false],
   ])(
@@ -185,6 +204,17 @@ describe('buildAioStageCatalog', () => {
         ocrStageOptionSupportsLanguage(option, 'en'),
       ),
     ).toBe(true);
+  });
+
+  it.each(['pt-br', 'id', 'ar', 'th'])('offers the EasyOCR language pack for %s', (sourceLanguage) => {
+    const catalog = buildAioStageCatalog({ sourceLanguage });
+    expect(catalog.recognizeText.map((option) => option.key)).toContain('easyocr');
+  });
+
+  it('keeps unrelated installed OCR models out of the Cantonese selection', () => {
+    const catalog = buildAioStageCatalog({ sourceLanguage: 'yue' });
+    const entries = { easyocr: { status: 'installed', model: { id: 'easyocr', name: 'EasyOCR' } } } as const;
+    expect(catalog.recognizeText.filter((option) => isStageOptionSelectable(option, entries))).toEqual([]);
   });
 
   it('does not leak mutations between builds', () => {

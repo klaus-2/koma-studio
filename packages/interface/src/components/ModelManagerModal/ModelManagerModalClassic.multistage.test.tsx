@@ -69,9 +69,9 @@ describe('ModelManagerModalClassic multi-stage install-all', () => {
     renderModal(
       {
         font_rtdetr_v2: entry('font_rtdetr_v2', 'detectText'),
-        manga_ocr: entry('manga_ocr', 'recognizeText'),
+        hayai_ocr_v2_7: entry('hayai_ocr_v2_7', 'recognizeText'),
         installed_ocr: buildInstallState(
-          { ...createMockModel('paddleocr_en_v5'), stage: 'recognizeText' },
+          { ...createMockModel('baberu_ocr_v1_2'), stage: 'recognizeText' },
           'installed',
         ),
       },
@@ -83,11 +83,11 @@ describe('ModelManagerModalClassic multi-stage install-all', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Download', hidden: true }));
     expect(onInstallAll).toHaveBeenCalledTimes(1);
-    expect(onInstallAll).toHaveBeenCalledWith(['font_rtdetr_v2', 'manga_ocr']);
+    expect(onInstallAll).toHaveBeenCalledWith(['font_rtdetr_v2', 'hayai_ocr_v2_7']);
   });
 
   it('keeps the single-stage button label when only one stage is eligible', () => {
-    renderModal({ manga_ocr: entry('manga_ocr', 'recognizeText') }, async () => undefined);
+    renderModal({ hayai_ocr_v2_7: entry('hayai_ocr_v2_7', 'recognizeText') }, async () => undefined);
 
     expect(screen.getByRole('button', { name: 'Install Recommended' })).toBeEnabled();
     expect(screen.queryByRole('button', { name: 'Install recommended (all AIO stages)' })).toBeNull();

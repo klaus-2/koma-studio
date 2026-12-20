@@ -36,6 +36,7 @@ export interface ApplyBatchLiveStageResultInput {
   readonly event: BatchChunkStageEvent;
   readonly image: LoadedImage;
   readonly aioSteps: BatchMappingAioSteps;
+  readonly ocrModelKey?: string;
   readonly targetLanguage: string;
   readonly renderDefaultStyle: RenderTextStyle;
   readonly typographyPresetState: TypographyPresetStateV1;
@@ -176,6 +177,7 @@ export function applyBatchLiveStageResult(
     result: input.event.item,
     image: input.image,
     aioSteps: input.aioSteps,
+    ocrModelKey: input.ocrModelKey,
     targetLanguage: input.targetLanguage,
     renderDefaultStyle: input.renderDefaultStyle,
     typographyPresetState: input.typographyPresetState,
@@ -298,6 +300,7 @@ export async function fetchLiveCleanedDownload({
 export interface BatchLiveStageResultHandlerConfig {
   readonly labels: Readonly<Record<AioPipelineSnapshotKey, string>>;
   readonly aioSteps: BatchMappingAioSteps;
+  readonly ocrModelKey?: string;
   readonly targetLanguage: string;
   readonly renderDefaultStyle: RenderTextStyle;
   readonly typographyPresetState: TypographyPresetStateV1;
@@ -327,6 +330,7 @@ export function createBatchLiveStageResultHandler(
       event,
       image,
       aioSteps: config.aioSteps,
+      ocrModelKey: config.ocrModelKey,
       targetLanguage: config.targetLanguage,
       renderDefaultStyle: config.renderDefaultStyle,
       typographyPresetState: config.typographyPresetState,

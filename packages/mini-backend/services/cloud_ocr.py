@@ -2,19 +2,26 @@ from __future__ import annotations
 
 import base64
 from io import BytesIO
+import time
 from typing import Any
 from urllib.parse import quote
 
 import httpx
 from PIL import Image
 
-from core.cloud_registry import get_env_value, get_ocr_model_spec
+from core.cloud_registry import CloudModelSpec, get_env_value, get_ocr_model_spec
 from core.config import (
     LLMRequestSettings,
     clamp_llm_request_settings,
     normalize_stage_model_key,
 )
+from models.ocr.hibi_native import HibiStructuredOcrResult
 from models.translation.providers import resolve_request_custom_openai_config
+from services.hibi_ocr import (
+    parse_vlm_structured_text,
+    recognize_google_lens_structured,
+    recognize_ocr_space_structured,
+)
 from services.openai_compatible import (
     extract_ollama_content,
     extract_huggingface_model_from_legacy_api_base,
@@ -35,9 +42,9 @@ from services.openai_compatible import (
 )
 
 
-def _crop_image_bytes(
+def _crop_image_png_with_size(
     image: Image.Image, bbox: list[int] | tuple[int, int, int, int]
-) -> bytes:
+) -> tuple[bytes, int, int]:
     width, height = image.size
     x1, y1, x2, y2 = [int(value) for value in bbox]
     left = max(0, min(x1, x2))
@@ -50,7 +57,14 @@ def _crop_image_bytes(
     crop = image.crop((left, top, right, bottom))
     buffer = BytesIO()
     crop.save(buffer, format="PNG")
-    return buffer.getvalue()
+    return buffer.getvalue(), crop.width, crop.height
+
+
+def _crop_image_bytes(
+    image: Image.Image, bbox: list[int] | tuple[int, int, int, int]
+) -> bytes:
+    png_bytes, _, _ = _crop_image_png_with_size(image, bbox)
+    return png_bytes
 
 
 def _image_url_from_bytes(image_bytes: bytes) -> str:
@@ -356,6 +370,87 @@ async def _ocr_microsoft_vision(
     return _extract_microsoft_vision_text(response.json())
 
 
+def _resolve_hibi_remote_config(
+    spec: CloudModelSpec, custom_llm: dict[str, Any] | None
+) -> tuple[str, str]:
+    payload = custom_llm or {}
+    req_key = str(payload.get("api_key") or payload.get("apiKey") or "").strip()
+    api_key = req_key or get_env_value(*tuple(spec.get("api_key_envs", ())))
+    req_base = str(
+        payload.get("api_base")
+        or payload.get("apiBase")
+        or payload.get("base_url")
+        or payload.get("baseUrl")
+        or ""
+    ).strip()
+    api_base = req_base or get_env_value(
+        *tuple(spec.get("api_base_envs", ())),
+        default=str(spec.get("default_api_base") or ""),
+    )
+    return api_key, api_base
+
+
+def _mean_real_confidence(result: HibiStructuredOcrResult) -> float:
+    scores = [line.confidence for line in result.lines if line.confidence is not None]
+    if not scores:
+        return 0.0
+    return round(sum(scores) / len(scores), 4)
+
+
+async def recognize_byok_structured(
+    *,
+    image_bytes: bytes,
+    image_width: int,
+    image_height: int,
+    language: str,
+    llm_settings: str | dict[str, Any] | None,
+    custom_llm: dict[str, Any] | None,
+) -> HibiStructuredOcrResult:
+    """Reuse existing BYOK adapters and return a typed structured OCR result."""
+    settings = clamp_llm_request_settings(llm_settings)
+    custom_config = _resolve_custom_llm(custom_llm)
+    started = time.perf_counter()
+    if is_ollama_cloud_host(custom_config["api_base"]):
+        raw_text = await _ocr_ollama(
+            api_base=custom_config["api_base"],
+            api_key=custom_config["api_key"] or None,
+            model_name=custom_config["model"],
+            settings=settings,
+            image_bytes=image_bytes,
+        )
+        executor = "byok:ollama"
+    elif is_gemini_host(
+        custom_config["api_base"]
+    ) and not is_vertex_openai_endpoint(custom_config["api_base"]):
+        raw_text = await _ocr_gemini(
+            api_base=custom_config["api_base"],
+            api_key=custom_config["api_key"],
+            model_name=custom_config["model"],
+            settings=settings,
+            image_bytes=image_bytes,
+        )
+        executor = "byok:gemini"
+    else:
+        raw_text = await _ocr_openai_compatible(
+            api_base=custom_config["api_base"],
+            api_key=custom_config["api_key"],
+            model_name=custom_config["model"],
+            settings=settings,
+            image_bytes=image_bytes,
+        )
+        executor = "byok:openai_compatible"
+    elapsed_ms = int((time.perf_counter() - started) * 1000)
+    return parse_vlm_structured_text(
+        raw_text,
+        provider_id="custom_ocr",
+        executor=executor,
+        language_hint=language,
+        image_width=image_width,
+        image_height=image_height,
+        elapsed_ms=elapsed_ms,
+    )
+
+
 async def recognize_text_regions(
     *,
     image: Image.Image,
@@ -378,7 +473,8 @@ async def recognize_text_regions(
 
     results: list[dict[str, Any]] = []
     for region in regions:
-        image_bytes = _crop_image_bytes(image, region["bbox"])
+        image_bytes, crop_w, crop_h = _crop_image_png_with_size(image, region["bbox"])
+        region_score = 1.0
         if provider == "custom_openai_compatible_vision" and custom_config is not None:
             if is_ollama_cloud_host(custom_config["api_base"]):
                 text = await _ocr_ollama(
@@ -417,7 +513,7 @@ async def recognize_text_regions(
             text = await _ocr_openai_compatible(
                 api_base=api_base,
                 api_key=api_key,
-                model_name=str(spec["model"]),
+                model_name=str(spec.get("model") or ""),
                 settings=settings,
                 image_bytes=image_bytes,
             )
@@ -432,7 +528,7 @@ async def recognize_text_regions(
             text = await _ocr_gemini(
                 api_base=api_base,
                 api_key=api_key,
-                model_name=str(spec["model"]),
+                model_name=str(spec.get("model") or ""),
                 settings=settings,
                 image_bytes=image_bytes,
             )
@@ -458,6 +554,30 @@ async def recognize_text_regions(
             text = await _ocr_microsoft_vision(
                 api_base=api_base, api_key=api_key, image_bytes=image_bytes
             )
+        elif provider == "hibi_ocr_space":
+            api_key, api_base = _resolve_hibi_remote_config(spec, custom_llm)
+            structured = await recognize_ocr_space_structured(
+                png_bytes=image_bytes,
+                image_width=crop_w,
+                image_height=crop_h,
+                language=language,
+                api_key=api_key,
+                endpoint=api_base,
+            )
+            text = structured.text
+            region_score = _mean_real_confidence(structured)
+        elif provider == "hibi_google_lens":
+            api_key, api_base = _resolve_hibi_remote_config(spec, custom_llm)
+            structured = await recognize_google_lens_structured(
+                image_bytes=image_bytes,
+                image_width=crop_w,
+                image_height=crop_h,
+                language=language,
+                api_key=api_key,
+                endpoint=api_base,
+            )
+            text = structured.text
+            region_score = _mean_real_confidence(structured)
         else:
             raise RuntimeError("Unsupported cloud OCR provider.")
 
@@ -466,12 +586,11 @@ async def recognize_text_regions(
                 "id": str(region["id"]),
                 "bbox": [int(value) for value in region["bbox"]],
                 "text": text.strip(),
-                "score": 1.0,
+                "score": region_score,
                 "source": region.get("source") or "model",
                 "detector_model_key": str(region.get("detector_model_key") or ""),
                 "ocr_model_key": canonical_model_key,
             }
         )
 
-    _ = language
     return canonical_model_key, results

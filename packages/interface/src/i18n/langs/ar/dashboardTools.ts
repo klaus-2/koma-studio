@@ -23,6 +23,7 @@ export const dashboardToolsMessages: Readonly<Record<string, string>> = {
   "dashboard.aio.gpuStages.hint": "حدد المراحل التي يجب أن تستخدم تسريع GPU. ألغِ التحديد لفرض تنفيذ CPU (مفيد إذا لم يكن لدى GPU ذاكرة VRAM كافية لجميع المراحل).",
   "dashboard.aio.gpuStages.detect": "اكتشاف النص (GPU)",
   "dashboard.aio.gpuStages.ocr": "OCR / التعرف (GPU)",
+  "dashboard.aio.gpuStages.translation": "الترجمة المجمّعة (GPU)",
   "dashboard.aio.gpuStages.segment": "التقسيم (GPU)",
   "dashboard.aio.gpuStages.clean": "التنظيف / الترميم (GPU)",
   "dashboard.aio.gpuStages.noActiveProfile": "لم يتم تأكيد أي ملف تعريف GPU نشط حالياً. يبقى هذا القسم مرئياً لتجنب الاختفاء المتقطع؛ وتعود المفاتيح للعمل بمجرد توفر ملف تعريف GPU.",

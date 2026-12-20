@@ -29,6 +29,7 @@ from pipelines.batch.progress import (
     BatchProgressSink,
 )
 from pipelines.batch.stages import CleanSettings, LLMRequestSettings, StageOutput
+from pipelines.detection_seeds import is_hibi_global_model
 from pipelines.queue_processor import QueueProcessor
 from schemas.pipeline_batch import (
     BatchItemError,
@@ -82,6 +83,7 @@ class GpuFlags:
     ocr: bool
     segment: bool
     clean: bool
+    translation: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,6 +161,7 @@ class _ImageState:
     image_size: tuple[int, int] | None = None
     detected: list[DetectionRecord] = field(default_factory=list)
     ocr: list[OCRRecord] = field(default_factory=list)
+    detected_languages: dict[str, str] = field(default_factory=dict)
     translated: list[TranslationRecord] = field(default_factory=list)
     segmented: list[SegmentRecord] = field(default_factory=list)
     detect_payload: StagePayload | None = None
@@ -649,7 +652,11 @@ class BatchOrchestrator:
             if cfg.stages.ocr:
                 if cfg.stages.detect and state.stage_failed("detect"):
                     state.fail("ocr", "Skipped OCR because detection failed for this image.")
-                elif cfg.stages.detect and not state.detected:
+                elif (
+                    cfg.stages.detect
+                    and not state.detected
+                    and not is_hibi_global_model(cfg.ocr_model_key)
+                ):
                     state.complete_without_work("ocr")
                 else:
                     try:
@@ -664,6 +671,7 @@ class BatchOrchestrator:
                                 seeds=stages.ocr_seeds_from_detections(
                                     state.detected, cfg.default_detection_model
                                 ),
+                                detector_already_ran=cfg.stages.detect,
                                 cancellation_event=self._cancellation,
                                 bypass_cache="ocr" in cfg.bypass_cache_stages,
                             )
@@ -678,6 +686,7 @@ class BatchOrchestrator:
                             active_providers=out.active_providers,
                         )
                         state.ocr = out.regions
+                        state.detected_languages = dict(out.detected_languages)
                         state.ocr_payload = {
                             "regions_count": len(out.regions),
                             "model_used": out.model_used,
@@ -694,6 +703,8 @@ class BatchOrchestrator:
                 image.close()
 
     def _uses_local_gpu_translation(self) -> bool:
+        if self._config.gpu.translation is False:
+            return False
         return is_low_vram_gpu(self._device) and is_local_translation_engine_key(
             self._config.translation_model_key or DEFAULT_TRANSLATION_MODEL
         )
@@ -745,6 +756,7 @@ class BatchOrchestrator:
                 "translation",
                 lambda: stages.run_translation_stage(
                     model_key=cfg.translation_model_key,
+                    prefer_cpu=cfg.gpu.translation is False,
                     source_language=cfg.source_language,
                     target_language=cfg.target_language,
                     extra_context=cfg.extra_context,
@@ -752,6 +764,7 @@ class BatchOrchestrator:
                     ocr_regions=state.ocr,
                     custom_llm=cfg.custom_llm,
                     neighbor_context=neighbor_context,
+                    region_source_languages=state.detected_languages,
                     bypass_cache="translation" in cfg.bypass_cache_stages,
                 ),
             )

@@ -293,4 +293,95 @@ describe('useAioManualStageExecutor characterization', () => {
     expect(a.setProcessing).toHaveBeenCalledWith(true);
     expect(a.setProcessing).toHaveBeenCalledWith(false);
   });
+
+  it('runs recognizeText with empty detect regions when hibi_global is selected', async () => {
+    const { getAioStageReadiness: realReadiness } = await vi.importActual<
+      typeof import('@/aio-stages/upstreamRegions')
+    >('@/aio-stages/upstreamRegions');
+    stageSpies.getAioStageReadiness.mockImplementation(realReadiness);
+    const discovered = {
+      id: 'g1',
+      bbox: [10, 20, 50, 40] as [number, number, number, number],
+      score: 0.94,
+      recognizedText: '発見',
+      source: 'model' as const,
+      ocrModelKey: 'hibi_global',
+    };
+    stageSpies.runRecognizeTextStage.mockResolvedValue({
+      value: [discovered],
+      notice: null,
+    });
+    setProgress(1, { detectText: 'done', recognizeText: 'pending' });
+    const a = args({
+      aioSrcLang: 'auto',
+      aioStageSelection: {
+        detectText: 'detector',
+        recognizeText: 'hibi_global',
+        getTranslations: 'translator',
+        segmentText: 'segment',
+        cleanImage: 'clean',
+      },
+      getAioRegionsFromSnapshot: vi.fn(() => []),
+    });
+
+    const { result } = renderHook(() => useAioManualStageExecutor(a));
+    await act(async () => {
+      await result.current();
+    });
+
+    expect(stageSpies.getAioStageReadiness).toHaveBeenCalledWith(
+      'recognizeText',
+      expect.objectContaining({ detectText: [] }),
+      { ocrModelKey: 'hibi_global' },
+    );
+    expect(stageSpies.runRecognizeTextStage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelKey: 'hibi_global',
+        sourceLanguage: 'auto',
+        regions: [],
+        minRegionSize: 4,
+        bypassCache: false,
+      }),
+      expect.any(Object),
+      expect.any(Object),
+    );
+    expect(a.completeManualStageForImage).toHaveBeenCalledWith('img-1', 1, 'done');
+  });
+
+  it('preserves bypassCache on hibi_global recognizeText rerun', async () => {
+    const { getAioStageReadiness: realReadiness } = await vi.importActual<
+      typeof import('@/aio-stages/upstreamRegions')
+    >('@/aio-stages/upstreamRegions');
+    stageSpies.getAioStageReadiness.mockImplementation(realReadiness);
+    stageSpies.runRecognizeTextStage.mockResolvedValue({
+      value: [],
+      notice: null,
+    });
+    setProgress(1, { detectText: 'done', recognizeText: 'done' });
+    const a = args({
+      aioSrcLang: 'auto',
+      aioStageSelection: {
+        detectText: 'detector',
+        recognizeText: 'hibi_global',
+        getTranslations: 'translator',
+        segmentText: 'segment',
+        cleanImage: 'clean',
+      },
+      getAioRegionsFromSnapshot: vi.fn(() => []),
+    });
+
+    const { result } = renderHook(() => useAioManualStageExecutor(a));
+    await act(async () => {
+      await result.current();
+    });
+
+    expect(stageSpies.runRecognizeTextStage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelKey: 'hibi_global',
+        bypassCache: true,
+      }),
+      expect.any(Object),
+      expect.any(Object),
+    );
+  });
 });

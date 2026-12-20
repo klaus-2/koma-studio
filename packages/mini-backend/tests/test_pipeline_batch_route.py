@@ -322,6 +322,34 @@ class PipelineBatchRouteTests(unittest.TestCase):
         )
         return stack
 
+    def test_pipeline_options_lists_all_languages_in_both_directions(self) -> None:
+        manifest = set(
+            "af am ar ast az ba be bg bn bo br bs ca ceb cs cy da de el en es et fa ff fi fr fy "
+            "ga gd gl gu ha he hi hr ht hu hy id ig ilo is it ja jv ka kk km kn ko lb lg ln lo "
+            "lt lv mg mk ml mn mr ms my ne nl no ns oc or pa pl ps pt pt-br ro ru sd si sk sl "
+            "so sq sr ss su sv sw ta te th tl tn tr ug uk ur uz vi wo xh yi yo yue zh zh-cn zh-tw zu".split()
+        )
+        initial = {
+            "source": "ko ja fr zh en ru de nl es it".split(),
+            "target": "en ko ja fr zh-cn zh-tw ru de nl es it tr pl pt pt-br th vi hu id fi ar fa".split(),
+        }
+        response = self.client.get("/pipeline/options")
+        self.assertEqual(response.status_code, 200)
+        languages = response.json()["languages"]
+        for direction, prefix in initial.items():
+            with self.subTest(direction=direction):
+                options = languages[direction]
+                codes = [item["value"] for item in options]
+                self.assertEqual(codes, prefix + sorted(manifest.difference(prefix)))
+                labels = {item["value"]: item["label"] for item in options}
+                self.assertEqual(len(set(labels.values())), 107)
+                self.assertTrue(all(label.strip() and label != code for code, label in labels.items()))
+                self.assertEqual(labels["no"], "Norwegian")
+                self.assertEqual(labels["ns"], "Northern Sotho")
+                self.assertEqual(labels["yue"], "Cantonese")
+                self.assertEqual(labels["zh"], "Chinese")
+                self.assertEqual(labels["pt-br"], "Brazilian Portuguese")
+
     def test_batch_with_clean_returns_zip_with_report_and_images(self) -> None:
         files = [
             ("files", ("page1.png", _png_bytes(20), "image/png")),
@@ -379,6 +407,30 @@ class PipelineBatchRouteTests(unittest.TestCase):
         statuses = {item["filename"]: item["status"] for item in report["results"]}
         self.assertEqual(statuses["broken.png"], "failed")
         self.assertEqual(statuses["ok.png"], "success")
+
+    def test_translation_device_is_request_scoped(self) -> None:
+        for available, requested, cpu in (
+            (True, None, False), (True, "false", True), (True, "true", False),
+            (False, "true", True), (False, None, False),
+        ):
+            with self.subTest(available=available, requested=requested), self._patch_pipeline_dependencies():
+                device = pipeline_router.get_device_info()
+                device.has_gpu = available
+                data = {"run_clean": "false", "run_segment": "false", "bypass_cache": "true",
+                        "use_gpu_detect": "false", "use_gpu_ocr": "false"}
+                if requested is not None:
+                    data["use_gpu_translation"] = requested
+                with (
+                    patch.object(pipeline_router, "get_device_info", return_value=device),
+                    patch.object(translation_stage, "get_translation_engine", return_value=self.fake_translation) as resolve,
+                ):
+                    response = self.client.post(
+                        "/pipeline/batch", data=data,
+                        files=[("files", ("page.png", _png_bytes(20), "image/png"))],
+                    )
+                self.assertEqual(response.json()["succeeded"], 1)
+                resolve.assert_called_once()
+                self.assertIs(resolve.call_args.kwargs.get("prefer_cpu", False), cpu)
 
     def test_batch_without_clean_returns_json_report(self) -> None:
         files = [("files", ("page.png", _png_bytes(20), "image/png"))]
@@ -930,6 +982,215 @@ class PipelineBatchRouteTests(unittest.TestCase):
         self.assertEqual(body["perImageBudgetSeconds"], 1200.0)
         self.assertEqual(body["perImageBudgetSeconds"], PER_IMAGE_TIMEOUT_SECONDS)
         self.assertIsInstance(body["perImageBudgetSeconds"], float)
+
+    def test_hibi_global_free_text_id_parity_between_ocr_and_batch_and_hostile_guards(
+        self,
+    ) -> None:
+        from models.ocr.hibi_geometry import HibiLine
+
+        # Free-text image (non-blank) and blank white image.
+        free_img = Image.new("RGB", (300, 200), (255, 255, 255))
+        free_img.paste((30, 30, 30), (40, 50, 190, 95))
+        buf = BytesIO()
+        free_img.save(buf, format="PNG")
+        free_png = buf.getvalue()
+
+        blank_png = _png_bytes(300, 200)
+
+        class _EmptyDetector:
+            async def detect(self, image: Image.Image) -> list[object]:
+                _ = image
+                return []
+
+        class _HibiRouteStub:
+            key = "hibi_global"
+            device_decision_reason: str | None = None
+            page_dependent_routing = True
+
+            def __init__(self) -> None:
+                self.seen_languages: list[str] = []
+
+            async def recognize(
+                self,
+                image: Image.Image,
+                regions: list[OCRInputRegion],
+                language: str = "auto",
+                cancellation_event: object = None,
+            ) -> list[OCRTextResult]:
+                _ = image, cancellation_event
+                self.seen_languages.append(language)
+                return [
+                    OCRTextResult(
+                        id=region.id,
+                        bbox=region.bbox,
+                        text="Não acredito que você está aqui!",
+                        score=0.94,
+                        source=region.source,
+                        detector_model_key=region.detector_model_key,
+                        model_key="paddleocr_latin_v5",
+                    )
+                    for region in regions
+                ]
+
+            def consume_detected_languages(self) -> dict[str, str]:
+                return {"hibi-text-40-50-190-90": "pt-br"}
+
+        hibi_stub = _HibiRouteStub()
+        captured_translation_sources: list[str] = []
+
+        class _SourceTrackingTranslator(_FakeTranslationEngine):
+            async def translate(
+                self,
+                regions: list[TranslationInputRegion],
+                source_language: str,
+                target_language: str,
+                extra_context: str = "",
+                translation_notes_enabled: bool = True,
+                translation_mode: str = "default",
+            ) -> list[TranslationTextResult]:
+                captured_translation_sources.append(source_language)
+                return await super().translate(
+                    regions,
+                    source_language,
+                    target_language,
+                    extra_context,
+                    translation_notes_enabled,
+                    translation_mode,
+                )
+
+        translator_stub = _SourceTrackingTranslator()
+        empty_det = _EmptyDetector()
+
+        async def _fake_lines(
+            image: Image.Image, *, language: str = "auto", cancellation_event: object = None
+        ) -> list[HibiLine]:
+            _ = language, cancellation_event
+            gray = image.convert("L")
+            lo, hi = gray.getextrema()
+            if int(hi) - int(lo) < 4:
+                return []
+            return [
+                HibiLine("Não acredito", (40, 50, 180, 70)),
+                HibiLine("que você está aqui!", (42, 72, 190, 90)),
+            ]
+
+        with (
+            patch.multiple(
+                stages_module,
+                get_detector=lambda **_: empty_det,
+                get_segmenter=lambda **_: self.fake_segmenter,
+                get_inpainter=lambda **_: self.fake_inpainter,
+            ),
+            patch.object(detection_seeds_module, "get_detector", lambda **_: empty_det),
+            patch.object(detection_seeds_module, "hibi_bubble_seeds", return_value=[]),
+            patch.object(
+                detection_seeds_module,
+                "discover_structured_page_lines",
+                side_effect=_fake_lines,
+            ),
+            patch.object(ocr_stage, "get_ocr_engine", lambda **_: hibi_stub),
+            patch.object(
+                translation_stage, "get_translation_engine", lambda **_: translator_stub
+            ),
+        ):
+            # 1. Single-image POST /ocr with hibi_global & auto
+            ocr_resp = self.client.post(
+                "/ocr",
+                files={"file": ("free.png", free_png, "image/png")},
+                data={
+                    "model_key": "hibi_global",
+                    "language": "auto",
+                    "bypass_cache": "true",
+                },
+            )
+            self.assertEqual(ocr_resp.status_code, 200)
+            ocr_body = ocr_resp.json()
+            self.assertEqual(ocr_body["language"], "auto")
+            self.assertEqual(ocr_body["model_used"], "hibi_global")
+            self.assertEqual(ocr_body["image_width"], 300)
+            self.assertEqual(ocr_body["image_height"], 200)
+            self.assertEqual(len(ocr_body["regions"]), 1)
+            single_id = ocr_body["regions"][0]["id"]
+            self.assertEqual(single_id, "hibi-text-40-50-190-90")
+            self.assertEqual(ocr_body["regions"][0]["ocr_model_key"], "paddleocr_latin_v5")
+
+            # 2. Batch POST /pipeline/batch (run_detect=false) with SAME free-text image
+            batch_resp = self.client.post(
+                "/pipeline/batch",
+                files=[("files", ("free.png", free_png, "image/png"))],
+                data={
+                    "source_language": "auto",
+                    "target_language": "en",
+                    "ocr_model_key": "hibi_global",
+                    "translation_model_key": "m2m100_1_2b_ct2",
+                    "run_detect": "false",
+                    "run_ocr": "true",
+                    "run_translation": "true",
+                    "run_segment": "true",
+                    "run_clean": "false",
+                    "bypass_cache": "true",
+                },
+            )
+            self.assertEqual(batch_resp.status_code, 200)
+            batch_item = batch_resp.json()["results"][0]
+            self.assertEqual(batch_item["status"], "success")
+            self.assertEqual(batch_item["ocr"]["image_width"], 300)
+            self.assertEqual(batch_item["ocr"]["image_height"], 200)
+            self.assertEqual(batch_item["ocr"]["regions"][0]["id"], single_id)
+            self.assertEqual(batch_item["translation"]["regions"][0]["id"], single_id)
+            self.assertEqual(batch_item["segment"]["regions"][0]["id"], single_id)
+            # Detected per-region language ("pt-br") reached translation in auto mode!
+            self.assertEqual(captured_translation_sources, ["pt-br"])
+
+            # 3. Blank white page returns empty regions in both /ocr and /pipeline/batch.
+            blank_ocr = self.client.post(
+                "/ocr",
+                files={"file": ("blank.png", blank_png, "image/png")},
+                data={"model_key": "hibi_global", "language": "auto", "bypass_cache": "true"},
+            )
+            self.assertEqual(blank_ocr.status_code, 200)
+            self.assertEqual(blank_ocr.json()["regions"], [])
+
+            # 4. Explicit manual region is never replaced or augmented by discovery.
+            manual_resp = self.client.post(
+                "/ocr",
+                files={"file": ("free.png", free_png, "image/png")},
+                data={
+                    "model_key": "hibi_global",
+                    "language": "auto",
+                    "regions": json.dumps(
+                        [{"id": "manual-only", "bbox": [10, 10, 80, 40], "source": "manual"}]
+                    ),
+                    "bypass_cache": "true",
+                },
+            )
+            self.assertEqual(manual_resp.status_code, 200)
+            self.assertEqual(
+                [r["id"] for r in manual_resp.json()["regions"]], ["manual-only"]
+            )
+
+            # 5. Invalid bbox returns 400 with "Invalid bbox for region".
+            bad_bbox_resp = self.client.post(
+                "/ocr",
+                files={"file": ("free.png", free_png, "image/png")},
+                data={
+                    "model_key": "hibi_global",
+                    "language": "auto",
+                    "regions": json.dumps([{"id": "bad-1", "bbox": [50, 50, 10, 10]}]),
+                },
+            )
+            self.assertEqual(bad_bbox_resp.status_code, 400)
+            self.assertIn("Invalid bbox for region 'bad-1'", bad_bbox_resp.json()["detail"])
+
+            # 6. Legacy model with language="auto" still normalizes to legacy defaults ("en" / "ja").
+            legacy_ocr = self.client.post(
+                "/ocr",
+                files={"file": ("free.png", free_png, "image/png")},
+                data={"model_key": "manga_ocr", "language": "auto", "bypass_cache": "true"},
+            )
+            self.assertEqual(legacy_ocr.status_code, 200)
+            self.assertEqual(legacy_ocr.json()["language"], "en")
+            self.assertEqual(legacy_ocr.json()["regions"], [])
 
 
 if __name__ == "__main__":

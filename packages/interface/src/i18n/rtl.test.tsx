@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useThemeStore } from '@koma/ui/stores/theme-store';
 import type { ReactNode } from 'react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, useI18n } from './index';
@@ -7,6 +8,9 @@ import { loadTranslationCatalog } from './messages';
 import { setDesktopBridgeProvider } from '../lib/desktop-bridge';
 import DashboardFooterNoir from '../components/dashboard/noir/DashboardFooterNoir';
 import KomaTopbarNoir from '../pages/KomaTopbarNoir';
+import TranslatorToolsPanelSection from '../pages/dashboard/sections/TranslatorToolsPanel';
+import { useAioPipelineStore } from '../pages/dashboard/stores/aio-pipeline-store';
+import { useTranslatorStore } from '../pages/dashboard/stores/translator-store';
 
 vi.mock('@koma/ui/components/tooltip', () => ({
   TooltipProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
@@ -150,6 +154,76 @@ describe('RTL locale and Arabic UI rendering', () => {
       expect(screen.getByTestId('probe-dir').textContent).toBe('ltr');
       expect(document.documentElement.dir).toBe('ltr');
     });
+  });
+
+  it('keeps language pairs localized across both skins and limits detection to text services', async () => {
+    window.localStorage.setItem(LOCALE_STORAGE_KEY, 'ar');
+    const ar = await loadTranslationCatalog('ar');
+    useThemeStore.getState().setFamily('classic');
+    const aio = useAioPipelineStore.getState();
+    const translator = useTranslatorStore.getState();
+    translator.setTranslatorWorkspaceMode('text');
+    translator.setSrcLang('ja');
+    translator.setTgtLang('pt-br');
+    const panel = render(
+      <I18nProvider>
+        <TranslatorToolsPanelSection
+          translatorAvailableOcrStageOptions={[]}
+          selectedTranslatorOcrCloudOption={null}
+          selectedOcrStatusText={null}
+          availableTranslationStageOptions={aio.aioStageOptions.getTranslations}
+          selectedTranslationModelState={null}
+          selectedCustomTranslationProfile={null}
+          selectedLegacyTranslationOption={null}
+          translatorSelectedLocalTranslationCompatible
+          selectedTranslatorSfxCleanOption={null}
+          formatAioStageOptionLabel={(option) => option.name}
+          resolveLocalModelFocusForStage={() => null}
+          openModelManagerForStage={vi.fn()}
+          cleanerAiOptionsForSelect={[]}
+          selectTranslatorSfxCleanModel={vi.fn()}
+          showLlmSettingsPanel={false}
+          translatorTextImportRef={{ current: null }}
+          translatorImageImportRef={{ current: null }}
+          runTranslatorText={vi.fn()}
+          processTranslatorVisual={vi.fn()}
+          handleTranslatorTextImport={vi.fn()}
+          handleTranslatorImageUpload={vi.fn()}
+          activeId={null}
+          retranslateTranslatorRegions={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(document.documentElement.dir).toBe('rtl'));
+    const source = () => screen.getByLabelText<HTMLSelectElement>(ar['dashboard.language.source'] ?? '');
+    const target = () => screen.getByLabelText<HTMLSelectElement>(ar['dashboard.language.target'] ?? '');
+    const pair = () => [source().value, target().value];
+    expect(pair()).toEqual(['ja', 'pt-br']);
+    expect(source().options).toHaveLength(108);
+    expect(target().options).toHaveLength(107);
+    expect(target().querySelector('option[value="auto"]')).toBeNull();
+    for (const [from, to] of [['pt-br', 'id'], ['yue', 'zh-tw'], ['zh-tw', 'yue'], ['ja', 'pt-br']]) {
+      fireEvent.change(source(), { target: { value: from } });
+      fireEvent.change(target(), { target: { value: to } });
+      for (const family of ['noir', 'classic'] as const) {
+        act(() => useThemeStore.getState().setFamily(family));
+        expect(pair()).toEqual([from, to]);
+        expect(source().textContent).not.toContain('aioStage.lang.');
+        expect(target().textContent).not.toContain('aioStage.lang.');
+      }
+    }
+    fireEvent.change(source(), { target: { value: 'auto' } });
+    expect(source().value).toBe('auto');
+    act(() => translator.setTranslatorWorkspaceMode('visual'));
+    expect(source().querySelector('option[value="auto"]')).toBeNull();
+    expect(pair()).toEqual(['ja', 'pt-br']);
+    act(() => {
+      translator.setTranslatorWorkspaceMode('text');
+      aio.setAioStageSelection({ ...aio.aioStageSelection, getTranslations: 'nllb-200-600m-int8' });
+    });
+    expect(source().querySelector('option[value="auto"]')).toBeNull();
+    panel.unmount();
+    aio.setAioStageSelection(aio.aioStageSelection);
   });
 
   it('renders DashboardFooterNoir cleanly in Arabic (rtl) without raw translation keys', async () => {

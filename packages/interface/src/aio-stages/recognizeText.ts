@@ -1,4 +1,5 @@
 /** Recognize Text stage-run. */
+import { isHibiGlobalOcrModelKey } from '../models/aioStageCatalog.data';
 import type { AioTextRegion, OcrApiResponse } from '../types/dashboard.types';
 import {
   toCustomLlmRequestPayload,
@@ -21,6 +22,7 @@ export interface RecognizeTextStageArgs {
   modelKey: string;
   sourceLanguage: string;
   regions: RegionList;
+  minRegionSize?: number;
   useGpu?: boolean;
   useCloudOcr?: boolean;
   llmSettings?: LlmRequestSettings | null;
@@ -44,8 +46,10 @@ export function runRecognizeTextStage(
   form.append('regions', toOcrRegionsJson(args.regions, args.image));
   if (args.llmSettings) {
     form.append('llm_settings', JSON.stringify(args.llmSettings));
-    const customPayload = toCustomLlmRequestPayload(args.customProfile);
-    if (customPayload) form.append('custom_llm', JSON.stringify(customPayload));
+  }
+  const customPayload = toCustomLlmRequestPayload(args.customProfile);
+  if (customPayload) {
+    form.append('custom_llm', JSON.stringify(customPayload));
   }
   if (args.useGpu !== undefined && !args.useCloudOcr) {
     form.append('use_gpu', String(args.useGpu));
@@ -60,7 +64,16 @@ export function runRecognizeTextStage(
     timeoutMs: STAGE_TIMEOUT_MS.recognizeText,
     parse: async (response) => {
       const payload = (await response.json()) as OcrApiResponse;
-      return mergeOcrIntoRegions(args.regions, payload);
+      const allowDiscovery =
+        args.regions.length === 0 &&
+        (isHibiGlobalOcrModelKey(args.modelKey) ||
+          isHibiGlobalOcrModelKey(payload.model_used));
+      return mergeOcrIntoRegions(args.regions, payload, {
+        allowDiscovery,
+        strictIdMatch: true,
+        targetSize: args.image,
+        minRegionSize: args.minRegionSize,
+      });
     },
   });
 }

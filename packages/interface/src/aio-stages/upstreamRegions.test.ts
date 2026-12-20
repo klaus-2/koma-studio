@@ -87,11 +87,24 @@ describe('getAioStageReadiness', () => {
     });
   });
 
-  it('recognizeText requires detected regions', () => {
+  it('recognizeText requires detected regions except for hibi_global page recovery', () => {
     expect(getAioStageReadiness('recognizeText', sources({}))).toEqual({
       runnable: false,
       reason: 'no_regions',
     });
+    expect(
+      getAioStageReadiness('recognizeText', sources({ detectText: [] }), {
+        ocrModelKey: 'manga_ocr',
+      }),
+    ).toEqual({
+      runnable: false,
+      reason: 'no_regions',
+    });
+    expect(
+      getAioStageReadiness('recognizeText', sources({ detectText: [] }), {
+        ocrModelKey: 'hibi_global',
+      }),
+    ).toEqual({ runnable: true, reason: null });
     expect(
       getAioStageReadiness('recognizeText', sources({ detectText: [region('d1')] })),
     ).toEqual({ runnable: true, reason: null });

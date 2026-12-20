@@ -6,6 +6,13 @@ import {
   TARGET_LANGUAGE_OPTIONS,
   LEGACY_CLOUD_STAGE_OPTION_KEYS,
 } from '@/models/aioStageCatalog';
+import {
+  DEFAULT_SOURCE_LANGUAGE,
+  DEFAULT_TARGET_LANGUAGE,
+  isHibiGlobalOcrModelKey,
+  parseAioLanguage,
+  parseAioSourceLanguage,
+} from '@/models/aioStageCatalog.data';
 import { createAioExecutionActions } from '@/pages/dashboard/stores/aio-pipeline-execution';
 import {
   AIO_SRC_LANG_STORAGE_KEY,
@@ -106,7 +113,7 @@ function loadChapterPresetAssignments(): Record<string, string> {
 
 const INITIAL_AIO_STAGE_SELECTION = {
   detectText: 'font_rtdetr_v2',
-  recognizeText: 'manga_ocr',
+  recognizeText: 'hayai_ocr_v2_7',
   getTranslations: 'google_translate',
   segmentText: 'ctd_text_seg',
   cleanImage: 'lama_manga',
@@ -198,7 +205,7 @@ export const useAioPipelineStore = create<AioPipelineStore>()((set, get) => {
       ...INITIAL_AIO_STAGE_SELECTION,
     }),
 
-    aioMaskDilation: 5,
+    aioMaskDilation: 3,
     aioHdStrategy: 'crop',
     aioHdResizeLimit: 960,
     aioHdCropMargin: 192,
@@ -235,6 +242,7 @@ export const useAioPipelineStore = create<AioPipelineStore>()((set, get) => {
 
     aioDeviceInfo: null,
     aioTranslationServiceAvailability: {},
+    aioOcrServiceAvailability: {},
     aioGpuStages: loadGpuStagePreferences(),
     aioMiniBackendRuntimeState: null,
 
@@ -271,21 +279,43 @@ export const useAioPipelineStore = create<AioPipelineStore>()((set, get) => {
     setLastAioRunReport: (report) => set({ lastAioRunReport: report }),
     setAioStageOptions: setter('aioStageOptions'),
     setAioStageSelection: (update) => {
-      setter('aioStageSelection')((previous) =>
-        dropLegacyCloudStageSelection(isStateUpdater(update) ? update(previous) : update),
-      );
+      set((state) => {
+        const previous = state.aioStageSelection;
+        const next = dropLegacyCloudStageSelection(
+          isStateUpdater(update) ? update(previous) : update,
+        );
+        const resetAutoSource =
+          state.aioSrcLang === 'auto' && !isHibiGlobalOcrModelKey(next.recognizeText);
+        if (Object.is(previous, next) && !resetAutoSource) {
+          return state;
+        }
+        if (resetAutoSource) {
+          writeAioStorage(AIO_SRC_LANG_STORAGE_KEY, DEFAULT_SOURCE_LANGUAGE);
+        }
+        return {
+          ...state,
+          aioStageSelection: next,
+          ...(resetAutoSource ? { aioSrcLang: DEFAULT_SOURCE_LANGUAGE } : {}),
+        };
+      });
     },
     setAioLanguageOptions: setter('aioLanguageOptions'),
     setAioSrcLang: (update) => {
       const previous = get().aioSrcLang;
-      const next = isStateUpdater(update) ? update(previous) : update;
+      const value = isStateUpdater(update) ? update(previous) : update;
+      const allowAuto = isHibiGlobalOcrModelKey(
+        get().aioStageSelection.recognizeText,
+      );
+      const next =
+        parseAioSourceLanguage(value, allowAuto) ?? DEFAULT_SOURCE_LANGUAGE;
       if (next === previous) return;
       set({ aioSrcLang: next });
       writeAioStorage(AIO_SRC_LANG_STORAGE_KEY, next);
     },
     setAioTgtLang: (update) => {
       const previous = get().aioTgtLang;
-      const next = isStateUpdater(update) ? update(previous) : update;
+      const value = isStateUpdater(update) ? update(previous) : update;
+      const next = parseAioLanguage(value) ?? DEFAULT_TARGET_LANGUAGE;
       if (next === previous) return;
       set({ aioTgtLang: next });
       writeAioStorage(AIO_TGT_LANG_STORAGE_KEY, next);
@@ -411,6 +441,7 @@ export const useAioPipelineStore = create<AioPipelineStore>()((set, get) => {
     setAioTranslationServiceAvailability: setter(
       'aioTranslationServiceAvailability',
     ),
+    setAioOcrServiceAvailability: setter('aioOcrServiceAvailability'),
     setAioMiniBackendRuntimeState: setter('aioMiniBackendRuntimeState'),
     setAioExecutionStatus: setter('aioExecutionStatus'),
 

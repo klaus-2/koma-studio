@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import json
 import logging
+from collections import Counter
 from collections.abc import Callable
+from dataclasses import dataclass
+from itertools import groupby
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import cv2
 import numpy as np
@@ -28,6 +31,10 @@ from models.ocr.registry import (
 logger = logging.getLogger(__name__)
 
 OSD_ROUTER_MODEL_ID = "osd_script_router"
+HIBI_GLOBAL_MODEL_ID = "hibi_global"
+ROUTER_MODEL_KEYS: Final[frozenset[str]] = frozenset(
+    {OSD_ROUTER_MODEL_ID, HIBI_GLOBAL_MODEL_ID}
+)
 _OSD_REPO = "ogkalu/image-script-identification"
 OSD_ROUTER_FILES: tuple[str, ...] = ("osd_lstm.onnx", "osd_labels.json")
 
@@ -81,7 +88,35 @@ _SCRIPT_TO_LANGUAGE: dict[str, str] = {
     "thai": "th",
 }
 
+_SCRIPT_FAMILY_MAP: dict[str, tuple[str, str | None]] = {
+    "japanese": ("japanese", "ja"),
+    "japanese_vert": ("japanese", "ja"),
+    "hangul": ("hangul", "ko"),
+    "hangul_vert": ("hangul", "ko"),
+    "hans": ("hans", "zh-cn"),
+    "hans_vert": ("hans", "zh-cn"),
+    "hant": ("hant", "zh-tw"),
+    "hant_vert": ("hant", "zh-tw"),
+    "cyrillic": ("cyrillic", None),
+    "latin": ("latin", None),
+    "fraktur": ("latin", None),
+    "common": ("unknown", None),
+    "vietnamese": ("latin", "vi"),
+    "arabic": ("arabic", None),
+    "thai": ("thai", "th"),
+}
+
 _NON_SCRIPT_LABELS: frozenset[str] = frozenset({"null", "joined", "broken", "common", "common-dn"})
+
+
+@dataclass(frozen=True, slots=True)
+class ScriptDetection:
+    """OSD script identification that separates script family from language."""
+
+    script: str
+    unambiguous_language: str | None
+    raw_label: str = ""
+    confidence: float = 0.0
 
 
 def compute_black_white_crop(crop_rgb: np.ndarray) -> np.ndarray:
@@ -157,7 +192,9 @@ class OsdScriptRouter:
             self._labels = list(json.loads(labels_path.read_text(encoding="utf-8"))) if labels_path.is_file() else []
         return self._session, self._labels
 
-    def detect_script(self, crop_rgb: np.ndarray) -> str:
+    def detect_script_info(self, crop_rgb: np.ndarray) -> ScriptDetection:
+        if crop_rgb.size == 0:
+            return ScriptDetection(script="unknown", unambiguous_language=None)
         session, labels = self._ensure_loaded()
         prepped = compute_black_white_crop(crop_rgb)
         gray = cv2.cvtColor(prepped, cv2.COLOR_RGB2GRAY) if prepped.ndim == 3 else prepped
@@ -170,21 +207,35 @@ class OsdScriptRouter:
         if len(shape) >= 4 and shape[1] == 3:
             tensor = np.repeat(tensor, 3, axis=1)
         out = np.asarray(session.run(None, {inp.name: tensor})[0])
-        if out.ndim >= 2:
-            logits = out.reshape(-1, out.shape[-1]).mean(axis=0).astype(np.float32, copy=True)
-        else:
-            logits = out.reshape(-1).astype(np.float32, copy=True)
-        if labels and len(logits) >= len(labels):
-            for idx, lbl in enumerate(labels):
-                if lbl.lower() in _NON_SCRIPT_LABELS:
-                    logits[idx] = -np.inf
-        idx = int(np.argmax(logits))
-        label = labels[idx] if idx < len(labels) else "Latin"
+        if not out.size or out.ndim == 0 or out.shape[-1] != len(labels):
+            return ScriptDetection(script="unknown", unambiguous_language=None)
+        # Collapse consecutive CTC repeats before dropping blank and non-script labels.
+        frames = out.reshape(-1, len(labels))
+        winners = np.argmax(frames, axis=1)
+        winners[~np.isfinite(frames).all(axis=1)] = -1
+        votes = Counter(
+            labels[idx] for idx, _ in groupby(winners)
+            if idx >= 0 and labels[idx].lower() not in _NON_SCRIPT_LABELS
+        )
+        if not votes:
+            return ScriptDetection(script="unknown", unambiguous_language=None)
+        label, count = votes.most_common(1)[0]
         normalized = label.lower().removesuffix("-dn")
+        script, unambiguous_lang = _SCRIPT_FAMILY_MAP.get(normalized, ("unknown", None))
+        return ScriptDetection(
+            script=script,
+            unambiguous_language=unambiguous_lang,
+            raw_label=label,
+            confidence=round(count / votes.total(), 4),
+        )
+
+    def detect_script(self, crop_rgb: np.ndarray) -> str:
+        info = self.detect_script_info(crop_rgb)
+        normalized = info.raw_label.lower().removesuffix("-dn")
         return _SCRIPT_TO_LANGUAGE.get(normalized, "en")
 
 
-_ROUTER_CACHE: LruEngineCache[str, OsdScriptRouter] = LruEngineCache(2, exempt_mru=False)
+_ROUTER_CACHE: LruEngineCache[Path, OsdScriptRouter] = LruEngineCache(2, exempt_mru=False)
 
 
 @register_gpu_cache_releaser
@@ -196,7 +247,7 @@ register_idle_cache("ocr_script_router", _ROUTER_CACHE)
 
 
 def get_cached_script_router(model_dir: str | Path) -> OsdScriptRouter:
-    resolved = str(Path(model_dir).expanduser().resolve())
+    resolved = Path(model_dir).expanduser().resolve()
     return _ROUTER_CACHE.get_or_build(resolved, lambda: OsdScriptRouter(resolved))
 
 
@@ -230,12 +281,14 @@ def recommend_ocr_model_for_region(
             return "hayai_ocr_v2_7"
         if check_installed("baberu_ocr_v1_2"):
             return "baberu_ocr_v1_2"
+        if check_installed("manga_ocr"):
+            return "manga_ocr"
         if check_installed("ppocr_v6_manga"):
             return "ppocr_v6_manga"
-        if check_installed("meiki_ocr"):
-            return "meiki_ocr"
         if check_installed("manga_ocr_mobile"):
             return "manga_ocr_mobile"
+        if check_installed("meiki_ocr"):
+            return "meiki_ocr"
         return "manga_ocr"
     if lang == "ko":
         return "pororo"
@@ -243,7 +296,9 @@ def recommend_ocr_model_for_region(
         return "ppocr_v6_medium" if check_installed("ppocr_v6_medium") else "paddleocr_ch_v5"
     if lang == "ru":
         return "paddleocr"
-    return "paddleocr_en_v5" if lang == "en" else "paddleocr_latin_v5"
+    if lang == "en":
+        return "baberu_ocr_v1_2" if check_installed("baberu_ocr_v1_2") else "paddleocr_en_v5"
+    return "paddleocr_latin_v5"
 
 
 class OsdScriptRouterOcrEngine(BaseOCR):
@@ -287,7 +342,7 @@ class OsdScriptRouterOcrEngine(BaseOCR):
             has_gpu=self.use_gpu,
             low_vram=is_low_vram_gpu(get_device_info()),
         )
-        if candidate == self.key:
+        if candidate in ROUTER_MODEL_KEYS:
             candidate = None
         selected, _engine = self._resolve_engine(detected_language, self.use_gpu, candidate)
         if not selected:
@@ -325,7 +380,7 @@ class OsdScriptRouterOcrEngine(BaseOCR):
             candidates = [target_key] + [
                 fb
                 for fb in _fallback_candidates(detected_lang)
-                if fb != self.key and fb != target_key
+                if fb not in ROUTER_MODEL_KEYS and fb != target_key
             ]
             for candidate_key in candidates:
                 try:

@@ -1,3 +1,4 @@
+import { getTranslationModelById } from '../models/translation-models-registry';
 import type { AioTextRegion, TranslationApiResponse } from '../types/dashboard.types';
 import {
   toCustomLlmRequestPayload,
@@ -29,6 +30,26 @@ export interface GetTranslationsStageArgs {
   bypassCache?: boolean;
 }
 
+export function appendTranslationSettings(
+  form: FormData,
+  args: Pick<GetTranslationsStageArgs, 'modelKey' | 'glossary' | 'llmSettings' | 'customProfile'>,
+  file?: File,
+): void {
+  if (args.modelKey === 'index_translate_9b') {
+    const glossary = args.glossary ?? args.llmSettings?.glossary;
+    if (glossary?.length) form.append('llm_settings', JSON.stringify({ glossary }));
+    return;
+  }
+  if (args.llmSettings) {
+    if (file) form.append('file', file);
+    form.append('llm_settings', JSON.stringify(args.llmSettings));
+    const customPayload = toCustomLlmRequestPayload(args.customProfile);
+    if (customPayload) form.append('custom_llm', JSON.stringify(customPayload));
+  } else if (args.glossary?.length) {
+    form.append('llm_settings', JSON.stringify({ glossary: args.glossary }));
+  }
+}
+
 export function runGetTranslationsStage(
   args: GetTranslationsStageArgs,
   runtime: StageRuntime,
@@ -41,14 +62,7 @@ export function runGetTranslationsStage(
     form.append('translation_mode', 'sfx');
     form.append('extra_context', args.sfx.extraContext);
   }
-  if (args.llmSettings) {
-    form.append('file', args.image.file);
-    form.append('llm_settings', JSON.stringify(args.llmSettings));
-    const customPayload = toCustomLlmRequestPayload(args.customProfile);
-    if (customPayload) form.append('custom_llm', JSON.stringify(customPayload));
-  } else if (args.glossary?.length) {
-    form.append('llm_settings', JSON.stringify({ glossary: args.glossary }));
-  }
+  appendTranslationSettings(form, args, args.image.file);
   form.append('regions', toTranslateRegionsJson(args.regions, args.fallbackOcrModelKey));
   if (args.bypassCache) {
     form.append('bypass_cache', 'true');
@@ -57,10 +71,16 @@ export function runGetTranslationsStage(
   return runStageForm(runtime, options, {
     path: '/translate',
     form,
-    timeoutMs: STAGE_TIMEOUT_MS.getTranslations,
+    timeoutMs: getTranslationModelById(args.modelKey)?.runtimeFamily === 'ctranslate2'
+      ? STAGE_TIMEOUT_MS.ctranslate2
+      : translationTimeout(args.modelKey),
     parse: async (response) => {
       const payload = (await response.json()) as TranslationApiResponse;
       return mergeTranslationIntoRegions(args.regions, payload);
     },
   });
+}
+
+export function translationTimeout(modelKey: string): number {
+  return modelKey === 'index_translate_9b' ? 600_000 : STAGE_TIMEOUT_MS.getTranslations;
 }

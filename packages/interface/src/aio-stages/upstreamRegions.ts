@@ -2,6 +2,7 @@
  * Upstream Region provenance — which Regions feed each AIO stage.
  * One chain per stage so manual, Cleaner and auto stop encoding fallbacks.
  */
+import { isHibiGlobalOcrModelKey } from '../models/aioStageCatalog.data';
 import type { AioTextRegion } from '../types/dashboard.types';
 
 export type StageRegionKey =
@@ -77,6 +78,10 @@ const STAGE_INPUT_CHAINS: Record<AioStageKey, readonly StageRegionKey[]> = {
   ...UPSTREAM_REGION_CHAINS,
 };
 
+export interface AioStageReadinessOptions {
+  readonly ocrModelKey?: string;
+}
+
 /**
  * Runnable/not-runnable verdict for a stage, derived from the same fallback
  * chains `resolveUpstreamRegions` uses — so every orchestrator (manual,
@@ -86,12 +91,22 @@ const STAGE_INPUT_CHAINS: Record<AioStageKey, readonly StageRegionKey[]> = {
  * upstream source on its chain is non-empty — e.g. segmentText accepts a
  * detect-text fallback and cleanImage accepts a getTranslations fallback
  * (regions sourced from translations when segmentation is absent).
+ * Only `hibi_global` is permitted to run `recognizeText` with empty detections
+ * so it can perform global page recovery.
  */
 export function getAioStageReadiness(
   stage: AioStageKey,
   stageRegions: StageRegions,
+  options?: AioStageReadinessOptions,
 ): AioStageReadiness {
   if (stage === 'detectText') {
+    return { runnable: true, reason: null };
+  }
+
+  if (
+    stage === 'recognizeText' &&
+    isHibiGlobalOcrModelKey(options?.ocrModelKey)
+  ) {
     return { runnable: true, reason: null };
   }
 

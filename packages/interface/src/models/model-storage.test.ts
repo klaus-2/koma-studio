@@ -50,6 +50,15 @@ const installed = (
 });
 
 describe('buildModelInstallStates easyocr language gate', () => {
+  it('uses the Portuguese pack for Brazilian Portuguese', () => {
+    const state = buildModelInstallStates(
+      [model('easyocr')],
+      [installed('easyocr', { installedLanguages: ['pt'] })],
+      'pt-BR',
+    );
+    expect(requireEntry(state, 'easyocr').status).toBe('installed');
+  });
+
   it('keeps easyocr installed when its installed languages include the source language', () => {
     const state = buildModelInstallStates(
       [model('easyocr')],

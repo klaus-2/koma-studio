@@ -87,6 +87,136 @@ describe('mergeOcrIntoRegions', () => {
     expect(next[0]?.recognizedText).toBe('kept');
     expect(next[0]?.ocrScore).toBeUndefined();
   });
+
+  it('does not shift text across bubbles on partial, reordered, or missing-id responses with locked text', () => {
+    const regions = [
+      region('a', {
+        lockedFields: { text: true },
+        recognizedText: 'locked-a',
+        ocrScore: 0.4,
+        ocrModelKey: 'kept-ocr',
+      }),
+      region('b', { recognizedText: 'existing-b' }),
+      region('c'),
+    ];
+    const next = mergeOcrIntoRegions(
+      regions,
+      {
+        regions: [
+          { id: 'c', text: 'text-c', score: 0.88, ocr_model_key: 'pororo' },
+          { id: 'unknown-extra', text: 'foreign', score: 0.99, ocr_model_key: 'pororo' },
+          { id: 'a', text: 'overwrite-a', score: 0.95, ocr_model_key: 'pororo' },
+        ],
+      } as never,
+      { strictIdMatch: true },
+    );
+    expect(next.map((item) => item.id)).toEqual(['a', 'b', 'c']);
+    expect(next[0]?.recognizedText).toBe('locked-a');
+    expect(next[0]?.ocrModelKey).toBe('kept-ocr');
+    expect(next[1]?.recognizedText).toBe('existing-b');
+    expect(next[2]?.recognizedText).toBe('text-c');
+    expect(next[2]?.ocrModelKey).toBe('pororo');
+  });
+
+  it('does not borrow another region text by index on a partial response', () => {
+    const next = mergeOcrIntoRegions(
+      [region('a'), region('b')],
+      {
+        regions: [{ id: 'b', text: 'only-b', score: 0.91, ocr_model_key: 'ocr' }],
+      } as never,
+    );
+    expect(next[0]?.recognizedText).toBeUndefined();
+    expect(next[1]?.recognizedText).toBe('only-b');
+  });
+
+  it('converts discovered hibi_global regions into editable regions at original dimensions when seeds are empty', () => {
+    const next = mergeOcrIntoRegions(
+      [],
+      {
+        model_used: 'hibi_global',
+        image_width: 400,
+        image_height: 600,
+        regions: [
+          {
+            id: 'hibi-1',
+            bbox: [20, 30, 120, 90],
+            text: 'Olá mundo',
+            score: 0.92,
+            source: 'model',
+            detector_model_key: 'hibi_geometry',
+            ocr_model_key: 'paddleocr_latin_v5',
+            foreground_gradient: {
+              angle_degrees: 90,
+              start_rgb: [1, 2, 3],
+              end_rgb: [4, 5, 6],
+            },
+          },
+          {
+            id: 'hibi-1',
+            bbox: [20, 30, 120, 90],
+            text: 'duplicate',
+            score: 0.5,
+            source: 'model',
+            detector_model_key: 'hibi_geometry',
+            ocr_model_key: 'paddleocr_latin_v5',
+          },
+          {
+            id: 'degenerate',
+            bbox: [10, 10, 10, 10],
+            text: 'zero-area',
+            score: 0.9,
+            source: 'model',
+            detector_model_key: 'hibi_geometry',
+            ocr_model_key: 'paddleocr_latin_v5',
+          },
+        ],
+      },
+      {
+        allowDiscovery: true,
+        strictIdMatch: true,
+        targetSize: { width: 800, height: 1200 },
+        minRegionSize: 8,
+      },
+    );
+
+    expect(next).toHaveLength(1);
+    expect(next[0]?.id).toBe('hibi-1');
+    expect(next[0]?.bbox).toEqual([40, 60, 240, 180]);
+    expect(next[0]?.recognizedText).toBe('Olá mundo');
+    expect(next[0]?.ocrModelKey).toBe('paddleocr_latin_v5');
+    expect(next[0]?.detectorModelKey).toBe('hibi_geometry');
+    expect(next[0]?.detectedGradient?.angle).toBe(90);
+    expect(next[0]?.shape).toBeDefined();
+    expect(next[0]?.renderMode).toBe('auto');
+  });
+
+  it('never appends discovered boxes when allowDiscovery is false or regions already exist', () => {
+    const payload = {
+      model_used: 'hibi_global',
+      image_width: 400,
+      image_height: 600,
+      regions: [
+        {
+          id: 'new-box',
+          bbox: [20, 30, 120, 90] as [number, number, number, number],
+          text: 'extra',
+          score: 0.9,
+          source: 'model' as const,
+          detector_model_key: 'hibi_geometry',
+          ocr_model_key: 'paddleocr_en_v5',
+        },
+      ],
+    };
+
+    expect(mergeOcrIntoRegions([], payload)).toEqual([]);
+    const existing = mergeOcrIntoRegions([region('existing')], payload, {
+      allowDiscovery: true,
+      strictIdMatch: true,
+      targetSize: { width: 400, height: 600 },
+    });
+    expect(existing.map((item) => item.id)).toEqual(['existing']);
+    expect(existing[0]?.recognizedText).toBeUndefined();
+  });
 });
 
 describe('mergeTranslationIntoRegions', () => {

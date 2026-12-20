@@ -54,6 +54,13 @@ const AioRightPanelGpuSectionBase = ({
         />
         <AioChecklistOption
           noir={noir}
+          checked={aioGpuStages.getTranslations ?? true}
+          disabled={!aioHasGpuExecutionProfile}
+          label={t('dashboard.aio.gpuStages.translation')}
+          onChange={(checked) => updateAioGpuStage('getTranslations', checked)}
+        />
+        <AioChecklistOption
+          noir={noir}
           checked={aioGpuStages.segmentText}
           disabled={!aioHasGpuExecutionProfile}
           label={t('dashboard.aio.gpuStages.segment')}

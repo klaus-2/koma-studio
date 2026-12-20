@@ -18,6 +18,7 @@ import type {
   ModelInstallLifecycleStatus,
   ModelInstallState,
 } from '../../../models/types';
+import { useEffectiveHardware } from '../../../hooks/useEffectiveHardware';
 import { useModelManagerLiveState } from '../../../hooks/useModelManager';
 import { useAioPipelineStore } from '../../../pages/dashboard/stores/aio-pipeline-store';
 import { ModelProgressBar } from '../../ModelManagerModal/ModelProgressBar';
@@ -104,6 +105,7 @@ export function OnboardingInstallModelsStep({
   const aioTgtLang = useAioPipelineStore((s) => s.aioTgtLang);
   const setAioTgtLang = useAioPipelineStore((s) => s.setAioTgtLang);
   const deviceInfo = useAioPipelineStore((s) => s.aioDeviceInfo);
+  const { effectiveHardware } = useEffectiveHardware();
   const vramGb = deviceInfo?.vram_gb ?? null;
   const { entries, diskSpace, initialized } = useModelManagerLiveState();
 
@@ -131,7 +133,7 @@ export function OnboardingInstallModelsStep({
       store.setAioHdStrategy('crop');
       store.setAioHdCropMargin(192);
       store.setAioHdCropTriggerSize(512);
-      store.setAioMaskDilation(5);
+      store.setAioMaskDilation(3);
     },
     [entries],
   );
@@ -158,14 +160,14 @@ export function OnboardingInstallModelsStep({
         ? cleanProfile
         : entries.lama_manga
           ? 'lama_manga'
-          : (getRecommendedModelIdsForStage('cleanImage', aioSrcLang, aioTgtLang)?.[0] ?? 'lama_manga'),
-    [aioSrcLang, aioTgtLang, cleanProfile, entries],
+          : (getRecommendedModelIdsForStage('cleanImage', aioSrcLang, aioTgtLang, effectiveHardware)?.[0] ?? 'lama_manga'),
+    [aioSrcLang, aioTgtLang, cleanProfile, effectiveHardware, entries],
   );
 
   const recommendedIds = useMemo(() => {
     const ids = new Set<string>();
     for (const stage of stages) {
-      for (const id of getRecommendedModelIdsForStage(stage, aioSrcLang, aioTgtLang) ?? []) {
+      for (const id of getRecommendedModelIdsForStage(stage, aioSrcLang, aioTgtLang, effectiveHardware) ?? []) {
         if (entries[id]) ids.add(id);
       }
     }
@@ -173,15 +175,11 @@ export function OnboardingInstallModelsStep({
       ids.add(resolvedCleanId);
     }
     return [...ids];
-  }, [aioSrcLang, aioTgtLang, entries, resolvedCleanId, stages]);
+  }, [aioSrcLang, aioTgtLang, effectiveHardware, entries, resolvedCleanId, stages]);
 
   const eligibleKey = useMemo(() => {
     const base = buildMultiStageInstallSummary(
-      entries,
-      stages,
-      aioSrcLang,
-      aioTgtLang,
-      estimateModelRequiredDiskBytes,
+      entries, stages, aioSrcLang, aioTgtLang, estimateModelRequiredDiskBytes, effectiveHardware,
     ).eligibleModelIds;
     const merged = new Set(base);
     const cleanEntry = entries[resolvedCleanId];
@@ -189,7 +187,7 @@ export function OnboardingInstallModelsStep({
       merged.add(resolvedCleanId);
     }
     return [...merged].join(',');
-  }, [aioSrcLang, aioTgtLang, entries, resolvedCleanId, stages]);
+  }, [aioSrcLang, aioTgtLang, effectiveHardware, entries, resolvedCleanId, stages]);
 
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
     () => new Set(eligibleKey ? eligibleKey.split(',') : []),

@@ -70,11 +70,93 @@ describe('useAioStageCatalogBuild translation service hydration', () => {
   }, 60_000);
 
   beforeEach(() => {
+    storageMap.clear();
     vi.resetModules();
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ['pt-br', 'id'], ['yue', 'zh-tw'], ['ja', 'pt-br'], ['id', 'pt-br'], ['zh-tw', 'yue'],
+  ])('restores %s → %s and submits the transport codes', async (source, target) => {
+    const initial = await importCatalogBuildModules();
+    const store = initial.useAioPipelineStore.getState();
+    store.setAioSrcLang(source.toUpperCase());
+    store.setAioTgtLang(() => target.toUpperCase());
+    vi.resetModules();
+    const { I18nProvider, useAioStageCatalogBuild, useAioPipelineStore } = await importCatalogBuildModules();
+    const { runGetTranslationsStage } = await import('@/aio-stages/getTranslations');
+    const { runRecognizeTextStage } = await import('@/aio-stages/recognizeText');
+    const forms = new Map<string, FormData>();
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.body instanceof FormData) forms.set(url, init.body);
+      return fetchResponse({ regions: [], models: [] });
+    });
+    const hook = renderHook(() => useAioStageCatalogBuild({
+      customOcrStageOptions: [], customTranslationStageOptions: [], modelEntries: {},
+    }), { wrapper: I18nProvider });
+    const { aioSrcLang, aioTgtLang, aioLanguageOptions } = useAioPipelineStore.getState();
+    expect([aioSrcLang, aioTgtLang]).toEqual([source, target]);
+    expect(aioLanguageOptions.source).toContainEqual(expect.objectContaining({ value: source }));
+    expect(aioLanguageOptions.target).toContainEqual(expect.objectContaining({ value: target }));
+    const image = { file: new File(['page'], 'page.png'), width: 20, height: 20 };
+    const runtime = { localApiUrl: 'http://localhost' };
+    const options = { stageLabel: 'test', failurePrefix: 'test', parseApiError: async () => 'error' };
+    await runRecognizeTextStage({
+      image, modelKey: 'ocr', sourceLanguage: aioSrcLang, regions: [],
+    }, runtime, options);
+    await runGetTranslationsStage({
+      image, modelKey: 'translator', sourceLanguage: aioSrcLang, targetLanguage: aioTgtLang,
+      fallbackOcrModelKey: 'ocr', regions: [],
+    }, runtime, options);
+    expect(forms.get('http://localhost/ocr')?.get('language')).toBe(source);
+    expect(forms.get('http://localhost/translate')?.get('source_language')).toBe(source);
+    expect(forms.get('http://localhost/translate')?.get('target_language')).toBe(target);
+    hook.unmount();
+  });
+
+  it('loads the same preset sources in settings without a sidecar', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const { useAioPipelineStore } = await importCatalogBuildModules();
+    const { useAioStageCatalog } = await import('@/pages/settings/hooks/use-aio-stage-catalog');
+    const args: Parameters<typeof useAioStageCatalog>[0] = {
+      t: (key) => key, customLlmProfiles: [], modelEntries: {}, setPresetError: vi.fn(),
+    };
+    const hook = renderHook(() => useAioStageCatalog(args));
+    await act(async () => {
+      await hook.result.current.loadPresetCatalogForLanguage('pt-BR');
+      await hook.result.current.loadPresetCatalogForLanguage('yue');
+    });
+    expect(hook.result.current.presetLanguageOptions).toEqual(useAioPipelineStore.getState().aioLanguageOptions.source);
+    expect(args.setPresetError).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    hook.unmount();
+  });
+
+  it('rejects invalid storage, workspace updates and automatic targets', async () => {
+    const { AIO_SRC_LANG_STORAGE_KEY, AIO_TGT_LANG_STORAGE_KEY } = await import('../stores/aio-pipeline-storage');
+    storageMap.set(AIO_SRC_LANG_STORAGE_KEY, 'xx');
+    storageMap.set(AIO_TGT_LANG_STORAGE_KEY, 'auto');
+    vi.stubGlobal('fetch', async () => fetchResponse({ models: [] }));
+    const { I18nProvider, useAioStageCatalogBuild, useAioPipelineStore } = await importCatalogBuildModules();
+    const defaults = { aioSrcLang: 'ja', aioTgtLang: 'pt-br' };
+    expect(useAioPipelineStore.getState()).toMatchObject(defaults);
+    useAioPipelineStore.setState({ aioSrcLang: '*', aioTgtLang: 'auto' });
+    const hook = renderHook(() => useAioStageCatalogBuild({
+      customOcrStageOptions: [], customTranslationStageOptions: [], modelEntries: {},
+    }), { wrapper: I18nProvider });
+    expect(useAioPipelineStore.getState()).toMatchObject(defaults);
+    hook.unmount();
+    const state = useAioPipelineStore.getState();
+    state.setAioTgtLang('id');
+    state.setAioTgtLang('auto');
+    expect(storageMap.get(AIO_TGT_LANG_STORAGE_KEY)).toBe('pt-br');
+    const { useTranslatorStore, TRANSLATOR_TGT_LANG_STORAGE_KEY } = await import('../stores/translator-store');
+    useTranslatorStore.getState().setTgtLang('auto');
+    expect(storageMap.get(TRANSLATOR_TGT_LANG_STORAGE_KEY)).toBe('pt-br');
   });
 
   it('marks configured DeepL and LibreTranslate selectable after the backend answers', async () => {

@@ -6,7 +6,9 @@ import { useCallback } from 'react';
 
 import { useI18n } from '../../../i18n';
 import { AIO_STAGE_LABEL_KEYS, MIN_REGION_SIZE } from '../../../constants/dashboard.constants';
+import { isHibiGlobalOcrModelKey } from '../../../models/aioStageCatalog.data';
 import {
+  isRemoteHibiOcrModelKey,
   type CustomLlmProfile,
   withSfxTranslationSettings,
 } from '../../../utils/customLlm';
@@ -282,16 +284,24 @@ export function useTranslatorVisualActions({
 
           totalDetected += detectedRegions.length;
 
-          if (detectedRegions.length > 0) {
+          if (
+            detectedRegions.length > 0 ||
+            (translatorVisualProcessingMode === 'standard' &&
+              isHibiGlobalOcrModelKey(selectedOcrKey))
+          ) {
             const ocrDone = await runRecognizeTextStage(
               {
                 image: stageImage,
                 modelKey: selectedOcrKey,
                 sourceLanguage: srcLang,
                 regions: detectedRegions,
+                minRegionSize,
                 useCloudOcr,
                 llmSettings: useLlmSettingsForOcr ? llmSettings : null,
-                customProfile: useLlmSettingsForOcr ? selectedCustomOcrProfile : null,
+                customProfile:
+                  useLlmSettingsForOcr || isRemoteHibiOcrModelKey(selectedOcrKey)
+                    ? selectedCustomOcrProfile
+                    : null,
               },
               stageRuntime,
               {
@@ -300,6 +310,9 @@ export function useTranslatorVisualActions({
                 parseApiError,
               },
             );
+            if (detectedRegions.length === 0 && ocrDone.value.length > 0) {
+              totalDetected += ocrDone.value.length;
+            }
             detectedRegions = ocrDone.value;
             totalRecognized += detectedRegions.filter((region) => (region.recognizedText ?? '').trim().length > 0).length;
           }

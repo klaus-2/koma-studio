@@ -19,7 +19,7 @@ class InpaintOptions(SchemaModel):
     """
 
     model_key: str | None = None
-    mask_dilation: int = 5
+    mask_dilation: int = 3
     hd_strategy: HDStrategy = HDStrategy.CROP
     hd_strategy_resize_limit: int = 960
     hd_strategy_crop_margin: int = 192
@@ -66,7 +66,7 @@ class InpaintRegionRequest(SchemaModel):
 
 
 class CleanRequest(SchemaModel):
-    mask_dilation: int = 5
+    mask_dilation: int = 3
     model_key: str | None = None
     hd_strategy: str = "crop"
     hd_strategy_resize_limit: int = 960

@@ -13,14 +13,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Callable
 
 from PIL import Image
 
-from core.cancellation import ExecutionCancelledError
+from core.cancellation import ExecutionCancelledError, is_current_execution_cancelled
 from core.config import get_config
 from core.device import DeviceInfo, release_gpu_memory
 from models.geometry import clip_bbox
@@ -28,7 +28,9 @@ from models.ocr.base_ocr import BaseOCR, OCRInputRegion, to_rgb_array
 from models.ocr.factory import get_ocr_engine
 from models.ocr.postprocess import should_trigger_confidence_fallback
 from models.ocr.script_router import (
+    HIBI_GLOBAL_MODEL_ID,
     OSD_ROUTER_MODEL_ID,
+    ROUTER_MODEL_KEYS,
     OsdScriptRouter,
     osd_router_runtime_ready,
     recommend_ocr_model_for_region,
@@ -78,6 +80,7 @@ class CachedOcrResult:
     engine_key: str
     records: tuple[OCRRecord, ...]
     device_decision: str | None = None
+    detected_languages: Mapping[str, str] = field(default_factory=dict)
 
 
 def _to_input_region(seed: OCRSeed) -> OCRInputRegion | None:
@@ -170,6 +173,30 @@ def _original_bbox(
     )
 
 
+def _raise_if_ocr_cancelled(request: CachedOcrRequest) -> None:
+    if is_current_execution_cancelled() or (
+        request.cancellation_event is not None and request.cancellation_event.is_set()
+    ):
+        raise ExecutionCancelledError("Execution cancelled by client.")
+
+
+def _engine_context_fingerprint(engine: BaseOCR, language: str) -> str:
+    getter = getattr(engine, "get_cache_context_fingerprint", None)
+    if callable(getter):
+        value = getter(language)
+        if isinstance(value, str):
+            return value
+    return ""
+
+
+def _allow_cross_page_region_dedup(engine: BaseOCR) -> bool:
+    if getattr(engine, "key", "") == HIBI_GLOBAL_MODEL_ID:
+        return False
+    if bool(getattr(engine, "page_dependent_routing", False)):
+        return False
+    return True
+
+
 def _group_dedup_seeds(
     image: Image.Image,
     seeds: Sequence[OCRSeed],
@@ -178,6 +205,7 @@ def _group_dedup_seeds(
     model_key: str,
     working_mp: float,
     ocr_clean_enabled: bool,
+    context_fingerprint: str = "",
 ) -> dict[str, list[OCRSeed]]:
     """Sync page-scale work: RGB materialization + per-seed crop hashing."""
     rgb = to_rgb_array(image)
@@ -197,6 +225,7 @@ def _group_dedup_seeds(
             crop_hash=compute_crop_hash(rgb, clipped),
             working_mp=working_mp,
             ocr_clean_enabled=ocr_clean_enabled,
+            context_fingerprint=context_fingerprint,
         )
         groups.setdefault(key, []).append(seed)
     return groups
@@ -232,16 +261,32 @@ async def run_cached_ocr(
             device_info=request.device_info,
         )
     )
+    _raise_if_ocr_cancelled(request)
     config = get_config()
-    cache_key = await asyncio.to_thread(
-        lambda: pipeline_cache.build_ocr_cache_key(
-            image_bytes=request.image_bytes,
-            language=request.language,
-            model_key=engine.key,
-            working_mp=config.working_resolution_megapixels,
-            ocr_clean_enabled=config.working_resolution_ocr_clean_enabled,
-        )
+    context_fingerprint = await asyncio.to_thread(
+        _engine_context_fingerprint, engine, request.language
     )
+    if context_fingerprint:
+        cache_key = await asyncio.to_thread(
+            lambda: pipeline_cache.build_ocr_cache_key(
+                image_bytes=request.image_bytes,
+                language=request.language,
+                model_key=engine.key,
+                working_mp=config.working_resolution_megapixels,
+                ocr_clean_enabled=config.working_resolution_ocr_clean_enabled,
+                context_fingerprint=context_fingerprint,
+            )
+        )
+    else:
+        cache_key = await asyncio.to_thread(
+            lambda: pipeline_cache.build_ocr_cache_key(
+                image_bytes=request.image_bytes,
+                language=request.language,
+                model_key=engine.key,
+                working_mp=config.working_resolution_megapixels,
+                ocr_clean_enabled=config.working_resolution_ocr_clean_enabled,
+            )
+        )
     if request.bypass_cache:
         cached_by_id, missing = {}, list(request.seeds)
     else:
@@ -262,7 +307,13 @@ async def run_cached_ocr(
 
     dedup_pending: list[tuple[str, OCRSeed, list[OCRSeed]]] = []
     dedup_hit_raw: list[OCRRecord] = []
-    if missing and not request.bypass_cache and isinstance(request.image, Image.Image):
+    allow_dedup = _allow_cross_page_region_dedup(engine)
+    if (
+        missing
+        and allow_dedup
+        and not request.bypass_cache
+        and isinstance(request.image, Image.Image)
+    ):
         dedup = get_ocr_region_dedup_cache()
         groups = await asyncio.to_thread(
             _group_dedup_seeds,
@@ -272,6 +323,7 @@ async def run_cached_ocr(
             model_key=engine.key,
             working_mp=config.working_resolution_megapixels,
             ocr_clean_enabled=config.working_resolution_ocr_clean_enabled,
+            context_fingerprint=context_fingerprint,
         )
         removed_from_missing: set[str] = set()
         for key, group in groups.items():
@@ -304,6 +356,7 @@ async def run_cached_ocr(
             cached_by_id[record["id"]] = record
 
     fresh_by_id: dict[str, OCRRecord] = {}
+    detected_languages: dict[str, str] = {}
     inputs = [region for seed in missing if (region := _to_input_region(seed)) is not None]
     plan = _ocr_working_plan(request)
     working_image: Image.Image | None = None
@@ -323,6 +376,7 @@ async def run_cached_ocr(
             )
             if (
                 resolve_engine is None
+                and engine.key not in ROUTER_MODEL_KEYS
                 and request.language.strip().lower() == "auto"
                 and isinstance(active_image, Image.Image)
             ):
@@ -382,6 +436,13 @@ async def run_cached_ocr(
                                 except Exception:  # noqa: BLE001
                                     continue
                             results = [by_id[inp.id] for inp in inputs]
+            consume_langs = getattr(engine, "consume_detected_languages", None)
+            if callable(consume_langs):
+                raw_langs = consume_langs()
+                if isinstance(raw_langs, Mapping):
+                    detected_languages = {
+                        str(k): str(v) for k, v in raw_langs.items() if k and v
+                    }
         finally:
             if working_image is not None:
                 working_image.close()
@@ -414,18 +475,21 @@ async def run_cached_ocr(
         fresh = await asyncio.to_thread(
             lambda: [enrich_ocr_record_with_gradient(request.image, record) for record in raw]
         )
+        _raise_if_ocr_cancelled(request)
         fresh_by_id = {record["id"]: record for record in fresh}
-        for key, leader, _followers in dedup_pending:
-            record = fresh_by_id.get(leader["id"])
-            if record is None:
-                continue
-            bbox = normalize_bbox(record["bbox"])
-            if bbox is None or not record["text"].strip():
-                continue
-            get_ocr_region_dedup_cache().store(key, [record])
+        if allow_dedup and not request.bypass_cache:
+            for key, leader, _followers in dedup_pending:
+                record = fresh_by_id.get(leader["id"])
+                if record is None:
+                    continue
+                bbox = normalize_bbox(record["bbox"])
+                if bbox is None or not record["text"].strip():
+                    continue
+                get_ocr_region_dedup_cache().store(key, [record])
 
+    _raise_if_ocr_cancelled(request)
     persistable = [*fresh_by_id.values(), *dedup_enriched]
-    if persistable:
+    if persistable and not request.bypass_cache:
         pipeline_cache.cache_ocr_results(cache_key, persistable)
         new_blocks: dict[str, dict[str, object]] = {}
         for record in persistable:
@@ -434,6 +498,7 @@ async def run_cached_ocr(
                 continue
             new_blocks[_bbox_id(bbox)] = dict(record)
         if new_blocks:
+            _raise_if_ocr_cancelled(request)
             await asyncio.to_thread(store.merge_ocr, key=cache_key, blocks=new_blocks)
 
     if request.device_info is not None:
@@ -464,8 +529,28 @@ async def run_cached_ocr(
                 merged.append(enrich_ocr_record_with_gradient(request.image, record))
         return merged
 
+    merged_records = tuple(await asyncio.to_thread(merge))
+    if (
+        engine.key == HIBI_GLOBAL_MODEL_ID
+        and request.language.strip().lower() == "auto"
+        and merged_records
+    ):
+        from models.ocr.hibi_global import identify_text_language
+
+        for record in merged_records:
+            rid = record["id"]
+            if rid in detected_languages:
+                continue
+            text = record["text"].strip()
+            if not text:
+                continue
+            ident = identify_text_language(text)
+            if ident.language is not None and not ident.ambiguous:
+                detected_languages[rid] = ident.language
+
     return CachedOcrResult(
         engine_key=engine.key,
-        records=tuple(await asyncio.to_thread(merge)),
+        records=merged_records,
         device_decision=_device_decision(engine),
+        detected_languages=detected_languages,
     )

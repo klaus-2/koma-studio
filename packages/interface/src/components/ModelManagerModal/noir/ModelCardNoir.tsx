@@ -19,7 +19,7 @@ import {
   type MemoryUsageTone,
   type ModelEvaluation,
 } from "../../../models/hardware-compatibility";
-import { isUntestedModel } from "../../../models/untested-models";
+import { ModelCardQualityBadge } from "../ModelQualityBadge";
 import { ModelInfoTooltipNoir } from "./ModelInfoTooltipNoir";
 import { ModelProgressBarNoir } from "./ModelProgressBarNoir";
 
@@ -221,13 +221,7 @@ export const ModelCardNoir = ({
               </Stamp>
             </div>
           )}
-          {isUntestedModel(model.id) && (
-            <div className="mt-2">
-              <Stamp tone="neutral" title={t("modelCard.badge.untested")}>
-                {t("modelCard.badge.untested")}
-              </Stamp>
-            </div>
-          )}
+          <ModelCardQualityBadge model={model} skin="noir" wrapperClassName="mt-2" />
           {model.nonCommercial && (
             <div className="mt-2">
               <Stamp tone="gold" title={t("modelCard.badge.nonCommercialHint")}>

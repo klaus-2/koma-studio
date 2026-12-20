@@ -3,6 +3,7 @@ import { memo, useMemo } from "react";
 
 import { TRANSLATION_SERVICE_BACKEND_KEYS } from "../../models/aioStageCatalog";
 import { modelSupportsLanguage, isDownloadOnlyModel, TRANSLATION_MODELS_REGISTRY } from "../../models/translation-models-registry";
+import { ModelQualityBadge } from "../ModelManagerModal/ModelQualityBadge";
 import type { ModelInstallState } from "../../models/types";
 import type { StageModelRefusalDetail } from "../../aio-stages/transport";
 import { useI18n } from "../../i18n";
@@ -117,6 +118,13 @@ const TranslationModelControlBase = ({
   const selectedModelIncompatible =
     selectedLocalModel &&
     !modelSupportsLanguage(selectedLocalModel, sourceLanguage, targetLanguage);
+  const selectedQualityKey: string | null = isTranslationAutoSelectionKey(selectedModelId)
+    ? (autoResolved?.key ?? "auto")
+    : selectedLocalModel
+      ? selectedLocalModel.id
+      : selectedModelId !== ""
+        ? selectedModelId
+        : null;
 
   return (
     <div className="koma-stage-config">
@@ -232,6 +240,18 @@ const TranslationModelControlBase = ({
       ) : null}
 
       <p className="koma-field__hint">{selectedSummary}</p>
+      {selectedQualityKey ? (
+        <ModelQualityBadge
+          modelKey={selectedQualityKey}
+          stage="translation"
+          downloadOnly={
+            selectedLocalModel?.id === selectedQualityKey
+              ? isDownloadOnlyModel(selectedLocalModel)
+              : false
+          }
+          classNameForRating={tokens.qualityBadgeClass}
+        />
+      ) : null}
       <p className="koma-field__hint">{supportSummary}</p>
 
       <p className="koma-field__hint">

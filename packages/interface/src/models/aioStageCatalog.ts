@@ -1,5 +1,9 @@
 import {
   BASE_AIO_STAGE_OPTIONS,
+  HIBI_GLOBAL_OCR_MODEL_KEY,
+  HIBI_GOOGLE_LENS_MODEL_KEY,
+  HIBI_OCR_SPACE_MODEL_KEY,
+  isHibiGlobalOcrModelKey,
   isLocalModelOptionKey,
 } from '@/models/aioStageCatalog.data';
 import type {
@@ -9,6 +13,7 @@ import type {
 } from '@/models/aioStageCatalog.types';
 import { FREE_AI_PROVIDER_CATALOG_ENTRIES } from '@/models/freeAiProviderCatalog';
 import { OFFICIAL_CLOUD_STAGE_OPTIONS } from '@/models/officialModelCatalog';
+import { normalizeLanguage } from '@/models/translation-models-registry';
 import type { ModelInstallState } from '@/models/types';
 import {
   FULL_LLM_CAPABILITIES,
@@ -18,6 +23,12 @@ import {
 import type { CustomLlmProfile } from '@/utils/customLlm';
 
 export {
+  AUTO_SOURCE_LANGUAGE_OPTIONS,
+  HIBI_GLOBAL_OCR_MODEL_KEY,
+  HIBI_GOOGLE_LENS_MODEL_KEY,
+  HIBI_OCR_SPACE_MODEL_KEY,
+  isHibiGlobalOcrModelKey,
+  parseAioSourceLanguage,
   SOURCE_LANGUAGE_OPTIONS,
   TARGET_LANGUAGE_OPTIONS,
 } from '@/models/aioStageCatalog.data';
@@ -166,6 +177,54 @@ export const TRANSLATION_SERVICE_BACKEND_KEYS: Readonly<
 
 export type TranslationServiceAvailability = Readonly<Record<string, boolean>>;
 
+export const OCR_SERVICE_BACKEND_KEYS: Readonly<Record<string, string>> = {
+  [HIBI_OCR_SPACE_MODEL_KEY]: HIBI_OCR_SPACE_MODEL_KEY,
+  [HIBI_GOOGLE_LENS_MODEL_KEY]: HIBI_GOOGLE_LENS_MODEL_KEY,
+};
+
+export type OcrServiceAvailability = Readonly<Record<string, boolean>>;
+
+const HIBI_GLOBAL_EXCLUDED_OCR_KEYS: ReadonlySet<string> = new Set([
+  'auto',
+  'osd_script_router',
+  HIBI_GLOBAL_OCR_MODEL_KEY,
+]);
+
+/**
+ * Defensive read of the `/ocr/models` payload (`{models: [{key, available}]}`)
+ * for explicitly configured remote OCR services (OCR.Space, Google Lens).
+ */
+export function parseOcrServiceAvailability(
+  payload: unknown,
+): OcrServiceAvailability | null {
+  if (!isRecord(payload) || !Array.isArray(payload.models)) {
+    return null;
+  }
+
+  const uiKeyByBackendKey = new Map(
+    Object.entries(OCR_SERVICE_BACKEND_KEYS).map(
+      ([uiKey, backendKey]) => [backendKey, uiKey],
+    ),
+  );
+  const availability: Record<string, boolean> = {};
+
+  for (const entry of payload.models) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.key !== 'string' ||
+      typeof entry.available !== 'boolean'
+    ) {
+      continue;
+    }
+    const uiKey = uiKeyByBackendKey.get(entry.key);
+    if (uiKey !== undefined) {
+      availability[uiKey] = entry.available;
+    }
+  }
+
+  return availability;
+}
+
 /**
  * Defensive read of the `/translate/models` payload
  * (`{models: [{key, implemented, available, ...}]}`); maps backend keys onto
@@ -208,14 +267,41 @@ interface BuildAioStageCatalogOptions {
   readonly localModelEntries?: Readonly<Record<string, ModelInstallState>>;
   readonly customProfiles?: readonly CustomLlmProfile[];
   readonly translationServiceAvailability?: TranslationServiceAvailability;
+  readonly ocrServiceAvailability?: OcrServiceAvailability;
 }
 
 export function isInstalledLocalModel(
   modelKey: string,
-  entries: LocalModelEntries,
+  entries: Readonly<Record<string, { status: string } | null | undefined>>,
 ): boolean {
   const status = entries[modelKey]?.status;
   return status === 'installed' || status === 'update_available';
+}
+
+/**
+ * True when at least one non-router local OCR leaf engine is installed and
+ * compatible with `sourceLanguage` (or any leaf when `sourceLanguage` is empty
+ * or `'auto'`), matching backend `list_ready_hibi_global_executors`.
+ */
+export function isHibiGlobalAvailable(
+  entries: Readonly<Record<string, { status: string } | null | undefined>>,
+  sourceLanguage?: string,
+): boolean {
+  const normalized = sourceLanguage ? normalizeLanguage(sourceLanguage) : '';
+  const filterByLanguage = normalized.length > 0 && normalized !== 'auto';
+  return BASE_AIO_STAGE_OPTIONS.recognizeText.some((candidate) => {
+    if (
+      !candidate.implemented ||
+      candidate.device === 'cloud' ||
+      HIBI_GLOBAL_EXCLUDED_OCR_KEYS.has(candidate.key)
+    ) {
+      return false;
+    }
+    if (!isInstalledLocalModel(candidate.key, entries)) {
+      return false;
+    }
+    return !filterByLanguage || ocrStageOptionSupportsLanguage(candidate, normalized);
+  });
 }
 
 export function isStageOptionSelectable(
@@ -229,6 +315,10 @@ export function isStageOptionSelectable(
     option.key === 'custom_ocr'
   ) {
     return false;
+  }
+
+  if (isHibiGlobalOcrModelKey(option.key)) {
+    return option.available && isHibiGlobalAvailable(entries);
   }
 
   if (isLocalModelOptionKey(option.key) || entries[option.key]) {
@@ -276,17 +366,13 @@ export function mergeStageOptions(
   return [...byKey.values()];
 }
 
-function normalizeLanguageCode(value: string): string {
-  return value.trim().toLowerCase().replaceAll('_', '-');
-}
-
 export function ocrStageOptionSupportsLanguage(
   option: AioStageOption,
   sourceLanguage: string,
 ): boolean {
-  const source = normalizeLanguageCode(sourceLanguage);
+  const source = normalizeLanguage(sourceLanguage);
   const languages = (option.languages ?? [])
-    .map(normalizeLanguageCode)
+    .map(normalizeLanguage)
     .filter(Boolean);
 
   if (languages.length === 0 || languages.includes('multi')) {
@@ -302,7 +388,7 @@ export function ocrStageOptionSupportsLanguage(
   }
 
   if (source === 'zh-cn' || source === 'zh-tw') {
-    return languages.includes('zh');
+    return languages.includes('zh') && !languages.some((code) => code.startsWith('zh-'));
   }
 
   return source === 'pt-br' && languages.includes('pt');
@@ -369,10 +455,19 @@ function decorateOption(
   option: AioStageOption,
   entries: LocalModelEntries,
   translationServiceAvailability: TranslationServiceAvailability,
+  ocrServiceAvailability: OcrServiceAvailability,
+  sourceLanguage?: string,
 ): AioStageOption {
   const cloned = cloneStageOption(option);
 
-  if (isLocalModelOptionKey(option.key) || entries[option.key]) {
+  if (isHibiGlobalOcrModelKey(option.key)) {
+    cloned.available =
+      option.implemented && isHibiGlobalAvailable(entries, sourceLanguage);
+  } else if (option.key in OCR_SERVICE_BACKEND_KEYS) {
+    const available = ocrServiceAvailability[option.key];
+    cloned.available =
+      option.implemented && (available ?? option.available);
+  } else if (isLocalModelOptionKey(option.key) || entries[option.key]) {
     cloned.available =
       option.implemented && isInstalledLocalModel(option.key, entries);
   } else if (option.key in TRANSLATION_SERVICE_BACKEND_KEYS) {
@@ -389,9 +484,17 @@ function decorateOption(
 function createBaseCatalog(
   entries: LocalModelEntries,
   translationServiceAvailability: TranslationServiceAvailability = {},
+  ocrServiceAvailability: OcrServiceAvailability = {},
+  sourceLanguage?: string,
 ): AioStageOptionMap {
   const decorate = (option: AioStageOption): AioStageOption =>
-    decorateOption(option, entries, translationServiceAvailability);
+    decorateOption(
+      option,
+      entries,
+      translationServiceAvailability,
+      ocrServiceAvailability,
+      sourceLanguage,
+    );
 
   return {
     detectText: BASE_AIO_STAGE_OPTIONS.detectText.map(decorate),
@@ -413,10 +516,13 @@ export function buildAioStageCatalog({
   localModelEntries = {},
   customProfiles = [],
   translationServiceAvailability = {},
+  ocrServiceAvailability = {},
 }: BuildAioStageCatalogOptions): AioStageOptionMap {
   const catalog = createBaseCatalog(
     localModelEntries,
     translationServiceAvailability,
+    ocrServiceAvailability,
+    sourceLanguage,
   );
   const customTranslationOptions: AioStageOption[] = [];
   const customOcrOptions: AioStageOption[] = [];

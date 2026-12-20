@@ -27,6 +27,7 @@ import {
 } from '../utils/dashboard.utils';
 import { materializePageForProcessing, releasePage } from '../utils/page-source';
 import {
+  isRemoteHibiOcrModelKey,
   type CustomLlmProfile,
   type CustomLlmRequestProfile,
   type LlmRequestSettings,
@@ -56,6 +57,7 @@ interface UseAioSingleImageProcessorArgs {
 export interface GpuStagePreferences {
   detectText: boolean;
   recognizeText: boolean;
+  getTranslations?: boolean;
   segmentText: boolean;
   cleanImage: boolean;
 }
@@ -185,7 +187,12 @@ export function useAioSingleImageProcessor({
       const detectDetections = cloneAioRegions(normalizedDetections, cloneRenderStyle);
       let enrichedDetections = cloneAioRegions(normalizedDetections, cloneRenderStyle);
 
-      if (aioSteps.recognizeText && getAioStageReadiness('recognizeText', stageRegions).runnable) {
+      if (
+        aioSteps.recognizeText &&
+        getAioStageReadiness('recognizeText', stageRegions, {
+          ocrModelKey: ocrSelectionKey,
+        }).runnable
+      ) {
         session.assertNotAborted();
         onStageStart('recognizeText', imgData, index);
         const ocrDone = await runRecognizeTextStage(
@@ -194,10 +201,14 @@ export function useAioSingleImageProcessor({
             modelKey: ocrSelectionKey,
             sourceLanguage,
             regions: normalizedDetections,
+            minRegionSize,
             useGpu: gpuStages?.recognizeText,
             useCloudOcr,
             llmSettings: useLlmSettingsForOcr ? llmSettings : null,
-            customProfile: useLlmSettingsForOcr ? selectedCustomOcrProfile : null,
+            customProfile:
+              useLlmSettingsForOcr || isRemoteHibiOcrModelKey(ocrSelectionKey)
+                ? selectedCustomOcrProfile
+                : null,
           },
           stageRuntime,
           {

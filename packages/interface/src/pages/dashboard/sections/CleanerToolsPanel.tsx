@@ -1,4 +1,5 @@
 import type { AioStageOption } from '../../../models/aioStageCatalog';
+import { useCleanerAutoSourceLanguageOptions } from './autoSourceLanguage';
 import type { useDashboardModelManager } from '../../../hooks/useDashboardModelManager';
 import type { useAioModelSelection } from '../hooks/aio-pipeline';
 import type { useCleanerActions } from '../hooks/cleaner';
@@ -84,8 +85,13 @@ export default function CleanerToolsPanelSection({
           `custom_clean:${profile.id}` === cleanerAiModelKey,
       ) ?? null)
     : null;
-  const aioLanguageOptions = useAioPipelineStore((s) => s.aioLanguageOptions);
   const aioStageSelection = useAioPipelineStore((s) => s.aioStageSelection);
+  const sourceLanguageOptions = useCleanerAutoSourceLanguageOptions(
+    aioStageSelection.recognizeText,
+    availableOcrStageOptions,
+    cleanerSrcLang,
+    setCleanerSrcLang,
+  );
   const setAioStageSelection = useAioPipelineStore(
     (s) => s.setAioStageSelection,
   );
@@ -113,7 +119,7 @@ export default function CleanerToolsPanelSection({
       setCleanerMode={setCleanerMode}
       cleanerSrcLang={cleanerSrcLang}
       setCleanerSrcLang={setCleanerSrcLang}
-      sourceLanguageOptions={aioLanguageOptions.source}
+      sourceLanguageOptions={sourceLanguageOptions}
       recognizeTextValue={aioStageSelection.recognizeText}
       segmentTextValue={aioStageSelection.segmentText}
       cleanImageValue={aioStageSelection.cleanImage}

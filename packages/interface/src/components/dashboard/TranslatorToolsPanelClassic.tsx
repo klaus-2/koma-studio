@@ -177,7 +177,7 @@ export default function TranslatorToolsPanelClassic({
   sheetReport,
   onApplySheetConflict,
 }: TranslatorToolsPanelProps) {
-  const { t } = useI18n();
+  const { t, translateDynamic } = useI18n();
   const isVisualSfxMode =
     translatorWorkspaceMode === 'visual' &&
     translatorVisualProcessingMode === 'ai_sfx';
@@ -312,8 +312,8 @@ export default function TranslatorToolsPanelClassic({
                   ) || t("dashboard.translator.multi")}
                 </p>
                 <p className="koma-field__hint">
-                  {selectedTranslatorOcrCloudOption?.use_case ??
-                    t("dashboard.translator.noDescription")}
+                  {selectedTranslatorOcrCloudOption?.use_case ? translateDynamic(selectedTranslatorOcrCloudOption.use_case)
+                    : t("dashboard.translator.noDescription")}
                 </p>
                 {selectedOcrStatusText ? (
                   <p className="koma-field__hint">

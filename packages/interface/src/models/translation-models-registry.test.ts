@@ -12,9 +12,15 @@ import {
   getTranslationModelById,
   isDownloadOnlyModel,
   listRegistryLanguages,
+  modelSupportsLanguage,
   LOCAL_AIO_MODELS_REGISTRY,
   TRANSLATION_MODELS_REGISTRY,
 } from "./translation-models-registry";
+import {
+  BENCHMARK_MODEL_RATINGS,
+  TESTED_MODEL_KEYS,
+  UNTESTED_MODEL_KEYS,
+} from "./untested-models";
 
 const TRANSFORMERS_MODEL_IDS = ["opus-mt-ja-en", "opus-mt-zh-en", "nllb-200-3.3b"] as const;
 const NLLB_MANAGED_MODEL_IDS = [
@@ -31,6 +37,40 @@ const VERSION_BUMPED_MODEL_IDS = [...TRANSFORMERS_MODEL_IDS, ...NLLB_MANAGED_MOD
 const PREVIOUS_REGISTRY_VERSION = "1.1.0";
 
 describe("translation models registry", () => {
+  test("declares finite language sets for all bundled translators", () => {
+    for (const model of TRANSLATION_MODELS_REGISTRY) {
+      expect(model.sourceLanguages).not.toContain("*");
+      expect(model.targetLanguages).not.toContain("*");
+    }
+  });
+
+  test.each([
+    ["m2m100_1_2b_ct2", "id", "PT_BR", true],
+    ["m2m100_1_2b_ct2", "ast", "ceb", true],
+    ["m2m100_1_2b_ct2", "yue", "en", false],
+    ["nllb-200-600m-int8", "en", "yue", false],
+    ["nllb-200-1.3b", "pt-br", "en", true],
+    ["nllb-200-3.3b", "id", "zh-tw", true],
+    ["nllb-200-1.3b-int8-ct2", "ast", "en", false],
+    ["opus-mt-ja-en", "ja", "en", true],
+    ["opus-mt-ja-en", "en", "ja", false],
+    ["hy_mt3_7b", "yue", "en", true],
+    ["index_translate_9b", "ko", "en", true],
+    ["index_translate_9b", "auto", "PT_BR", true],
+    ["index_translate_9b", "zh-Hant", "ja", true],
+    ["index_translate_9b", "ko", "auto", false],
+    ["index_translate_9b", "ast", "en", false],
+    ["hunyuan_7b_mt_v1_0", "pt-br", "yue", true],
+    ["gemma4_e4b_mt", "yue", "fi", true],
+    ["qwen3_8b_mt", "ast", "en", false],
+    ["eurollm_9b_2512", "no", "ro", true],
+    ["sakura_1_5b_qwen2_5_v1_0", "ja", "zh-Hant", false],
+  ] as const)("%s checks %s to %s", (id, source, target, expected) => {
+    const model = getTranslationModelById(id);
+    if (!model) throw new Error(id);
+    expect(modelSupportsLanguage(model, source, target)).toBe(expected);
+  });
+
   test("keeps public registries available after data split", () => {
     expect(TRANSLATION_MODELS_REGISTRY.length).toBeGreaterThan(5);
     expect(LOCAL_AIO_MODELS_REGISTRY.length).toBeGreaterThan(TRANSLATION_MODELS_REGISTRY.length);
@@ -61,6 +101,7 @@ describe("translation models registry", () => {
     expect(languages).toEqual([...languages].sort((a, b) => a.localeCompare(b)));
     expect(languages).not.toContain("*");
     expect(languages).not.toContain("multi");
+    expect(languages).not.toContain("auto");
   });
 
   test("routes the three transformers entries through the backend installer", () => {
@@ -145,5 +186,19 @@ describe("translation models registry", () => {
       expect(ratio, `${model.id} diskSpace/fileSize ratio`).toBeGreaterThanOrEqual(0.95);
       expect(ratio, `${model.id} diskSpace/fileSize ratio`).toBeLessThanOrEqual(1.05);
     }
+  });
+
+  test("records measured quality evidence for index_translate_9b", () => {
+    expect(TESTED_MODEL_KEYS.has("index_translate_9b")).toBe(true);
+    expect(UNTESTED_MODEL_KEYS.has("index_translate_9b")).toBe(false);
+    expect(BENCHMARK_MODEL_RATINGS.index_translate_9b).toMatchObject({
+      state: "measured",
+      stage: "translation",
+      rating: "bad",
+      score: 0.6418,
+      coveredPages: 32,
+      profile: "group_primary",
+      reviewStatus: "pending_human_review",
+    });
   });
 });

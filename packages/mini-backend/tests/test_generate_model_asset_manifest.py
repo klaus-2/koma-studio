@@ -398,7 +398,8 @@ def test_builders_match_manifest_model_ids(monkeypatch: pytest.MonkeyPatch) -> N
     manifest_models = manifest["models"]
     assert isinstance(manifest_models, dict)
     assert set(models) == set(manifest_models)
-    assert len(models) == 93
+    assert len(models) == 94
+    assert "index_translate_9b" in models
     for entry in models.values():
         assert isinstance(entry, dict)
         assert "repo" not in entry

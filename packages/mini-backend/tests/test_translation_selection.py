@@ -22,6 +22,7 @@ from models.translation.base_translator import (  # noqa: E402
     TranslationTextResult,
 )
 from models.translation.errors import InvalidModelSelectionError  # noqa: E402
+from models.translation.local_base import LocalTranslatorBase
 from models.translation.providers import GoogleTranslatorEngine  # noqa: E402
 
 NLLB_RUNNABLE_MODEL_IDS = (
@@ -222,6 +223,58 @@ class TranslationDeepLAliasTests(unittest.TestCase):
 
 class TranslationRefusalBoundaryTests(unittest.TestCase):
     """Pin: the translation router enriches refusals with the 1.1 wire shape."""
+
+    def test_translate_checks_both_languages_before_local_inference(self) -> None:
+        from fastapi.testclient import TestClient
+        from app import app
+
+        def infer(engine: LocalTranslatorBase, request: TranslationRequest) -> list[TranslationTextResult]:
+            return [engine._result(region, "translated") for region in request.regions]
+
+        client = TestClient(app)
+        translation_factory.clear_translator_cache()
+        self.addCleanup(translation_factory.clear_translator_cache)
+        with (
+            patch.object(translation_factory, "model_is_installed", return_value=True),
+            patch.object(translation_factory, "local_translation_runtime_ready", return_value=True),
+            patch.object(translation_factory, "resolve_local_translation_model_dir", return_value=MINI_BACKEND_DIR),
+            patch.object(LocalTranslatorBase, "_translate_blocking", autospec=True, side_effect=infer) as inference,
+        ):
+            for key, source, target, status in (
+                ("m2m100_1_2b_ct2", "id", "pt-br", 200),
+                ("nllb-200-600m-int8", "pt-br", "en", 200),
+                ("nllb-200-600m-int8", "en", "zh-tw", 200),
+                ("opus-mt-ja-en", "ja", "en", 200),
+                ("sugoi_v4_ja_en_ct2", "ja", "en", 200),
+                ("hy_mt3_7b", "yue", "en", 200),
+                ("hy_mt3_7b", "en", "yue", 200),
+                ("index_translate_9b", "ko", "en", 200),
+                ("index_translate_9b", "auto", "pt-br", 200),
+                ("index_translate_9b", "ast", "en", 400),
+                ("index_translate_9b", "en", "ast", 400),
+                ("m2m100_1_2b_ct2", "yue", "en", 400),
+                ("m2m100_1_2b_ct2", "en", "yue", 400),
+                ("nllb-200-600m-int8", "yue", "en", 400),
+                ("nllb-200-1.3b", "en", "yue", 400),
+                ("opus-mt-ja-en", "en", "ja", 400),
+                ("sugoi_v4_ja_en_ct2", "en", "ja", 400),
+            ):
+                with self.subTest(key=key, source=source, target=target):
+                    inference.reset_mock()
+                    response = client.post("/translate", data={
+                        "model_key": key, "source_language": source, "target_language": target,
+                        "regions": '[{"id":"1","text":"example"}]', "bypass_cache": "true",
+                    })
+                    self.assertEqual(response.status_code, status, response.text)
+                    payload = response.json()
+                    if status == 400:
+                        inference.assert_not_called()
+                        self.assertEqual(payload["detail"], f"{key} does not support {source!r} -> {target!r}")
+                    else:
+                        inference.assert_called_once()
+                        self.assertEqual(payload["model_used"], key)
+                        self.assertEqual(payload["source_language"], source)
+                        self.assertEqual(payload["target_language"], target)
 
     def test_refusal_body_names_the_missing_configuration(self) -> None:
         from routers.translation import _refusal_detail

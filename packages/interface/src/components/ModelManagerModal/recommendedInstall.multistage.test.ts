@@ -15,7 +15,7 @@ const makeEntry = (
 ): ModelInstallState => buildInstallState({ ...createMockModel(id), stage }, status);
 
 const estimateBytes = (model: { id: string }): number =>
-  model.id === 'manga_ocr' ? 300 : 500;
+  model.id === 'hayai_ocr_v2_7' ? 300 : 500;
 
 const EMPTY_SUMMARY: InstallAllSummary = {
   totalBytes: 0,
@@ -26,7 +26,7 @@ const EMPTY_SUMMARY: InstallAllSummary = {
 describe('buildMultiStageInstallSummary', () => {
   it('returns an empty summary when no stages are provided', () => {
     const summary = buildMultiStageInstallSummary(
-      { manga_ocr: makeEntry('manga_ocr', 'recognizeText') },
+      { hayai_ocr_v2_7: makeEntry('hayai_ocr_v2_7', 'recognizeText') },
       [],
       'ja',
       'en',
@@ -37,8 +37,8 @@ describe('buildMultiStageInstallSummary', () => {
 
   it('matches buildScopedInstallSummary for a single stage', () => {
     const entries = {
-      manga_ocr: makeEntry('manga_ocr', 'recognizeText'),
-      paddleocr_en_v5: makeEntry('paddleocr_en_v5', 'recognizeText'),
+      hayai_ocr_v2_7: makeEntry('hayai_ocr_v2_7', 'recognizeText'),
+      baberu_ocr_v1_2: makeEntry('baberu_ocr_v1_2', 'recognizeText'),
     };
     const multi = buildMultiStageInstallSummary(
       entries,
@@ -60,11 +60,11 @@ describe('buildMultiStageInstallSummary', () => {
 
   it('aggregates stages and dedupes repeated ids preserving the first occurrence', () => {
     const entries = {
-      manga_ocr: makeEntry('manga_ocr', 'recognizeText'),
+      hayai_ocr_v2_7: makeEntry('hayai_ocr_v2_7', 'recognizeText'),
       font_rtdetr_v2: makeEntry('font_rtdetr_v2', 'detectText'),
       ctd_text_seg: makeEntry('ctd_text_seg', 'segmentText'),
       lama_manga: makeEntry('lama_manga', 'cleanImage'),
-      paddleocr_en_v5: makeEntry('paddleocr_en_v5', 'recognizeText'),
+      baberu_ocr_v1_2: makeEntry('baberu_ocr_v1_2', 'recognizeText'),
     };
     const summary = buildMultiStageInstallSummary(
       entries,
@@ -75,7 +75,7 @@ describe('buildMultiStageInstallSummary', () => {
     );
 
     expect(summary.eligibleModelIds).toEqual([
-      'manga_ocr',
+      'hayai_ocr_v2_7',
       'font_rtdetr_v2',
       'ctd_text_seg',
       'lama_manga',
@@ -86,25 +86,25 @@ describe('buildMultiStageInstallSummary', () => {
 
   it('applies the modal language parameters to every stage', () => {
     const entries = {
-      manga_ocr: makeEntry('manga_ocr', 'recognizeText'),
-      paddleocr_en_v5: makeEntry('paddleocr_en_v5', 'recognizeText'),
+      hayai_ocr_v2_7: makeEntry('hayai_ocr_v2_7', 'recognizeText'),
+      baberu_ocr_v1_2: makeEntry('baberu_ocr_v1_2', 'recognizeText'),
     };
 
     expect(
       buildMultiStageInstallSummary(entries, ['recognizeText'], 'ja', 'en', estimateBytes)
         .eligibleModelIds,
-    ).toEqual(['manga_ocr']);
+    ).toEqual(['hayai_ocr_v2_7']);
     expect(
       buildMultiStageInstallSummary(entries, ['recognizeText'], 'en', 'en', estimateBytes)
         .eligibleModelIds,
-    ).toEqual(['paddleocr_en_v5']);
+    ).toEqual(['baberu_ocr_v1_2']);
   });
 
   it('installs across all six stages even when a single-stage filter would scope the modal', () => {
     const entries = {
       sugoi_v4_ja_en_ct2: makeEntry('sugoi_v4_ja_en_ct2', 'translation'),
       font_rtdetr_v2: makeEntry('font_rtdetr_v2', 'detectText'),
-      manga_ocr: makeEntry('manga_ocr', 'recognizeText'),
+      hayai_ocr_v2_7: makeEntry('hayai_ocr_v2_7', 'recognizeText'),
       ctd_text_seg: makeEntry('ctd_text_seg', 'segmentText'),
       lama_manga: makeEntry('lama_manga', 'cleanImage'),
       waifu2x_mock: makeEntry('waifu2x_mock', 'enhanceImage'),
@@ -118,7 +118,7 @@ describe('buildMultiStageInstallSummary', () => {
       EMPTY_SUMMARY,
       estimateBytes,
     );
-    expect(scopedToRecognize.eligibleModelIds).toEqual(['manga_ocr']);
+    expect(scopedToRecognize.eligibleModelIds).toEqual(['hayai_ocr_v2_7']);
 
     const multi = buildMultiStageInstallSummary(
       entries,
@@ -131,7 +131,7 @@ describe('buildMultiStageInstallSummary', () => {
     expect(multi.eligibleModelIds).toEqual([
       'sugoi_v4_ja_en_ct2',
       'font_rtdetr_v2',
-      'manga_ocr',
+      'hayai_ocr_v2_7',
       'ctd_text_seg',
       'lama_manga',
       'waifu2x_mock',
@@ -142,7 +142,7 @@ describe('buildMultiStageInstallSummary', () => {
 
   it('excludes ineligible statuses but keeps uncurated stages eligible', () => {
     const entries = {
-      installed_ocr: makeEntry('manga_ocr', 'recognizeText', 'installed'),
+      installed_ocr: makeEntry('hayai_ocr_v2_7', 'recognizeText', 'installed'),
       waifu2x_mock: makeEntry('waifu2x_mock', 'enhanceImage'),
     };
     const summary = buildMultiStageInstallSummary(

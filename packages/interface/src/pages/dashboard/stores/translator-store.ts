@@ -2,25 +2,18 @@ import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
 
 import {
-  SOURCE_LANGUAGE_OPTIONS,
-  TARGET_LANGUAGE_OPTIONS,
-} from '@/models/aioStageCatalog';
+  DEFAULT_SOURCE_LANGUAGE,
+  DEFAULT_TARGET_LANGUAGE,
+  parseAioLanguage,
+} from '@/models/aioStageCatalog.data';
 import { readAioStorage, writeAioStorage } from '@/pages/dashboard/stores/aio-pipeline-storage';
 
 export const TRANSLATOR_SRC_LANG_STORAGE_KEY = 'koma-translator-src-lang';
 export const TRANSLATOR_TGT_LANG_STORAGE_KEY = 'koma-translator-tgt-lang';
 
-const VALID_TRANSLATOR_SRC_LANGS = new Set(SOURCE_LANGUAGE_OPTIONS.map((o) => o.value));
-const VALID_TRANSLATOR_TGT_LANGS = new Set(TARGET_LANGUAGE_OPTIONS.map((o) => o.value));
-
-function loadTranslatorSrcLang(): string {
-  const saved = readAioStorage(TRANSLATOR_SRC_LANG_STORAGE_KEY);
-  return saved !== null && VALID_TRANSLATOR_SRC_LANGS.has(saved) ? saved : 'ja';
-}
-
-function loadTranslatorTgtLang(): string {
-  const saved = readAioStorage(TRANSLATOR_TGT_LANG_STORAGE_KEY);
-  return saved !== null && VALID_TRANSLATOR_TGT_LANGS.has(saved) ? saved : 'pt-br';
+function translatorSource(value: string | null): string {
+  if (value === 'auto') return value;
+  return parseAioLanguage(value) ?? DEFAULT_SOURCE_LANGUAGE;
 }
 
 import type {
@@ -115,8 +108,8 @@ export const useTranslatorStore = create<TranslatorStore>()(
   devtools(
     (set) => ({
       // Same initial values the page's useState had.
-      srcLang: loadTranslatorSrcLang(),
-      tgtLang: loadTranslatorTgtLang(),
+      srcLang: translatorSource(readAioStorage(TRANSLATOR_SRC_LANG_STORAGE_KEY)),
+      tgtLang: parseAioLanguage(readAioStorage(TRANSLATOR_TGT_LANG_STORAGE_KEY)) ?? DEFAULT_TARGET_LANGUAGE,
       translatorWorkspaceMode: 'text',
       translatorVisualProcessingMode: 'standard',
       translatorDraftText: '',
@@ -133,11 +126,13 @@ export const useTranslatorStore = create<TranslatorStore>()(
       translatorSfxCleanModelKey: 'gemini_2_0_flash_ocr',
       translatorSfxAdditionalInstructions: '',
 
-      setSrcLang: (srcLang) => {
+      setSrcLang: (value) => {
+        const srcLang = translatorSource(value);
         set({ srcLang });
         writeAioStorage(TRANSLATOR_SRC_LANG_STORAGE_KEY, srcLang);
       },
-      setTgtLang: (tgtLang) => {
+      setTgtLang: (value) => {
+        const tgtLang = parseAioLanguage(value) ?? DEFAULT_TARGET_LANGUAGE;
         set({ tgtLang });
         writeAioStorage(TRANSLATOR_TGT_LANG_STORAGE_KEY, tgtLang);
       },

@@ -70,6 +70,8 @@ def build_llama_server_command(
         "--parallel",
         "1",
     ]
+    if n_gpu_layers == 0:
+        command.extend(["--device", "none"])
     if n_threads is not None and n_threads > 0:
         command.extend(["-t", str(n_threads)])
     if cpu_moe:
@@ -232,6 +234,7 @@ class LlamaServerChatModel:
         max_tokens: int,
         response_format: dict[str, object] | None = None,
         json_schema: dict[str, object] | None = None,
+        chat_template_kwargs: dict[str, bool] | None = None,
     ) -> JsonValue:
         if self._closed:
             raise LocalModelError("llama-server runtime has been closed.")
@@ -242,6 +245,8 @@ class LlamaServerChatModel:
             "max_tokens": max_tokens,
             "cache_prompt": True,
         }
+        if chat_template_kwargs is not None:
+            payload["chat_template_kwargs"] = chat_template_kwargs
         if response_format is not None:
             payload["response_format"] = response_format
         if json_schema is not None:

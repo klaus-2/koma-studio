@@ -265,9 +265,115 @@ describe('runRecognizeTextStage form shape', () => {
       'llm_settings',
     ]);
   });
+
+  it('posts hibi_global empty-region auto-source form with bypass_cache and no remote config', () => {
+    void runRecognizeTextStage(
+      {
+        image,
+        modelKey: 'hibi_global',
+        sourceLanguage: 'auto',
+        regions: [],
+        useGpu: true,
+        useCloudOcr: false,
+        llmSettings: null,
+        customProfile: null,
+        bypassCache: true,
+      },
+      runtime,
+      stageOptions,
+    );
+
+    expect(capturedSpec().path).toBe('/ocr');
+    const form = capturedSpec().form;
+    expectFieldSet(form, [
+      'file',
+      'model_key',
+      'language',
+      'regions',
+      'use_gpu',
+      'bypass_cache',
+    ]);
+    expect(fieldString(form, 'model_key')).toBe('hibi_global');
+    expect(fieldString(form, 'language')).toBe('auto');
+    expect(fieldString(form, 'regions')).toBe('[]');
+    expect(fieldString(form, 'use_gpu')).toBe('true');
+    expect(fieldString(form, 'bypass_cache')).toBe('true');
+  });
+
+  it('posts custom_llm without llm_settings or use_gpu for explicit remote Hibi OCR', () => {
+    void runRecognizeTextStage(
+      {
+        image,
+        modelKey: 'hibi_ocr_space',
+        sourceLanguage: 'ja',
+        regions: [region('r1')],
+        useGpu: true,
+        useCloudOcr: true,
+        llmSettings: null,
+        customProfile: {
+          apiBase: 'https://api.ocr.space/parse/image',
+          apiKey: 'ocr-space-key',
+          model: '',
+        },
+      },
+      runtime,
+      stageOptions,
+    );
+
+    expect(capturedSpec().path).toBe('/ocr');
+    const form = capturedSpec().form;
+    expectFieldSet(form, ['file', 'model_key', 'language', 'regions', 'custom_llm']);
+    expect(fieldString(form, 'model_key')).toBe('hibi_ocr_space');
+    expect(expectJsonField(form, 'custom_llm')).toEqual({
+      api_base: 'https://api.ocr.space/parse/image',
+      model: '',
+      api_key: 'ocr-space-key',
+    });
+  });
 });
 
 describe('runGetTranslationsStage form shape', () => {
+  it.each(['image', 'text'])('forwards only glossary settings for Index %s requests', (mode) => {
+    const glossary = [{ source: '선배', target: 'Sunbae', never_translate: false }];
+    const args = { modelKey: 'index_translate_9b', sourceLanguage: 'ko', targetLanguage: 'en', glossary };
+    if (mode === 'image') {
+      void runGetTranslationsStage({
+        ...args, image, regions: [region('r1')], fallbackOcrModelKey: 'pororo', llmSettings,
+      }, runtime, stageOptions);
+    } else {
+      void runTranslateTextStage({
+        ...args, requestRegions: [{
+          id: 'r1', text: '선배!', source: 'manual', detector_model_key: '', ocr_model_key: '',
+        }],
+      }, runtime, stageOptions);
+    }
+    const { form, timeoutMs } = capturedSpec();
+    expect(expectJsonField(form, 'llm_settings')).toEqual({ glossary });
+    expect(form.has('file')).toBe(false);
+    expect(form.has('custom_llm')).toBe(false);
+    expect(timeoutMs).toBe(600_000);
+  });
+
+  it.each([
+    ['nllb-200-1.3b-int8-ct2', 300_000],
+    ['hy_mt3_1_8b', 120_000],
+    ['google_translate', 120_000],
+  ] as const)('sets the page translation timeout for %s', (modelKey, timeoutMs) => {
+    void runGetTranslationsStage(
+      {
+        image,
+        modelKey,
+        sourceLanguage: 'ko',
+        targetLanguage: 'pt-br',
+        regions: [region('r1')],
+        fallbackOcrModelKey: 'pororo',
+      },
+      runtime,
+      stageOptions,
+    );
+    expect(capturedSpec().timeoutMs).toBe(timeoutMs);
+  });
+
   it('posts the sfx + LLM field set including file to /translate', () => {
     void runGetTranslationsStage(
       {

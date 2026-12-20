@@ -296,35 +296,50 @@ export default memo(function AioStageConfigBody({
     subMode === 'manual' &&
     Boolean(activeSelectedRegion);
 
+  const renderLocalStageSelect = (
+    stage: 'detectText' | 'segmentText',
+    options: AioStageOption[],
+    selectedModel: AioStageOption | null,
+    statusText: string | null,
+    vramGb?: number | null,
+  ) => (
+    <>
+      <StageModelSelect
+        label={t(`aio.stage.${stage}`)}
+        stage={stage}
+        value={aioStageSelection[stage]}
+        options={options}
+        selectedModel={selectedModel}
+        statusText={statusText}
+        deviceVramGb={vramGb}
+        formatOptionLabel={formatAioStageOptionLabel}
+        onSelectModel={(modelKey) => selectAioLocalStageModel(stage, modelKey)}
+        onOpenManager={() =>
+          openModelManagerForStage(stage, {
+            focusedModelId: aioStageSelection[stage],
+          })
+        }
+        refusal={stageModelRefusals[stage] ?? null}
+        onUseDefaultModel={() => useDefaultModelForStage(stage)}
+      />
+      <StageModelGuideCard stage={stage} noir={noir} compact className="mt-2" />
+    </>
+  );
+
   return (
     <>
-      {activeStageTab === 'detectText' && (
-        <>
-          <StageModelSelect
-            label={t('aio.stage.detectText')}
-            value={aioStageSelection.detectText}
-            options={availableDetectStageOptions}
-            selectedModel={selectedDetectModel}
-            statusText={selectedDetectStatusText}
-            formatOptionLabel={formatAioStageOptionLabel}
-            onSelectModel={(modelKey) =>
-              selectAioLocalStageModel('detectText', modelKey)
-            }
-            onOpenManager={() =>
-              openModelManagerForStage('detectText', {
-                focusedModelId: aioStageSelection.detectText,
-              })
-            }
-            refusal={stageModelRefusals.detectText ?? null}
-            onUseDefaultModel={() => useDefaultModelForStage('detectText')}
-          />
-          <StageModelGuideCard stage="detectText" noir={noir} compact className="mt-2" />
-        </>
-      )}
+      {activeStageTab === 'detectText' &&
+        renderLocalStageSelect(
+          'detectText',
+          availableDetectStageOptions,
+          selectedDetectModel,
+          selectedDetectStatusText,
+        )}
 
       {activeStageTab === 'recognizeText' && (
         <StageModelSelect
           label={t('aio.stage.recognizeText')}
+          stage="recognizeText"
           value={aioStageSelection.recognizeText}
           options={availableOcrStageOptions}
           selectedModel={selectedOcrModel}
@@ -381,30 +396,14 @@ export default memo(function AioStageConfigBody({
         </>
       )}
 
-      {activeStageTab === 'segmentText' && (
-        <>
-          <StageModelSelect
-            label={t('aio.stage.segmentText')}
-            value={aioStageSelection.segmentText}
-            options={availableSegmentStageOptions}
-            selectedModel={selectedSegmentModel}
-            statusText={selectedSegmentStatusText}
-            deviceVramGb={deviceVramGb}
-            formatOptionLabel={formatAioStageOptionLabel}
-            onSelectModel={(modelKey) =>
-              selectAioLocalStageModel('segmentText', modelKey)
-            }
-            onOpenManager={() =>
-              openModelManagerForStage('segmentText', {
-                focusedModelId: aioStageSelection.segmentText,
-              })
-            }
-            refusal={stageModelRefusals.segmentText ?? null}
-            onUseDefaultModel={() => useDefaultModelForStage('segmentText')}
-          />
-          <StageModelGuideCard stage="segmentText" noir={noir} compact className="mt-2" />
-        </>
-      )}
+      {activeStageTab === 'segmentText' &&
+        renderLocalStageSelect(
+          'segmentText',
+          availableSegmentStageOptions,
+          selectedSegmentModel,
+          selectedSegmentStatusText,
+          deviceVramGb,
+        )}
 
       {activeStageTab === 'cleanImage' && (
         <>
@@ -561,6 +560,7 @@ export default memo(function AioStageConfigBody({
       {activeStageTab === 'cleanImage' && !cleanViaAi && (
         <StageModelSelect
           label={t('aio.stage.cleanImage')}
+          stage="cleanImage"
           labelTooltip={{
             content: translateOrFallback(locale,
               'dashboard.aio.cleanImage.tooltip',
@@ -608,7 +608,7 @@ export default memo(function AioStageConfigBody({
             max={50}
             step={1}
             onChange={setAioMaskDilation}
-            resetVal={5}
+            resetVal={3}
           />
 
           <span className="koma-field__label">
