@@ -688,7 +688,15 @@ async def run_cached_translation(
             )
 
     tm_by_id: dict[str, TranslationRecord] = {}
-    if missing and settings.translation_memory_enabled and not request.bypass_cache:
+    index_has_glossary = engine_key == INDEX_KEY and any(
+        not term.never_translate for term in settings.glossary
+    )
+    if (
+        missing
+        and settings.translation_memory_enabled
+        and not request.bypass_cache
+        and not index_has_glossary
+    ):
         tm_by_id, missing = await _consult_translation_memory(
             request=request,
             settings=settings,

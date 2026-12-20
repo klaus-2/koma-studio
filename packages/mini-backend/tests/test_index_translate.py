@@ -43,9 +43,100 @@ def test_index_offload(tmp_path: Path, vram: float | None, layers: int) -> None:
 
 
 def test_index_prompt_uses_only_matching_terms() -> None:
-    terms = (GlossaryTerm("민수", "Min-su"), GlossaryTerm("A", "A", True))
+    terms = (
+        GlossaryTerm("민수", "Min-su"),
+        GlossaryTerm("선배", "Sunbae"),
+        GlossaryTerm("art", "craft"),
+        GlossaryTerm("A", "A", True),
+    )
     assert index_prompt("A", "pt-br", terms) == "请将以下文本翻译为巴西葡萄牙语，直接输出翻译结果，不要进行任何解释。\n\nA"
     assert "민수→Min-su" in index_prompt("민수!", "en", terms)
+    assert "선배→Sunbae" in index_prompt("선배가 왔어", "en", terms)
+    assert "art→craft" not in index_prompt("This cartoon is great.", "pt-br", terms)
+    assert "art→craft" in index_prompt("Modern art is great.", "pt-br", terms)
+
+
+def test_index_long_text_chunks_and_scales_output_budget(tmp_path: Path) -> None:
+    calls: list[tuple[str, int]] = []
+
+    class Chat:
+        def create_chat_completion(
+            self, *, messages: list[dict[str, object]], temperature: float, max_tokens: int
+        ) -> JsonValue:
+            content = str(messages[0]["content"])
+            calls.append((content, max_tokens))
+            return {"choices": [{"message": {"content": f"part-{len(calls)}"}}]}
+
+    engine = local_gguf.GGUFLocalTranslator(INDEX_KEY, tmp_path, prefer_cpu=True)
+    engine._llm = Chat()
+    long_text = "\n".join(f"Line {i}: " + ("dialogue words " * 20) for i in range(18))
+    from models.translation.base_translator import TranslationInputRegion, TranslationRequest
+
+    results = engine._infer(
+        TranslationRequest(
+            regions=(TranslationInputRegion(id="r0", text=long_text),),
+            source_language="en",
+            target_language="pt-br",
+        )
+    )
+    assert len(calls) >= 2
+    assert all(max_tok > 256 for _, max_tok in calls)
+    assert results[0].translated_text == "\n".join(f"part-{i}" for i in range(1, len(calls) + 1))
+
+
+async def test_index_glossary_bypasses_translation_memory(tmp_path: Path) -> None:
+    class FakeStore:
+        def get_cached(self, _keys):
+            return {}
+
+        def put_cached(self, _rows):
+            return 0
+
+        def lookup_tm(self, _keys):
+            raise AssertionError("TM lookup must be bypassed for Index with active glossary")
+
+        def put_tm(self, _rows):
+            return None
+
+        def bump_tm_hits(self, _keys):
+            return None
+
+    class Chat:
+        def create_chat_completion(
+            self, *, messages: list[dict[str, object]], temperature: float, max_tokens: int
+        ) -> JsonValue:
+            return {"choices": [{"message": {"content": "Sunbae!"}}]}
+
+    from pipelines.translation_stage import CachedTranslationRequest, run_cached_translation
+
+    engine = local_gguf.GGUFLocalTranslator(INDEX_KEY, tmp_path, prefer_cpu=True)
+    engine._llm = Chat()
+    result = await run_cached_translation(
+        CachedTranslationRequest(
+            model_key=INDEX_KEY,
+            source_language="ko",
+            target_language="en",
+            seeds=(
+                {
+                    "id": "0",
+                    "text": "선배!",
+                    "source": "manual",
+                    "detector_model_key": "",
+                    "ocr_model_key": "",
+                },
+            ),
+            translation_mode="default",
+            settings=LLMRequestSettings(
+                glossary=(GlossaryTerm("선배", "Sunbae"),),
+                translation_memory_enabled=True,
+            ),
+            custom_llm=None,
+            prefer_cpu=True,
+        ),
+        resolve_engine=lambda **_kwargs: engine,
+        store=FakeStore(),  # type: ignore[arg-type]
+    )
+    assert result.records[0]["translated_text"] == "Sunbae!"
 
 
 async def test_batch_preserves_ids_and_never_translate_and_invalidates_glossary(tmp_path: Path) -> None:
