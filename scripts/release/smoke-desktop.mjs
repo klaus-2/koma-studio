@@ -30,6 +30,8 @@ const DEFAULT_SUBPROCESS_TIMEOUT_MS = 30_000;
 const DEFAULT_ONLINE_TIMEOUT_MS = 480_000;
 const DEFAULT_HEALTH_REQUEST_TIMEOUT_MS = 3_000;
 const WINDOWS_PROBE_SETTLE_MS = 250;
+const WINDOWS_PROBE_TIMEOUT_MS = 20_000;
+const WINDOWS_PROCESS_TREE_TIMEOUT_MS = 15_000;
 const CHILD_EXIT_DRAIN_MS = 500;
 const MAX_DIAGNOSTIC_CHARS = 4_000;
 const MAX_PROBE_OUTPUT_CHARS = 1_000_000;
@@ -932,40 +934,72 @@ const collectDescendants = (rows, rootPid) => {
   return descendants;
 };
 
-const buildWindowsProbeScript = (rootPid) =>
-  "$rows = @(Get-CimInstance Win32_Process | ForEach-Object { " +
-  "[pscustomobject]@{ Pid = [int]$_.ProcessId; Ppid = [int]$_.ParentProcessId; Command = ($_.CommandLine -replace '[\\r\\n|]+', ' ') } }); " +
-  "foreach ($row in $rows) { '{0}|{1}|{2}|{3}' -f 'PROC', $row.Pid, $row.Ppid, $row.Command }; " +
-  "$byParent = @{}; foreach ($row in $rows) { if (-not $byParent.ContainsKey($row.Ppid)) { $byParent[$row.Ppid] = @() }; $byParent[$row.Ppid] += $row.Pid }; " +
-  `$wanted = [System.Collections.Generic.HashSet[int]]::new(); [void]$wanted.Add(${rootPid}); ` +
-  "$queue = [System.Collections.Generic.Queue[int]]::new(); $queue.Enqueue(" +
-  `${rootPid}); while ($queue.Count -gt 0) { $cur = $queue.Dequeue(); if ($byParent.ContainsKey($cur)) { foreach ($childPid in @($byParent[$cur])) { ` +
-  "if ($null -ne $childPid -and $wanted.Add([int]$childPid)) { $queue.Enqueue([int]$childPid) } } } }; " +
-  "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; " +
-  "public static class KomaWinProbe { " +
-  '[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd); ' +
-  '[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd); ' +
-  "}' -ErrorAction SilentlyContinue; " +
+// Avoid per-poll Roslyn Add-Type compilation and WMI Win32_Process marshaling:
+// use Reflection.Emit P/Invoke (PreserveSig + int for Win32 BOOL) and PowerShell 7's
+// native Get-Process .Parent graph, checking .Responding once per live tree process.
+export const buildWindowsProbeScript = (rootPid) =>
   `$root = Get-Process -Id ${rootPid} -ErrorAction SilentlyContinue; ` +
-  "if (-not $root) { Write-Output 'PROBE|DEAD'; exit 1 }; " +
-  "if (-not $root.Responding) { Write-Output 'PROBE|HUNG'; exit 2 }; " +
-  "$procs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $wanted.Contains([int]$_.Id) }); " +
+  "if (-not $root -or $root.HasExited) { Write-Output 'PROBE|DEAD'; exit 1 }; " +
+  "$ab = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly(" +
+  "[System.Reflection.AssemblyName]::new('KomaWinProbeDyn'), " +
+  "[System.Reflection.Emit.AssemblyBuilderAccess]::Run); " +
+  "$mb = $ab.DefineDynamicModule('M'); " +
+  "$tb = $mb.DefineType('U32', 'Public,Abstract,Sealed'); " +
+  "$ma = [System.Reflection.MethodAttributes]'Public,Static,PinvokeImpl'; " +
+  "$cc = [System.Runtime.InteropServices.CallingConvention]::Winapi; " +
+  "$cs = [System.Runtime.InteropServices.CharSet]::Unicode; " +
+  "foreach ($fn in @('IsWindowVisible', 'IsIconic')) { " +
+  "  $m = $tb.DefinePInvokeMethod($fn, 'user32.dll', $ma, 'Standard', [int], @([IntPtr]), $cc, $cs); " +
+  "  $m.SetImplementationFlags($m.GetMethodImplementationFlags() -bor [System.Reflection.MethodImplAttributes]::PreserveSig) " +
+  "}; " +
+  "$u32 = $tb.CreateType(); " +
+  "$all = @(Get-Process -ErrorAction SilentlyContinue); " +
+  "$byParent = @{}; $byId = @{}; $parentOf = @{}; " +
+  "foreach ($p in $all) { " +
+  "  $id = [int]$p.Id; $byId[$id] = $p; " +
+  "  $ppid = 0; try { if ($p.Parent) { $ppid = [int]$p.Parent.Id } } catch {}; " +
+  "  $parentOf[$id] = $ppid; " +
+  "  if (-not $byParent.ContainsKey($ppid)) { $byParent[$ppid] = [System.Collections.Generic.List[int]]::new() }; " +
+  "  [void]$byParent[$ppid].Add($id) " +
+  "}; " +
+  `$wanted = [System.Collections.Generic.HashSet[int]]::new(); [void]$wanted.Add(${rootPid}); ` +
+  `$ordered = [System.Collections.Generic.List[int]]::new(); [void]$ordered.Add(${rootPid}); ` +
+  `$queue = [System.Collections.Generic.Queue[int]]::new(); $queue.Enqueue(${rootPid}); ` +
+  "while ($queue.Count -gt 0) { " +
+  "  $cur = $queue.Dequeue(); " +
+  "  if ($byParent.ContainsKey($cur)) { " +
+  "    foreach ($cid in $byParent[$cur]) { " +
+  "      if ($wanted.Add($cid)) { [void]$ordered.Add($cid); $queue.Enqueue($cid) } " +
+  "    } " +
+  "  } " +
+  "}; " +
   "$vis = 0; " +
-  "foreach ($p in $procs) { " +
+  "foreach ($id in $ordered) { " +
+  "  $p = $byId[$id]; " +
+  "  if (-not $p) { " +
+  `    if ($id -eq ${rootPid}) { Write-Output 'PROBE|DEAD'; exit 1 }; ` +
+  "    continue " +
+  "  }; " +
+  "  $name = ($p.ProcessName -replace '[\\r\\n|]+', ' '); " +
+  "  '{0}|{1}|{2}|{3}' -f 'PROC', $id, $parentOf[$id], $name; " +
+  "  if ($p.HasExited) { " +
+  `    if ($id -eq ${rootPid}) { Write-Output 'PROBE|DEAD'; exit 1 }; ` +
+  "    continue " +
+  "  }; " +
   "  if (-not $p.Responding) { Write-Output ('PROBE|HUNG:' + $p.Id); exit 2 }; " +
   "  if ($p.MainWindowTitle -match 'Not Responding') { Write-Output ('PROBE|FROZEN:' + $p.Id); exit 2 }; " +
   "  $h = $p.MainWindowHandle; " +
-  "  if ($h -ne [IntPtr]::Zero -and [KomaWinProbe]::IsWindowVisible($h) -and -not [KomaWinProbe]::IsIconic($h)) { $vis++ } " +
+  "  if ($h -ne [IntPtr]::Zero -and ($u32::IsWindowVisible($h) -ne 0) -and ($u32::IsIconic($h) -eq 0)) { $vis++ } " +
   "}; " +
   "Write-Output ('PROBE|ALIVE:' + $vis)";
 
 const listWindowsProcessTree = async ({ rootPid, spawnImpl }) => {
   const script =
-    "Get-CimInstance Win32_Process | ForEach-Object { " +
+    "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CommandLine | ForEach-Object { " +
     "'{0}|{1}|{2}|{3}' -f 'PROC', $_.ProcessId, $_.ParentProcessId, ($_.CommandLine -replace '[\\r\\n|]+', ' ') }";
-  const res = await runSpawnedTool("pwsh", ["-NoProfile", "-Command", script], {
+  const res = await runSpawnedTool("pwsh", ["-NoProfile", "-NonInteractive", "-Command", script], {
     spawnImpl,
-    timeoutMs: 10_000,
+    timeoutMs: WINDOWS_PROCESS_TREE_TIMEOUT_MS,
   });
   if (!res.ok) {
     throw new Error(
@@ -1076,10 +1110,14 @@ export const defaultCheckWindowResponsive = async ({
   }
 
   if (platform === "win32") {
-    const res = await runSpawnedTool("pwsh", ["-NoProfile", "-Command", buildWindowsProbeScript(pid)], {
-      spawnImpl,
-      timeoutMs: 10_000,
-    });
+    const res = await runSpawnedTool(
+      "pwsh",
+      ["-NoProfile", "-NonInteractive", "-Command", buildWindowsProbeScript(pid)],
+      {
+        spawnImpl,
+        timeoutMs: WINDOWS_PROBE_TIMEOUT_MS,
+      },
+    );
     const probe = interpretWindowsProbe(res);
     return {
       responsive: probe.responsive,

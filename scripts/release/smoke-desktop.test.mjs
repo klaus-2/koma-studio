@@ -12,6 +12,7 @@ import {
   OVERLAY_ARCHIVE_NAME,
   OVERLAY_META_NAME,
   buildSmokeEnv,
+  buildWindowsProbeScript,
   collectSmokeFailureDiagnostics,
   commandUsesExpectedInterpreter,
   defaultCheckOwnedBackendReady,
@@ -1966,4 +1967,48 @@ test("linux xvfb wrapper isolates the session bus and both release jobs keep smo
     /--mode offline --target deb --deb "\$DEB_FILE" --runs 2 --duration-sec 20 --evidence-file smoke-evidence\/linux-deb-offline\.json/,
   );
   assert.match(workflow, /libwebkit2gtk-4\.1-dev/);
+});
+
+test("buildWindowsProbeScript avoids per-poll Roslyn Add-Type and WMI overhead while preserving single-pass hang detection", async () => {
+  const script = buildWindowsProbeScript(4321);
+  assert.equal(script.includes("Add-Type"), false, "Windows probe must not invoke Roslyn Add-Type on every poll");
+  assert.equal(script.includes("Get-CimInstance"), false, "Windows probe must not query WMI Win32_Process on every poll");
+  assert.match(script, /DefinePInvokeMethod/);
+  assert.match(script, /PreserveSig/);
+  assert.match(script, /IsWindowVisible/);
+  assert.match(script, /IsIconic/);
+  assert.equal(
+    (script.match(/\.Responding\b/g) ?? []).length,
+    1,
+    "Windows probe must check .Responding once per process in the tree, not twice on the root process",
+  );
+  assert.match(script, /Not Responding/);
+  assert.match(script, /PROBE\|DEAD/);
+  assert.match(script, /PROBE\|HUNG:/);
+  assert.match(script, /PROBE\|FROZEN:/);
+  assert.match(script, /PROBE\|ALIVE:/);
+
+  let capturedCmd = null;
+  let capturedArgs = null;
+  const probe = await defaultCheckWindowResponsive({
+    pid: 4321,
+    platform: "win32",
+    spawnImpl: (cmd, args) => {
+      capturedCmd = cmd;
+      capturedArgs = args;
+      return spawnWindowsProbe({
+        status: 0,
+        verdict: "ALIVE:1",
+        rows: "PROC|4321|1|koma-studio-v2\nPROC|5678|4321|msedgewebview2",
+      })();
+    },
+  });
+  assert.equal(capturedCmd, "pwsh");
+  assert.deepEqual(capturedArgs.slice(0, 3), ["-NoProfile", "-NonInteractive", "-Command"]);
+  assert.equal(probe.responsive, true);
+  assert.equal(probe.hasWindow, true);
+  assert.deepEqual(
+    probe.descendants.map((proc) => proc.pid),
+    [5678],
+  );
 });
