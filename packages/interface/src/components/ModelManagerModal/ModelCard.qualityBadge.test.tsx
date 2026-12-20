@@ -484,6 +484,103 @@ describe("Item 20 quality classification and single-badge parity", () => {
         expect(note.textContent?.trim()).toBe("Bad");
       });
       autoResolved.unmount();
+
+      const customProfile = render(
+        <I18nProvider>
+          <TranslationModelControl
+            selectedModelId="custom:my-translator"
+            sourceLanguage="ja"
+            targetLanguage="en"
+            entries={{}}
+            legacyOptions={legacyOptions}
+            installedCount={0}
+            updatesCount={0}
+            selectedSummary="My Translator (Custom)"
+            supportSummary=""
+            autoResolved={null}
+            onSelectModel={() => undefined}
+            onOpenManager={() => undefined}
+          />
+        </I18nProvider>,
+      );
+      await waitFor(() => {
+        const note = within(customProfile.container).getByRole("note", { name: /Not tested/i });
+        expect(note.getAttribute("data-quality-rating")).toBe("untested");
+        expect(within(customProfile.container).getAllByRole("note").length).toBe(1);
+      });
+      customProfile.unmount();
+    }
+  });
+
+  it("exposes yolo_bubble partial-failure count (10/32) in Classic/Noir cards, tooltips, and StageModelSelect", async () => {
+    const yoloModel = getLocalAioModelById("yolo_bubble");
+    if (!yoloModel) throw new Error("Missing yolo_bubble fixture");
+    const yoloOption = {
+      key: "yolo_bubble",
+      name: yoloModel.name,
+      device: "cpu_gpu",
+      use_case: yoloModel.description,
+      available: true,
+      implemented: true,
+    };
+
+    const cases: ReadonlyArray<{ locale: "en" | "pt-br"; expectedFailureText: RegExp; expectedLabel: string }> = [
+      { locale: "en", expectedFailureText: /32 pages \(10 failed\)/, expectedLabel: "Bad" },
+      { locale: "pt-br", expectedFailureText: /32 páginas \(10 falharam\)/, expectedLabel: "Ruim" },
+    ];
+
+    for (const { locale, expectedFailureText, expectedLabel } of cases) {
+      for (const skin of ["classic", "noir"] as const) {
+        const cardView = renderCard(skin, makeState("yolo_bubble"), locale);
+        await waitFor(() => {
+          const note = within(cardView.container).getByRole("note", { name: expectedFailureText });
+          expect(note.getAttribute("data-quality-rating")).toBe("bad");
+          expect(note.getAttribute("title")).toMatch(/0\.11/);
+          expect(note.textContent?.trim()).toBe(expectedLabel);
+          expect(within(cardView.container).getAllByRole("note").length).toBe(1);
+        });
+        cardView.unmount();
+
+        window.localStorage.setItem(LOCALE_STORAGE_KEY, locale);
+        useThemeStore.setState({ family: skin });
+        const tipView = render(
+          <I18nProvider>
+            {skin === "classic" ? (
+              <ModelInfoTooltipClassic model={yoloModel} />
+            ) : (
+              <ModelInfoTooltipNoir model={yoloModel} />
+            )}
+          </I18nProvider>,
+        );
+        await waitFor(() => {
+          const content = within(tipView.container).getByTestId("tooltip-content");
+          expect(content.textContent).toMatch(expectedFailureText);
+          expect(content.textContent).toContain("0.11");
+        });
+        tipView.unmount();
+
+        const selectView = render(
+          <I18nProvider>
+            <StageModelSelect
+              label="Detect"
+              stage="detectText"
+              value="yolo_bubble"
+              options={[yoloOption]}
+              selectedModel={yoloOption}
+              statusText={null}
+              formatOptionLabel={(o) => o.name}
+              onSelectModel={() => undefined}
+              onOpenManager={() => undefined}
+            />
+          </I18nProvider>,
+        );
+        await waitFor(() => {
+          const note = within(selectView.container).getByRole("note", { name: expectedFailureText });
+          expect(note.getAttribute("data-quality-rating")).toBe("bad");
+          expect(note.textContent?.trim()).toBe(expectedLabel);
+        });
+        selectView.unmount();
+      }
     }
   });
 });

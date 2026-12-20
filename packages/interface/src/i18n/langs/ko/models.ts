@@ -489,4 +489,5 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "modelCard.quality.bad": "나쁨",
   "modelCard.quality.tooltip": "벤치마크 품질: {label} ({score}) — {pages}페이지",
   "modelCard.quality.tooltipPendingReview": "벤치마크 품질: {label} ({score}) — {pages}페이지 (사람 검수 대기 중)",
+  "modelCard.quality.tooltipWithFailures": "벤치마크 품질: {label} ({score}) — {pages}페이지 ({failed}건 실패)",
 };

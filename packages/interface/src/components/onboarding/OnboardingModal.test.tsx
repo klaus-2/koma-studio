@@ -10,6 +10,7 @@ import { installJsdomBrowserStubs } from '../dashboard/renderTextPreviewTestSetu
 import { I18nProvider } from '../../i18n';
 import { enMessages } from '../../i18n/langs/en';
 import { setDesktopBridgeProvider } from '../../lib/desktop-bridge';
+import { useHardwareProfileStore } from '../../stores/hardware-profile-store';
 import { modelStore } from '../../stores/model-store';
 import { useThemeStore } from '@koma/ui/stores/theme-store';
 import { buildInstallState, createMockModel } from '../../models/model-install-fixtures';
@@ -110,7 +111,13 @@ describe('OnboardingModal', () => {
     window.localStorage.clear();
     window.localStorage.setItem('koma-studio.locale.v1', 'en');
     useThemeStore.setState({ family: 'noir', theme: 'dark' });
-    useAioPipelineStore.setState({ aioDeviceInfo: null });
+    useAioPipelineStore.setState({ aioDeviceInfo: null, aioSrcLang: 'ja', aioTgtLang: 'pt-br' });
+    useHardwareProfileStore.setState({
+      browserHardware: null,
+      browserDetected: true,
+      detectingBrowser: false,
+      overrides: {},
+    });
     setDesktopBridgeProvider({ isDesktopRuntime: () => false });
     installJsdomBrowserStubs();
     vi.stubGlobal('PointerEvent', MockPointerEvent);
@@ -510,6 +517,118 @@ describe('OnboardingModal', () => {
     expect(state.aioHdCropTriggerSize).toBe(512);
     expect(state.aioMaskDilation).toBe(3);
   });
+
+  it('adapts Japanese OCR onboarding recommendation to 4 GB GPU, CPU-only, and 16 GB GPU hardware', () => {
+    modelStore.setState((prev) => ({
+      ...prev,
+      entries: {
+        ...prev.entries,
+        hayai_ocr_v2_7: buildInstallState(
+          {
+            ...createMockModel('hayai_ocr_v2_7'),
+            stage: 'recognizeText',
+            name: 'Hayai OCR v2.7 Supernova',
+            minVramGb: 6,
+          },
+          'not_installed',
+        ),
+        baberu_ocr_v1_2: buildInstallState(
+          {
+            ...createMockModel('baberu_ocr_v1_2'),
+            stage: 'recognizeText',
+            name: 'Baberu OCR v1.2 (ONNX)',
+          },
+          'not_installed',
+        ),
+        lama_fp32: buildInstallState(
+          { ...createMockModel('lama_fp32'), stage: 'cleanImage', name: 'LaMa FP32 512' },
+          'not_installed',
+        ),
+      },
+    }));
+
+    const hardwareCases = [
+      {
+        label: '4GB GPU',
+        deviceInfo: {
+          name: 'NVIDIA GeForce GTX 1050 Ti',
+          has_gpu: true,
+          provider: 'CUDAExecutionProvider',
+          vram_gb: 4.0,
+          system_ram_gb: 16,
+        },
+        expectedOcr: 'Baberu OCR v1.2 (ONNX)',
+        unexpectedOcr: 'Hayai OCR v2.7 Supernova',
+        expectedOcrId: 'baberu_ocr_v1_2',
+      },
+      {
+        label: 'CPU-only',
+        deviceInfo: {
+          name: 'CPU Only',
+          has_gpu: false,
+          provider: 'CPUExecutionProvider',
+          vram_gb: null,
+          system_ram_gb: 16,
+        },
+        expectedOcr: 'Baberu OCR v1.2 (ONNX)',
+        unexpectedOcr: 'Hayai OCR v2.7 Supernova',
+        expectedOcrId: 'baberu_ocr_v1_2',
+      },
+      {
+        label: '16GB GPU',
+        deviceInfo: {
+          name: 'NVIDIA GeForce RTX 4080',
+          has_gpu: true,
+          provider: 'CUDAExecutionProvider',
+          vram_gb: 16.0,
+          system_ram_gb: 32,
+        },
+        expectedOcr: 'Hayai OCR v2.7 Supernova',
+        unexpectedOcr: 'Baberu OCR v1.2 (ONNX)',
+        expectedOcrId: 'hayai_ocr_v2_7',
+      },
+    ] as const;
+
+    const nextText = enMessages['onboarding.actions.next'];
+    for (const hwCase of hardwareCases) {
+      const onInstallModels = vi.fn<(modelIds?: string[]) => Promise<void>>().mockResolvedValue(undefined);
+      useAioPipelineStore.setState({
+        aioDeviceInfo: hwCase.deviceInfo,
+        aioSrcLang: 'ja',
+        aioTgtLang: 'pt-br',
+      });
+
+      const { unmount } = render(
+        <I18nProvider>
+          <OnboardingModal
+            open
+            userId={`user-hw-${hwCase.label}`}
+            onClose={vi.fn()}
+            onStartTour={vi.fn()}
+            onOpenSettingsTab={vi.fn()}
+            onOpenExternalUrl={vi.fn()}
+            onInstallModels={onInstallModels}
+          />
+        </I18nProvider>,
+      );
+
+      fireEvent.click(screen.getByText(nextText));
+      fireEvent.click(screen.getByText(nextText));
+      expect(screen.getByText('3 / 7')).toBeTruthy();
+
+      expect(screen.getByText(hwCase.expectedOcr)).toBeTruthy();
+      expect(screen.queryByText(hwCase.unexpectedOcr)).toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: /Install Selected/i }));
+      expect(onInstallModels).toHaveBeenCalledTimes(1);
+      const installedIds = onInstallModels.mock.calls[0]?.[0] ?? [];
+      expect(installedIds).toContain(hwCase.expectedOcrId);
+      expect(installedIds).not.toContain(
+        hwCase.expectedOcrId === 'hayai_ocr_v2_7' ? 'baberu_ocr_v1_2' : 'hayai_ocr_v2_7',
+      );
+      unmount();
+    }
+  });
 });
 
 const renderAtFinish = (onClose = vi.fn(), onStartTour = vi.fn()) => {
@@ -536,7 +655,13 @@ describe('OnboardingModal finish step', () => {
     window.localStorage.clear();
     window.localStorage.setItem('koma-studio.locale.v1', 'en');
     useThemeStore.setState({ family: 'noir', theme: 'dark' });
-    useAioPipelineStore.setState({ aioDeviceInfo: null });
+    useAioPipelineStore.setState({ aioDeviceInfo: null, aioSrcLang: 'ja', aioTgtLang: 'pt-br' });
+    useHardwareProfileStore.setState({
+      browserHardware: null,
+      browserDetected: true,
+      detectingBrowser: false,
+      overrides: {},
+    });
     setDesktopBridgeProvider({});
   });
 

@@ -510,4 +510,5 @@ export const modelsMessages = {
   "modelCard.quality.bad": "Bad",
   "modelCard.quality.tooltip": "Benchmark quality: {label} ({score}) — {pages} pages",
   "modelCard.quality.tooltipPendingReview": "Benchmark quality: {label} ({score}) — {pages} pages (pending human review)",
+  "modelCard.quality.tooltipWithFailures": "Benchmark quality: {label} ({score}) — {pages} pages ({failed} failed)",
 } as const;

@@ -489,4 +489,5 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "modelCard.quality.bad": "较差",
   "modelCard.quality.tooltip": "基准质量：{label}（{score}）— {pages} 页",
   "modelCard.quality.tooltipPendingReview": "基准质量：{label}（{score}）— {pages} 页（待人工复核）",
+  "modelCard.quality.tooltipWithFailures": "基准质量：{label}（{score}）— {pages} 页（{failed} 页失败）",
 };

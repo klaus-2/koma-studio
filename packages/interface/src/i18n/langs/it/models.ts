@@ -489,4 +489,5 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "modelCard.quality.bad": "Scarso",
   "modelCard.quality.tooltip": "Qualità benchmark: {label} ({score}) — {pages} pagine",
   "modelCard.quality.tooltipPendingReview": "Qualità benchmark: {label} ({score}) — {pages} pagine (revisione umana in attesa)",
+  "modelCard.quality.tooltipWithFailures": "Qualità benchmark: {label} ({score}) — {pages} pagine ({failed} non riuscite)",
 };

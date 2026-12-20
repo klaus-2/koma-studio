@@ -281,12 +281,14 @@ def recommend_ocr_model_for_region(
             return "hayai_ocr_v2_7"
         if check_installed("baberu_ocr_v1_2"):
             return "baberu_ocr_v1_2"
+        if check_installed("manga_ocr"):
+            return "manga_ocr"
         if check_installed("ppocr_v6_manga"):
             return "ppocr_v6_manga"
-        if check_installed("meiki_ocr"):
-            return "meiki_ocr"
         if check_installed("manga_ocr_mobile"):
             return "manga_ocr_mobile"
+        if check_installed("meiki_ocr"):
+            return "meiki_ocr"
         return "manga_ocr"
     if lang == "ko":
         return "pororo"
@@ -294,7 +296,9 @@ def recommend_ocr_model_for_region(
         return "ppocr_v6_medium" if check_installed("ppocr_v6_medium") else "paddleocr_ch_v5"
     if lang == "ru":
         return "paddleocr"
-    return "paddleocr_en_v5" if lang == "en" else "paddleocr_latin_v5"
+    if lang == "en":
+        return "baberu_ocr_v1_2" if check_installed("baberu_ocr_v1_2") else "paddleocr_en_v5"
+    return "paddleocr_latin_v5"
 
 
 class OsdScriptRouterOcrEngine(BaseOCR):

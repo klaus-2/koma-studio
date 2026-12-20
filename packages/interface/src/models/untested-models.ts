@@ -110,6 +110,7 @@ export const BENCHMARK_MODEL_RATINGS: Readonly<Record<string, ModelQualityEviden
     rating: "bad",
     score: 0.1115,
     coveredPages: 32,
+    failedPages: 10,
     coveredLanguages: ALL_PRIMARY_LANGS,
     profile: "ui_default_gpu",
     reviewStatus: "verified",
@@ -719,7 +720,8 @@ export type ModelQualityLabelKey =
 
 export type ModelQualityTooltipKey =
   | "modelCard.quality.tooltip"
-  | "modelCard.quality.tooltipPendingReview";
+  | "modelCard.quality.tooltipPendingReview"
+  | "modelCard.quality.tooltipWithFailures";
 
 export const QUALITY_LABEL_KEYS: Readonly<Record<ModelQualityRating, ModelQualityLabelKey>> = {
   excellent: "modelCard.quality.excellent",
@@ -734,6 +736,7 @@ export interface ModelQualityBadgeInfo {
   readonly labelKey: ModelQualityLabelKey | "modelCard.badge.untested";
   readonly score?: number;
   readonly coveredPages?: number;
+  readonly failedPages?: number;
   readonly reviewStatus?: ModelQualityEvidence["reviewStatus"];
   readonly tooltipKey?: ModelQualityTooltipKey;
   readonly reason?: string;
@@ -744,7 +747,7 @@ export function formatModelQualityTooltip(
   label: string,
   translate: (
     key: ModelQualityTooltipKey,
-    vars: { label: string; score: string; pages: number },
+    vars: { label: string; score: string; pages: number; failed?: number },
   ) => string,
 ): string {
   if (
@@ -757,6 +760,9 @@ export function formatModelQualityTooltip(
       label,
       score: badge.score.toFixed(2),
       pages: badge.coveredPages,
+      ...(badge.failedPages !== undefined && badge.failedPages > 0
+        ? { failed: badge.failedPages }
+        : {}),
     });
   }
   return label;
@@ -826,17 +832,24 @@ export function getModelQualityBadge(
       ...(evidence.reviewStatus ? { reviewStatus: evidence.reviewStatus } : {}),
     };
   }
+  const failedPages =
+    evidence.failedPages !== undefined && evidence.failedPages > 0
+      ? evidence.failedPages
+      : undefined;
   return {
     kind: "measured",
     rating: evidence.rating,
     labelKey: QUALITY_LABEL_KEYS[evidence.rating],
     score: evidence.score,
     coveredPages: evidence.coveredPages,
+    ...(failedPages !== undefined ? { failedPages } : {}),
     reviewStatus: evidence.reviewStatus,
     tooltipKey:
       evidence.reviewStatus === "pending_human_review"
         ? "modelCard.quality.tooltipPendingReview"
-        : "modelCard.quality.tooltip",
+        : failedPages !== undefined
+          ? "modelCard.quality.tooltipWithFailures"
+          : "modelCard.quality.tooltip",
   };
 }
 

@@ -51,7 +51,9 @@ describe('getRecommendedModelIdsForStage', () => {
     expect(getRecommendedModelIdsForStage('recognizeText', 'ja')).toEqual(['hayai_ocr_v2_7']);
     expect(getRecommendedModelIdsForStage('recognizeText', 'ko')).toEqual(['pororo']);
     expect(getRecommendedModelIdsForStage('recognizeText', 'en')).toEqual(['baberu_ocr_v1_2']);
+    expect(getRecommendedModelIdsForStage('recognizeText', 'zh')).toEqual(['paddleocr_ch_v5']);
     expect(getRecommendedModelIdsForStage('recognizeText', 'zh-cn')).toEqual(['paddleocr_ch_v5']);
+    expect(getRecommendedModelIdsForStage('recognizeText', 'zh-tw')).toEqual(['ppocr_v6_medium']);
     expect(getRecommendedModelIdsForStage('recognizeText', 'ru')).toEqual(['paddleocr']);
     expect(getRecommendedModelIdsForStage('recognizeText', 'pt-BR')).toEqual([
       'paddleocr_latin_v5',
@@ -361,6 +363,35 @@ describe('hardware-aware getRecommendedModelIdsForStage', () => {
     expect(lowImg).toEqual(['flux2_klein_4b_gguf_q2']);
     expect(getRecommendedModelIdsForStage('imageEdit', 'all', undefined, rtx4080)).toEqual([
       'flux2_klein_4b_gguf_q4',
+    ]);
+  });
+
+  it('steps down Japanese OCR on CPU-only hardware and honors the exact 6 GB VRAM boundary', () => {
+    const cpuOnly = applyHardwareOverrides(emptyHardware(), {
+      estimatedVRAM: null,
+      systemRAM: 16,
+      ramGB: 16,
+    });
+    const justBelow6Gb = applyHardwareOverrides(emptyHardware(), {
+      estimatedVRAM: 5.9,
+      systemRAM: 16,
+    });
+    const exact6Gb = applyHardwareOverrides(emptyHardware(), {
+      estimatedVRAM: 6.0,
+      systemRAM: 16,
+    });
+
+    expect(getRecommendedModelIdsForStage('recognizeText', 'ja', 'pt-br', cpuOnly)).toEqual([
+      'baberu_ocr_v1_2',
+    ]);
+    expect(getRecommendedModelIdsForStage('recognizeText', 'ja', 'pt-br', justBelow6Gb)).toEqual([
+      'baberu_ocr_v1_2',
+    ]);
+    expect(getRecommendedModelIdsForStage('recognizeText', 'ja', 'pt-br', exact6Gb)).toEqual([
+      'hayai_ocr_v2_7',
+    ]);
+    expect(getRecommendedModelIdsForStage('recognizeText', 'zh-tw', 'en', cpuOnly)).toEqual([
+      'ppocr_v6_medium',
     ]);
   });
 });

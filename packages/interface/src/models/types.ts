@@ -22,6 +22,7 @@ export type ModelQualityEvidence =
       readonly rating: ModelQualityRating;
       readonly score: number;
       readonly coveredPages: number;
+      readonly failedPages?: number;
       readonly coveredLanguages: readonly string[];
       readonly profile: string;
       readonly reviewStatus: ModelBenchmarkReviewStatus;

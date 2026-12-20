@@ -40,7 +40,7 @@ const RECOGNIZE_TEXT_RECOMMENDED_BY_LANGUAGE: Record<string, string[]> = {
   en: ['baberu_ocr_v1_2'],
   zh: ['paddleocr_ch_v5'],
   'zh-cn': ['paddleocr_ch_v5'],
-  'zh-tw': ['paddleocr_ch_v5'],
+  'zh-tw': ['ppocr_v6_medium'],
   ru: ['paddleocr'],
   ar: ['easyocr'],
   th: ['easyocr'],

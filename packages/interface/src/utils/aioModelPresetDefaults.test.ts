@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { getRecommendedModelIdsForStage } from "../components/ModelManagerModal/recommendedInstall";
 import { DEFAULT_AIO_STAGE_OPTIONS } from "../models/aioStageCatalog";
 import {
   AIO_MODEL_PRESET_STORAGE_KEY,
@@ -213,5 +214,43 @@ describe("default AIO model presets", () => {
     expect(applied.unappliedStages).toEqual(["recognizeText"]);
     expect(applied.selection.recognizeText).toBe("custom_ocr:manual");
     expect(applied.selection.detectText).toBe("font_rtdetr_v2");
+  });
+
+  it("upgrades an intact legacy Japanese factory preset in place and matches zh-tw install recommendations", () => {
+    const intactOldJa = {
+      id: aioDefaultPresetId("ja"),
+      name: "Japanese Default",
+      description: "",
+      sourceLanguage: "ja",
+      stageModels: {
+        detectText: "font_rtdetr_v2",
+        recognizeText: "meiki_ocr",
+        getTranslations: "google_translate",
+        segmentText: "ctd_text_seg",
+        cleanImage: "lama_manga",
+      },
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    window.localStorage.setItem(AIO_DEFAULT_PRESETS_SEEDED_STORAGE_KEY, "1");
+    window.localStorage.setItem(
+      AIO_MODEL_PRESET_STORAGE_KEY,
+      JSON.stringify({
+        version: 2,
+        presets: [intactOldJa],
+        activePresetBySourceLanguage: { ja: aioDefaultPresetId("ja") },
+      }),
+    );
+
+    const upgraded = loadPresetState();
+    const byId = new Map(upgraded.presets.map((preset) => [preset.id, preset]));
+    expect(byId.get(aioDefaultPresetId("ja"))?.stageModels.recognizeText).toBe("hayai_ocr_v2_7");
+    expect(upgraded.activePresetBySourceLanguage.ja).toBe(aioDefaultPresetId("ja"));
+
+    const zhTwPreset = byId.get(aioDefaultPresetId("zh-tw"));
+    expect(zhTwPreset?.stageModels.recognizeText).toBe("ppocr_v6_medium");
+    expect(getRecommendedModelIdsForStage("recognizeText", "zh-tw")).toEqual([
+      zhTwPreset?.stageModels.recognizeText,
+    ]);
   });
 });

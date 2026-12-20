@@ -122,7 +122,7 @@ export const ALLOW_DUPLICATE_VALUES: Readonly<Record<string, string>> = {
   "Free and open tools for every stage of the pipeline, from ripping to release.": "Distinct locale-specific translations or independent domain copy across [resources] (2 keys).",
   "General": "Distinct locale-specific translations or independent domain copy across [dashboard, onboarding, resources, settings] (4 keys).",
   "Glossary": "Distinct locale-specific translations or independent domain copy across [dashboard, resources] (3 keys).",
-  "Good": "Distinct locale-specific translations or independent domain copy across [modelManager, password] (2 keys).",
+  "Good": "Distinct locale-specific translations or independent domain copy across [modelCard, modelManager, password] (3 keys).",
   "Got it": "Distinct locale-specific translations or independent domain copy across [dashboard, firstRunNotice] (2 keys).",
   "Guides & Tutorials": "Distinct locale-specific translations or independent domain copy across [auth, dashboard] (2 keys).",
   "H": "Distinct locale-specific translations or independent domain copy across [renderPreview, settings] (2 keys).",

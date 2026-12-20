@@ -96,6 +96,69 @@ def test_confidence_fallback_and_script_router() -> None:
     )
     assert rec_ja_low_vram == "baberu_ocr_v1_2"
 
+    rec_ja_manga_over_meiki = recommend_ocr_model_for_region(
+        detected_language="ja",
+        bbox=(10, 10, 50, 120),
+        page_size=(1000, 1000),
+        has_gpu=False,
+        is_installed_fn=lambda key: key in {"manga_ocr", "ppocr_v6_manga", "manga_ocr_mobile", "meiki_ocr"},
+    )
+    assert rec_ja_manga_over_meiki == "manga_ocr"
+
+    rec_ja_mobile_over_meiki = recommend_ocr_model_for_region(
+        detected_language="ja",
+        bbox=(10, 10, 50, 120),
+        page_size=(1000, 1000),
+        has_gpu=False,
+        is_installed_fn=lambda key: key in {"manga_ocr_mobile", "meiki_ocr"},
+    )
+    assert rec_ja_mobile_over_meiki == "manga_ocr_mobile"
+
+    rec_en_winner = recommend_ocr_model_for_region(
+        detected_language="en",
+        bbox=(10, 10, 120, 60),
+        page_size=(1000, 1000),
+        has_gpu=False,
+        is_installed_fn=lambda key: key in {"baberu_ocr_v1_2", "paddleocr_en_v5"},
+    )
+    assert rec_en_winner == "baberu_ocr_v1_2"
+
+    rec_en_fallback = recommend_ocr_model_for_region(
+        detected_language="en",
+        bbox=(10, 10, 120, 60),
+        page_size=(1000, 1000),
+        has_gpu=False,
+        is_installed_fn=lambda key: key == "paddleocr_en_v5",
+    )
+    assert rec_en_fallback == "paddleocr_en_v5"
+
+    rec_en_giant = recommend_ocr_model_for_region(
+        detected_language="en",
+        bbox=(0, 0, 600, 100),
+        page_size=(1000, 1000),
+        has_gpu=False,
+        is_installed_fn=lambda key: key in {"ppocr_v6_medium", "baberu_ocr_v1_2"},
+    )
+    assert rec_en_giant == "ppocr_v6_medium"
+
+    rec_zhtw_primary = recommend_ocr_model_for_region(
+        detected_language="zh-tw",
+        bbox=(10, 10, 120, 60),
+        page_size=(1000, 1000),
+        has_gpu=False,
+        is_installed_fn=lambda key: key in {"ppocr_v6_medium", "paddleocr_ch_v5"},
+    )
+    assert rec_zhtw_primary == "ppocr_v6_medium"
+
+    rec_zhtw_fallback = recommend_ocr_model_for_region(
+        detected_language="zh-tw",
+        bbox=(10, 10, 120, 60),
+        page_size=(1000, 1000),
+        has_gpu=False,
+        is_installed_fn=lambda key: key == "paddleocr_ch_v5",
+    )
+    assert rec_zhtw_fallback == "paddleocr_ch_v5"
+
 
 def test_sota_ocr_models_registered_in_factory() -> None:
     for key in (
