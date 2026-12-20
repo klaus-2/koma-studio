@@ -1,13 +1,6 @@
 import { isDownloadOnlyModel, modelSupportsLanguage, normalizeLanguage } from "../models/translation-models-registry";
 import type { TranslationModel } from "../models/types";
 
-/**
- * UI-side sentinel stored in `aioStageSelection.getTranslations` when the user
- * picks the Auto entry. Deliberately NOT `"auto"`: the sidecar's translation
- * factory resolves a bare `"auto"` model key to its own (cloud) default engine,
- * so this sentinel must be distinguishable from backend semantics and is
- * resolved to a concrete registry id before any request leaves the UI.
- */
 export const TRANSLATION_AUTO_MODEL_KEY = "__auto__";
 
 export const isTranslationAutoSelectionKey = (value: string): boolean =>
@@ -18,7 +11,6 @@ export interface TranslationAutoDeviceInfo {
   readonly vram_gb: number | null;
 }
 
-/** Minimal install-entry shape the resolver reads (same check as TranslationModelControl). */
 export interface TranslationAutoInstallEntryLike {
   readonly status: string;
 }
@@ -39,28 +31,59 @@ export interface TranslationAutoResolutionResult {
   readonly resolvedFrom: "auto";
 }
 
-/** Resolved-variant payload the stage control renders as the Auto badge. */
 export interface TranslationAutoResolved {
   readonly key: string;
   readonly name: string;
 }
 
-/** Free VRAM (GB) from which Auto prefers the CT2 GPU variant (GATE-2, option (a)). */
+const HIGH_VRAM_FLOOR_GB = 8.0;
 const GPU_VRAM_FLOOR_GB = 3.5;
 
-const JA_EN_GPU_PREFERENCE: readonly string[] = [
+const JA_EN_HIGH_VRAM_PREFERENCE: readonly string[] = [
+  "hy_mt3_1_8b",
+  "index_translate_9b",
+  "lfm2_350m_enjp_mt",
   "sugoi_v4_ja_en_ct2",
-  "nllb-200-600m-int8",
-  "nllb-200-1.3b-int8-ct2",
-];
-const JA_EN_CPU_PREFERENCE: readonly string[] = [
-  "nllb-200-600m-int8",
-  "nllb-200-1.3b-int8-ct2",
-];
-const OTHER_PAIRS_PREFERENCE: readonly string[] = [
-  "nllb-200-600m-int8",
   "nllb-200-1.3b-int8-ct2",
   "m2m100_1_2b_ct2",
+  "nllb-200-600m-int8",
+];
+const JA_EN_GPU_PREFERENCE: readonly string[] = [
+  "hy_mt3_1_8b",
+  "lfm2_350m_enjp_mt",
+  "sugoi_v4_ja_en_ct2",
+  "nllb-200-1.3b-int8-ct2",
+  "m2m100_1_2b_ct2",
+  "nllb-200-600m-int8",
+];
+const JA_EN_CPU_PREFERENCE: readonly string[] = [
+  "hy_mt3_1_8b",
+  "lfm2_350m_enjp_mt",
+  "nllb-200-1.3b-int8-ct2",
+  "m2m100_1_2b_ct2",
+  "nllb-200-600m-int8",
+];
+const TO_EN_HIGH_VRAM_PREFERENCE: readonly string[] = [
+  "hy_mt3_1_8b",
+  "index_translate_9b",
+  "m2m100_1_2b_ct2",
+  "nllb-200-1.3b-int8-ct2",
+  "nllb-200-600m-int8",
+];
+const PRIMARY_HIGH_VRAM_PREFERENCE: readonly string[] = [
+  "index_translate_9b",
+  "hy_mt3_1_8b",
+  "m2m100_1_2b_ct2",
+  "nllb-200-1.3b-int8-ct2",
+  "nllb-200-600m-int8",
+  "lfm2_350m_enjp_mt",
+];
+const OTHER_PAIRS_STANDARD_PREFERENCE: readonly string[] = [
+  "hy_mt3_1_8b",
+  "m2m100_1_2b_ct2",
+  "nllb-200-1.3b-int8-ct2",
+  "nllb-200-600m-int8",
+  "lfm2_350m_enjp_mt",
 ];
 
 const isInstalledEntry = (
@@ -72,25 +95,22 @@ const preferenceTableFor = (
   targetLanguage: string,
   deviceInfo: TranslationAutoDeviceInfo | null,
 ): readonly string[] => {
-  const isJaToEn =
-    normalizeLanguage(sourceLanguage) === "ja" &&
-    normalizeLanguage(targetLanguage) === "en";
-  if (!isJaToEn) {
-    return OTHER_PAIRS_PREFERENCE;
+  const src = normalizeLanguage(sourceLanguage);
+  const tgt = normalizeLanguage(targetLanguage);
+  const vram = deviceInfo?.has_gpu ? (deviceInfo.vram_gb ?? 0) : 0;
+  const hasHighVram = vram >= HIGH_VRAM_FLOOR_GB;
+  const hasMidGpu = vram >= GPU_VRAM_FLOOR_GB;
+
+  if (src === "ja" && tgt === "en") {
+    if (hasHighVram) return JA_EN_HIGH_VRAM_PREFERENCE;
+    return hasMidGpu ? JA_EN_GPU_PREFERENCE : JA_EN_CPU_PREFERENCE;
   }
-  const gpuBranch =
-    deviceInfo !== null &&
-    deviceInfo.has_gpu &&
-    (deviceInfo.vram_gb ?? 0) >= GPU_VRAM_FLOOR_GB;
-  return gpuBranch ? JA_EN_GPU_PREFERENCE : JA_EN_CPU_PREFERENCE;
+  if (hasHighVram) {
+    return tgt === "en" ? TO_EN_HIGH_VRAM_PREFERENCE : PRIMARY_HIGH_VRAM_PREFERENCE;
+  }
+  return OTHER_PAIRS_STANDARD_PREFERENCE;
 };
 
-/**
- * Picks the FIRST INSTALLED registry variant of the GATE-2 hardware-conditioned
- * preference table. Installed-only (status "installed" | "update_available"):
- * Auto never triggers a download, and only local registry ids are candidates —
- * cloud/legacy options are never returned.
- */
 export function resolveTranslationAutoModel(
   input: TranslationAutoResolutionInput,
 ): TranslationAutoResolutionResult {
@@ -127,14 +147,6 @@ export const toAutoResolvedBadge = (
     ? null
     : { key: result.modelKey, name: result.resolvedName };
 
-/**
- * Execution-side resolution: the sentinel becomes the resolved registry id so
- * the running config never carries it (the sidecar refuses the sentinel, and a
- * bare `"auto"` would select the sidecar's cloud default). Unresolvable Auto
- * keeps the sentinel so the readiness gate refuses with
- * `install_translation_model` (`openModelManager` → getTranslations) instead
- * of silently swapping engines.
- */
 export function resolveTranslationStageExecutionKey(
   selectionKey: string,
   input: TranslationAutoResolutionInput,

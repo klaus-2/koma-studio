@@ -102,7 +102,7 @@ describe('buildMultiStageInstallSummary', () => {
 
   it('installs across all six stages even when a single-stage filter would scope the modal', () => {
     const entries = {
-      sugoi_v4_ja_en_ct2: makeEntry('sugoi_v4_ja_en_ct2', 'translation'),
+      hy_mt3_1_8b: makeEntry('hy_mt3_1_8b', 'translation'),
       font_rtdetr_v2: makeEntry('font_rtdetr_v2', 'detectText'),
       hayai_ocr_v2_7: makeEntry('hayai_ocr_v2_7', 'recognizeText'),
       ctd_text_seg: makeEntry('ctd_text_seg', 'segmentText'),
@@ -129,7 +129,7 @@ describe('buildMultiStageInstallSummary', () => {
     );
 
     expect(multi.eligibleModelIds).toEqual([
-      'sugoi_v4_ja_en_ct2',
+      'hy_mt3_1_8b',
       'font_rtdetr_v2',
       'hayai_ocr_v2_7',
       'ctd_text_seg',

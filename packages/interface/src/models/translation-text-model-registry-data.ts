@@ -44,7 +44,6 @@ export const BASE_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     installStrategy: "backend_managed",
     runtimeFamily: "transformers",
     backendInstallEndpoint: "/models/install",
-    recommended: true,
     tooltipKey: "model.tooltip.opus-mt-ja-en",
   },
   {
@@ -138,7 +137,6 @@ export const BASE_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     installStrategy: "backend_managed",
     runtimeFamily: "ctranslate2",
     backendInstallEndpoint: "/models/install",
-    recommended: true,
     tooltipKey: "model.tooltip.nllb-200-1.3b-int8-ct2",
   },
   {
@@ -188,7 +186,6 @@ export const BASE_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     backendInstallEndpoint: "/models/install",
     docsUrl: "https://huggingface.co/entai2965/sugoi-v4-ja-en-ctranslate2",
     licenseNotes: "NTT license. Sugoi v4 NMT model by MingShiba, converted to CTranslate2.",
-    recommended: true,
     tooltipKey: "model.tooltip.sugoi_v4_ja_en_ct2",
   },
   {
@@ -341,8 +338,7 @@ export const BASE_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     runtimeFamily: "gguf",
     backendInstallEndpoint: "/models/install",
     docsUrl: "https://huggingface.co/Mungert/Hunyuan-MT-7B-GGUF",
-    licenseNotes: "Multilingual Hunyuan model - 1st place in 30 of 31 WMT25 categories.",
-    recommended: true,
+    licenseNotes: "Multilingual Hunyuan model (post-F3 semantic review pending).",
     tooltipKey: "model.tooltip.hunyuan_7b_mt_v1_0",
   },
   ...SOTA_GGUF_TRANSLATION_MODELS_REGISTRY,
@@ -497,7 +493,6 @@ export const RECOGNIZE_TEXT_MODELS_REGISTRY: TranslationModel[] = [
     runtimeFamily: "onnx_bundle",
     backendInstallEndpoint: "/models/install",
     docsUrl: "https://huggingface.co/rtr46/meiki.txt.recognition.v0",
-    recommended: true,
     tooltipKey: "model.tooltip.meiki_ocr",
   },
   {
@@ -696,6 +691,7 @@ export const RECOGNIZE_TEXT_MODELS_REGISTRY: TranslationModel[] = [
     installStrategy: "backend_managed",
     runtimeFamily: "onnx_bundle",
     backendInstallEndpoint: "/models/install",
+    recommended: true,
     tooltipKey: "model.tooltip.paddleocr_latin_v5",
   },
   {
@@ -790,6 +786,7 @@ export const RECOGNIZE_TEXT_MODELS_REGISTRY: TranslationModel[] = [
     installStrategy: "backend_managed",
     runtimeFamily: "managed_runtime",
     backendInstallEndpoint: "/models/install",
+    recommended: true,
     tooltipKey: "model.tooltip.pororo",
   },
   {

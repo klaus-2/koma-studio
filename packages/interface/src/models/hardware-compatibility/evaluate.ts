@@ -1,5 +1,6 @@
 import { isDownloadOnlyModel } from '../translation-models-registry';
 import type { TranslationModel } from '../types';
+import { getModelQualityBadge } from '../untested-models';
 import { cleanGPUName } from './gpu-db';
 import { getModelHardwareProfile } from './model-profiles';
 import type {
@@ -284,9 +285,99 @@ function statusPreference(status: ModelStatus): number {
   }
 }
 
+export interface EvaluateKomaModelOptions {
+  readonly sourceLanguage?: string | null;
+  readonly targetLanguage?: string | null;
+}
+
+const KNOWN_BROKEN_MODEL_IDS: ReadonlySet<string> = new Set([
+  'hunyuan_ocr_1_5_gguf',
+  'opencv_lama',
+  'lama_manga_int8',
+  'koharu_text_sam_ts_l',
+]);
+
+const BENCHMARKED_STAGES: ReadonlySet<string> = new Set([
+  'detectText',
+  'recognizeText',
+  'segmentText',
+  'cleanImage',
+  'translation',
+]);
+
+export function isBenchmarkEligibleForRecommendation(
+  model: TranslationModel,
+  options?: EvaluateKomaModelOptions,
+): boolean {
+  if (KNOWN_BROKEN_MODEL_IDS.has(model.id)) {
+    return false;
+  }
+  if (!BENCHMARKED_STAGES.has(model.stage)) {
+    return true;
+  }
+  const badge = getModelQualityBadge(model.id, {
+    stage: model.stage,
+    downloadOnly: isDownloadOnlyModel(model),
+    extension: model.modelRole === 'extension',
+    sourceLanguage: options?.sourceLanguage,
+    targetLanguage: options?.targetLanguage,
+  });
+  if (!badge || badge.kind !== 'measured') {
+    return false;
+  }
+  if (badge.rating === 'bad') {
+    return false;
+  }
+  if (
+    badge.failedPages !== undefined &&
+    badge.coveredPages !== undefined &&
+    badge.coveredPages > 0 &&
+    badge.failedPages / badge.coveredPages >= 0.1
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function computeBenchmarkRankAdjustment(
+  model: TranslationModel,
+  options?: EvaluateKomaModelOptions,
+): number {
+  if (KNOWN_BROKEN_MODEL_IDS.has(model.id)) {
+    return -50;
+  }
+  const badge = getModelQualityBadge(model.id, {
+    stage: model.stage,
+    downloadOnly: isDownloadOnlyModel(model),
+    extension: model.modelRole === 'extension',
+    sourceLanguage: options?.sourceLanguage,
+    targetLanguage: options?.targetLanguage,
+  });
+  if (!badge) return 0;
+  if (badge.kind === 'measured' && badge.score !== undefined) {
+    const scoreBoost = badge.score * 40;
+    const ratingBonus =
+      badge.rating === 'excellent'
+        ? 24
+        : badge.rating === 'good'
+          ? 18
+          : badge.rating === 'ok'
+            ? 12
+            : -28;
+    const failurePenalty =
+      badge.failedPages && badge.coveredPages
+        ? (badge.failedPages / badge.coveredPages) * 40
+        : 0;
+    const scopedBonus = badge.isScoped ? 6 : 0;
+    return scoreBoost + ratingBonus + scopedBonus - failurePenalty;
+  }
+  return badge.overallScore !== undefined ? badge.overallScore * 10 - 12 : -14;
+}
+
 export function evaluateKomaModel(
   model: TranslationModel,
   hw: HardwareInfo,
+  options?: EvaluateKomaModelOptions,
 ): ModelEvaluation {
   const profile = getModelHardwareProfile(model);
   const base = evaluateModelComplete(profile.vramNeededGB, hw, profile.paramsBillions, {
@@ -366,6 +457,7 @@ export function evaluateKomaModel(
     memorySweetSpotScore(memPct) +
     statusPreference(status) +
     profile.qualityTier * 3.5 +
+    computeBenchmarkRankAdjustment(model, options) +
     (model.recommended ? 4 : 0) +
     (profile.quantBits ? Math.min(profile.quantBits, 16) * 0.25 : 0) +
     (isDownloadOnlyModel(model) ? -100 : 0) +
@@ -391,7 +483,10 @@ export function evaluateKomaModel(
     ramMinGB: profile.ramMinGB,
     ramLimited,
     aboveHardware,
-    recommendedForHardware: Boolean(model.recommended) && !aboveHardware,
+    recommendedForHardware:
+      Boolean(model.recommended) &&
+      !aboveHardware &&
+      isBenchmarkEligibleForRecommendation(model, options),
     rank,
   };
 }
@@ -401,48 +496,69 @@ const GOOD_GRADES: ReadonlySet<Grade> = new Set(['S', 'A', 'B']);
 export function evaluateAndRankStageModels(
   models: readonly TranslationModel[],
   hw: HardwareInfo,
+  options?: EvaluateKomaModelOptions,
 ): Map<string, ModelEvaluation> {
   const results = new Map<string, ModelEvaluation>();
   for (const model of models) {
-    const ev = evaluateKomaModel(model, hw);
+    const ev = evaluateKomaModel(model, hw, options);
     results.set(model.id, {
       ...ev,
-      recommendedForHardware: hw.source === 'unknown' ? Boolean(model.recommended) : false,
+      recommendedForHardware:
+        hw.source === 'unknown'
+          ? Boolean(model.recommended) && isBenchmarkEligibleForRecommendation(model, options)
+          : false,
     });
   }
 
   if (hw.source === 'unknown') return results;
 
-  const eligible = models
-    .filter((model) => {
-      const ev = results.get(model.id);
-      if (!ev) return false;
-      return (
-        (ev.status === 'can-run' || ev.status === 'tight') &&
-        !ev.aboveHardware &&
-        !isDownloadOnlyModel(model) &&
-        !model.nonCommercial
-      );
-    })
-    .sort((a, b) => {
-      const rankA = results.get(a.id)?.rank ?? 0;
-      const rankB = results.get(b.id)?.rank ?? 0;
-      if (rankB !== rankA) return rankB - rankA;
-      return a.name.localeCompare(b.name);
+  const byStage = new Map<string, TranslationModel[]>();
+  for (const model of models) {
+    const group = byStage.get(model.stage);
+    if (group) {
+      group.push(model);
+    } else {
+      byStage.set(model.stage, [model]);
+    }
+  }
+
+  for (const stageModels of byStage.values()) {
+    const eligible = stageModels
+      .filter((model) => {
+        const ev = results.get(model.id);
+        if (!ev) return false;
+        return (
+          (ev.status === 'can-run' || ev.status === 'tight') &&
+          !ev.aboveHardware &&
+          !isDownloadOnlyModel(model) &&
+          !model.nonCommercial &&
+          model.modelRole !== 'extension' &&
+          isBenchmarkEligibleForRecommendation(model, options)
+        );
+      })
+      .sort((a, b) => {
+        const rankA = results.get(a.id)?.rank ?? 0;
+        const rankB = results.get(b.id)?.rank ?? 0;
+        if (rankB !== rankA) return rankB - rankA;
+        return a.name.localeCompare(b.name);
+      });
+
+    if (eligible.length === 0) continue;
+
+    const goodCandidates = eligible.filter((model) => {
+      const grade = results.get(model.id)?.grade;
+      return grade !== undefined && GOOD_GRADES.has(grade);
     });
 
-  const goodCandidates = eligible.filter((model) => {
-    const grade = results.get(model.id)?.grade;
-    return grade !== undefined && GOOD_GRADES.has(grade);
-  });
+    const limit = eligible.length >= 3 ? 2 : 1;
+    const picks =
+      goodCandidates.length > 0 ? goodCandidates.slice(0, limit) : eligible.slice(0, 1);
 
-  const limit = eligible.length >= 5 ? 2 : 1;
-  const picks = goodCandidates.length > 0 ? goodCandidates.slice(0, limit) : eligible.slice(0, 1);
-
-  for (const model of picks) {
-    const ev = results.get(model.id);
-    if (ev) {
-      results.set(model.id, { ...ev, recommendedForHardware: true });
+    for (const model of picks) {
+      const ev = results.get(model.id);
+      if (ev) {
+        results.set(model.id, { ...ev, recommendedForHardware: true });
+      }
     }
   }
 

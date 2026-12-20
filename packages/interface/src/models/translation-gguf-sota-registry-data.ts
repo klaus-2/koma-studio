@@ -49,7 +49,6 @@ export const SOTA_GGUF_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     backendInstallEndpoint: "/models/install",
     docsUrl: "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF",
     licenseNotes: "Apache-2.0. Tencent Hy-MT3 1.8B (102 languages).",
-    recommended: true,
     tooltipKey: "model.tooltip.hy_mt3_1_8b",
   },
   {
@@ -102,7 +101,6 @@ export const SOTA_GGUF_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     backendInstallEndpoint: "/models/install",
     docsUrl: "https://huggingface.co/tencent/Hy-MT3-7B-GGUF",
     licenseNotes: "Apache-2.0. Tencent Hy-MT3 7B (102 languages).",
-    recommended: true,
     tooltipKey: "model.tooltip.hy_mt3_7b",
   },
   {

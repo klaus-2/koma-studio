@@ -47,9 +47,9 @@ const registryModel = (modelId: string): TranslationModel => {
   return model;
 };
 
-describe("resolveTranslationAutoModel — GATE-2 preference table (option a)", () => {
+describe("resolveTranslationAutoModel — benchmark-aligned preference table", () => {
   it.each([
-    ["id", "PT_BR", "nllb-200-600m-int8"],
+    ["id", "PT_BR", "m2m100_1_2b_ct2"],
     ["ast", "en", "m2m100_1_2b_ct2"],
     ["pt-br", "ceb", "m2m100_1_2b_ct2"],
     ["yue", "en", null],
@@ -67,7 +67,68 @@ describe("resolveTranslationAutoModel — GATE-2 preference table (option a)", (
     expect(result.modelKey).toBe(expected);
   });
 
-  it("JA→EN with GPU vram ≥ 3.5 resolves sugoi first", () => {
+  it("prefers measured leader hy_mt3_1_8b over legacy CT2 models when installed", () => {
+    const result = resolveTranslationAutoModel(
+      input({
+        installEntries: entriesFor({
+          hy_mt3_1_8b: "installed",
+          lfm2_350m_enjp_mt: "installed",
+          sugoi_v4_ja_en_ct2: "installed",
+          "nllb-200-600m-int8": "installed",
+        }),
+        deviceInfo: deviceInfo(true, 4),
+      }),
+    );
+    expect(result).toEqual({
+      modelKey: "hy_mt3_1_8b",
+      resolvedName: registryModel("hy_mt3_1_8b").name,
+      resolvedFrom: "auto",
+    });
+  });
+
+  it("prefers index_translate_9b on >=8GB GPU for non-EN target pairs and hy_mt3_1_8b below 8GB", () => {
+    const highVram = resolveTranslationAutoModel(
+      input({
+        sourceLanguage: "es",
+        targetLanguage: "pt-br",
+        installEntries: entriesFor({
+          index_translate_9b: "installed",
+          hy_mt3_1_8b: "installed",
+        }),
+        deviceInfo: deviceInfo(true, 8),
+      }),
+    );
+    expect(highVram.modelKey).toBe("index_translate_9b");
+
+    const lowVram = resolveTranslationAutoModel(
+      input({
+        sourceLanguage: "es",
+        targetLanguage: "pt-br",
+        installEntries: entriesFor({
+          index_translate_9b: "installed",
+          hy_mt3_1_8b: "installed",
+        }),
+        deviceInfo: deviceInfo(true, 4),
+      }),
+    );
+    expect(lowVram.modelKey).toBe("hy_mt3_1_8b");
+  });
+
+  it("JA→EN prefers lfm2_350m_enjp_mt over sugoi when hy_mt3_1_8b is absent", () => {
+    const result = resolveTranslationAutoModel(
+      input({
+        installEntries: entriesFor({
+          lfm2_350m_enjp_mt: "installed",
+          sugoi_v4_ja_en_ct2: "installed",
+          "nllb-200-1.3b-int8-ct2": "installed",
+        }),
+        deviceInfo: deviceInfo(true, 4),
+      }),
+    );
+    expect(result.modelKey).toBe("lfm2_350m_enjp_mt");
+  });
+
+  it("JA→EN with GPU vram ≥ 3.5 resolves sugoi ahead of NLLB when GGUF leaders are absent", () => {
     const result = resolveTranslationAutoModel(
       input({
         installEntries: entriesFor({
@@ -97,20 +158,21 @@ describe("resolveTranslationAutoModel — GATE-2 preference table (option a)", (
     expect(result.modelKey).toBe("sugoi_v4_ja_en_ct2");
   });
 
-  it("JA→EN with GPU below the floor falls back to the CPU int8 order", () => {
+  it("JA→EN with GPU below the floor falls back to CPU order (1.3b before 600m)", () => {
     const result = resolveTranslationAutoModel(
       input({
         installEntries: entriesFor({
           sugoi_v4_ja_en_ct2: "installed",
           "nllb-200-600m-int8": "installed",
+          "nllb-200-1.3b-int8-ct2": "installed",
         }),
         deviceInfo: deviceInfo(true, 3.4),
       }),
     );
-    expect(result.modelKey).toBe("nllb-200-600m-int8");
+    expect(result.modelKey).toBe("nllb-200-1.3b-int8-ct2");
   });
 
-  it("JA→EN CPU-only prefers nllb-200-600m-int8", () => {
+  it("JA→EN CPU-only prefers nllb-200-1.3b-int8-ct2 over nllb-200-600m-int8", () => {
     const result = resolveTranslationAutoModel(
       input({
         installEntries: entriesFor({
@@ -121,22 +183,22 @@ describe("resolveTranslationAutoModel — GATE-2 preference table (option a)", (
         deviceInfo: deviceInfo(false, 8),
       }),
     );
-    expect(result.modelKey).toBe("nllb-200-600m-int8");
+    expect(result.modelKey).toBe("nllb-200-1.3b-int8-ct2");
   });
 
-  it("JA→EN CPU falls through to nllb-200-1.3b-int8-ct2 when 600m is missing", () => {
+  it("JA→EN CPU falls through to nllb-200-600m-int8 when only 600m is installed", () => {
     const result = resolveTranslationAutoModel(
       input({
         installEntries: entriesFor({
-          "nllb-200-1.3b-int8-ct2": "installed",
+          "nllb-200-600m-int8": "installed",
         }),
         deviceInfo: null,
       }),
     );
-    expect(result.modelKey).toBe("nllb-200-1.3b-int8-ct2");
+    expect(result.modelKey).toBe("nllb-200-600m-int8");
   });
 
-  it("other pairs resolve 600m → 1.3b → m2m100 in order, skipping uninstalled", () => {
+  it("other pairs resolve m2m100 → 1.3b → 600m in benchmark order, skipping uninstalled", () => {
     const allInstalled = entriesFor({
       "nllb-200-600m-int8": "installed",
       "nllb-200-1.3b-int8-ct2": "installed",
@@ -146,13 +208,13 @@ describe("resolveTranslationAutoModel — GATE-2 preference table (option a)", (
       resolveTranslationAutoModel(
         input({ installEntries: allInstalled, sourceLanguage: "zh", targetLanguage: "en" }),
       ).modelKey,
-    ).toBe("nllb-200-600m-int8");
+    ).toBe("m2m100_1_2b_ct2");
     expect(
       resolveTranslationAutoModel(
         input({
           installEntries: entriesFor({
             "nllb-200-1.3b-int8-ct2": "installed",
-            m2m100_1_2b_ct2: "installed",
+            "nllb-200-600m-int8": "installed",
           }),
           sourceLanguage: "zh",
           targetLanguage: "en",
@@ -162,12 +224,12 @@ describe("resolveTranslationAutoModel — GATE-2 preference table (option a)", (
     expect(
       resolveTranslationAutoModel(
         input({
-          installEntries: entriesFor({ m2m100_1_2b_ct2: "installed" }),
+          installEntries: entriesFor({ "nllb-200-600m-int8": "installed" }),
           sourceLanguage: "zh",
           targetLanguage: "en",
         }),
       ).modelKey,
-    ).toBe("m2m100_1_2b_ct2");
+    ).toBe("nllb-200-600m-int8");
   });
 
   it("never picks sugoi for a non JA→EN pair even when installed", () => {

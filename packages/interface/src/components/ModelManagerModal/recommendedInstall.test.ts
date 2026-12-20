@@ -66,49 +66,31 @@ describe('getRecommendedModelIdsForStage', () => {
     expect(getRecommendedModelIdsForStage('recognizeText', 'xx')).toEqual([]);
   });
 
-  it('picks the japanese translation model by target language', () => {
-    expect(getRecommendedModelIdsForStage('translation', 'ja', 'zh')).toEqual([
-      'sakura_1_5b_qwen2_5_v1_0',
-    ]);
-    expect(getRecommendedModelIdsForStage('translation', 'ja', 'en')).toEqual([
-      'sugoi_v4_ja_en_ct2',
-    ]);
-    expect(getRecommendedModelIdsForStage('translation', 'ja', 'pt-br')).toEqual([
-      'hy_mt3_7b',
-    ]);
+  it('picks benchmark-measured hy_mt3_1_8b for supported pairs and falls back to m2m100_1_2b_ct2 outside HUNYUAN_LANGUAGES', () => {
+    expect(getRecommendedModelIdsForStage('translation', 'ja', 'zh')).toEqual(['hy_mt3_1_8b']);
+    expect(getRecommendedModelIdsForStage('translation', 'ja', 'en')).toEqual(['hy_mt3_1_8b']);
+    expect(getRecommendedModelIdsForStage('translation', 'ja', 'pt-br')).toEqual(['hy_mt3_1_8b']);
     expect(getRecommendedModelIdsForStage('translation', 'ja', 'fi')).toEqual([
       'm2m100_1_2b_ct2',
     ]);
   });
 
-  it('falls through when hunyuan does not cover the target', () => {
-    expect(getRecommendedModelIdsForStage('translation', 'ko', 'en')).toEqual([
-      'hy_mt3_7b',
-    ]);
+  it('falls through to m2m100 when hy_mt3_1_8b does not cover the target', () => {
+    expect(getRecommendedModelIdsForStage('translation', 'ko', 'en')).toEqual(['hy_mt3_1_8b']);
     expect(getRecommendedModelIdsForStage('translation', 'ko', 'fi')).toEqual([
       'm2m100_1_2b_ct2',
     ]);
   });
 
-  it('keeps the target-agnostic translation picks', () => {
-    expect(getRecommendedModelIdsForStage('translation', 'en', 'ja')).toEqual([
-      'm2m100_1_2b_ct2',
-    ]);
-    expect(getRecommendedModelIdsForStage('translation', 'de', 'ru')).toEqual([
-      'm2m100_1_2b_ct2',
-    ]);
-    expect(getRecommendedModelIdsForStage('translation', 'es', 'en')).toEqual([
-      'nllb-200-600m-int8',
-    ]);
+  it('never recommends low-scoring nllb-200-600m-int8 or untested hy_mt3_7b for supported pairs', () => {
+    expect(getRecommendedModelIdsForStage('translation', 'en', 'ja')).toEqual(['hy_mt3_1_8b']);
+    expect(getRecommendedModelIdsForStage('translation', 'de', 'ru')).toEqual(['hy_mt3_1_8b']);
+    expect(getRecommendedModelIdsForStage('translation', 'es', 'en')).toEqual(['hy_mt3_1_8b']);
   });
 
-  it('recommends hunyuan or m2m100 for the remaining registry languages', () => {
-    expect(getRecommendedModelIdsForStage('translation', 'ru', 'en')).toEqual([
-      'hy_mt3_7b',
-    ]);
-    expect(getRecommendedModelIdsForStage('translation', 'zh', 'fr')).toEqual([
-      'hy_mt3_7b',
-    ]);
+  it('recommends hy_mt3_1_8b or m2m100 for the remaining registry languages', () => {
+    expect(getRecommendedModelIdsForStage('translation', 'ru', 'en')).toEqual(['hy_mt3_1_8b']);
+    expect(getRecommendedModelIdsForStage('translation', 'zh', 'fr')).toEqual(['hy_mt3_1_8b']);
     expect(getRecommendedModelIdsForStage('translation', 'fr', 'fi')).toEqual([
       'm2m100_1_2b_ct2',
     ]);
@@ -119,12 +101,10 @@ describe('getRecommendedModelIdsForStage', () => {
     expect(getRecommendedModelIdsForStage('translation', 'xx', 'en')).toEqual([]);
   });
 
-  it('keeps the legacy pick when the caller does not know the target', () => {
-    expect(getRecommendedModelIdsForStage('translation', 'ja')).toEqual([
-      'sakura_1_5b_qwen2_5_v1_0',
-    ]);
-    expect(getRecommendedModelIdsForStage('translation', 'ko')).toEqual(['hy_mt3_7b']);
-    expect(getRecommendedModelIdsForStage('translation', 'es')).toEqual(['nllb-200-600m-int8']);
+  it('recommends benchmark-measured hy_mt3_1_8b when the caller does not know the target', () => {
+    expect(getRecommendedModelIdsForStage('translation', 'ja')).toEqual(['hy_mt3_1_8b']);
+    expect(getRecommendedModelIdsForStage('translation', 'ko')).toEqual(['hy_mt3_1_8b']);
+    expect(getRecommendedModelIdsForStage('translation', 'es')).toEqual(['hy_mt3_1_8b']);
   });
 
   it('curates recognizeText for every language its models accept', () => {
@@ -142,21 +122,13 @@ describe('getRecommendedModelIdsForStage', () => {
   });
 
   it('pins the picks for the selectable chinese target languages', () => {
-    expect(getRecommendedModelIdsForStage('translation', 'ja', 'zh-cn')).toEqual([
-      'sakura_1_5b_qwen2_5_v1_0',
-    ]);
-    expect(getRecommendedModelIdsForStage('translation', 'ja', 'zh-tw')).toEqual([
-      'hy_mt3_7b',
-    ]);
+    expect(getRecommendedModelIdsForStage('translation', 'ja', 'zh-cn')).toEqual(['hy_mt3_1_8b']);
+    expect(getRecommendedModelIdsForStage('translation', 'ja', 'zh-tw')).toEqual(['hy_mt3_1_8b']);
   });
 
   it('normalizes mixed-case target languages', () => {
-    expect(getRecommendedModelIdsForStage('translation', 'ja', 'pt-BR')).toEqual([
-      'hy_mt3_7b',
-    ]);
-    expect(getRecommendedModelIdsForStage('translation', 'ja', 'EN')).toEqual([
-      'sugoi_v4_ja_en_ct2',
-    ]);
+    expect(getRecommendedModelIdsForStage('translation', 'ja', 'pt-BR')).toEqual(['hy_mt3_1_8b']);
+    expect(getRecommendedModelIdsForStage('translation', 'ja', 'EN')).toEqual(['hy_mt3_1_8b']);
   });
 
   it('only recommends model ids that exist in the registry', () => {
@@ -243,19 +215,9 @@ describe('buildScopedInstallSummary', () => {
 
   it('uses the target language for the translation stage', () => {
     const entries = {
-      sakura_1_5b_qwen2_5_v1_0: makeEntry('sakura_1_5b_qwen2_5_v1_0', 'translation'),
-      sugoi_v4_ja_en_ct2: makeEntry('sugoi_v4_ja_en_ct2', 'translation'),
+      hy_mt3_1_8b: makeEntry('hy_mt3_1_8b', 'translation'),
+      m2m100_1_2b_ct2: makeEntry('m2m100_1_2b_ct2', 'translation'),
     };
-
-    const zhSummary = buildScopedInstallSummary(
-      entries,
-      'translation',
-      'ja',
-      'zh',
-      fallback,
-      estimateBytes,
-    );
-    expect(zhSummary.eligibleModelIds).toEqual(['sakura_1_5b_qwen2_5_v1_0']);
 
     const enSummary = buildScopedInstallSummary(
       entries,
@@ -265,7 +227,17 @@ describe('buildScopedInstallSummary', () => {
       fallback,
       estimateBytes,
     );
-    expect(enSummary.eligibleModelIds).toEqual(['sugoi_v4_ja_en_ct2']);
+    expect(enSummary.eligibleModelIds).toEqual(['hy_mt3_1_8b']);
+
+    const fiSummary = buildScopedInstallSummary(
+      entries,
+      'translation',
+      'ja',
+      'fi',
+      fallback,
+      estimateBytes,
+    );
+    expect(fiSummary.eligibleModelIds).toEqual(['m2m100_1_2b_ct2']);
   });
 
   it('excludes models outside the eligible install statuses', () => {
@@ -336,17 +308,13 @@ describe('hardware-aware getRecommendedModelIdsForStage', () => {
       systemRAM: 32,
     });
 
-    // hy_mt3_7b needs 6GB VRAM -> 4GB GPU steps down to a fitting model
-    const lowTrans = getRecommendedModelIdsForStage('translation', 'ja', 'pt-br', gtx1050);
-    expect(lowTrans).not.toEqual(['hy_mt3_7b']);
-    expect(lowTrans?.length).toBe(1);
-
-    // 16GB GPU keeps hy_mt3_7b
+    expect(getRecommendedModelIdsForStage('translation', 'ja', 'pt-br', gtx1050)).toEqual([
+      'hy_mt3_1_8b',
+    ]);
     expect(getRecommendedModelIdsForStage('translation', 'ja', 'pt-br', rtx4080)).toEqual([
-      'hy_mt3_7b',
+      'hy_mt3_1_8b',
     ]);
 
-    // hayai_ocr_v2_7 needs 6GB VRAM -> 4GB GPU steps down to non-NC ONNX winner baberu_ocr_v1_2
     expect(getRecommendedModelIdsForStage('recognizeText', 'ja', 'pt-br', gtx1050)).toEqual([
       'baberu_ocr_v1_2',
     ]);
@@ -357,7 +325,6 @@ describe('hardware-aware getRecommendedModelIdsForStage', () => {
       'baberu_ocr_v1_2',
     ]);
 
-    // imageEdit: flux2_klein_4b_gguf_q4 needs 8GB -> 4GB GPU steps down to 4GB model
     const lowImg = getRecommendedModelIdsForStage('imageEdit', 'all', undefined, gtx1050);
     expect(lowImg).not.toEqual(['flux2_klein_4b_gguf_q4']);
     expect(lowImg).toEqual(['flux2_klein_4b_gguf_q2']);

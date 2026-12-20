@@ -93,7 +93,7 @@ describe("default AIO model presets", () => {
     expect(byLang.get("pt-br")?.stageModels.recognizeText).toBe("paddleocr_latin_v5");
     expect(byLang.get("zh-tw")?.stageModels.recognizeText).toBe("ppocr_v6_medium");
     expect(byLang.get("ko")?.stageModels.recognizeText).toBe("pororo");
-    expect(byLang.get("ko")?.stageModels.getTranslations).toBe("nllb-200-1.3b-int8-ct2");
+    expect(byLang.get("ko")?.stageModels.getTranslations).toBe("google_translate");
     expect(byLang.get("ru")?.stageModels.recognizeText).toBe("paddleocr");
     for (const preset of state.presets) {
       expect(preset.stageModels.detectText).toBe("font_rtdetr_v2");
@@ -157,7 +157,6 @@ describe("default AIO model presets", () => {
       createdAt: 12,
       updatedAt: 12,
     };
-    // fr is omitted (voluntarily deleted under v1); en keeps custom-en-dup active.
     window.localStorage.setItem(AIO_DEFAULT_PRESETS_SEEDED_STORAGE_KEY, "1");
     window.localStorage.setItem(
       AIO_MODEL_PRESET_STORAGE_KEY,
@@ -188,7 +187,6 @@ describe("default AIO model presets", () => {
     expect(byId.get(aioDefaultPresetId("zh-tw"))?.stageModels.recognizeText).toBe("ppocr_v6_medium");
     expect(upgraded.activePresetBySourceLanguage["zh-tw"]).toBe(aioDefaultPresetId("zh-tw"));
 
-    // Second load after deletion of a newly seeded preset must not recreate it.
     deletePreset(aioDefaultPresetId("id"));
     const reloaded = loadPresetState();
     expect(reloaded.presets.some((preset) => preset.id === aioDefaultPresetId("id"))).toBe(false);
@@ -252,5 +250,52 @@ describe("default AIO model presets", () => {
     expect(getRecommendedModelIdsForStage("recognizeText", "zh-tw")).toEqual([
       zhTwPreset?.stageModels.recognizeText,
     ]);
+  });
+
+  it("migrates intact revision-2 Korean factory preset away from low-scoring nllb-200-1.3b-int8-ct2 without overwriting user edits", () => {
+    const intactOldKo = {
+      id: aioDefaultPresetId("ko"),
+      name: "Korean Default",
+      description: "",
+      sourceLanguage: "ko",
+      stageModels: {
+        detectText: "font_rtdetr_v2",
+        recognizeText: "pororo",
+        getTranslations: "nllb-200-1.3b-int8-ct2",
+        segmentText: "ctd_text_seg",
+        cleanImage: "lama_manga",
+      },
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    window.localStorage.setItem(AIO_DEFAULT_PRESETS_SEEDED_STORAGE_KEY, "1");
+    window.localStorage.setItem(AIO_DEFAULT_PRESETS_REVISION_STORAGE_KEY, "2");
+    window.localStorage.setItem(
+      AIO_MODEL_PRESET_STORAGE_KEY,
+      JSON.stringify({
+        version: 2,
+        presets: [intactOldKo],
+        activePresetBySourceLanguage: { ko: aioDefaultPresetId("ko") },
+      }),
+    );
+
+    const upgraded = loadPresetState();
+    const koPreset = upgraded.presets.find((p) => p.id === aioDefaultPresetId("ko"));
+    expect(koPreset?.stageModels.getTranslations).toBe("google_translate");
+
+    window.localStorage.clear();
+    window.localStorage.setItem(AIO_DEFAULT_PRESETS_SEEDED_STORAGE_KEY, "1");
+    window.localStorage.setItem(AIO_DEFAULT_PRESETS_REVISION_STORAGE_KEY, "2");
+    window.localStorage.setItem(
+      AIO_MODEL_PRESET_STORAGE_KEY,
+      JSON.stringify({
+        version: 2,
+        presets: [{ ...intactOldKo, updatedAt: 99 }],
+        activePresetBySourceLanguage: { ko: aioDefaultPresetId("ko") },
+      }),
+    );
+    const preserved = loadPresetState();
+    const editedKo = preserved.presets.find((p) => p.id === aioDefaultPresetId("ko"));
+    expect(editedKo?.stageModels.getTranslations).toBe("nllb-200-1.3b-int8-ct2");
   });
 });

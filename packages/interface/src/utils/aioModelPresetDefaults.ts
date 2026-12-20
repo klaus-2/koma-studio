@@ -8,7 +8,7 @@ import {
 export const AIO_DEFAULT_PRESET_ID_PREFIX = "aio-preset-default-";
 export const AIO_DEFAULT_PRESETS_SEEDED_STORAGE_KEY = `${AIO_MODEL_PRESET_STORAGE_KEY}:defaults-seeded-v1`;
 export const AIO_DEFAULT_PRESETS_REVISION_STORAGE_KEY = `${AIO_MODEL_PRESET_STORAGE_KEY}:defaults-revision-v1`;
-export const AIO_DEFAULT_PRESETS_REVISION = "2";
+export const AIO_DEFAULT_PRESETS_REVISION = "3";
 
 const stages = (recognizeText: string, getTranslations = "google_translate"): AioStageSelection => ({
   detectText: "font_rtdetr_v2",
@@ -18,15 +18,14 @@ const stages = (recognizeText: string, getTranslations = "google_translate"): Ai
   cleanImage: "lama_manga",
 });
 
-// Source languages already offered under defaults-seeded-v1; never recreate if deleted.
 const LEGACY_SEEDED_SOURCE_LANGUAGES: ReadonlySet<string> = new Set([
   "de", "en", "es", "fr", "it", "ja", "ko", "nl", "ru",
 ]);
 
-// Previous factory stage selections whose intact copies may upgrade safely in place.
 const PREVIOUS_DEFAULT_STAGE_MODELS: Readonly<Record<string, AioStageSelection>> = {
   en: stages("paddleocr_en_v5"),
   ja: stages("meiki_ocr"),
+  ko: stages("pororo", "nllb-200-1.3b-int8-ct2"),
 };
 
 const DEFAULT_PRESET_SPECS: ReadonlyArray<readonly [sourceLanguage: string, name: string, stageModels: AioStageSelection]> = [
@@ -37,7 +36,7 @@ const DEFAULT_PRESET_SPECS: ReadonlyArray<readonly [sourceLanguage: string, name
   ["id", "Indonesian Default", stages("paddleocr_latin_v5")],
   ["it", "Italian Default", stages("paddleocr_latin_v5")],
   ["ja", "Japanese Default", stages("hayai_ocr_v2_7")],
-  ["ko", "Korean Default", stages("pororo", "nllb-200-1.3b-int8-ct2")],
+  ["ko", "Korean Default", stages("pororo")],
   ["nl", "Dutch Default", stages("paddleocr_latin_v5")],
   ["pt-br", "Portuguese (Brazil) Default", stages("paddleocr_latin_v5")],
   ["ru", "Russian Default", stages("paddleocr")],

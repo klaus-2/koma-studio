@@ -63,17 +63,10 @@ const RECOGNIZE_TEXT_HARDWARE_FALLBACKS: Record<string, string[]> = {
   ja: ['baberu_ocr_v1_2'],
 };
 
-const TRANSLATION_RECOMMENDED_BY_LANGUAGE: Record<string, string[]> = {
-  en: ['m2m100_1_2b_ct2'],
-  de: ['m2m100_1_2b_ct2'],
-  es: ['nllb-200-600m-int8'],
-};
-
-const JAPANESE_TRANSLATION_RECOMMENDED_BY_TARGET: Record<string, string[]> = {
-  zh: ['sakura_1_5b_qwen2_5_v1_0'],
-  'zh-cn': ['sakura_1_5b_qwen2_5_v1_0'],
-  en: ['sugoi_v4_ja_en_ct2'],
-};
+const BENCHMARK_LOCAL_TRANSLATION_CANDIDATES: readonly string[] = [
+  'hy_mt3_1_8b',
+  'm2m100_1_2b_ct2',
+];
 
 const KNOWN_LANGUAGE_SET = new Set(listRegistryLanguages());
 
@@ -91,20 +84,14 @@ const getTranslationRecommendation = (
   if (!source || !KNOWN_LANGUAGE_SET.has(source)) return [];
 
   const target = normalizeLanguage(targetLanguage ?? '');
-  if (!target) {
-    if (source === 'ja') return ['sakura_1_5b_qwen2_5_v1_0'];
-    if (source === 'ko') return ['hy_mt3_7b'];
-    return TRANSLATION_RECOMMENDED_BY_LANGUAGE[source] ?? [];
-  }
-
-  const preferred = source === 'ja'
-    ? JAPANESE_TRANSLATION_RECOMMENDED_BY_TARGET[target]
-    : TRANSLATION_RECOMMENDED_BY_LANGUAGE[source];
-  const candidates = [...(preferred ?? []), 'hy_mt3_7b', 'm2m100_1_2b_ct2'];
   const supportsPair = (model: TranslationModel | undefined) =>
-    model !== undefined && !isDownloadOnlyModel(model) && modelSupportsLanguage(model, source, target);
-  const match = candidates.map((id) => TRANSLATION_MODELS_BY_ID[id]).find(supportsPair)
-    ?? AIO_LOCAL_MODELS_BY_STAGE.translation.find(supportsPair);
+    model !== undefined &&
+    !isDownloadOnlyModel(model) &&
+    modelSupportsLanguage(model, source, target || '*');
+  const match =
+    BENCHMARK_LOCAL_TRANSLATION_CANDIDATES.map((id) => TRANSLATION_MODELS_BY_ID[id]).find(
+      supportsPair,
+    ) ?? AIO_LOCAL_MODELS_BY_STAGE.translation.find(supportsPair);
   return match ? [match.id] : [];
 };
 
@@ -150,7 +137,10 @@ function adaptRecommendedIdsForHardware(
     return true;
   });
 
-  const evaluations = evaluateAndRankStageModels(languageMatched, hardware);
+  const evaluations = evaluateAndRankStageModels(languageMatched, hardware, {
+    sourceLanguage: source || undefined,
+    targetLanguage: target || undefined,
+  });
   const best = languageMatched
     .filter((model) => {
       const ev = evaluations.get(model.id);

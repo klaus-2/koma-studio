@@ -51,7 +51,8 @@ export const SOTA_OCR_MODELS_REGISTRY: TranslationModel[] = [
     runtimeFamily: "transformers",
     backendInstallEndpoint: "/models/install",
     docsUrl: "https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova",
-    licenseNotes: "Apache-2.0. #1 SOTA Japanese manga OCR (95.7% EM).",
+    licenseNotes: "Apache-2.0. #1 benchmarked Japanese manga OCR (0.85 char_acc).",
+    recommended: true,
     tooltipKey: "model.tooltip.hayai_ocr_v2_7",
   },
   {
