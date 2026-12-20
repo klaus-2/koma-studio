@@ -57,6 +57,7 @@ interface UseAioSingleImageProcessorArgs {
 export interface GpuStagePreferences {
   detectText: boolean;
   recognizeText: boolean;
+  getTranslations?: boolean;
   segmentText: boolean;
   cleanImage: boolean;
 }

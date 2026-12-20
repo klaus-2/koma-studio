@@ -23,6 +23,7 @@ export const dashboardToolsMessages: Readonly<Record<string, string>> = {
   "dashboard.aio.gpuStages.hint": "選擇哪些階段應使用 GPU 加速。取消勾選以強制使用 CPU 執行（當 GPU 的 VRAM 不足以應付所有階段時很有用）。",
   "dashboard.aio.gpuStages.detect": "文字偵測（GPU）",
   "dashboard.aio.gpuStages.ocr": "OCR / 辨識（GPU）",
+  "dashboard.aio.gpuStages.translation": "批次翻譯（GPU）",
   "dashboard.aio.gpuStages.segment": "分割（GPU）",
   "dashboard.aio.gpuStages.clean": "清除 / 修復（GPU）",
   "dashboard.aio.gpuStages.noActiveProfile": "目前尚未確認任何啟用中的 GPU 設定檔。此區塊會保持可見，以避免間歇性消失；一旦 GPU 設定檔可用，這些切換就會再次生效。",

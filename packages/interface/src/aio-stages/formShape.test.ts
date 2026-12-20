@@ -344,6 +344,26 @@ describe('runRecognizeTextStage form shape', () => {
 });
 
 describe('runGetTranslationsStage form shape', () => {
+  it.each([
+    ['nllb-200-1.3b-int8-ct2', 300_000],
+    ['hy_mt3_1_8b', 120_000],
+    ['google_translate', 120_000],
+  ] as const)('sets the page translation timeout for %s', (modelKey, timeoutMs) => {
+    void runGetTranslationsStage(
+      {
+        image,
+        modelKey,
+        sourceLanguage: 'ko',
+        targetLanguage: 'pt-br',
+        regions: [region('r1')],
+        fallbackOcrModelKey: 'pororo',
+      },
+      runtime,
+      stageOptions,
+    );
+    expect(capturedSpec().timeoutMs).toBe(timeoutMs);
+  });
+
   it('posts the sfx + LLM field set including file to /translate', () => {
     void runGetTranslationsStage(
       {

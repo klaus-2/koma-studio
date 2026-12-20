@@ -408,6 +408,30 @@ class PipelineBatchRouteTests(unittest.TestCase):
         self.assertEqual(statuses["broken.png"], "failed")
         self.assertEqual(statuses["ok.png"], "success")
 
+    def test_translation_device_is_request_scoped(self) -> None:
+        for available, requested, cpu in (
+            (True, None, False), (True, "false", True), (True, "true", False),
+            (False, "true", True), (False, None, False),
+        ):
+            with self.subTest(available=available, requested=requested), self._patch_pipeline_dependencies():
+                device = pipeline_router.get_device_info()
+                device.has_gpu = available
+                data = {"run_clean": "false", "run_segment": "false", "bypass_cache": "true",
+                        "use_gpu_detect": "false", "use_gpu_ocr": "false"}
+                if requested is not None:
+                    data["use_gpu_translation"] = requested
+                with (
+                    patch.object(pipeline_router, "get_device_info", return_value=device),
+                    patch.object(translation_stage, "get_translation_engine", return_value=self.fake_translation) as resolve,
+                ):
+                    response = self.client.post(
+                        "/pipeline/batch", data=data,
+                        files=[("files", ("page.png", _png_bytes(20), "image/png"))],
+                    )
+                self.assertEqual(response.json()["succeeded"], 1)
+                resolve.assert_called_once()
+                self.assertIs(resolve.call_args.kwargs.get("prefer_cpu", False), cpu)
+
     def test_batch_without_clean_returns_json_report(self) -> None:
         files = [("files", ("page.png", _png_bytes(20), "image/png"))]
         with self._patch_pipeline_dependencies():

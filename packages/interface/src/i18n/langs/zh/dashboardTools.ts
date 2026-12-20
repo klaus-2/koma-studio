@@ -23,6 +23,7 @@ export const dashboardToolsMessages: Readonly<Record<string, string>> = {
   "dashboard.aio.gpuStages.hint": "选择哪些阶段应使用 GPU 加速。取消勾选可强制使用 CPU 执行（当 GPU 显存不足以处理所有阶段时很有用）。",
   "dashboard.aio.gpuStages.detect": "文字检测（GPU）",
   "dashboard.aio.gpuStages.ocr": "OCR / 识别（GPU）",
+  "dashboard.aio.gpuStages.translation": "批量翻译（GPU）",
   "dashboard.aio.gpuStages.segment": "分割（GPU）",
   "dashboard.aio.gpuStages.clean": "清理 / 修复（GPU）",
   "dashboard.aio.gpuStages.noActiveProfile": "当前尚未确认任何活动的 GPU 配置文件。此部分会保持可见，以避免间歇性消失；一旦 GPU 配置文件可用，这些切换项就会重新生效。",

@@ -1,4 +1,5 @@
 /** Get Translations stage-run. */
+import { getTranslationModelById } from '../models/translation-models-registry';
 import type { AioTextRegion, TranslationApiResponse } from '../types/dashboard.types';
 import {
   toCustomLlmRequestPayload,
@@ -58,7 +59,9 @@ export function runGetTranslationsStage(
   return runStageForm(runtime, options, {
     path: '/translate',
     form,
-    timeoutMs: STAGE_TIMEOUT_MS.getTranslations,
+    timeoutMs: getTranslationModelById(args.modelKey)?.runtimeFamily === 'ctranslate2'
+      ? STAGE_TIMEOUT_MS.ctranslate2
+      : STAGE_TIMEOUT_MS.getTranslations,
     parse: async (response) => {
       const payload = (await response.json()) as TranslationApiResponse;
       return mergeTranslationIntoRegions(args.regions, payload);

@@ -82,6 +82,7 @@ export interface FetchBatchCapacityInput {
 export interface LocalAioBatchGpuStages {
   detectText: boolean;
   recognizeText: boolean;
+  getTranslations?: boolean;
   segmentText: boolean;
   cleanImage: boolean;
 }
@@ -538,6 +539,9 @@ const buildBatchForm = async (
   if (options.gpuStages) {
     appendBoolean(form, 'use_gpu_detect', options.gpuStages.detectText);
     appendBoolean(form, 'use_gpu_ocr', options.gpuStages.recognizeText);
+    if (options.gpuStages.getTranslations !== undefined) {
+      appendBoolean(form, 'use_gpu_translation', options.gpuStages.getTranslations);
+    }
     appendBoolean(form, 'use_gpu_segment', options.gpuStages.segmentText);
     appendBoolean(form, 'use_gpu_clean', options.gpuStages.cleanImage);
   }

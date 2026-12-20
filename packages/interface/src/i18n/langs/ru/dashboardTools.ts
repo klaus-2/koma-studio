@@ -23,6 +23,7 @@ export const dashboardToolsMessages: Readonly<Record<string, string>> = {
   "dashboard.aio.gpuStages.hint": "Выберите, какие этапы должны использовать ускорение GPU. Снимите флажок для принудительного выполнения на CPU (полезно, если GPU не хватает VRAM для всех этапов).",
   "dashboard.aio.gpuStages.detect": "Обнаружение текста (GPU)",
   "dashboard.aio.gpuStages.ocr": "OCR / Распознавание (GPU)",
+  "dashboard.aio.gpuStages.translation": "Пакетный перевод (GPU)",
   "dashboard.aio.gpuStages.segment": "Сегментация (GPU)",
   "dashboard.aio.gpuStages.clean": "Очистка / Инпейнтинг (GPU)",
   "dashboard.aio.gpuStages.noActiveProfile": "Сейчас не подтвержден ни один активный профиль GPU. Этот раздел остается видимым, чтобы не возникало мерцания или исчезновения; переключатели снова начнут действовать, как только профиль GPU станет доступен.",

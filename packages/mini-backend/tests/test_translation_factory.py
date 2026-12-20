@@ -48,6 +48,21 @@ class TranslationFactoryModuleImportTests(unittest.TestCase):
 
 @unittest.skipIf(IMPORT_ERROR is not None, f"optional runtime dependencies missing: {IMPORT_ERROR}")
 class TranslationFactoryTests(unittest.TestCase):
+    def test_gguf_device_cache_isolation(self) -> None:
+        key = "hy_mt3_1_8b"
+        self.addCleanup(translation_factory.clear_translator_cache)
+        with (
+            patch.object(translation_factory, "_is_available", return_value=True),
+            patch.object(translation_factory, "resolve_local_translation_model_dir", return_value=MINI_BACKEND_DIR),
+        ):
+            default = translation_factory.get_translation_engine(key)
+            cpu = translation_factory.get_translation_engine(key, prefer_cpu=True)
+            self.assertIsNot(cpu, default)
+            self.assertIsInstance(cpu, translation_factory.GGUFLocalTranslator)
+            self.assertEqual(cpu._effective_n_gpu_layers(), 0)
+            self.assertIs(translation_factory.get_translation_engine(key), default)
+            self.assertIs(translation_factory.get_translation_engine(key, prefer_cpu=True), cpu)
+
     def test_sugoi_local_model_is_listed(self) -> None:
         self.assertIn("sugoi_v4_ja_en_ct2", translation_factory.TRANSLATION_MODELS)
 

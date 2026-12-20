@@ -23,6 +23,7 @@ export const dashboardToolsMessages: Readonly<Record<string, string>> = {
   "dashboard.aio.gpuStages.hint": "Selecione quais etapas devem usar aceleração GPU. Desmarque para forçar execução em CPU (útil se a GPU não tem VRAM suficiente para todas as etapas).",
   "dashboard.aio.gpuStages.detect": "Detecção de texto (GPU)",
   "dashboard.aio.gpuStages.ocr": "OCR / Reconhecimento (GPU)",
+  "dashboard.aio.gpuStages.translation": "Tradução em lote (GPU)",
   "dashboard.aio.gpuStages.segment": "Segmentação (GPU)",
   "dashboard.aio.gpuStages.clean": "Limpeza / Inpainting (GPU)",
   "dashboard.aio.gpuStages.noActiveProfile": "Nenhum perfil GPU ativo foi confirmado agora. Esta seção permanece visível para evitar sumiços intermitentes; os toggles voltam a ter efeito assim que um perfil GPU estiver disponível.",

@@ -197,6 +197,68 @@ class GGUFLocalAccelerationTests(unittest.TestCase):
             [("3", "Hello"), ("2", ""), ("1", "See you tomorrow")],
         )
 
+    def test_hy_mt3_retries_complete_echo_and_preserves_empty_and_identical(self) -> None:
+        translator = GGUFLocalTranslator("hy_mt3_1_8b", model_dir=self.model_dir)
+        translator._llm = MagicMock()
+        request = TranslationRequest(
+            regions=(
+                _region(1, "Berlin"),
+                _region(2, "08:30"),
+                _region(3, "   "),
+                _region(4, "BUCH"),
+                _region(5, "ZEITUNG"),
+            ),
+            source_language="de",
+            target_language="en",
+        )
+        seen_inputs: list[str] = []
+
+        def complete(model: object, *, messages: list[dict[str, str]], **settings: object) -> str:
+            content = messages[1]["content"]
+            seen_inputs.append(content)
+            if "<block" in content:
+                # Real hy_mt3_1_8b failure mode: echoes XML <block> batch verbatim.
+                return content
+            return {
+                "Berlin": "Berlin",
+                "08:30": "08:30",
+                "BUCH": "Book",
+                "ZEITUNG": "Newspaper",
+            }[content]
+
+        with patch("models.translation.local_gguf._run_chat_completion_cancellable", side_effect=complete):
+            results = translator._infer(request)
+
+        self.assertIn('<block id="1">Berlin</block>', seen_inputs[0])
+        self.assertEqual(seen_inputs[1:], ["Berlin", "08:30", "BUCH", "ZEITUNG"])
+        self.assertEqual(
+            [(item.id, item.translated_text) for item in results],
+            [
+                ("1", "Berlin"),
+                ("2", "08:30"),
+                ("3", ""),
+                ("4", "Book"),
+                ("5", "Newspaper"),
+            ],
+        )
+
+    def test_hy_mt3_keeps_partial_matches_without_retry(self) -> None:
+        translator = GGUFLocalTranslator("hy_mt3_1_8b", model_dir=self.model_dir)
+        translator._llm = MagicMock()
+        request = TranslationRequest(
+            regions=(_region(1, "Berlin"), _region(2, "Buch")),
+            source_language="de",
+            target_language="en",
+        )
+        with patch(
+            "models.translation.local_gguf._run_chat_completion_cancellable",
+            return_value='<block id="1">Berlin</block>\n<block id="2">Book</block>',
+        ) as complete:
+            results = translator._infer(request)
+
+        complete.assert_called_once()
+        self.assertEqual([item.translated_text for item in results], ["Berlin", "Book"])
+
     def test_empty_regions_skip_inference(self) -> None:
         translator = GGUFLocalTranslator("lfm2_350m_enjp_mt", model_dir=self.model_dir)
         fake_llm = MagicMock()
@@ -272,6 +334,14 @@ class GGUFLocalAccelerationTests(unittest.TestCase):
         self.assertEqual(results[0].translated_text, "Hello")
         self.assertIs(captured_payloads[0]["cache_prompt"], True)
         translator.close()
+
+    def test_managed_cpu_server_disables_device_offload(self) -> None:
+        command = llama_server.build_llama_server_command(
+            binary_path=Path("llama-server"), model_path=Path("model.gguf"),
+            port=54321, n_ctx=1024, n_gpu_layers=0,
+        )
+        self.assertIn("--device", command)
+        self.assertEqual(command[command.index("--device") + 1], "none")
 
     def test_managed_llama_server_fallback_args_and_shutdown(self) -> None:
         fake_bin = Path(self._tmp.name) / (
@@ -739,6 +809,8 @@ class LLMChunkingTests(unittest.TestCase):
 
                 self.assertEqual(recorded_prefer, [False])
                 self.assertEqual(recorded_llama[0]["n_gpu_layers"], 0)
+                self.assertIs(recorded_llama[0].get("offload_kqv"), False)
+                self.assertIs(recorded_llama[0].get("op_offload"), False)
                 evict_mock.assert_not_called()
 
         # 2. Zero layers configured never retries GPU and passes prefer_gpu=False.

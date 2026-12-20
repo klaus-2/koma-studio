@@ -122,6 +122,31 @@ class BatchRecordsTests(unittest.TestCase):
         self.assertEqual(resolve_item_status(1, 3, False), "partial")
         self.assertEqual(resolve_item_status(0, 3, True), "failed")
 
+    def test_clean_mask_excludes_identical_and_empty_translations(self) -> None:
+        ocr = [_ocr("1", "Berlin"), _ocr("2", "08:30"), _ocr("3", "   "), _ocr("4", "Buch")]
+        records = [{"id": region["id"], "bbox": region["bbox"]} for region in ocr]
+        translated = [
+            TranslationRecord(
+                id=region["id"],
+                source_text=region["text"].strip(),
+                translated_text=region["text"].strip(),
+                translation_notes=[],
+                source="model",
+                detector_model_key="det",
+                ocr_model_key="ocr",
+                translator_model_key="hy_mt3_1_8b",
+            )
+            for region in ocr
+        ]
+        self.assertEqual(
+            orchestrator.filter_preserved_translation_regions(records, ocr, translated), []
+        )
+        translated[-1]["translated_text"] = "Book"
+        self.assertEqual(
+            orchestrator.filter_preserved_translation_regions(records, ocr, translated),
+            [records[-1]],
+        )
+
     def test_neighbor_context_truncates_and_skips_blank(self) -> None:
         ocr_by_index = {
             0: [_ocr("a", "x" * 500), _ocr("b", "y" * 500), _ocr("c", "   ")],

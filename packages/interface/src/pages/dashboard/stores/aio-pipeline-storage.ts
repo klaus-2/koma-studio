@@ -18,6 +18,7 @@ export const AIO_TGT_LANG_STORAGE_KEY = 'koma-aio-tgt-lang';
 const GPU_STAGE_KEYS = [
   'detectText',
   'recognizeText',
+  'getTranslations',
   'segmentText',
   'cleanImage',
 ] as const;
@@ -33,6 +34,7 @@ const parseGpuStagePreferences = (
   const preferences = {} as GpuStagePreferences;
   for (const key of GPU_STAGE_KEYS) {
     const entry = record[key];
+    if (key === 'getTranslations' && entry === undefined) continue;
     if (entry !== undefined && typeof entry !== 'boolean') {
       return null;
     }

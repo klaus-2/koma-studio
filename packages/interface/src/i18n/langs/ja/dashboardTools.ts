@@ -23,6 +23,7 @@ export const dashboardToolsMessages: Readonly<Record<string, string>> = {
   "dashboard.aio.gpuStages.hint": "GPUアクセラレーションを使用するステージを選択します。チェックを外すとCPU実行を強制します（GPUにすべてのステージ用の十分なVRAMがない場合に有用）。",
   "dashboard.aio.gpuStages.detect": "テキスト検出（GPU）",
   "dashboard.aio.gpuStages.ocr": "OCR / 認識（GPU）",
+  "dashboard.aio.gpuStages.translation": "一括翻訳（GPU）",
   "dashboard.aio.gpuStages.segment": "セグメンテーション（GPU）",
   "dashboard.aio.gpuStages.clean": "クリーニング / インペインティング（GPU）",
   "dashboard.aio.gpuStages.noActiveProfile": "現在、有効なGPUプロファイルはまだ確認されていません。このセクションは断続的に消えないよう表示されたままになり、GPUプロファイルが利用可能になり次第トグルが再び有効になります。",

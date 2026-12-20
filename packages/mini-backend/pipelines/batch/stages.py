@@ -360,6 +360,7 @@ async def run_translation_stage(
     ocr_regions: Sequence[OCRRecord],
     custom_llm: Mapping[str, object] | None,
     neighbor_context: str,
+    prefer_cpu: bool = False,
     region_source_languages: Mapping[str, str] | None = None,
     bypass_cache: bool = False,
 ) -> StageOutput[TranslationRecord]:
@@ -370,7 +371,7 @@ async def run_translation_stage(
     if extra_context and not settings.extra_context:
         settings = replace(settings, extra_context=extra_context)
 
-    evict_gpu = should_evict_gpu_caches(get_device_info())
+    evict_gpu = not prefer_cpu and should_evict_gpu_caches(get_device_info())
     if evict_gpu:
         from models.translation.factory import clear_translator_cache  # noqa: PLC0415
 
@@ -380,6 +381,7 @@ async def run_translation_stage(
         result = await run_cached_translation(
             CachedTranslationRequest(
                 model_key=model_key,
+                prefer_cpu=prefer_cpu,
                 source_language=source_language,
                 target_language=target_language,
                 seeds=tuple(seed_from_ocr(record) for record in ocr_regions),

@@ -364,8 +364,12 @@ class GGUFLocalTranslator(LocalTranslatorBase):
 
         def _create(n_gpu_layers: int) -> _ChatModel:
             raise_if_cancelled()
+            cpu_options: dict[str, bool] = {}
             if n_gpu_layers != 0:
                 release_onnx_gpu_memory(exclude=(self._invalidate_peer_caches(),))
+            else:
+                # Zero model layers still allow llama.cpp to offload individual operations.
+                cpu_options = {"offload_kqv": False, "op_offload": False}
             if n_threads is not None:
                 return cast(
                     _ChatModel,
@@ -375,6 +379,7 @@ class GGUFLocalTranslator(LocalTranslatorBase):
                         n_gpu_layers=n_gpu_layers,
                         n_threads=n_threads,
                         verbose=False,
+                        **cpu_options,
                     ),
                 )
             return cast(
@@ -384,6 +389,7 @@ class GGUFLocalTranslator(LocalTranslatorBase):
                     n_ctx=effective_n_ctx,
                     n_gpu_layers=n_gpu_layers,
                     verbose=False,
+                    **cpu_options,
                 ),
             )
 
@@ -538,6 +544,8 @@ class GGUFLocalTranslator(LocalTranslatorBase):
     ) -> list[TranslationTextResult]:
         target_label = get_language_label(request.target_language)
         system_prompt = f"Translate to {target_label}."
+        if self.key == "hy_mt3_1_8b":
+            system_prompt += " Return only the translation. If the text cannot be translated, copy it unchanged."
         translations: dict[str, str] = {}
         for region in non_empty:
             raise_if_cancelled()
@@ -596,4 +604,8 @@ class GGUFLocalTranslator(LocalTranslatorBase):
             translations.update(
                 _parse_block_translations(raw_text, chunk.regions)
             )
+        if self.key == "hy_mt3_1_8b" and len(non_empty) > 1 and all(
+            translations.get(region.id) == region.text.strip() for region in non_empty
+        ):
+            return self._infer_simple_per_region(request, non_empty, output_budget)
         return [self._result(region, translations.get(region.id, "")) for region in request.regions]

@@ -4,6 +4,15 @@ Choosing the right workflow and model per stage has a major impact on cleaning f
 
 ---
 
+## Batch translation device
+
+In AIO, **Batch translation (GPU)** controls the optional multipart field `use_gpu_translation` on `POST /pipeline/batch`. Existing preferences omit this field until the first change. An omitted field keeps the engine's automatic device selection. The four image-stage switches apply independently.
+
+- `false` selects CPU for locally managed GGUF translation, including GGUF engines in the fallback chain.
+- `true` allows acceleration when the active device supports it. A forced CPU profile takes precedence. GPU initialization failures retain the engine's CPU retry.
+
+CPU and automatic GGUF instances use separate cache entries. CPU requests also use separate batch translation result keys. Opt-in translation memory still matches by text and language pair. Use `bypass_cache=true` to measure fresh inference. CPU-only models keep their own execution mode. Cloud providers and independently hosted servers manage their own hardware. The switch applies to batch requests only.
+
 ## Quick Decision Matrix
 
 Verified defaults as of commit `20c53ddd` (reconciled through `3a7768fa`). Translation defaults remain unchanged pending human review of local semantic scores (see [Known Limitations & Open Items](#known-limitations--open-items)).

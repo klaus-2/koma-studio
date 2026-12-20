@@ -83,6 +83,7 @@ class GpuFlags:
     ocr: bool
     segment: bool
     clean: bool
+    translation: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -702,6 +703,8 @@ class BatchOrchestrator:
                 image.close()
 
     def _uses_local_gpu_translation(self) -> bool:
+        if self._config.gpu.translation is False:
+            return False
         return is_low_vram_gpu(self._device) and is_local_translation_engine_key(
             self._config.translation_model_key or DEFAULT_TRANSLATION_MODEL
         )
@@ -753,6 +756,7 @@ class BatchOrchestrator:
                 "translation",
                 lambda: stages.run_translation_stage(
                     model_key=cfg.translation_model_key,
+                    prefer_cpu=cfg.gpu.translation is False,
                     source_language=cfg.source_language,
                     target_language=cfg.target_language,
                     extra_context=cfg.extra_context,

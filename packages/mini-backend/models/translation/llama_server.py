@@ -70,6 +70,8 @@ def build_llama_server_command(
         "--parallel",
         "1",
     ]
+    if n_gpu_layers == 0:
+        command.extend(["--device", "none"])
     if n_threads is not None and n_threads > 0:
         command.extend(["-t", str(n_threads)])
     if cpu_moe:

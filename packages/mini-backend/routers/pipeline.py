@@ -315,6 +315,7 @@ async def pipeline_batch(  # noqa: PLR0913
     hd_strategy_crop_trigger_size: Annotated[int | None, Form()] = None,
     use_gpu_detect: Annotated[bool | None, Form()] = None,
     use_gpu_ocr: Annotated[bool | None, Form()] = None,
+    use_gpu_translation: Annotated[bool | None, Form()] = None,
     use_gpu_segment: Annotated[bool | None, Form()] = None,
     use_gpu_clean: Annotated[bool | None, Form()] = None,
     priority_index: Annotated[int | None, Form()] = None,
@@ -395,6 +396,9 @@ async def pipeline_batch(  # noqa: PLR0913
         gpu=GpuFlags(
             detect=resolve_use_gpu(device, use_gpu_detect),
             ocr=resolve_use_gpu(device, use_gpu_ocr),
+            translation=(
+                None if use_gpu_translation is None else resolve_use_gpu(device, use_gpu_translation)
+            ),
             segment=resolve_use_gpu(device, use_gpu_segment),
             clean=resolve_use_gpu(device, use_gpu_clean),
         ),

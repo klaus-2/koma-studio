@@ -348,11 +348,12 @@ def _claude(model_name: str) -> EngineBuilder:
     return lambda key: ClaudeTranslatorEngine(model_name=model_name, key=key)
 
 
-def _gguf(key: str) -> BaseTranslator:
+def _gguf(key: str, *, prefer_cpu: bool = False) -> BaseTranslator:
     return GGUFLocalTranslator(
         model_key=key,
         model_dir=resolve_local_translation_model_dir(key),
         on_invalidate=clear_translator_cache,
+        prefer_cpu=prefer_cpu,
     )
 
 
@@ -496,7 +497,7 @@ if _unbuildable:
     )
 
 _TRANSLATOR_MAX_SIZE = 4
-_TRANSLATOR_CACHE: LruEngineCache[str, BaseTranslator] = LruEngineCache(
+_TRANSLATOR_CACHE: LruEngineCache[tuple[str, bool], BaseTranslator] = LruEngineCache(
     max_size=_TRANSLATOR_MAX_SIZE, exempt_mru=False
 )
 
@@ -582,7 +583,7 @@ def _resolve_requested_key(requested: str) -> str:
     return normalize_stage_model_key("translation", requested)
 
 
-def get_translation_engine(model_key: str | None = None) -> BaseTranslator:
+def get_translation_engine(model_key: str | None = None, *, prefer_cpu: bool = False) -> BaseTranslator:
     """Build or fetch the cached engine for the requested translation model.
 
     Empty and ``"auto"`` requests resolve to the default engine. Any other key
@@ -610,8 +611,11 @@ def get_translation_engine(model_key: str | None = None) -> BaseTranslator:
                 selected_key, _unavailable_reason(selected_key, meta)
             )
 
+    builder = _ENGINE_BUILDERS[selected_key]
+    cpu_gguf = prefer_cpu and TRANSLATION_MODELS[selected_key]["kind"] == "local_gguf"
     return _TRANSLATOR_CACHE.get_or_build(
-        selected_key, lambda: _ENGINE_BUILDERS[selected_key](selected_key)
+        (selected_key, cpu_gguf),
+        lambda: _gguf(selected_key, prefer_cpu=True) if cpu_gguf else builder(selected_key),
     )
 
 

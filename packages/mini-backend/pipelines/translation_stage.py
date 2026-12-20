@@ -16,6 +16,7 @@ import re
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import Callable
 
 from core.config import LLMRequestSettings, normalize_stage_model_key
@@ -103,6 +104,7 @@ class CachedTranslationRequest:
     bypass_cache: bool = False
     # Optional per-region detected source languages (used ONLY when source_language == "auto").
     region_source_languages: Mapping[str, str] = dataclasses.field(default_factory=dict)
+    prefer_cpu: bool = False
 
 
 def model_supports_translation_pair(
@@ -574,6 +576,8 @@ async def run_cached_translation(
     """Translate regions through the cache + fallback chain behind one interface."""
     # Resolved at call time so tests can patch `get_translation_engine` on this module.
     resolve = resolve_engine if resolve_engine is not None else get_translation_engine
+    if request.prefer_cpu:
+        resolve = partial(resolve, prefer_cpu=True)
     pipeline_cache = cache if cache is not None else get_pipeline_cache()
     quota = quota_blocklist if quota_blocklist is not None else _TRANSLATION_QUOTA
     settings = request.settings
@@ -610,6 +614,8 @@ async def run_cached_translation(
         else (engine.key if engine is not None else (requested_key or DEFAULT_TRANSLATION_MODEL))
     )
     cache_key_model = requested_key or provisional_engine_key
+    if request.prefer_cpu and not request_scoped:
+        cache_key_model = f"cpu:{cache_key_model}"
     engine_key = provisional_engine_key
     # Request-scoped custom profiles are keyed by their resolved IDENTITY
     # (engine kind + api base + model name — never the api key): editing the

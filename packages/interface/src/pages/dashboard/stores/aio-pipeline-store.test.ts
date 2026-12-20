@@ -24,6 +24,7 @@ const {
   AIO_SRC_LANG_STORAGE_KEY,
   AIO_TGT_LANG_STORAGE_KEY,
   GPU_STAGES_STORAGE_KEY,
+  loadGpuStagePreferences,
   loadStoredAioSrcLang,
   loadStoredAioTgtLang,
 } = await import(
@@ -64,6 +65,14 @@ describe('useAioPipelineStore', () => {
 
     expect(useAioPipelineStore.getState().aioGpuStages).toBe(before);
     expect(storageMap.has(GPU_STAGES_STORAGE_KEY)).toBe(false);
+  });
+
+  it('preserves omitted translation preferences and restores explicit CPU selection', () => {
+    storageMap.set(GPU_STAGES_STORAGE_KEY, JSON.stringify({ recognizeText: false }));
+    expect(loadGpuStagePreferences().getTranslations).toBeUndefined();
+    expect(loadGpuStagePreferences().recognizeText).toBe(false);
+    useAioPipelineStore.getState().updateAioGpuStage('getTranslations', false);
+    expect(loadGpuStagePreferences().getTranslations).toBe(false);
   });
 
   it('commits gpu stage changes and persists them', () => {
