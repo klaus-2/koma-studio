@@ -26,6 +26,7 @@ import { I18nProvider } from '@/i18n';
 import { setDesktopBridgeProvider } from '@/lib/desktop-bridge';
 import { useImageCollectionStore } from '@/pages/dashboard/stores/image-collection-store';
 import { useCleanerStore } from '@/pages/dashboard/stores/cleaner-store';
+import { useManualToolsStore } from '@/pages/dashboard/stores/manual-tools-store';
 import { createDirectPageFile } from '@/utils/page-source';
 import type { LoadedImage } from '@/types/dashboard.types';
 import { useDewatermarkController } from './useDewatermarkController';
@@ -104,6 +105,7 @@ afterEach(() => {
   deleteDewatermarkTemplateMock.mockReset();
   useImageCollectionStore.getState().setImages([]);
   useCleanerStore.getState().clearCleanerPerImageMaps();
+  useManualToolsStore.getState().setAioManualImageEditsByImage({});
 });
 
 describe('useDewatermarkController', () => {
@@ -269,6 +271,63 @@ describe('useDewatermarkController', () => {
 
     expect(useCleanerStore.getState().cleanerProcessedBaseByImage).toEqual({
       keep: 'data:image/png;base64,keep',
+    });
+  });
+
+  it('drops AIO manual edits for replaced pages and keeps untouched pages', async () => {
+    const pages = [
+      makeLoadedImage('p1', '01.png', 'blob:orig-1'),
+      makeLoadedImage('p2', '02.png', 'blob:orig-2'),
+    ];
+    useImageCollectionStore.getState().setImages(pages);
+    useManualToolsStore.getState().setAioManualImageEditsByImage({
+      p1: {
+        paintLayerDataUrl: null,
+        baseImageDataUrl: 'data:image/png;base64,old',
+        wandMaskDataUrl: null,
+        segmentBrushDataUrl: null,
+      },
+      keep: {
+        paintLayerDataUrl: null,
+        baseImageDataUrl: 'data:image/png;base64,keep',
+        wandMaskDataUrl: null,
+        segmentBrushDataUrl: null,
+      },
+    });
+
+    const props: DewatermarkWorkspaceProps = {
+      images: pages,
+      outputType: 'png',
+      outputQuality: 90,
+      processing: false,
+      progress: 0,
+      setProcessing: vi.fn(),
+      setProgress: vi.fn(),
+      setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: vi.fn(() => true),
+      registerDownloads: vi.fn(),
+      recordProcessedPages: vi.fn(),
+      triggerBlobDownload: vi.fn(),
+    };
+
+    const { result } = renderHook(() => useDewatermarkController(props), { wrapper });
+    await act(async () => {
+      await result.current.handleEstimate();
+    });
+    await act(async () => {
+      await result.current.handleApplyBatch();
+    });
+    act(() => {
+      result.current.handleSendToWorkspace();
+    });
+
+    expect(useManualToolsStore.getState().aioManualImageEditsByImage).toEqual({
+      keep: {
+        paintLayerDataUrl: null,
+        baseImageDataUrl: 'data:image/png;base64,keep',
+        wandMaskDataUrl: null,
+        segmentBrushDataUrl: null,
+      },
     });
   });
 

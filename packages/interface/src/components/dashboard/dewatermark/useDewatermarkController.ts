@@ -4,6 +4,7 @@ import { zipSync } from 'fflate';
 import { useI18n } from '../../../i18n';
 import { useImageCollectionStore } from '../../../pages/dashboard/stores/image-collection-store';
 import { useCleanerStore } from '../../../pages/dashboard/stores/cleaner-store';
+import { useManualToolsStore } from '../../../pages/dashboard/stores/manual-tools-store';
 import { useRegionEditorStore } from '../../../pages/dashboard/stores/region-editor-store';
 import { useStatusStore } from '../../../pages/dashboard/stores/status-store';
 import { useTranslatorStore } from '../../../pages/dashboard/stores/translator-store';
@@ -67,10 +68,12 @@ const invalidateReplacedPageState = (imageIds: ReadonlySet<string>): void => {
   const cleaner = useCleanerStore.getState();
   const translator = useTranslatorStore.getState();
   const regions = useRegionEditorStore.getState();
+  const manualTools = useManualToolsStore.getState();
   releaseManagedBlobUrls([...imageIds].map((imageId) => cleaner.cleanerProcessedBaseByImage[imageId]));
   releaseManagedBlobUrls([...imageIds].map((imageId) => translator.translatorProcessedBaseByImage[imageId]));
   for (const imageId of imageIds) {
     releaseManualEditBlobUrls(cleaner.cleanerManualImageEditsByImage[imageId]);
+    releaseManualEditBlobUrls(manualTools.aioManualImageEditsByImage[imageId]);
   }
   cleaner.setCleanerDetectionsByImage((prev) => dropImageKeys(prev, imageIds));
   cleaner.setCleanerSelectedRegionByImage((prev) => dropImageKeys(prev, imageIds));
@@ -84,6 +87,7 @@ const invalidateReplacedPageState = (imageIds: ReadonlySet<string>): void => {
   translator.setTranslatorProcessedBaseByImage((prev) => dropImageKeys(prev, imageIds));
   regions.setAioDetectionsByImage((prev) => dropImageKeys(prev, imageIds));
   regions.setAioSelectedRegionByImage((prev) => dropImageKeys(prev, imageIds));
+  manualTools.setAioManualImageEditsByImage((prev) => dropImageKeys(prev, imageIds));
 };
 
 const DEFAULT_APPLY_SETTINGS: DewatermarkApplySettings = {
