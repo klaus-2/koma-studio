@@ -239,27 +239,66 @@ def test_charspot_decodes_four_outputs_and_characters_vocab(tmp_path: Path) -> N
 
 
 def test_osd_router_masks_non_script_classes_over_timesteps(tmp_path: Path) -> None:
-    from models.ocr.script_router import OsdScriptRouter  # noqa: PLC0415
+    from models.ocr.script_router import OsdScriptRouter, ScriptDetection  # noqa: PLC0415
 
-    labels = ["NULL", "Joined", "Broken", "Japanese", "Latin", "Common"]
+    labels = ["NULL", "Joined", "Broken", "Japanese", "Latin", "Common", "Common-dn"]
 
     class _FakeInp:
         name = "image"
         shape = [1, 1, 48, "width"]
 
     class _FakeSess:
+        def __init__(self, out: np.ndarray) -> None:
+            self._out = out
+
         def get_inputs(self):
             return [_FakeInp()]
 
         def run(self, _out, _feed):
-            out = np.zeros((5, len(labels)), dtype=np.float32)
-            out[:, 2] = 0.9  # Broken
-            out[:, 5] = 0.5  # Common
-            out[:, 3] = 0.3  # Japanese
-            return [out]
+            return [self._out]
 
     router = OsdScriptRouter(tmp_path, providers=["CPUExecutionProvider"])
-    router._session = _FakeSess()  # type: ignore[assignment]
     router._labels = labels
     crop = np.full((48, 96, 3), 255, dtype=np.uint8)
+
+    # 1. Non-script classes dominating 5/6 timesteps never beat a winning script frame.
+    mixed = np.zeros((6, len(labels)), dtype=np.float32)
+    for row, non_script_idx in enumerate((0, 1, 2, 5, 6)):
+        mixed[row, non_script_idx] = 0.9
+        mixed[row, 4] = 0.4  # residual Latin on non-script frames
+    mixed[5, 3] = 0.9  # single Japanese winning frame
+    router._session = _FakeSess(mixed)  # type: ignore[assignment]
+    assert router.detect_script_info(crop) == ScriptDetection(
+        script="japanese",
+        unambiguous_language="ja",
+        raw_label="Japanese",
+        confidence=1.0,
+    )
+    assert router.detect_script(crop) == "ja"
+
+    # 2. All-blank/control CTC timesteps ignore residual script logits (F1 contract).
+    only_blanks = np.zeros((5, len(labels)), dtype=np.float32)
+    only_blanks[:, 2] = 0.9  # Broken (CTC blank)
+    only_blanks[:, 5] = 0.5  # Common
+    only_blanks[:, 3] = 0.3  # residual Japanese logit
+    router._session = _FakeSess(only_blanks)  # type: ignore[assignment]
+    assert router.detect_script_info(crop) == ScriptDetection(
+        script="unknown",
+        unambiguous_language=None,
+        raw_label="",
+        confidence=0.0,
+    )
+    assert router.detect_script(crop) == "en"
+
+    # 3. Consecutive CTC repeats collapse before blank/non-script removal.
+    collapsed = np.zeros((6, len(labels)), dtype=np.float32)
+    for row, idx in enumerate((4, 4, 4, 3, 2, 3)):
+        collapsed[row, idx] = 0.9
+    router._session = _FakeSess(collapsed)  # type: ignore[assignment]
+    assert router.detect_script_info(crop) == ScriptDetection(
+        script="japanese",
+        unambiguous_language="ja",
+        raw_label="Japanese",
+        confidence=round(2 / 3, 4),
+    )
     assert router.detect_script(crop) == "ja"
