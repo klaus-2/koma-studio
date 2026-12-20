@@ -265,4 +265,38 @@ describe('useDewatermarkController', () => {
       vi.useRealTimers();
     }
   });
+
+  it('keeps a manual sample selection after the user drops below two pages', () => {
+    const pages = [
+      makeLoadedImage('p1', '01.png', 'blob:orig-1'),
+      makeLoadedImage('p2', '02.png', 'blob:orig-2'),
+      makeLoadedImage('p3', '03.png', 'blob:orig-3'),
+    ];
+    const props: DewatermarkWorkspaceProps = {
+      images: pages,
+      outputType: 'png',
+      outputQuality: 90,
+      processing: false,
+      progress: 0,
+      setProcessing: vi.fn(),
+      setProgress: vi.fn(),
+      setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: vi.fn(() => true),
+      registerDownloads: vi.fn(),
+      recordProcessedPages: vi.fn(),
+      triggerBlobDownload: vi.fn(),
+    };
+
+    const { result } = renderHook(() => useDewatermarkController(props), { wrapper });
+
+    act(() => {
+      result.current.toggleSampleId('p3');
+    });
+    expect(result.current.selectedSampleIds).toEqual(['p1', 'p2']);
+
+    act(() => {
+      result.current.toggleSampleId('p2');
+    });
+    expect(result.current.selectedSampleIds).toEqual(['p1']);
+  });
 });

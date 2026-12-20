@@ -1,8 +1,9 @@
 import { useCallback, useRef, useState, type PointerEvent } from 'react';
-import { Check, Eraser, Image as ImageIcon } from 'lucide-react';
+import { Eraser, Image as ImageIcon } from 'lucide-react';
 
 import { useI18n } from '../../../i18n';
 import type { WatermarkLoadedImage } from '../watermark/watermarkTypes';
+import DewatermarkThumbStrip from './DewatermarkThumbStrip';
 import type { DewatermarkController } from './useDewatermarkController';
 import type { DewatermarkRoi } from './dewatermarkTypes';
 
@@ -55,6 +56,20 @@ const normalizeRoiFromDrag = (
   };
 };
 
+const toRoiPercentStyle = (
+  roi: DewatermarkRoi | null,
+  naturalWidth: number,
+  naturalHeight: number,
+) =>
+  roi
+    ? {
+        left: `${(roi.x / naturalWidth) * 100}%`,
+        top: `${(roi.y / naturalHeight) * 100}%`,
+        width: `${(roi.width / naturalWidth) * 100}%`,
+        height: `${(roi.height / naturalHeight) * 100}%`,
+      }
+    : null;
+
 export default function DewatermarkCanvasStage({
   images,
   controller,
@@ -68,7 +83,7 @@ export default function DewatermarkCanvasStage({
     activeImage,
     activeImageUrl,
     setActiveImageId,
-    selectedSampleIds,
+    selectedSampleIdSet,
     toggleSampleId,
     roi,
     setRoi,
@@ -102,17 +117,13 @@ export default function DewatermarkCanvasStage({
 
   const handlePointerMove = useCallback((event: PointerEvent<HTMLDivElement>) => {
     setDrag((prev) =>
-      prev
-        ? { ...prev, currentX: event.clientX, currentY: event.clientY }
-        : null,
+      prev ? { ...prev, currentX: event.clientX, currentY: event.clientY } : null,
     );
   }, []);
 
   const handlePointerUp = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
-      if (!drag) {
-        return;
-      }
+      if (!drag) return;
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
       }
@@ -128,17 +139,6 @@ export default function DewatermarkCanvasStage({
   const handlePointerCancel = useCallback(() => {
     setDrag(null);
   }, []);
-
-  const previewRoi = drag ? normalizeRoiFromDrag(drag, naturalWidth, naturalHeight) : roi;
-
-  const roiStyle = previewRoi
-    ? {
-        left: `${(previewRoi.x / naturalWidth) * 100}%`,
-        top: `${(previewRoi.y / naturalHeight) * 100}%`,
-        width: `${(previewRoi.width / naturalWidth) * 100}%`,
-        height: `${(previewRoi.height / naturalHeight) * 100}%`,
-      }
-    : null;
 
   if (!activeImage || !activeImageUrl) {
     return (
@@ -158,6 +158,8 @@ export default function DewatermarkCanvasStage({
     );
   }
 
+  const previewRoi = drag ? normalizeRoiFromDrag(drag, naturalWidth, naturalHeight) : roi;
+  const roiStyle = toRoiPercentStyle(previewRoi, naturalWidth, naturalHeight);
   const matchingPreviewUrl = previewImageId === activeImage.id ? previewUrl : null;
   const showAfter = Boolean(matchingPreviewUrl) && compareMode !== 'original';
   const splitPercent = compareMode === 'preview' ? 100 : compareSplit;
@@ -180,9 +182,7 @@ export default function DewatermarkCanvasStage({
               src={matchingPreviewUrl}
               alt={t('dewatermark.canvas.cleanedAlt')}
               className="koma-dw-overlay-after"
-              style={{
-                clipPath: `inset(0 ${100 - splitPercent}% 0 0)`,
-              }}
+              style={{ clipPath: `inset(0 ${100 - splitPercent}% 0 0)` }}
               draggable={false}
             />
           ) : null}
@@ -193,9 +193,7 @@ export default function DewatermarkCanvasStage({
               aria-hidden="true"
             />
           ) : null}
-          {roiStyle ? (
-            <div className="koma-dw-roi-box" style={roiStyle} aria-hidden="true" />
-          ) : null}
+          {roiStyle ? <div className="koma-dw-roi-box" style={roiStyle} aria-hidden="true" /> : null}
           {previewBusy ? (
             <div
               className={
@@ -211,81 +209,14 @@ export default function DewatermarkCanvasStage({
         </div>
       </div>
 
-      <div className={variant === 'noir' ? 'koma-dw-strip koma-noir-scrollbar' : 'koma-dw-strip'}>
-        {images.map((item, idx) => {
-          const isActive = item.id === activeImage.id;
-          const isSample = selectedSampleIds.includes(item.id);
-          const thumbSrc = item.thumbnailUrl || item.url;
-          return (
-            <div
-              key={item.id}
-              className={
-                variant === 'noir'
-                  ? `panel-cut-sm flex w-16 shrink-0 flex-col gap-1 border p-1 ${
-                      isActive ? 'border-crimson bg-crimson/10' : 'border-paper/12 bg-ink/60'
-                    }`
-                  : `koma-dw-thumb${isActive ? ' koma-dw-thumb--active' : ''}`
-              }
-            >
-              <button
-                type="button"
-                onClick={() => setActiveImageId(item.id)}
-                className="w-full cursor-pointer border-0 bg-transparent p-0"
-                aria-label={item.file.name}
-              >
-                {thumbSrc ? (
-                  <img
-                    src={thumbSrc}
-                    alt={item.file.name}
-                    className={
-                      variant === 'noir'
-                        ? 'h-[70px] w-[54px] bg-ink object-cover'
-                        : 'koma-dw-thumb__img'
-                    }
-                    loading="lazy"
-                  />
-                ) : (
-                  <div
-                    className={
-                      variant === 'noir'
-                        ? 'flex h-[70px] w-[54px] items-center justify-center bg-ink font-mono text-xs text-paper/60'
-                        : 'koma-dw-thumb__img flex items-center justify-center text-xs'
-                    }
-                  >
-                    {idx + 1}
-                  </div>
-                )}
-              </button>
-              <div
-                className={
-                  variant === 'noir'
-                    ? 'flex w-full items-center justify-between font-mono text-[10px] text-paper/65'
-                    : 'koma-dw-thumb__meta'
-                }
-              >
-                <span>#{idx + 1}</span>
-                <button
-                  type="button"
-                  onClick={() => toggleSampleId(item.id)}
-                  title={t('dewatermark.samples.togglePage')}
-                  aria-pressed={isSample}
-                  className={
-                    variant === 'noir'
-                      ? `inline-flex h-4 w-4 items-center justify-center border text-[9px] ${
-                          isSample
-                            ? 'border-mint bg-mint/20 text-mint'
-                            : 'border-paper/20 text-paper/35'
-                        }`
-                      : 'inline-flex h-4 w-4 items-center justify-center rounded border border-white/20 bg-transparent text-inherit'
-                  }
-                >
-                  {isSample ? <Check size={10} /> : null}
-                </button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      <DewatermarkThumbStrip
+        images={images}
+        activeImageId={activeImage.id}
+        selectedSampleIdSet={selectedSampleIdSet}
+        onSelectImage={setActiveImageId}
+        onToggleSample={toggleSampleId}
+        variant={variant}
+      />
     </>
   );
 }

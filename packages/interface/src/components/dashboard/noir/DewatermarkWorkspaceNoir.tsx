@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { Archive, ArrowUpRight, Download, Eraser, Eye } from 'lucide-react';
 
@@ -10,19 +10,17 @@ import { useDewatermarkController } from '../dewatermark/useDewatermarkControlle
 import type { DewatermarkCompareMode, DewatermarkWorkspaceProps } from '../dewatermark/dewatermarkTypes';
 import DewatermarkToolboxNoir from './DewatermarkToolboxNoir';
 
+const subscribeNoop = () => () => {};
+
 export default function DewatermarkWorkspaceNoir(props: DewatermarkWorkspaceProps) {
   const { t } = useI18n();
   const { toolboxHostId, images, processing, triggerBlobDownload } = props;
   const controller = useDewatermarkController(props);
-  const [toolboxHost, setToolboxHost] = useState<HTMLElement | null>(null);
-
-  useEffect(() => {
-    if (!toolboxHostId || typeof document === 'undefined') {
-      setToolboxHost(null);
-      return;
-    }
-    setToolboxHost(document.getElementById(toolboxHostId));
-  }, [toolboxHostId]);
+  const toolboxHost = useSyncExternalStore(
+    subscribeNoop,
+    () => (toolboxHostId && typeof document !== 'undefined' ? document.getElementById(toolboxHostId) : null),
+    () => null,
+  );
 
   const toolboxNode = (
     <DewatermarkToolboxNoir

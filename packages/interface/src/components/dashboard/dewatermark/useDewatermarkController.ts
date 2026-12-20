@@ -31,10 +31,12 @@ const pickDefaultSampleIds = (imageIds: readonly string[]): string[] => {
     return [...imageIds];
   }
   const picked: string[] = [];
+  const seen = new Set<string>();
   const step = (imageIds.length - 1) / (MAX_AUTO_SAMPLE_PAGES - 1);
   for (let idx = 0; idx < MAX_AUTO_SAMPLE_PAGES; idx += 1) {
     const id = imageIds[Math.round(idx * step)];
-    if (id !== undefined && !picked.includes(id)) {
+    if (id !== undefined && !seen.has(id)) {
+      seen.add(id);
       picked.push(id);
     }
   }
@@ -76,10 +78,9 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
   const setProgress = useUiShellStore((s) => s.setProgress);
   const setStatusMessage = useStatusStore((s) => s.setStatusMessage);
 
-  const [activeImageId, setActiveImageId] = useState<string | null>(images[0]?.id ?? null);
-  const [selectedSampleIds, setSelectedSampleIds] = useState<string[]>(() =>
-    pickDefaultSampleIds(images.map((item) => item.id)),
-  );
+  const [selectedActiveImageId, setSelectedActiveImageId] = useState<string | null>(null);
+  const [customSampleIds, setCustomSampleIds] = useState<string[] | null>(null);
+  const [sampleSignature, setSampleSignature] = useState<string | null>(null);
   const [roi, setRoi] = useState<DewatermarkRoi | null>(null);
   const [alignment, setAlignment] = useState<DewatermarkAlignment>('fixed');
   const [searchRadius, setSearchRadius] = useState<number>(64);
@@ -88,7 +89,7 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
   const [applySettings, setApplySettings] = useState<DewatermarkApplySettings>(DEFAULT_APPLY_SETTINGS);
   const [estimate, setEstimate] = useState<DewatermarkEstimateResult | null>(null);
   const [estimating, setEstimating] = useState<boolean>(false);
-  const [previewBusy, setPreviewBusy] = useState<boolean>(false);
+  const [pendingPreviews, setPendingPreviews] = useState<number>(0);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewImageId, setPreviewImageId] = useState<string | null>(null);
   const [activeImageUrl, setActiveImageUrl] = useState<string | null>(null);
@@ -104,6 +105,8 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
   const resultsRef = useRef<DewatermarkResultEntry[]>([]);
   const templateIdRef = useRef<string | null>(null);
 
+  const previewBusy = pendingPreviews > 0;
+
   useEffect(() => {
     templateIdRef.current = estimate?.templateId ?? null;
   }, [estimate]);
@@ -112,20 +115,27 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
     resultsRef.current = results;
   }, [results]);
 
-  useEffect(() => {
-    const validIds = new Set(images.map((img) => img.id));
-    setSelectedSampleIds((prev) => {
-      const kept = prev.filter((id) => validIds.has(id));
-      if (kept.length >= 2) return kept;
-      return pickDefaultSampleIds(images.map((img) => img.id));
-    });
-    setActiveImageId((prev) => (prev !== null && validIds.has(prev) ? prev : (images[0]?.id ?? null)));
-  }, [images]);
+  const validImageIdSet = useMemo(() => new Set(images.map((img) => img.id)), [images]);
+  const imageSignature = useMemo(() => images.map((img) => img.id).join('\n'), [images]);
 
-  const activeImage = useMemo(
-    () => images.find((img) => img.id === activeImageId) ?? images[0] ?? null,
-    [activeImageId, images],
-  );
+  const selectedSampleIds = useMemo(() => {
+    if (customSampleIds !== null) {
+      const kept = customSampleIds.filter((id) => validImageIdSet.has(id));
+      if (sampleSignature === imageSignature || kept.length >= 2) return kept;
+    }
+    return pickDefaultSampleIds(images.map((img) => img.id));
+  }, [customSampleIds, imageSignature, images, sampleSignature, validImageIdSet]);
+
+  const selectedSampleIdSet = useMemo(() => new Set(selectedSampleIds), [selectedSampleIds]);
+
+  const activeImage = useMemo(() => {
+    if (selectedActiveImageId !== null && validImageIdSet.has(selectedActiveImageId)) {
+      return images.find((img) => img.id === selectedActiveImageId) ?? images[0] ?? null;
+    }
+    return images[0] ?? null;
+  }, [images, selectedActiveImageId, validImageIdSet]);
+
+  const activeImageId = activeImage?.id ?? null;
 
   const updatePreviewUrl = useCallback((nextUrl: string | null, nextImageId: string | null) => {
     if (previewUrlRef.current) {
@@ -192,7 +202,7 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
       previewAbortRef.current?.abort();
       const controller = new AbortController();
       previewAbortRef.current = controller;
-      setPreviewBusy(true);
+      setPendingPreviews((count) => count + 1);
       try {
         const blob = await targetImage.file.toBlob();
         if (controller.signal.aborted) return;
@@ -211,9 +221,7 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
         if (controller.signal.aborted || templateIdRef.current !== templateId) return;
         setErrorMessage(err instanceof Error ? err.message : t('dewatermark.error.previewFailed'));
       } finally {
-        if (previewAbortRef.current === controller) {
-          setPreviewBusy(false);
-        }
+        setPendingPreviews((count) => Math.max(0, count - 1));
       }
     },
     [t, updatePreviewUrl],
@@ -236,18 +244,28 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
     };
   }, [activeImage, applySettings, estimate, runPreview, updatePreviewUrl]);
 
-  const toggleSampleId = useCallback((imageId: string) => {
-    setSelectedSampleIds((prev) =>
-      prev.includes(imageId) ? prev.filter((id) => id !== imageId) : [...prev, imageId],
-    );
-  }, []);
+  const toggleSampleId = useCallback(
+    (imageId: string) => {
+      setSampleSignature(imageSignature);
+      setCustomSampleIds((prev) => {
+        const kept = prev?.filter((id) => validImageIdSet.has(id)) ?? [];
+        const base =
+          prev !== null && (sampleSignature === imageSignature || kept.length >= 2)
+            ? kept
+            : selectedSampleIds;
+        return base.includes(imageId) ? base.filter((id) => id !== imageId) : [...base, imageId];
+      });
+    },
+    [imageSignature, sampleSignature, selectedSampleIds, validImageIdSet],
+  );
 
   const selectAllSamples = useCallback(() => {
-    setSelectedSampleIds(pickDefaultSampleIds(images.map((item) => item.id)));
-  }, [images]);
+    setSampleSignature(imageSignature);
+    setCustomSampleIds(pickDefaultSampleIds(images.map((item) => item.id)));
+  }, [imageSignature, images]);
 
   const handleEstimate = useCallback(async () => {
-    const selectedImages = images.filter((img) => selectedSampleIds.includes(img.id));
+    const selectedImages = images.filter((img) => selectedSampleIdSet.has(img.id));
     if (selectedImages.length < 2) {
       setErrorMessage(t('dewatermark.error.minSamples'));
       return;
@@ -255,7 +273,6 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
 
     abortRef.current?.abort();
     previewAbortRef.current?.abort();
-    setPreviewBusy(false);
     const controller = new AbortController();
     abortRef.current = controller;
     setEstimating(true);
@@ -323,7 +340,7 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
     neutralColor,
     roi,
     searchRadius,
-    selectedSampleIds,
+    selectedSampleIdSet,
     setStatusMessage,
     t,
     updatePreviewUrl,
@@ -343,33 +360,34 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
 
     const nextEntries: DewatermarkResultEntry[] = [];
     const usedNames = new Set<string>();
+    const signal = controller.signal;
+
     try {
       for (let idx = 0; idx < images.length; idx += 1) {
-        if (controller.signal.aborted) break;
+        if (signal.aborted) break;
         const page = images[idx];
         if (!page) continue;
         setStatusMessage(
           t('dewatermark.status.applyingPage', { current: idx + 1, total: images.length }),
         );
         const blob = await page.file.toBlob();
-        if (controller.signal.aborted) break;
+        if (signal.aborted) break;
         const applied = await applyDewatermark(
           { blob, name: page.file.name },
           estimate.templateId,
           applySettings,
           outputType,
           outputQuality,
-          controller.signal,
+          signal,
         );
-        if (controller.signal.aborted) break;
+        if (signal.aborted) break;
 
-        const outputName = deduplicateOutputName(
-          buildDewatermarkOutputName(page.file.name, outputType),
-          usedNames,
-        );
         nextEntries.push({
           sourceImageId: page.id,
-          name: outputName,
+          name: deduplicateOutputName(
+            buildDewatermarkOutputName(page.file.name, outputType),
+            usedNames,
+          ),
           blob: applied.blob,
           previewUrl: URL.createObjectURL(applied.blob),
           offsetX: applied.offsetX,
@@ -379,7 +397,7 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
         setProgress(Math.round(((idx + 1) / images.length) * 100));
       }
 
-      if (controller.signal.aborted) {
+      if (signal.aborted) {
         revokeEntryUrls(nextEntries);
         return;
       }
@@ -404,7 +422,7 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
       }
     } catch (err) {
       revokeEntryUrls(nextEntries);
-      if (!controller.signal.aborted) {
+      if (!signal.aborted) {
         const message = err instanceof Error ? err.message : t('dewatermark.error.batchFailed');
         setErrorMessage(message);
         setStatusMessage(message);
@@ -435,7 +453,6 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
     abortRef.current?.abort();
     previewAbortRef.current?.abort();
     setEstimating(false);
-    setPreviewBusy(false);
     setProcessing(false);
     setProgress(0);
     setStatusMessage(t('watermark.status.cancelRequested'));
@@ -443,7 +460,6 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
 
   const handleResetTemplate = useCallback(() => {
     previewAbortRef.current?.abort();
-    setPreviewBusy(false);
     const currentId = templateIdRef.current;
     templateIdRef.current = null;
     if (currentId) {
@@ -458,11 +474,20 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
   const handleDownloadZip = useCallback(async () => {
     if (results.length === 0) return;
     try {
-      const files: Record<string, Uint8Array> = {};
       const usedNames = new Set<string>();
-      for (const entry of results) {
-        const uniqueName = deduplicateOutputName(entry.name, usedNames);
-        files[uniqueName] = new Uint8Array(await entry.blob.arrayBuffer());
+      const prepared = results.map((entry) => ({
+        name: deduplicateOutputName(entry.name, usedNames),
+        blob: entry.blob,
+      }));
+      const buffers = await Promise.all(
+        prepared.map(async (item) => ({
+          name: item.name,
+          bytes: new Uint8Array(await item.blob.arrayBuffer()),
+        })),
+      );
+      const files: Record<string, Uint8Array> = {};
+      for (const item of buffers) {
+        files[item.name] = item.bytes;
       }
       const zipped = zipSync(files, { level: 0 });
       const bytes = new Uint8Array(zipped.byteLength);
@@ -479,36 +504,40 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
     if (results.length === 0) return;
     const resultMap = new Map(results.map((entry) => [entry.sourceImageId, entry]));
     const currentImages = useImageCollectionStore.getState().images;
-    let replacedCount = 0;
+    const transferredIds = new Set<string>();
     const updatedImages = currentImages.map((img) => {
       const cleaned = resultMap.get(img.id);
       if (!cleaned) return img;
-      replacedCount += 1;
+      transferredIds.add(img.id);
       const cleanedFile = new File([cleaned.blob], cleaned.name, {
         type: cleaned.blob.type || 'image/png',
         lastModified: Date.now(),
       });
-      const nextUrl = URL.createObjectURL(cleaned.blob);
       return {
         ...img,
         file: createDirectPageFile(cleanedFile),
-        url: nextUrl,
-        thumbnailUrl: nextUrl,
+        url: cleaned.previewUrl,
+        thumbnailUrl: cleaned.previewUrl,
       };
     });
-    if (replacedCount === 0) return;
+    if (transferredIds.size === 0) return;
     useImageCollectionStore.getState().setImages(updatedImages);
     revokeLoadedImageUrls(currentImages, updatedImages);
+    const untransferred = results.filter((entry) => !transferredIds.has(entry.sourceImageId));
+    revokeEntryUrls(untransferred);
+    resultsRef.current = [];
+    setResults([]);
     handleResetTemplate();
-    setStatusMessage(t('dewatermark.status.sentToWorkspace', { count: replacedCount }));
+    setStatusMessage(t('dewatermark.status.sentToWorkspace', { count: transferredIds.size }));
   }, [handleResetTemplate, results, setStatusMessage, t]);
 
   return {
     activeImage,
     activeImageId,
     activeImageUrl,
-    setActiveImageId,
+    setActiveImageId: setSelectedActiveImageId,
     selectedSampleIds,
+    selectedSampleIdSet,
     toggleSampleId,
     selectAllSamples,
     roi,
