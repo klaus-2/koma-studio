@@ -483,4 +483,10 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "model.hibi_global.description": "インストール済みのローカルエンジンへ文字種と言語ごとに各領域を自動振り分けし、未検出ページの復元にも対応するローカル複合OCR。",
   "model.hibi_ocr_space.description": "OCR.Space API による構造化リモートOCR（任意選択・明示的な設定が必要）。",
   "model.hibi_google_lens.description": "Google Lens protobuf プロトコルによる構造化リモートOCR（任意選択・明示的な設定が必要）。",
+  "modelCard.quality.excellent": "優秀",
+  "modelCard.quality.good": "良好",
+  "modelCard.quality.ok": "普通",
+  "modelCard.quality.bad": "不良",
+  "modelCard.quality.tooltip": "ベンチマーク品質: {label} ({score}) — {pages}ページ",
+  "modelCard.quality.tooltipPendingReview": "ベンチマーク品質: {label} ({score}) — {pages}ページ（人手による確認待ち）",
 };

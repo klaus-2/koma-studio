@@ -24,7 +24,7 @@ import {
   usesUnifiedMemory,
   type ModelEvaluation,
 } from '../../models/hardware-compatibility';
-import { isUntestedModel } from '../../models/untested-models';
+import { ModelCardQualityBadge } from './ModelQualityBadge';
 import { ModelInfoTooltipClassic } from './ModelInfoTooltipClassic';
 import { ModelProgressBarClassic } from './ModelProgressBarClassic';
 import styles from './styles.module.css';
@@ -282,14 +282,7 @@ export const ModelCardClassic = ({
               <AlertTriangle size={10} /> {t('modelCard.badge.aboveHardware')}
             </span>
           )}
-          {isUntestedModel(model.id) && (
-            <span
-              className={styles.untestedBadge}
-              title={t('modelCard.badge.untested')}
-            >
-              {t('modelCard.badge.untested')}
-            </span>
-          )}
+          <ModelCardQualityBadge model={model} skin="classic" />
           {model.nonCommercial && (
             <span
               className={styles.untestedBadge}

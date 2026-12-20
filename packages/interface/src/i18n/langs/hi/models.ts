@@ -484,4 +484,10 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "model.hibi_global.description": "लोकल कंपोजिट OCR जो प्रत्येक क्षेत्र को लिपि और भाषा के अनुसार इंस्टॉल किए गए लोकल इंजनों पर रूट करता है और खाली पृष्ठों की रिकवरी करता है।",
   "model.hibi_ocr_space.description": "OCR.Space API के माध्यम से संरचित रिमोट OCR (वैकल्पिक; स्पष्ट कॉन्फ़िगरेशन आवश्यक)।",
   "model.hibi_google_lens.description": "Google Lens protobuf प्रोटोकॉल के माध्यम से संरचित रिमोट OCR (वैकल्पिक; स्पष्ट कॉन्फ़िगरेशन आवश्यक)।",
+  "modelCard.quality.excellent": "उत्कृष्ट",
+  "modelCard.quality.good": "अच्छा",
+  "modelCard.quality.ok": "ठीक",
+  "modelCard.quality.bad": "खराब",
+  "modelCard.quality.tooltip": "बेंचमार्क गुणवत्ता: {label} ({score}) — {pages} पृष्ठ",
+  "modelCard.quality.tooltipPendingReview": "बेंचमार्क गुणवत्ता: {label} ({score}) — {pages} पृष्ठ (मानवीय समीक्षा लंबित)",
 };

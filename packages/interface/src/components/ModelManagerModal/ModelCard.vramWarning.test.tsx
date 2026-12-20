@@ -165,11 +165,12 @@ describe("maintainer untested badge", () => {
     expect(screen.getByRole("button", { name: /install/i })).toBeEnabled();
   });
 
-  it("does not badge a model outside the untested set", () => {
+  it("does not show Not tested for a benchmark-measured model", () => {
     setDevice(null);
-    renderClassic("opus-mt-ja-en");
+    renderClassic("font_rtdetr_v2");
 
     expect(screen.queryByText("Not tested")).toBeNull();
+    expect(screen.getByText("OK")).toBeDefined();
   });
 });
 

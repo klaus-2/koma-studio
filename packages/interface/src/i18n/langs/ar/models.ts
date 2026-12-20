@@ -483,4 +483,10 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "model.hibi_global.description": "محرك OCR محلي مركّب يوجّه كل منطقة حسب نظام الكتابة واللغة بين المحركات المحلية المثبتة مع استعادة الصفحات الفارغة.",
   "model.hibi_ocr_space.description": "تعرف ضوئي عن بُعد منظّم عبر واجهة OCR.Space (اختياري؛ يتطلب إعداداً صريحاً).",
   "model.hibi_google_lens.description": "تعرف ضوئي عن بُعد منظّم عبر بروتوكول protobuf لخدمة Google Lens (اختياري؛ يتطلب إعداداً صريحاً).",
+  "modelCard.quality.excellent": "ممتاز",
+  "modelCard.quality.good": "جيد",
+  "modelCard.quality.ok": "مقبول",
+  "modelCard.quality.bad": "سيئ",
+  "modelCard.quality.tooltip": "جودة الاختبار المرجعي: {label} ({score}) — {pages} صفحة",
+  "modelCard.quality.tooltipPendingReview": "جودة الاختبار المرجعي: {label} ({score}) — {pages} صفحة (بانتظار مراجعة بشرية)",
 };

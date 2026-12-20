@@ -504,4 +504,10 @@ export const modelsMessages = {
   "model.hibi_global.description": "Local composite OCR that routes each region by script and language across installed local engines, with empty-page recovery.",
   "model.hibi_ocr_space.description": "Structured remote OCR via OCR.Space API (opt-in; requires explicit configuration).",
   "model.hibi_google_lens.description": "Structured remote OCR via Google Lens protobuf protocol (opt-in; requires explicit configuration).",
+  "modelCard.quality.excellent": "Excellent",
+  "modelCard.quality.good": "Good",
+  "modelCard.quality.ok": "OK",
+  "modelCard.quality.bad": "Bad",
+  "modelCard.quality.tooltip": "Benchmark quality: {label} ({score}) — {pages} pages",
+  "modelCard.quality.tooltipPendingReview": "Benchmark quality: {label} ({score}) — {pages} pages (pending human review)",
 } as const;

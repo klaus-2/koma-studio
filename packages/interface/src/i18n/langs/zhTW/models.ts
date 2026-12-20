@@ -483,4 +483,10 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "model.hibi_global.description": "本機複合 OCR，依文字系統與語言將各區域路由至已安裝的本機引擎，並支援空頁復原。",
   "model.hibi_ocr_space.description": "透過 OCR.Space API 進行結構化遠端 OCR（選用，需明確設定）。",
   "model.hibi_google_lens.description": "透過 Google Lens protobuf 協定進行結構化遠端 OCR（選用，需明確設定）。",
+  "modelCard.quality.excellent": "優秀",
+  "modelCard.quality.good": "良好",
+  "modelCard.quality.ok": "尚可",
+  "modelCard.quality.bad": "欠佳",
+  "modelCard.quality.tooltip": "基準品質：{label}（{score}）— {pages} 頁",
+  "modelCard.quality.tooltipPendingReview": "基準品質：{label}（{score}）— {pages} 頁（待人工複核）",
 };

@@ -502,4 +502,10 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "model.hibi_global.description": "OCR local composto que encaminha cada região por escrita e idioma entre motores locais instalados, com recuperação de páginas vazias.",
   "model.hibi_ocr_space.description": "OCR remoto estruturado via API OCR.Space (opcional; requer configuração explícita).",
   "model.hibi_google_lens.description": "OCR remoto estruturado via protocolo protobuf do Google Lens (opcional; requer configuração explícita).",
+  "modelCard.quality.excellent": "Excelente",
+  "modelCard.quality.good": "Bom",
+  "modelCard.quality.ok": "OK",
+  "modelCard.quality.bad": "Mau",
+  "modelCard.quality.tooltip": "Qualidade no benchmark: {label} ({score}) — {pages} páginas",
+  "modelCard.quality.tooltipPendingReview": "Qualidade no benchmark: {label} ({score}) — {pages} páginas (revisão humana pendente)",
 };

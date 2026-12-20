@@ -483,4 +483,10 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "model.hibi_global.description": "本地复合 OCR，按文字体系与语言将各区域路由到已安装的本地引擎，并支持空页恢复。",
   "model.hibi_ocr_space.description": "通过 OCR.Space API 进行结构化远程 OCR（可选，需要显式配置）。",
   "model.hibi_google_lens.description": "通过 Google Lens protobuf 协议进行结构化远程 OCR（可选，需要显式配置）。",
+  "modelCard.quality.excellent": "优秀",
+  "modelCard.quality.good": "良好",
+  "modelCard.quality.ok": "一般",
+  "modelCard.quality.bad": "较差",
+  "modelCard.quality.tooltip": "基准质量：{label}（{score}）— {pages} 页",
+  "modelCard.quality.tooltipPendingReview": "基准质量：{label}（{score}）— {pages} 页（待人工复核）",
 };
