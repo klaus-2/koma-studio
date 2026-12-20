@@ -127,7 +127,7 @@ export const listRegistryLanguages = (): string[] => {
   LOCAL_AIO_MODELS_REGISTRY.forEach((model) => {
     model.sourceLanguages.forEach((language) => {
       const normalized = normalizeLanguage(language);
-      if (normalized !== "*" && normalized !== "multi") {
+      if (normalized !== "*" && normalized !== "multi" && normalized !== "auto") {
         bucket.add(normalized);
       }
     });

@@ -5,6 +5,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
+from core.config import GlossaryTerm
+
 type TranslationMode = Literal["default", "sfx"]
 
 
@@ -55,6 +57,7 @@ class TranslationRequest:
     extra_context: str = ""
     translation_notes_enabled: bool = True
     translation_mode: TranslationMode = "default"
+    glossary: tuple[GlossaryTerm, ...] = ()
 
     @property
     def notes_allowed(self) -> bool:
@@ -76,6 +79,7 @@ class BaseTranslator(ABC):
         extra_context: str = "",
         translation_notes_enabled: bool = True,
         translation_mode: str = "default",
+        glossary: tuple[GlossaryTerm, ...] = (),
     ) -> list[TranslationTextResult]:
         request = TranslationRequest(
             regions=tuple(regions),
@@ -84,6 +88,7 @@ class BaseTranslator(ABC):
             extra_context=extra_context,
             translation_notes_enabled=translation_notes_enabled,
             translation_mode=normalize_translation_mode(translation_mode),
+            glossary=glossary,
         )
         return await self._translate(request)
 

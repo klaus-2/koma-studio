@@ -416,6 +416,7 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "modelCard.badge.nonCommercialHint": "非商用オプトインライセンス（CC-BY-NC-SA-4.0）。",
   "model.hy_mt3_1_8b.description": "コンパクトな Tencent Hy-MT3 1.8B GGUF（102 言語対応）。",
   "model.hy_mt3_7b.description": "推奨 Tencent Hy-MT3 7B GGUF（102 言語対応）。",
+  "model.index_translate_9b.description": "CPU または GPU でテキストをローカル翻訳します。モデル全体を GPU に読み込むには 8 GB の VRAM を推奨します。",
   "model.hy_mt3_30b_a3b.description": "--cpu-moe 対応の MoE Hy-MT3 30B-A3B GGUF。",
   "model.gemma4_e4b_mt.description": "mmproj ビジョン対応マルチモーダル Gemma 4 E4B IT GGUF。",
   "model.gemma4_12b_mt.description": "mmproj ビジョン対応マルチモーダル Gemma 4 12B IT GGUF。",

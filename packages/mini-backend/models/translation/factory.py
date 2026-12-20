@@ -162,6 +162,11 @@ TRANSLATION_MODELS: dict[str, TranslationModelMeta] = {
         "use_case": "Fast multilingual translation (102 languages) via GGUF (~1.3GB).",
         "implemented": True, "kind": "local_gguf", "requires": [],
     },
+    "index_translate_9b": {
+        "name": "Index-Translate 9B (Q4_K_M)", "device": "cpu_gpu",
+        "use_case": "Local multilingual text translation via GGUF (5.78 GB).",
+        "implemented": True, "kind": "local_gguf", "requires": [], "min_vram_gb": 8.0,
+    },
     "hy_mt3_7b": {
         "name": "Hy-MT3 7B (GGUF)", "device": "cpu_gpu",
         "use_case": "High-quality multilingual translation (102 languages) via GGUF (~5.0GB).",
@@ -385,6 +390,7 @@ _ENGINE_BUILDERS: dict[str, EngineBuilder] = {
     "sakura_1_5b_qwen2_5_v1_0": _gguf,
     "hunyuan_7b_mt_v1_0": _gguf,
     "hy_mt3_1_8b": _gguf,
+    "index_translate_9b": _gguf,
     "hy_mt3_7b": _gguf,
     "hy_mt3_30b_a3b": _gguf,
     "gemma4_e4b_mt": _gguf,

@@ -351,6 +351,7 @@ export function useTranslatorVisualActions({
                 targetLanguage: tgtLang,
                 regions: detectedRegions,
                 fallbackOcrModelKey: selectedOcrKey,
+                glossary: imageLlmSettings.glossary,
                 sfx: sfxExtraContext != null ? { extraContext: sfxExtraContext } : undefined,
                 llmSettings: useLlmSettingsForTranslation
                   ? (isSfxTranslate && sfxExtraContext != null

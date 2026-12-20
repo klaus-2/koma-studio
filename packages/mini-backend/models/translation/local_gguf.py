@@ -31,6 +31,7 @@ from models.translation.gguf_manifests import (
     GGUFModelConfig,
     load_custom_gguf_configs,
 )
+from models.translation.index_translate import INDEX_KEY, INDEX_LANGUAGES, index_prompt
 from models.translation.json_types import JsonValue
 from models.translation.llama_server import (
     GGUF_BACKEND_ENV,
@@ -65,6 +66,10 @@ _EUROLLM_LANGUAGES = frozenset(
 )
 
 GGUF_MODEL_CONFIGS: dict[str, GGUFModelConfig] = {
+    INDEX_KEY: GGUFModelConfig(
+        "Index-Translate-9B.Q4_K_M.gguf", INDEX_LANGUAGES | {"auto"}, INDEX_LANGUAGES,
+        name="Index-Translate 9B (Q4_K_M)",
+    ),
     "vntl_llama3_8b_v2": GGUFModelConfig("vntl-llama3-8b-v2-hf-q8_0.gguf", _JA, _EN),
     "lfm2_350m_enjp_mt": GGUFModelConfig(
         "LFM2-350M-ENJP-MT-Q4_0.gguf", _JA | _EN, _EN | _JA, n_ctx=1024
@@ -255,8 +260,14 @@ def _run_chat_completion_cancellable(
     messages: list[dict[str, object]],
     temperature: float,
     max_tokens: int,
+    disable_thinking: bool = False,
 ) -> str:
     raise_if_cancelled()
+    if disable_thinking and isinstance(llm, LlamaServerChatModel):
+        return _completion_text(llm.create_chat_completion(
+            messages=messages, temperature=temperature, max_tokens=max_tokens,
+            chat_template_kwargs={"enable_thinking": False},
+        ))
     supports_stream, supports_repeat = _completion_kwarg_support(llm)
     if not supports_stream:
         output = llm.create_chat_completion(
@@ -273,7 +284,7 @@ def _run_chat_completion_cancellable(
         "stream": True,
     }
     if supports_repeat:
-        kwargs["repeat_penalty"] = 1.1
+        kwargs["repeat_penalty"] = 1.0 if disable_thinking else 1.1
 
     stream_iter = llm.create_chat_completion(**kwargs)  # type: ignore[call-arg]
     if isinstance(stream_iter, dict):
@@ -344,6 +355,12 @@ class GGUFLocalTranslator(LocalTranslatorBase):
             return 0
         if _resolve_forced_profile() == "cpu":
             return 0
+        if self.key == INDEX_KEY:
+            device = get_device_info()
+            if not device.has_gpu:
+                return 0
+            if is_low_vram_gpu(device):
+                return 6 if (device.vram_gb or 0) >= 4 else 0
         return self._config.n_gpu_layers
 
     def _effective_n_ctx(self) -> int:
@@ -370,6 +387,23 @@ class GGUFLocalTranslator(LocalTranslatorBase):
             else:
                 # Zero model layers still allow llama.cpp to offload individual operations.
                 cpu_options = {"offload_kqv": False, "op_offload": False}
+            if self.key == INDEX_KEY:
+                from llama_cpp.llama_chat_format import Jinja2ChatFormatter
+
+                model = Llama(
+                    model_path=str(gguf_path), n_ctx=effective_n_ctx,
+                    n_gpu_layers=n_gpu_layers, n_batch=128, n_threads=n_threads,
+                    verbose=False, **cpu_options,
+                )
+                try:
+                    model.chat_handler = Jinja2ChatFormatter(
+                        template="{% set enable_thinking = false %}" + model.metadata["tokenizer.chat_template"],
+                        eos_token="<|im_end|>", bos_token="",
+                    ).to_chat_handler()
+                except Exception:
+                    model.close()
+                    raise
+                return model
             if n_threads is not None:
                 return cast(
                     _ChatModel,
@@ -571,6 +605,15 @@ class GGUFLocalTranslator(LocalTranslatorBase):
             return [self._result(region, "") for region in request.regions]
         effective_n_ctx = self._effective_n_ctx()
         output_budget = min(_MAX_TOKENS, max(128, effective_n_ctx // 2))
+        if self.key == INDEX_KEY:
+            index_results: dict[str, str] = {}
+            for region in non_empty:
+                prompt = index_prompt(region.text.strip(), request.target_language, request.glossary)
+                index_results[region.id] = _run_chat_completion_cancellable(
+                    self._llm, messages=[{"role": "user", "content": prompt}],
+                    temperature=0.0, max_tokens=min(256, output_budget), disable_thinking=True,
+                )
+            return [self._result(region, index_results.get(region.id, "")) for region in request.regions]
         if self.key in {"lfm2_350m_enjp_mt", "hunyuan_7b_mt_v1_0"}:
             return self._infer_simple_per_region(request, non_empty, output_budget)
         system_prompt = _SYSTEM_PROMPT.format(

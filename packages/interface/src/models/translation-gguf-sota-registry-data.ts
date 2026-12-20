@@ -13,6 +13,12 @@ const SOTA_MULTILINGUAL_LANGUAGES = [
   ...HUNYUAN_LANGUAGES, "hu", "fi", "sv", "no", "da", "ro", "el",
 ];
 
+const INDEX_LANGUAGES = [
+  "ar", "bg", "cs", "da", "de", "el", "en", "es", "fa", "fi", "fr", "hi",
+  "hu", "id", "it", "ja", "ko", "ms", "nl", "no", "pl", "pt", "pt-br", "ro",
+  "ru", "sk", "sv", "th", "tr", "uk", "vi", "zh", "zh-cn", "zh-tw",
+];
+
 const EUROLLM_LANGUAGES = [
   "ar", "cs", "da", "de", "el", "en", "es", "fi", "fr", "hu", "it", "ja",
   "ko", "nl", "no", "pl", "pt", "pt-br", "ro", "ru", "sv", "tr", "uk", "zh",
@@ -45,6 +51,32 @@ export const SOTA_GGUF_TRANSLATION_MODELS_REGISTRY: TranslationModel[] = [
     licenseNotes: "Apache-2.0. Tencent Hy-MT3 1.8B (102 languages).",
     recommended: true,
     tooltipKey: "model.tooltip.hy_mt3_1_8b",
+  },
+  {
+    id: "index_translate_9b",
+    name: "Index-Translate 9B (Q4_K_M)",
+    description: "model.index_translate_9b.description",
+    version: SOTA_REGISTRY_VERSION,
+    stage: "translation",
+    sourceLanguages: ["auto", ...INDEX_LANGUAGES],
+    targetLanguages: INDEX_LANGUAGES,
+    requirements: {
+      gpu: false,
+      vramMin: "0",
+      ramMin: "12GB RAM",
+      diskSpace: "5.38GB",
+    },
+    minVramGb: 8,
+    speed: "ok",
+    downloadUrl: "https://huggingface.co/IndexTeam/Index-Translate-9B-GGUF/resolve/645939fbab839a656f1bc39975a872bc8ad749f8/Index-Translate-9B.Q4_K_M.gguf",
+    checksumSHA256: "9cc6758b0007f4cbf42ea3400768cbff91ae74ef8d640e467158348426d33713",
+    fileSize: "5.38GB",
+    installStrategy: "backend_managed",
+    runtimeFamily: "gguf",
+    backendInstallEndpoint: "/models/install",
+    docsUrl: "https://huggingface.co/IndexTeam/Index-Translate-9B-GGUF",
+    licenseNotes: "Apache-2.0. Official IndexTeam Q4_K_M GGUF.",
+    tooltipKey: "model.tooltip.index_translate_9b",
   },
   {
     id: "hy_mt3_7b",

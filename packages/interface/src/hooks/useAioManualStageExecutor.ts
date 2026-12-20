@@ -419,6 +419,10 @@ export function useAioManualStageExecutor({
         if (!hasTextForTranslation) {
           patchAioSnapshotStageForImage(activeId, stageIndex, ocrRegions);
         } else {
+          const settings = resolveWorkGlossarySettings(
+            activeImageData,
+            useLlmProvidersStore.getState().llmSettings,
+          );
           const translateDone = await runGetTranslationsStage(
             {
               image: stageImage,
@@ -427,12 +431,8 @@ export function useAioManualStageExecutor({
               targetLanguage: aioTgtLang,
               regions: ocrRegions,
               fallbackOcrModelKey: selectedOcrKey,
-              llmSettings: translationReadiness.useLlmSettings
-                ? resolveWorkGlossarySettings(
-                    activeImageData,
-                    useLlmProvidersStore.getState().llmSettings,
-                  )
-                : null,
+              glossary: settings.glossary,
+              llmSettings: translationReadiness.useLlmSettings ? settings : null,
               customProfile: translationReadiness.useLlmSettings
                 ? translationReadiness.customProfile
                 : null,

@@ -301,6 +301,7 @@ export function useTranslatorTextActions({
           sourceLanguage: srcLang,
           targetLanguage: tgtLang,
           requestRegions,
+          glossary: llmSettings.glossary,
           llmSettings: useLlmSettingsForTranslation ? llmSettings : null,
           customProfile: useLlmSettingsForTranslation
             ? selectedCustomTranslationProfile
@@ -515,6 +516,7 @@ export function useTranslatorRetranslate({
         targetLanguage: tgtLang,
         regions: targetRegions,
         fallbackOcrModelKey: ocrSelectionKey,
+        glossary: llmSettings.glossary,
         sfx: sfxExtraContext != null ? { extraContext: sfxExtraContext } : undefined,
         llmSettings: useLlmSettingsForTranslation
           ? (isSfxRetranslate && sfxExtraContext != null

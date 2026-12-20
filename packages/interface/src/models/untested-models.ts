@@ -348,6 +348,17 @@ export const BENCHMARK_MODEL_RATINGS: Readonly<Record<string, ModelQualityEviden
   },
 
   // Translation (group_primary; agent semantic review pending human approval)
+  index_translate_9b: {
+    state: "measured",
+    stage: "translation",
+    rating: "bad",
+    score: 0.6418,
+    coveredPages: 32,
+    coveredLanguages: ALL_PRIMARY_LANGS,
+    profile: "group_primary",
+    reviewStatus: "pending_human_review",
+    caveat: "0.7144 (ok) on group_en_control; 0.6902 on all_to_en",
+  },
   hy_mt3_1_8b: {
     state: "measured",
     stage: "translation",

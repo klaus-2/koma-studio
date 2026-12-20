@@ -416,6 +416,7 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "modelCard.badge.nonCommercialHint": "ترخيص غير تجاري بموافقة صريحة (CC-BY-NC-SA-4.0).",
   "model.hy_mt3_1_8b.description": "نموذج مدمج Tencent Hy-MT3 1.8B GGUF (102 لغة).",
   "model.hy_mt3_7b.description": "النموذج الموصى به Tencent Hy-MT3 7B GGUF (102 لغة).",
+  "model.index_translate_9b.description": "ترجمة نصوص محلية باستخدام المعالج أو بطاقة الرسومات. يُنصح بذاكرة فيديو 8 غيغابايت لتحميل النموذج بالكامل على البطاقة.",
   "model.hy_mt3_30b_a3b.description": "نموذج MoE Hy-MT3 30B-A3B GGUF مع دعم --cpu-moe.",
   "model.gemma4_e4b_mt.description": "نموذج متعدد الوسائط Gemma 4 E4B IT GGUF مع رؤية mmproj.",
   "model.gemma4_12b_mt.description": "نموذج متعدد الوسائط Gemma 4 12B IT GGUF مع رؤية mmproj.",

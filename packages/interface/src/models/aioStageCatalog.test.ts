@@ -41,7 +41,7 @@ function createOption(
 describe('AIO language options', () => {
   it('offers every explicit translation language once in both directions', () => {
     const codes = new Set(TRANSLATION_MODELS_REGISTRY.flatMap((model) => [
-      ...model.sourceLanguages, ...model.targetLanguages,
+      ...model.sourceLanguages.filter((code) => code !== 'auto'), ...model.targetLanguages,
     ]).filter((code) => code !== '*'));
     expect(codes.size).toBe(107);
     for (const options of [SOURCE_LANGUAGE_OPTIONS, TARGET_LANGUAGE_OPTIONS]) {

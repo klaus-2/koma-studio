@@ -26,6 +26,7 @@ const MODEL_SEEDS: Readonly<Record<string, ProfileSeed>> = {
   hy_mt3_30b_a3b: seed(30, 8, 9.5, 4, 3),
   vntl_llama3_8b_v2: seed(8, 10, 8, 8),
   eurollm_9b_2512: seed(9, 8, 8.5, 4),
+  index_translate_9b: seed(9.2, 8, 8.5, 4),
   qwen3_8b_mt: seed(8, 6, 8.5, 4),
   hy_mt3_7b: seed(7, 6, 9, 4),
   hunyuan_7b_mt_v1_0: seed(7, 6, 8.5, 4),

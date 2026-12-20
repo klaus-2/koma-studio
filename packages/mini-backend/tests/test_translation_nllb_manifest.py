@@ -159,7 +159,10 @@ def test_manifest_generator_enumerates_the_nllb_bundle() -> None:
         *,
         targets: dict[str, str] | None = None,
         verify: bool = False,
+        revision: str = "main",
     ) -> list[dict[str, object]]:
+        if repo == "IndexTeam/Index-Translate-9B-GGUF":
+            assert revision == "645939fbab839a656f1bc39975a872bc8ad749f8"
         return [{"path": path, "size": 1, "sha256": "0" * 64} for path in paths]
 
     with patch.object(generator, "_hf_bundle", fake_hf_bundle):
