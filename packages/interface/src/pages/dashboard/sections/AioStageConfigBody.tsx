@@ -608,7 +608,7 @@ export default memo(function AioStageConfigBody({
             max={50}
             step={1}
             onChange={setAioMaskDilation}
-            resetVal={5}
+            resetVal={3}
           />
 
           <span className="koma-field__label">

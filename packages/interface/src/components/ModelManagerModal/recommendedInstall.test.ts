@@ -22,7 +22,7 @@ const makeEntry = (id: string, stage: AioLocalModelStage): ModelInstallState =>
   buildInstallState({ ...createMockModel(id), stage }, 'not_installed');
 
 const estimateBytes = (model: { id: string }): number =>
-  model.id === 'manga_ocr' ? 300 : 500;
+  model.id === 'hayai_ocr_v2_7' ? 300 : 500;
 
 describe('getRecommendedModelIdsForStage', () => {
   it.each([['en', 'yue'], ['ast', 'en'], ['yue', 'hu'], ['es', 'ceb']])(
@@ -48,9 +48,9 @@ describe('getRecommendedModelIdsForStage', () => {
   });
 
   it('curates recognizeText per language', () => {
-    expect(getRecommendedModelIdsForStage('recognizeText', 'ja')).toEqual(['manga_ocr']);
+    expect(getRecommendedModelIdsForStage('recognizeText', 'ja')).toEqual(['hayai_ocr_v2_7']);
     expect(getRecommendedModelIdsForStage('recognizeText', 'ko')).toEqual(['pororo']);
-    expect(getRecommendedModelIdsForStage('recognizeText', 'en')).toEqual(['paddleocr_en_v5']);
+    expect(getRecommendedModelIdsForStage('recognizeText', 'en')).toEqual(['baberu_ocr_v1_2']);
     expect(getRecommendedModelIdsForStage('recognizeText', 'zh-cn')).toEqual(['paddleocr_ch_v5']);
     expect(getRecommendedModelIdsForStage('recognizeText', 'ru')).toEqual(['paddleocr']);
     expect(getRecommendedModelIdsForStage('recognizeText', 'pt-BR')).toEqual([
@@ -220,8 +220,8 @@ describe('buildScopedInstallSummary', () => {
 
   it('scopes the summary to the recommended ids of the stage and language', () => {
     const entries = {
-      manga_ocr: makeEntry('manga_ocr', 'recognizeText'),
-      paddleocr_en_v5: makeEntry('paddleocr_en_v5', 'recognizeText'),
+      hayai_ocr_v2_7: makeEntry('hayai_ocr_v2_7', 'recognizeText'),
+      baberu_ocr_v1_2: makeEntry('baberu_ocr_v1_2', 'recognizeText'),
       font_rtdetr_v2: makeEntry('font_rtdetr_v2', 'detectText'),
     };
 
@@ -234,7 +234,7 @@ describe('buildScopedInstallSummary', () => {
       estimateBytes,
     );
 
-    expect(summary.eligibleModelIds).toEqual(['manga_ocr']);
+    expect(summary.eligibleModelIds).toEqual(['hayai_ocr_v2_7']);
     expect(summary.totalBytes).toBe(300);
     expect(summary.requiredBytes).toBe(300);
   });
@@ -268,9 +268,9 @@ describe('buildScopedInstallSummary', () => {
 
   it('excludes models outside the eligible install statuses', () => {
     const entries = {
-      manga_ocr: makeEntry('manga_ocr', 'recognizeText'),
-      paddleocr_en_v5: buildInstallState(
-        { ...createMockModel('paddleocr_en_v5'), stage: 'recognizeText' },
+      hayai_ocr_v2_7: makeEntry('hayai_ocr_v2_7', 'recognizeText'),
+      baberu_ocr_v1_2: buildInstallState(
+        { ...createMockModel('baberu_ocr_v1_2'), stage: 'recognizeText' },
         'installed',
       ),
     };
@@ -283,7 +283,7 @@ describe('buildScopedInstallSummary', () => {
       fallback,
       estimateBytes,
     );
-    expect(summary.eligibleModelIds).toEqual(['manga_ocr']);
+    expect(summary.eligibleModelIds).toEqual(['hayai_ocr_v2_7']);
   });
 
   it('keeps the summary empty for the all language filter', () => {
@@ -342,6 +342,17 @@ describe('hardware-aware getRecommendedModelIdsForStage', () => {
     // 16GB GPU keeps hy_mt3_7b
     expect(getRecommendedModelIdsForStage('translation', 'ja', 'pt-br', rtx4080)).toEqual([
       'hy_mt3_7b',
+    ]);
+
+    // hayai_ocr_v2_7 needs 6GB VRAM -> 4GB GPU steps down to non-NC ONNX winner baberu_ocr_v1_2
+    expect(getRecommendedModelIdsForStage('recognizeText', 'ja', 'pt-br', gtx1050)).toEqual([
+      'baberu_ocr_v1_2',
+    ]);
+    expect(getRecommendedModelIdsForStage('recognizeText', 'ja', 'pt-br', rtx4080)).toEqual([
+      'hayai_ocr_v2_7',
+    ]);
+    expect(getRecommendedModelIdsForStage('recognizeText', 'en', 'pt-br', gtx1050)).toEqual([
+      'baberu_ocr_v1_2',
     ]);
 
     // imageEdit: flux2_klein_4b_gguf_q4 needs 8GB -> 4GB GPU steps down to 4GB model

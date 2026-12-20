@@ -46,8 +46,8 @@ class _OcrModelSpec:
 _SPECS: tuple[_OcrModelSpec, ...] = (
     _OcrModelSpec(
         AUTO_KEY, "Auto (Default)", (_MULTI,), "cpu_gpu", "Adaptive per language",
-        "Picks the OCR engine by language (ja->manga_ocr, ko->pororo, en->paddleocr_en_v5, "
-        "zh->paddleocr_ch_v5, ru->paddleocr, latin->paddleocr_latin_v5).",
+        "Picks the OCR engine by language (ja->hayai_ocr_v2_7, ko->pororo, en->baberu_ocr_v1_2, "
+        "zh->ppocr_v6_medium, ru->paddleocr, latin->paddleocr_latin_v5).",
     ),
     _OcrModelSpec("manga_ocr", "Manga OCR (ONNX)", ("ja",), "cpu_gpu", "Alta para japones",
                   "Japanese OCR (same base used by Baka)"),
@@ -168,13 +168,13 @@ def _default_model_candidates_for_language(language: str) -> list[str]:
     normalized = normalize_language_code(language, default="en", allow_auto=False)
     if normalized == "ja":
         candidates = [
-            "hayai_ocr_v2_7", "baberu_ocr_v1_2", "ppocr_v6_manga", "meiki_ocr",
-            "manga_ocr", "manga_ocr_mobile",
+            "hayai_ocr_v2_7", "baberu_ocr_v1_2", "manga_ocr", "ppocr_v6_manga",
+            "manga_ocr_mobile", "meiki_ocr",
         ]
     elif normalized == "ko":
         candidates = ["pororo"]
     elif normalized == "en":
-        candidates = ["paddleocr_en_v5"]
+        candidates = ["baberu_ocr_v1_2", "paddleocr_en_v5"]
     elif normalized in {"zh", "zh-cn", "zh-tw"}:
         candidates = ["ppocr_v6_medium", "paddleocr_ch_v5"]
     elif normalized == "ru":

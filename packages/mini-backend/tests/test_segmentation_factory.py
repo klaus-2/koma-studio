@@ -73,16 +73,16 @@ class SegmentationFactoryTests(unittest.TestCase):
             with self.subTest(has_gpu=has_gpu):
                 self.assertEqual(
                     factory.resolve_segmentation_model_key("auto", has_gpu),
-                    "comic_text_mask",
+                    "ctd_text_seg",
                 )
         with patch.object(
             factory,
             "model_is_installed",
-            side_effect=lambda key: key in {"ctd_text_seg", "comic_text_detector", "baka_content_cc"},
+            side_effect=lambda key: key in {"comic_text_mask", "baka_content_cc"},
         ):
             self.assertEqual(
                 factory.resolve_segmentation_model_key("auto", False),
-                "ctd_text_seg",
+                "comic_text_mask",
             )
 
     def test_explicit_unservable_selection_refuses(self) -> None:

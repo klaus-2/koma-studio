@@ -17,7 +17,7 @@ import type { ModelInstallState } from './types';
 
 const selection = {
   detectText: 'font_rtdetr_v2',
-  recognizeText: 'manga_ocr',
+  recognizeText: 'hayai_ocr_v2_7',
   getTranslations: 'google_translate',
   segmentText: 'baka_content_cc',
   cleanImage: 'aot',

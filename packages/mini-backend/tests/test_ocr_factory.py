@@ -828,6 +828,40 @@ class OCRFactoryTests(unittest.TestCase):
             ],
         )
 
+    def test_auto_candidate_order_matches_verified_ocr_winners(self) -> None:
+        self.assertEqual(
+            ocr_factory._default_model_candidates_for_language("en"),
+            ["baberu_ocr_v1_2", "paddleocr_en_v5", "easyocr"],
+        )
+        self.assertEqual(
+            ocr_factory._default_model_candidates_for_language("ja"),
+            [
+                "hayai_ocr_v2_7",
+                "baberu_ocr_v1_2",
+                "manga_ocr",
+                "ppocr_v6_manga",
+                "manga_ocr_mobile",
+                "meiki_ocr",
+                "easyocr",
+            ],
+        )
+        self.assertEqual(
+            ocr_factory._default_model_candidates_for_language("zh-tw")[0],
+            "ppocr_v6_medium",
+        )
+        self.assertEqual(
+            ocr_factory._default_model_candidates_for_language("pt-br")[0],
+            "paddleocr_latin_v5",
+        )
+        self.assertEqual(
+            ocr_factory._default_model_candidates_for_language("ko")[0],
+            "pororo",
+        )
+        self.assertEqual(
+            ocr_factory._default_model_candidates_for_language("ru")[0],
+            "paddleocr",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

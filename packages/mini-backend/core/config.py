@@ -267,7 +267,7 @@ def get_config() -> MiniBackendConfig:
         ),
         detection_conf_threshold=_as_float(
             os.getenv("MINI_BACKEND_DETECTION_CONF"),
-            fallback=0.35,
+            fallback=0.30,
             minimum=0.01,
             maximum=0.99,
         ),

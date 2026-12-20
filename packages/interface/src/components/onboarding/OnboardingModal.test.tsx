@@ -508,7 +508,7 @@ describe('OnboardingModal', () => {
     expect(state.aioHdStrategy).toBe('crop');
     expect(state.aioHdCropMargin).toBe(192);
     expect(state.aioHdCropTriggerSize).toBe(512);
-    expect(state.aioMaskDilation).toBe(5);
+    expect(state.aioMaskDilation).toBe(3);
   });
 });
 

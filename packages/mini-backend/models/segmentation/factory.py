@@ -40,8 +40,8 @@ type DeviceSupport = Literal["cpu", "gpu", "cpu_gpu"]
 
 DEFAULT_SEGMENTATION_MODEL_KEY = "baka_content_cc"
 AUTO_SEGMENTATION_PREFERENCE: tuple[str, ...] = (
-    COMIC_TEXT_MASK_MODEL_ID,
     CTD_SEGMENTATION_MODEL_ID,
+    COMIC_TEXT_MASK_MODEL_ID,
     DEFAULT_SEGMENTATION_MODEL_KEY,
 )
 
@@ -209,7 +209,7 @@ def resolve_segmentation_model_key(model_key: str | None, has_gpu: bool) -> str:
     """Resolve to a servable key, falling back to the default with a logged reason.
 
     ``"auto"`` prefers the highest-quality installed neural segmenter
-    (``comic_text_mask`` -> ``ctd_text_seg`` -> ``baka_content_cc``).
+    (``ctd_text_seg`` -> ``comic_text_mask`` -> ``baka_content_cc``).
     Empty/None preserves the deterministic default (``baka_content_cc``).
     Any explicit selection of an unknown or unimplemented model refuses with
     ``UnimplementedModelSelectionError``.

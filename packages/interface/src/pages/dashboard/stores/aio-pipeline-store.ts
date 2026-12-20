@@ -113,7 +113,7 @@ function loadChapterPresetAssignments(): Record<string, string> {
 
 const INITIAL_AIO_STAGE_SELECTION = {
   detectText: 'font_rtdetr_v2',
-  recognizeText: 'manga_ocr',
+  recognizeText: 'hayai_ocr_v2_7',
   getTranslations: 'google_translate',
   segmentText: 'ctd_text_seg',
   cleanImage: 'lama_manga',
@@ -205,7 +205,7 @@ export const useAioPipelineStore = create<AioPipelineStore>()((set, get) => {
       ...INITIAL_AIO_STAGE_SELECTION,
     }),
 
-    aioMaskDilation: 5,
+    aioMaskDilation: 3,
     aioHdStrategy: 'crop',
     aioHdResizeLimit: 960,
     aioHdCropMargin: 192,

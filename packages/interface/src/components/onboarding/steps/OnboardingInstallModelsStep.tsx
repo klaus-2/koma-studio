@@ -131,7 +131,7 @@ export function OnboardingInstallModelsStep({
       store.setAioHdStrategy('crop');
       store.setAioHdCropMargin(192);
       store.setAioHdCropTriggerSize(512);
-      store.setAioMaskDilation(5);
+      store.setAioMaskDilation(3);
     },
     [entries],
   );

@@ -305,4 +305,32 @@ describe('useAioPipelineStore', () => {
     expect(loadStoredAioSrcLang()).toBe('ja');
     expect(loadStoredAioTgtLang()).toBe('pt-br');
   });
+
+  it('ships benchmark-winning defaults on a fresh store and preserves custom: selections', async () => {
+    vi.resetModules();
+    const { useAioPipelineStore: freshStore } = await import(
+      '@/pages/dashboard/stores/aio-pipeline-store'
+    );
+    const state = freshStore.getState();
+    expect(state.aioStageSelection).toEqual({
+      detectText: 'font_rtdetr_v2',
+      recognizeText: 'hayai_ocr_v2_7',
+      getTranslations: 'google_translate',
+      segmentText: 'ctd_text_seg',
+      cleanImage: 'lama_manga',
+    });
+    expect(state.aioMaskDilation).toBe(3);
+    expect(state.aioHdStrategy).toBe('crop');
+    expect(state.aioHdResizeLimit).toBe(960);
+    expect(state.aioHdCropMargin).toBe(192);
+    expect(state.aioHdCropTriggerSize).toBe(512);
+
+    freshStore.getState().setAioStageSelection((prev) => ({
+      ...prev,
+      getTranslations: 'custom:my-profile',
+      recognizeText: 'custom_ocr:my-ocr',
+    }));
+    expect(freshStore.getState().aioStageSelection.getTranslations).toBe('custom:my-profile');
+    expect(freshStore.getState().aioStageSelection.recognizeText).toBe('custom_ocr:my-ocr');
+  });
 });

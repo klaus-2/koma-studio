@@ -35,9 +35,9 @@ const STAGE_RECOMMENDED_MODEL_IDS: Partial<Record<AioLocalModelStage, string[]>>
 };
 
 const RECOGNIZE_TEXT_RECOMMENDED_BY_LANGUAGE: Record<string, string[]> = {
-  ja: ['manga_ocr'],
+  ja: ['hayai_ocr_v2_7'],
   ko: ['pororo'],
-  en: ['paddleocr_en_v5'],
+  en: ['baberu_ocr_v1_2'],
   zh: ['paddleocr_ch_v5'],
   'zh-cn': ['paddleocr_ch_v5'],
   'zh-tw': ['paddleocr_ch_v5'],
@@ -57,6 +57,10 @@ const RECOGNIZE_TEXT_RECOMMENDED_BY_LANGUAGE: Record<string, string[]> = {
   id: ['paddleocr_latin_v5'],
   hu: ['paddleocr_latin_v5'],
   fi: ['paddleocr_latin_v5'],
+};
+
+const RECOGNIZE_TEXT_HARDWARE_FALLBACKS: Record<string, string[]> = {
+  ja: ['baberu_ocr_v1_2'],
 };
 
 const TRANSLATION_RECOMMENDED_BY_LANGUAGE: Record<string, string[]> = {
@@ -110,18 +114,25 @@ function adaptRecommendedIdsForHardware(
   language: string,
   targetLanguage: string | undefined,
   hardware: HardwareInfo | null | undefined,
+  fallbackIds: readonly string[] = [],
 ): string[] {
   if (!hardware || hardware.source === 'unknown' || curatedIds.length === 0) {
     return curatedIds;
   }
 
-  const allFit = curatedIds.every((id) => {
+  const fitsHardware = (id: string): boolean => {
     const model = LOCAL_AIO_MODELS_BY_ID[id];
     if (!model) return true;
     const ev = evaluateKomaModel(model, hardware);
     return !ev.aboveHardware && ev.status !== 'cannot-run';
+  };
+  if (curatedIds.every(fitsHardware)) return curatedIds;
+
+  const curatedFallback = fallbackIds.find((id) => {
+    const model = LOCAL_AIO_MODELS_BY_ID[id];
+    return model !== undefined && !isDownloadOnlyModel(model) && !model.nonCommercial && fitsHardware(id);
   });
-  if (allFit) return curatedIds;
+  if (curatedFallback) return [curatedFallback];
 
   const source = normalizeLanguage(language);
   const target = normalizeLanguage(targetLanguage ?? '');
@@ -162,12 +173,14 @@ export const getRecommendedModelIdsForStage = (
   }
 
   if (stage === 'recognizeText') {
+    const source = normalizeLanguage(language);
     return adaptRecommendedIdsForHardware(
       stage,
       getRecognizeTextRecommendation(language),
       language,
       targetLanguage,
       hardware,
+      RECOGNIZE_TEXT_HARDWARE_FALLBACKS[source] ?? [],
     );
   }
 

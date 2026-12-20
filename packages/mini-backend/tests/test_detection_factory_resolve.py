@@ -96,6 +96,20 @@ class ResolveDetectorKeyTests(unittest.TestCase):
         with self.assertRaises(DetectionModelNotInstalledError):
             resolve_detector_key(None, registry=registry)
 
+    def test_config_detection_conf_matches_font_rtdetr_default_and_honors_env(self) -> None:
+        from unittest.mock import patch
+        from core.config import get_config
+
+        get_config.cache_clear()
+        self.addCleanup(get_config.cache_clear)
+        with patch.dict("os.environ", {}, clear=False):
+            __import__("os").environ.pop("MINI_BACKEND_DETECTION_CONF", None)
+            self.assertEqual(get_config().detection_conf_threshold, 0.30)
+
+        get_config.cache_clear()
+        with patch.dict("os.environ", {"MINI_BACKEND_DETECTION_CONF": "0.42"}, clear=False):
+            self.assertEqual(get_config().detection_conf_threshold, 0.42)
+
 
 @unittest.skipIf(IMPORT_ERROR is not None, f"optional runtime dependencies missing: {IMPORT_ERROR}")
 class DetectorCacheTests(unittest.TestCase):
