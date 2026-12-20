@@ -39,7 +39,10 @@ export default function WatermarkWorkspace(props: WatermarkWorkspaceProps) {
           role="tab"
           aria-selected={subMode === 'apply'}
           tabIndex={subMode === 'apply' ? 0 : -1}
-          onClick={() => setSubMode('apply')}
+          disabled={props.processing}
+          onClick={() => {
+            if (!props.processing) setSubMode('apply');
+          }}
           className={
             noir
               ? `panel-cut-sm inline-flex items-center gap-1.5 px-3 py-1.5 font-mono text-[10.5px] uppercase tracking-[0.14em] transition-all ${
@@ -58,7 +61,10 @@ export default function WatermarkWorkspace(props: WatermarkWorkspaceProps) {
           role="tab"
           aria-selected={subMode === 'remove'}
           tabIndex={subMode === 'remove' ? 0 : -1}
-          onClick={() => setSubMode('remove')}
+          disabled={props.processing}
+          onClick={() => {
+            if (!props.processing) setSubMode('remove');
+          }}
           className={
             noir
               ? `panel-cut-sm inline-flex items-center gap-1.5 px-3 py-1.5 font-mono text-[10.5px] uppercase tracking-[0.14em] transition-all ${

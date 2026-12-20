@@ -1,5 +1,5 @@
 import { getApiConfig } from '../../../config/api';
-import { fetchWithTimeoutAndRetry } from '../../../utils/http';
+import { fetchAndReadWithTimeoutAndRetry } from '../../../utils/http';
 import type {
   DewatermarkApplyResponse,
   DewatermarkApplySettings,
@@ -86,6 +86,11 @@ export const normalizeOutputFormat = (outputType: string): 'png' | 'jpeg' | 'web
   return 'png';
 };
 
+export const toBackendOutputQuality = (outputQuality: number): number => {
+  const scaled = outputQuality <= 1 ? outputQuality * 100 : outputQuality;
+  return Math.max(1, Math.min(100, Math.round(scaled)));
+};
+
 export const buildDewatermarkOutputName = (originalName: string, outputType: string): string => {
   const stem =
     originalName
@@ -129,21 +134,21 @@ export const estimateDewatermark = async (
   }
   formData.append('options', JSON.stringify(options));
 
-  const response = await fetchWithTimeoutAndRetry(
+  return fetchAndReadWithTimeoutAndRetry(
     `${apiConfig.localUrl}/dewatermark/estimate`,
+    async (response) => {
+      if (!response.ok) {
+        throw new Error(await extractErrorMessage(response, 'Watermark estimation failed'));
+      }
+      const payload: unknown = await response.json();
+      if (!isEstimateResult(payload)) {
+        throw new Error('Unexpected response format from dewatermark estimation.');
+      }
+      return payload;
+    },
     { method: 'POST', body: formData, signal },
     { timeoutMs: 120_000, retryCount: 0 },
   );
-
-  if (!response.ok) {
-    throw new Error(await extractErrorMessage(response, 'Watermark estimation failed'));
-  }
-
-  const payload: unknown = await response.json();
-  if (!isEstimateResult(payload)) {
-    throw new Error('Unexpected response format from dewatermark estimation.');
-  }
-  return payload;
 };
 
 export const applyDewatermark = async (
@@ -169,32 +174,37 @@ export const applyDewatermark = async (
       offsetX: settings.offsetX,
       offsetY: settings.offsetY,
       outputFormat: normalizeOutputFormat(outputType),
-      outputQuality: Math.max(1, Math.min(100, Math.round(outputQuality))),
+      outputQuality: toBackendOutputQuality(outputQuality),
     }),
   );
 
-  const response = await fetchWithTimeoutAndRetry(
+  return fetchAndReadWithTimeoutAndRetry(
     `${apiConfig.localUrl}/dewatermark/apply`,
+    async (response) => {
+      if (!response.ok) {
+        throw new Error(await extractErrorMessage(response, 'Watermark removal failed'));
+      }
+      const blob = await response.blob();
+      return {
+        blob,
+        offsetX: parseHeaderInt(response.headers.get('X-Dewatermark-Offset-X'), 0),
+        offsetY: parseHeaderInt(response.headers.get('X-Dewatermark-Offset-Y'), 0),
+        matchScore: parseHeaderFloat(response.headers.get('X-Dewatermark-Match-Score'), 1),
+      };
+    },
     { method: 'POST', body: formData, signal },
     { timeoutMs: 60_000, retryCount: 0 },
   );
-
-  if (!response.ok) {
-    throw new Error(await extractErrorMessage(response, 'Watermark removal failed'));
-  }
-
-  const blob = await response.blob();
-  const offsetX = parseHeaderInt(response.headers.get('X-Dewatermark-Offset-X'), 0);
-  const offsetY = parseHeaderInt(response.headers.get('X-Dewatermark-Offset-Y'), 0);
-  const matchScore = parseHeaderFloat(response.headers.get('X-Dewatermark-Match-Score'), 1);
-  return { blob, offsetX, offsetY, matchScore };
 };
 
 export const deleteDewatermarkTemplate = async (templateId: string): Promise<void> => {
   const apiConfig = getApiConfig();
   try {
-    await fetchWithTimeoutAndRetry(
+    await fetchAndReadWithTimeoutAndRetry(
       `${apiConfig.localUrl}/dewatermark/templates/${encodeURIComponent(templateId)}`,
+      async (response) => {
+        await response.arrayBuffer();
+      },
       { method: 'DELETE' },
       { timeoutMs: 10_000, retryCount: 0 },
     );

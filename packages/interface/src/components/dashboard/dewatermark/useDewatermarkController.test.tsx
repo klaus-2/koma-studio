@@ -25,6 +25,7 @@ vi.mock('./dewatermarkApi', async (importOriginal) => {
 import { I18nProvider } from '@/i18n';
 import { setDesktopBridgeProvider } from '@/lib/desktop-bridge';
 import { useImageCollectionStore } from '@/pages/dashboard/stores/image-collection-store';
+import { useCleanerStore } from '@/pages/dashboard/stores/cleaner-store';
 import { createDirectPageFile } from '@/utils/page-source';
 import type { LoadedImage } from '@/types/dashboard.types';
 import { useDewatermarkController } from './useDewatermarkController';
@@ -102,6 +103,7 @@ afterEach(() => {
   applyDewatermarkMock.mockReset();
   deleteDewatermarkTemplateMock.mockReset();
   useImageCollectionStore.getState().setImages([]);
+  useCleanerStore.getState().clearCleanerPerImageMaps();
 });
 
 describe('useDewatermarkController', () => {
@@ -226,6 +228,48 @@ describe('useDewatermarkController', () => {
       'page-clean.png',
       'page-clean-2.png',
     ]);
+  });
+
+  it('drops cleaner bases for replaced pages and keeps untouched pages', async () => {
+    const pages = [
+      makeLoadedImage('p1', '01.png', 'blob:orig-1'),
+      makeLoadedImage('p2', '02.png', 'blob:orig-2'),
+    ];
+    useImageCollectionStore.getState().setImages(pages);
+    useCleanerStore.getState().setCleanerProcessedBaseByImage({
+      p1: 'data:image/png;base64,old',
+      keep: 'data:image/png;base64,keep',
+    });
+
+    const props: DewatermarkWorkspaceProps = {
+      images: pages,
+      outputType: 'png',
+      outputQuality: 90,
+      processing: false,
+      progress: 0,
+      setProcessing: vi.fn(),
+      setProgress: vi.fn(),
+      setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: vi.fn(() => true),
+      registerDownloads: vi.fn(),
+      recordProcessedPages: vi.fn(),
+      triggerBlobDownload: vi.fn(),
+    };
+
+    const { result } = renderHook(() => useDewatermarkController(props), { wrapper });
+    await act(async () => {
+      await result.current.handleEstimate();
+    });
+    await act(async () => {
+      await result.current.handleApplyBatch();
+    });
+    act(() => {
+      result.current.handleSendToWorkspace();
+    });
+
+    expect(useCleanerStore.getState().cleanerProcessedBaseByImage).toEqual({
+      keep: 'data:image/png;base64,keep',
+    });
   });
 
   it('fires only a single debounced preview request after estimate completes', async () => {

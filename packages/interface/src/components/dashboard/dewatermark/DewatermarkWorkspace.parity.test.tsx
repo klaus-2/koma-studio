@@ -69,4 +69,24 @@ describe('DewatermarkWorkspace Classic/Noir parity', () => {
     rendered.unmount();
     host.remove();
   });
+
+  it('keeps the apply workspace mounted while a batch is processing', () => {
+    const host = document.createElement('div');
+    host.id = 'test-wm-busy-host';
+    document.body.appendChild(host);
+
+    const rendered = render(
+      <I18nProvider>
+        <WatermarkWorkspace {...baseProps} processing toolboxHostId="test-wm-busy-host" />
+      </I18nProvider>,
+    );
+
+    const tabs = rendered.getAllByRole('tab');
+    expect(tabs[1]).toHaveProperty('disabled', true);
+    if (tabs[1]) fireEvent.click(tabs[1]);
+    expect(tabs[0]?.getAttribute('aria-selected')).toBe('true');
+
+    rendered.unmount();
+    host.remove();
+  });
 });

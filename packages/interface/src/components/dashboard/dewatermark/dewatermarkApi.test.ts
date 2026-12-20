@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const { fetchWithTimeoutAndRetryMock } = vi.hoisted(() => ({
-  fetchWithTimeoutAndRetryMock: vi.fn(),
+const { fetchAndReadWithTimeoutAndRetryMock } = vi.hoisted(() => ({
+  fetchAndReadWithTimeoutAndRetryMock: vi.fn(),
 }));
 
 vi.mock('../../../utils/http', () => ({
-  fetchWithTimeoutAndRetry: fetchWithTimeoutAndRetryMock,
+  fetchAndReadWithTimeoutAndRetry: fetchAndReadWithTimeoutAndRetryMock,
 }));
 
 vi.mock('../../../config/api', () => ({
@@ -23,10 +23,17 @@ import {
   deleteDewatermarkTemplate,
   estimateDewatermark,
   normalizeOutputFormat,
+  toBackendOutputQuality,
 } from './dewatermarkApi';
 
+const queueResponse = (response: Response): void => {
+  fetchAndReadWithTimeoutAndRetryMock.mockImplementationOnce(
+    async (_url: string, read: (response: Response) => Promise<unknown>) => read(response),
+  );
+};
+
 afterEach(() => {
-  fetchWithTimeoutAndRetryMock.mockReset();
+  fetchAndReadWithTimeoutAndRetryMock.mockReset();
 });
 
 describe('dewatermarkApi', () => {
@@ -34,6 +41,9 @@ describe('dewatermarkApi', () => {
     expect(normalizeOutputFormat('image/jpeg')).toBe('jpeg');
     expect(normalizeOutputFormat('webp')).toBe('webp');
     expect(normalizeOutputFormat('png')).toBe('png');
+    expect(toBackendOutputQuality(0.9)).toBe(90);
+    expect(toBackendOutputQuality(1)).toBe(100);
+    expect(toBackendOutputQuality(92)).toBe(92);
     expect(buildDewatermarkOutputName('ch 01.02.jpg', 'image/jpeg')).toBe('ch-01-02-clean.jpg');
     expect(buildDewatermarkOutputName('page-09.png', 'webp')).toBe('page-09-clean.webp');
 
@@ -61,7 +71,7 @@ describe('dewatermarkApi', () => {
       offsets: [{ pageIndex: 0, dx: 0, dy: 0, score: 1 }],
       warnings: ['low_sample_count'],
     };
-    fetchWithTimeoutAndRetryMock.mockResolvedValue(
+    queueResponse(
       new Response(JSON.stringify(responsePayload), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
@@ -84,14 +94,14 @@ describe('dewatermarkApi', () => {
 
     expect(result.templateId).toBe('tpl-123');
     expect(result.warnings).toEqual(['low_sample_count']);
-    expect(fetchWithTimeoutAndRetryMock).toHaveBeenCalledTimes(1);
-    expect(fetchWithTimeoutAndRetryMock.mock.calls[0]?.[0]).toBe(
+    expect(fetchAndReadWithTimeoutAndRetryMock).toHaveBeenCalledTimes(1);
+    expect(fetchAndReadWithTimeoutAndRetryMock.mock.calls[0]?.[0]).toBe(
       'http://127.0.0.1:8001/dewatermark/estimate',
     );
   });
 
   it('rejects non-PNG preview data URLs in estimate response', async () => {
-    fetchWithTimeoutAndRetryMock.mockResolvedValue(
+    queueResponse(
       new Response(
         JSON.stringify({
           templateId: 'tpl-bad',
@@ -130,7 +140,7 @@ describe('dewatermarkApi', () => {
   });
 
   it('surfaces plain and structured backend detail messages on errors', async () => {
-    fetchWithTimeoutAndRetryMock.mockResolvedValueOnce(
+    queueResponse(
       new Response(JSON.stringify({ detail: 'No consistent repeating watermark was detected.' }), {
         status: 422,
         headers: { 'Content-Type': 'application/json' },
@@ -153,7 +163,7 @@ describe('dewatermarkApi', () => {
       ),
     ).rejects.toThrow('No consistent repeating watermark was detected.');
 
-    fetchWithTimeoutAndRetryMock.mockResolvedValueOnce(
+    queueResponse(
       new Response(JSON.stringify({ detail: { error: 'Structured backend failure' } }), {
         status: 400,
         headers: { 'Content-Type': 'application/json' },
@@ -180,7 +190,7 @@ describe('dewatermarkApi', () => {
   });
 
   it('applies template and preserves numeric zero match scores from headers', async () => {
-    fetchWithTimeoutAndRetryMock.mockResolvedValue(
+    queueResponse(
       new Response(new Uint8Array([137, 80, 78, 71]), {
         status: 200,
         headers: {
@@ -215,7 +225,42 @@ describe('dewatermarkApi', () => {
   });
 
   it('swallows network errors on best-effort template deletion', async () => {
-    fetchWithTimeoutAndRetryMock.mockRejectedValue(new Error('offline'));
+    fetchAndReadWithTimeoutAndRetryMock.mockRejectedValue(new Error('offline'));
     await expect(deleteDewatermarkTemplate('tpl-123')).resolves.toBeUndefined();
+  });
+
+  it('converts dashboard quality 0.9 to the backend 1-100 scale', async () => {
+    queueResponse(
+      new Response(new Uint8Array([137, 80, 78, 71]), {
+        status: 200,
+        headers: { 'Content-Type': 'image/jpeg' },
+      }),
+    );
+
+    await applyDewatermark(
+      { blob: new Blob(['a']), name: '01.jpg' },
+      'tpl-123',
+      {
+        strength: 1,
+        alphaThreshold: 0.03,
+        dehalo: 0.25,
+        autoAlign: false,
+        searchRadius: 64,
+        offsetX: 0,
+        offsetY: 0,
+      },
+      'image/jpeg',
+      0.9,
+    );
+
+    const init = fetchAndReadWithTimeoutAndRetryMock.mock.calls[0]?.[2] as RequestInit | undefined;
+    const body = init?.body;
+    expect(body).toBeInstanceOf(FormData);
+    if (!(body instanceof FormData)) return;
+    const rawOptions = body.get('options');
+    expect(typeof rawOptions).toBe('string');
+    if (typeof rawOptions !== 'string') return;
+    const parsed: unknown = JSON.parse(rawOptions);
+    expect(parsed).toEqual(expect.objectContaining({ outputQuality: 90, outputFormat: 'jpeg' }));
   });
 });

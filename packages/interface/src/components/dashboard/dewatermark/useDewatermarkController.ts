@@ -3,9 +3,13 @@ import { zipSync } from 'fflate';
 
 import { useI18n } from '../../../i18n';
 import { useImageCollectionStore } from '../../../pages/dashboard/stores/image-collection-store';
+import { useCleanerStore } from '../../../pages/dashboard/stores/cleaner-store';
+import { useRegionEditorStore } from '../../../pages/dashboard/stores/region-editor-store';
 import { useStatusStore } from '../../../pages/dashboard/stores/status-store';
+import { useTranslatorStore } from '../../../pages/dashboard/stores/translator-store';
 import { useUiShellStore } from '../../../pages/dashboard/stores/ui-shell-store';
 import { revokeLoadedImageUrls } from '../../../utils/imagePerformance';
+import { releaseManagedBlobUrls, releaseManualEditBlobUrls } from '../../../utils/managedBlobUrl';
 import { createDirectPageFile } from '../../../utils/page-source';
 import {
   applyDewatermark,
@@ -49,6 +53,37 @@ const revokeEntryUrls = (entries: readonly DewatermarkResultEntry[]): void => {
       URL.revokeObjectURL(entry.previewUrl);
     }
   }
+};
+
+const dropImageKeys = <T,>(record: Record<string, T>, imageIds: ReadonlySet<string>): Record<string, T> => {
+  const next = { ...record };
+  for (const imageId of imageIds) {
+    delete next[imageId];
+  }
+  return next;
+};
+
+const invalidateReplacedPageState = (imageIds: ReadonlySet<string>): void => {
+  const cleaner = useCleanerStore.getState();
+  const translator = useTranslatorStore.getState();
+  const regions = useRegionEditorStore.getState();
+  releaseManagedBlobUrls([...imageIds].map((imageId) => cleaner.cleanerProcessedBaseByImage[imageId]));
+  releaseManagedBlobUrls([...imageIds].map((imageId) => translator.translatorProcessedBaseByImage[imageId]));
+  for (const imageId of imageIds) {
+    releaseManualEditBlobUrls(cleaner.cleanerManualImageEditsByImage[imageId]);
+  }
+  cleaner.setCleanerDetectionsByImage((prev) => dropImageKeys(prev, imageIds));
+  cleaner.setCleanerSelectedRegionByImage((prev) => dropImageKeys(prev, imageIds));
+  cleaner.setCleanerProcessedBaseByImage((prev) => dropImageKeys(prev, imageIds));
+  cleaner.setCleanerRunMetaByImage((prev) => dropImageKeys(prev, imageIds));
+  cleaner.setCleanerManualImageEditsByImage((prev) => dropImageKeys(prev, imageIds));
+  cleaner.setCleanerHealingBusyByImage((prev) => dropImageKeys(prev, imageIds));
+  translator.setTranslatorDetectionsByImage((prev) => dropImageKeys(prev, imageIds));
+  translator.setTranslatorSelectedRegionByImage((prev) => dropImageKeys(prev, imageIds));
+  translator.setTranslatorRunMetaByImage((prev) => dropImageKeys(prev, imageIds));
+  translator.setTranslatorProcessedBaseByImage((prev) => dropImageKeys(prev, imageIds));
+  regions.setAioDetectionsByImage((prev) => dropImageKeys(prev, imageIds));
+  regions.setAioSelectedRegionByImage((prev) => dropImageKeys(prev, imageIds));
 };
 
 const DEFAULT_APPLY_SETTINGS: DewatermarkApplySettings = {
@@ -523,6 +558,7 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
     if (transferredIds.size === 0) return;
     useImageCollectionStore.getState().setImages(updatedImages);
     revokeLoadedImageUrls(currentImages, updatedImages);
+    invalidateReplacedPageState(transferredIds);
     const untransferred = results.filter((entry) => !transferredIds.has(entry.sourceImageId));
     revokeEntryUrls(untransferred);
     resultsRef.current = [];
