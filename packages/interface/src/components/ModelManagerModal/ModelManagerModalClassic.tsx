@@ -1,39 +1,38 @@
 import { useMemo, useState } from 'react';
-import { Layers, X, CheckCircle2, AlertTriangle, Sparkles, Plus } from 'lucide-react';
+import {
+  AlertTriangle,
+  BarChart3,
+  CheckCircle2,
+  Layers,
+  Plus,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { KomaDialog } from '@koma/ui/components/dialog';
 import { useI18n } from '../../i18n';
 import { useMiniBackendRuntimeStatus } from '../../hooks/useMiniBackendRuntimeStatus';
-import { isMiniBackendRuntimeServing, isMiniBackendRuntimeStarting } from '../../utils/miniBackendRuntime';
-import { KomaDialog } from '@koma/ui/components/dialog';
-
 import {
-  computeRequiredBytesWithSlack,
-  estimateModelRequiredDiskBytes,
-  formatBytes,
-} from '../../models/model-storage';
-import { listRegistryLanguages, modelStageLabel } from '../../models/translation-models-registry';
+  isMiniBackendRuntimeServing,
+  isMiniBackendRuntimeStarting,
+} from '../../utils/miniBackendRuntime';
+import { modelStageLabel } from '../../models/translation-models-registry';
 import { isLocalModelOptionKey } from '../../models/aioStageCatalog.data';
 import type { ModelFilterState } from '../../models/types';
 import { useEffectiveHardware } from '../../hooks/useEffectiveHardware';
-import {
-  evaluateAndRankStageModels,
-  type CompatibilityFilter,
-  type ModelSortOrder,
+import type {
+  CompatibilityFilter,
+  ModelSortOrder,
 } from '../../models/hardware-compatibility';
+import { BenchmarkExplorerModal } from './benchmark/BenchmarkExplorerModal';
 import { DiskSpaceIndicator } from './DiskSpaceIndicator';
 import { HardwareProfileBar } from './HardwareProfileBar';
 import { InstallAllConfirmation } from './InstallAllConfirmation';
 import { ModelCard } from './ModelCard';
 import { ModelFilters } from './ModelFilters';
-import { ALL_AIO_LOCAL_STAGES, buildMultiStageInstallSummary } from './recommendedInstall';
+import { useModelManagerCatalogState } from './useModelManagerCatalogState';
 import StageModelGuideCard, { isGuideStage } from '../dashboard/StageModelGuideCard';
 import styles from './styles.module.css';
 import type { ModelManagerModalProps } from './ModelManagerModal.types';
-import {
-  compatibilityMatchesFilter,
-  languageMatchesFilter,
-  sortEntriesByOrder,
-  statusMatchesFilter,
-} from './modelFilterHelpers';
 
 export type { ModelManagerModalProps };
 
@@ -84,6 +83,7 @@ export const ModelManagerModalClassic = ({
   const runtimeStarting =
     runtimeState !== null && isMiniBackendRuntimeStarting(runtimeState.status);
   const [showConfirm, setShowConfirm] = useState(false);
+  const [showBenchmarks, setShowBenchmarks] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<ModelFilterState['source']>(
     initialSourceFilter ?? (enableCloudCatalog ? 'all' : 'local'),
   );
@@ -96,7 +96,6 @@ export const ModelManagerModalClassic = ({
 
   const languageFilter = defaultLanguageFilter || 'all';
   const effectiveSource = enableCloudCatalog ? sourceFilter : 'local';
-  const languageOptions = useMemo(() => listRegistryLanguages(), []);
   const filters = useMemo(
     () => ({ source: effectiveSource, language: languageFilter, status: statusFilter }),
     [effectiveSource, languageFilter, statusFilter],
@@ -109,84 +108,30 @@ export const ModelManagerModalClassic = ({
     setPrevOpen(open);
     setPrevCustomProfiles(customProfilesSection);
     if (!open || !customProfilesSection) setShowCustom(false);
+    if (!open) setShowBenchmarks(false);
   }
 
-  const stageLocalEntries = useMemo(() => {
-    if (effectiveSource === 'cloud') return [];
-    const targetFilter =
-      localStageFilter === 'translation' && defaultTargetLanguage
-        ? defaultTargetLanguage
-        : 'all';
-    return Object.values(entries).filter((e) => {
-      if (localStageFilter && e.model.stage !== localStageFilter) return false;
-      if (!languageMatchesFilter(e, languageFilter, targetFilter)) return false;
-      return true;
-    });
-  }, [defaultTargetLanguage, effectiveSource, entries, languageFilter, localStageFilter]);
-
-  const stageEvaluations = useMemo(
-    () =>
-      evaluateAndRankStageModels(
-        stageLocalEntries.map((e) => e.model),
-        effectiveHardware,
-      ),
-    [effectiveHardware, stageLocalEntries],
-  );
-
-  const filteredLocal = useMemo(() => {
-    const matched = stageLocalEntries.filter(
-      (e) =>
-        statusMatchesFilter(e, statusFilter) &&
-        compatibilityMatchesFilter(stageEvaluations.get(e.model.id), compatibilityFilter),
-    );
-    return sortEntriesByOrder(matched, stageEvaluations, sortOrder);
-  }, [
+  const {
+    languageOptions,
+    stageEvaluations,
+    extensionEntries,
+    primaryEntries,
+    hasLocal,
+    multiStageSummary,
+    eligibleStages,
+    blockedReason,
+  } = useModelManagerCatalogState({
+    entries,
+    diskSpace,
+    effectiveSource,
+    languageFilter,
+    defaultTargetLanguage,
+    localStageFilter,
+    statusFilter,
     compatibilityFilter,
     sortOrder,
-    stageEvaluations,
-    stageLocalEntries,
-    statusFilter,
-  ]);
-
-  const extensionEntries = useMemo(
-    () => filteredLocal.filter((e) => e.model.modelRole === 'extension'),
-    [filteredLocal],
-  );
-  const primaryEntries = useMemo(
-    () => filteredLocal.filter((e) => e.model.modelRole !== 'extension'),
-    [filteredLocal],
-  );
-  const hasLocal = filteredLocal.length > 0;
-
-  const multiStageSummary = useMemo(() => {
-    return buildMultiStageInstallSummary(
-      entries,
-      ALL_AIO_LOCAL_STAGES,
-      languageFilter,
-      defaultTargetLanguage,
-      estimateModelRequiredDiskBytes,
-      effectiveHardware,
-    );
-  }, [defaultTargetLanguage, effectiveHardware, entries, languageFilter]);
-
-  const eligibleStages = useMemo(
-    () =>
-      ALL_AIO_LOCAL_STAGES.filter((stage) =>
-        multiStageSummary.eligibleModelIds.some(
-          (id) => entries[id]?.model.stage === stage,
-        ),
-      ),
-    [entries, multiStageSummary.eligibleModelIds],
-  );
-
-  const blockedReason = useMemo(() => {
-    if (!multiStageSummary.eligibleModelIds.length)
-      return t('modelManager.modal.noEligible');
-    const requiredBytes = computeRequiredBytesWithSlack(multiStageSummary.requiredBytes);
-    if (diskSpace && diskSpace.freeBytes < requiredBytes)
-      return t('modelManager.modal.notEnoughSpace', { space: formatBytes(requiredBytes) });
-    return null;
-  }, [diskSpace, multiStageSummary, t]);
+    effectiveHardware,
+  });
 
   if (!open) return null;
 
@@ -195,7 +140,7 @@ export const ModelManagerModalClassic = ({
       <KomaDialog
         open
         onClose={onClose}
-        layerClassName={styles.backdrop ?? ""}
+        layerClassName={styles.backdrop ?? ''}
         modalClassName={styles.modal}
         labelledBy="mm-title"
       >
@@ -222,42 +167,60 @@ export const ModelManagerModalClassic = ({
               {!hideHeaderMeta && (
                 <div className={styles.headerMeta}>
                   <span className={styles.headerChipInstalled}>
-                    <CheckCircle2 size={9} /> {installedCount}/{totalCount}
+                    <CheckCircle2 size={9} aria-hidden="true" /> {installedCount}/{totalCount}
                   </span>
                   {updatesCount > 0 ? (
                     <span className={styles.headerChipUpdates}>
-                      <AlertTriangle size={9} /> {tPlural('toolbar.modelSelect.updates', updatesCount)}
+                      <AlertTriangle size={9} aria-hidden="true" />{' '}
+                      {tPlural('toolbar.modelSelect.updates', updatesCount)}
                     </span>
                   ) : (
-                    <span className={styles.headerChipOk}>{t('modelManager.modal.upToDate')}</span>
+                    <span className={styles.headerChipOk}>
+                      {t('modelManager.modal.upToDate')}
+                    </span>
                   )}
                 </div>
               )}
             </div>
           </div>
 
-          <button
-            type="button"
-            className={styles.closeButton}
-            onClick={onClose}
-            aria-label={t('modelManager.modal.closeAria')}
-          >
-            <X size={14} />
-          </button>
+          <div className={styles.headerRightActions}>
+            <button
+              type="button"
+              className={styles.benchmarkActionButton}
+              onClick={() => setShowBenchmarks(true)}
+            >
+              <BarChart3 size={13} aria-hidden="true" />
+              {t('benchmark.openButton')}
+            </button>
+            <button
+              type="button"
+              className={styles.closeButton}
+              onClick={onClose}
+              aria-label={t('modelManager.modal.closeAria')}
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          </div>
         </header>
 
         {runtimeOffline && (
-          <div
-            className={styles.runtimeBanner}
-            role="status"
-          >
+          <div className={styles.runtimeBanner} role="status">
             <span className={styles.runtimeBannerIcon} aria-hidden="true">⚠</span>
             <div>
               <p className={styles.runtimeBannerTitle}>
-                {t(runtimeStarting ? 'modelManager.runtimeBanner.startingTitle' : 'modelManager.runtimeBanner.offlineTitle')}
+                {t(
+                  runtimeStarting
+                    ? 'modelManager.runtimeBanner.startingTitle'
+                    : 'modelManager.runtimeBanner.offlineTitle',
+                )}
               </p>
               <p className={styles.runtimeBannerBody}>
-                {t(runtimeStarting ? 'modelManager.runtimeBanner.startingBody' : 'modelManager.runtimeBanner.offlineBody')}
+                {t(
+                  runtimeStarting
+                    ? 'modelManager.runtimeBanner.startingBody'
+                    : 'modelManager.runtimeBanner.offlineBody',
+                )}
               </p>
             </div>
           </div>
@@ -311,6 +274,8 @@ export const ModelManagerModalClassic = ({
                         key={entry.model.id}
                         entry={entry}
                         evaluation={stageEvaluations.get(entry.model.id)}
+                        sourceLanguage={languageFilter}
+                        targetLanguage={defaultTargetLanguage}
                         focused={
                           focusedModelId === entry.model.id ||
                           selectedModelId === entry.model.id
@@ -341,6 +306,8 @@ export const ModelManagerModalClassic = ({
                     key={entry.model.id}
                     entry={entry}
                     evaluation={stageEvaluations.get(entry.model.id)}
+                    sourceLanguage={languageFilter}
+                    targetLanguage={defaultTargetLanguage}
                     focused={
                       focusedModelId === entry.model.id ||
                       selectedModelId === entry.model.id
@@ -363,9 +330,7 @@ export const ModelManagerModalClassic = ({
               </div>
 
               {!hasLocal && (
-                <div className={styles.emptyHint}>
-                  {t('modelManager.modal.noLocal')}
-                </div>
+                <div className={styles.emptyHint}>{t('modelManager.modal.noLocal')}</div>
               )}
             </section>
           )}
@@ -385,8 +350,10 @@ export const ModelManagerModalClassic = ({
                         className={styles.addCustomButton}
                         onClick={() => setShowCustom((p) => !p)}
                       >
-                        <Plus size={12} />
-                        {showCustom ? t('modelManager.modal.hideCustom') : t('modelManager.modal.addCustom')}
+                        <Plus size={12} aria-hidden="true" />
+                        {showCustom
+                          ? t('modelManager.modal.hideCustom')
+                          : t('modelManager.modal.addCustom')}
                       </button>
                     )}
                   </div>
@@ -394,15 +361,13 @@ export const ModelManagerModalClassic = ({
               </header>
 
               {showCustom && customProfilesSection && (
-                <div className={styles.customProfilesWrap}>
-                  {customProfilesSection}
-                </div>
+                <div className={styles.customProfilesWrap}>{customProfilesSection}</div>
               )}
 
               {freeProviderSection && (
                 <div className={styles.freeProviderSectionWrap}>
                   <div className={styles.freeProviderSectionTitle}>
-                    <Sparkles size={12} />
+                    <Sparkles size={12} aria-hidden="true" />
                     <span>Cloud Providers / BYOK</span>
                   </div>
                   {freeProviderSection}
@@ -410,9 +375,7 @@ export const ModelManagerModalClassic = ({
               )}
 
               {!freeProviderSection && (
-                <div className={styles.emptyHint}>
-                  {t('modelManager.modal.noCloud')}
-                </div>
+                <div className={styles.emptyHint}>{t('modelManager.modal.noCloud')}</div>
               )}
             </section>
           )}
@@ -434,7 +397,9 @@ export const ModelManagerModalClassic = ({
                 onClick={() => void onCheckUpdatesNow()}
                 disabled={checkingRemoteUpdates}
               >
-                {checkingRemoteUpdates ? t('modelManager.modal.checking') : t('modelManager.modal.checkUpdates')}
+                {checkingRemoteUpdates
+                  ? t('modelManager.modal.checking')
+                  : t('modelManager.modal.checkUpdates')}
               </button>
 
               <button
@@ -474,6 +439,20 @@ export const ModelManagerModalClassic = ({
           </footer>
         )}
       </KomaDialog>
+
+      <BenchmarkExplorerModal
+        open={showBenchmarks}
+        initialStage={localStageFilter ?? selectionStage}
+        initialLanguage={languageFilter}
+        initialTargetLanguage={defaultTargetLanguage}
+        entries={entries}
+        onClose={() => setShowBenchmarks(false)}
+        onInstallModel={onInstallModel}
+        onUpdateModel={onUpdateModel}
+        onRetryModel={onRetryModel}
+        onCancelModel={onCancelModel}
+        onSelectModel={onSelectModel}
+      />
 
       {!hideFooter && (
         <InstallAllConfirmation
