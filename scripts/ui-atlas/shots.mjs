@@ -1,0 +1,1646 @@
+/**
+ * Declarative registry of KŌMA Studio UI screenshots and step-by-step visual
+ * guides for the Discord Support Bot.
+ *
+ * HOW TO UPDATE OR ADD NEW INTERFACE PARTS:
+ * 1. Add (or edit) an entry in `UI_SHOTS` below with a clear `id`, `title`,
+ *    `description`, bilingual `keywords`, `setup(ctx)`, and `crop` target.
+ * 2. Optionally add the new shot `id` to an ordered tutorial in `UI_GUIDES`.
+ * 3. Run: `bun run ui-atlas:capture` (or `-- --only=<shot-id>` for fast updates).
+ *
+ * The script writes `apps/discord-support-bot/ui-atlas/manifest.json`,
+ * `UI_ATLAS.md`, and cropped PNGs under `images/`. The Rust bot picks up
+ * updates automatically on next reload or `/reindex`.
+ */
+
+/** @typedef {import("./capture-ui-atlas.mjs").CaptureContext} CaptureContext */
+
+/**
+ * Ordered step-by-step visual journeys that the Discord bot can attach in
+ * sequence when answering "how do I / where is ..." questions.
+ */
+export const UI_GUIDES = [
+  {
+    id: "download-models",
+    title: "How to Configure and Download AI Models",
+    summary:
+      "Open Manage Models in the right AIO sidebar, browse the Model Vault, and click Install on a model card.",
+    keywords: [
+      "download models",
+      "install model",
+      "baixar modelos",
+      "instalar modelo",
+      "configurar modelos",
+      "onde baixar",
+      "aonde baixo",
+      "gerenciar modelos",
+      "manage models",
+      "model vault",
+      "model manager",
+    ],
+    shotIds: [
+      "aio-sidebar-manage-models",
+      "model-manager-modal",
+      "model-card-install",
+    ],
+  },
+  {
+    id: "change-model-storage",
+    title: "How to Change the Model Storage Folder",
+    summary:
+      "Open Model Manager from the right sidebar and use the Change Folder / Open Folder controls in the bottom disk bar.",
+    keywords: [
+      "model folder",
+      "storage folder",
+      "change folder",
+      "pasta dos modelos",
+      "mudar pasta",
+      "diretorio modelos",
+      "model vault path",
+      "disk space",
+      "espaco em disco",
+      "KOMA_MODELS_ROOT",
+    ],
+    shotIds: [
+      "aio-sidebar-manage-models",
+      "model-manager-storage-folder",
+    ],
+  },
+  {
+    id: "configure-cloud-providers",
+    title: "How to Configure Cloud / Free API Keys and Custom LLM Providers",
+    summary:
+      "Open the Translation or OCR Model Manager and configure Free Cloud Providers (BYOK) or add a Custom OpenAI-compatible LLM profile.",
+    keywords: [
+      "api key",
+      "chave api",
+      "gemini",
+      "groq",
+      "openrouter",
+      "ollama",
+      "free provider",
+      "cloud provider",
+      "custom llm",
+      "provedor gratuito",
+      "byok",
+    ],
+    shotIds: [
+      "aio-sidebar-manage-models",
+      "model-manager-cloud-providers",
+    ],
+  },
+  {
+    id: "import-and-run-aio",
+    title: "How to Import Pages and Run the AIO Pipeline",
+    summary:
+      "Drop manga/webtoon pages in the left sidebar, pick source/target languages and stage models in the AIO panel, and run the pipeline.",
+    keywords: [
+      "import pages",
+      "upload",
+      "importar paginas",
+      "adicionar imagens",
+      "run aio",
+      "rodar aio",
+      "traduzir automatico",
+      "pipeline",
+      "comecar",
+      "getting started",
+    ],
+    shotIds: [
+      "left-sidebar-import",
+      "aio-panel-overview",
+    ],
+  },
+  {
+    id: "export-pages-and-psd",
+    title: "How to Export Finished Pages, Archives (ZIP/CBZ/PDF), or PSD",
+    summary:
+      "Open the topbar Export menu to choose PNG/JPG/WebP, bundle format (ZIP/CBZ/CB7/PDF), naming pattern, or layered PSD export.",
+    keywords: [
+      "export",
+      "exportar",
+      "download",
+      "salvar",
+      "psd",
+      "photoshop",
+      "cbz",
+      "pdf",
+      "zip",
+      "webp",
+      "naming pattern",
+    ],
+    shotIds: [
+      "topbar-export-button",
+      "topbar-download-menu",
+      "topbar-download-psd",
+    ],
+  },
+  {
+    id: "clean-pages",
+    title: "How to Use the Cleaner Mode (Auto AI Clean & Manual Brush)",
+    summary:
+      "Switch to Cleaner in the topbar and use automatic inpainting or manual brush/healing/eraser tools in the right sidebar.",
+    keywords: [
+      "cleaner",
+      "clean",
+      "limpar",
+      "limpeza",
+      "inpaint",
+      "inpainting",
+      "redraw",
+      "brush",
+      "pincel",
+      "lama",
+    ],
+    shotIds: [
+      "topbar-navigation",
+      "mode-cleaner-panel",
+    ],
+  },
+  {
+    id: "typeset-text",
+    title: "How to Use the Typesetter Mode (Fonts, Styles & Text Effects)",
+    summary:
+      "Switch to Typesetter in the topbar to edit fonts, sizing, outlines, shadows, effects, and typography presets.",
+    keywords: [
+      "typesetter",
+      "typeset",
+      "tipografia",
+      "fonte",
+      "font",
+      "texto",
+      "outline",
+      "contorno",
+      "shadow",
+      "sombra",
+      "vertical text",
+    ],
+    shotIds: [
+      "topbar-navigation",
+      "mode-typesetter-panel",
+      "settings-typographer",
+    ],
+  },
+  {
+    id: "translate-pages",
+    title: "How to Use the Translator Mode",
+    summary:
+      "Switch to Translator in the topbar to translate detected regions or raw text in Visual or Text workspace mode.",
+    keywords: [
+      "translator",
+      "tradutor",
+      "traduzir",
+      "translation",
+      "traducao",
+      "glossary",
+      "glossario",
+      "sfx",
+    ],
+    shotIds: [
+      "topbar-navigation",
+      "mode-translator-panel",
+    ],
+  },
+  {
+    id: "change-theme-and-language",
+    title: "How to Change Theme (Noir / Classic / Dark / Light) and Language",
+    summary:
+      "Open the User Menu in the top-right corner for quick dark/light & language switching, or open Settings -> General for Noir/Classic theme and accent colors.",
+    keywords: [
+      "theme",
+      "tema",
+      "noir",
+      "classic",
+      "dark mode",
+      "light mode",
+      "idioma",
+      "language",
+      "portugues",
+      "english",
+      "accent color",
+      "cor",
+      "ui scale",
+    ],
+    shotIds: [
+      "topbar-user-menu",
+      "settings-general-appearance",
+    ],
+  },
+  {
+    id: "configure-runtime-and-updates",
+    title: "How to Check App Updates & Configure the AI Runtime (CUDA / DirectML / CPU)",
+    summary:
+      "Open the User Menu -> Settings and switch to the Runtime tab to check updates, switch Stable/Beta channel, or install/repair the Python AI runtime profile.",
+    keywords: [
+      "runtime",
+      "sidecar",
+      "python",
+      "cuda",
+      "directml",
+      "amd",
+      "nvidia",
+      "gpu",
+      "update",
+      "atualizar",
+      "beta",
+      "stable",
+      "updater",
+    ],
+    shotIds: [
+      "topbar-user-menu",
+      "settings-runtime",
+    ],
+  },
+  {
+    id: "configure-performance-and-cache",
+    title: "How to Tune Performance, GPU/VRAM, Threads, and Cache",
+    summary:
+      "Open Settings -> Performance to configure sidecar CPU threads, GPU offload, workspace autosave, and clear caches.",
+    keywords: [
+      "performance",
+      "desempenho",
+      "vram",
+      "memoria",
+      "memory",
+      "cache",
+      "threads",
+      "autosave",
+      "lento",
+      "slow",
+      "oom",
+    ],
+    shotIds: [
+      "settings-nav-tabs",
+      "settings-performance",
+    ],
+  },
+  {
+    id: "customize-shortcuts",
+    title: "How to View and Customize Keyboard Shortcuts",
+    summary:
+      "Click the Keyboard icon in the topbar to open the Shortcut Center modal and search or rebind hotkeys.",
+    keywords: [
+      "shortcut",
+      "shortcuts",
+      "atalho",
+      "atalhos",
+      "hotkey",
+      "keybind",
+      "teclado",
+      "keyboard",
+    ],
+    shotIds: [
+      "topbar-shortcuts-button",
+      "shortcut-center-modal",
+    ],
+  },
+  {
+    id: "utilities-webtoon-and-enhance",
+    title: "How to Access Utilities (Stitch, Split, Watermark, Enhance, Optimizer)",
+    summary:
+      "Open the Utilities dropdown in the topbar to switch to Stitch, Split, Watermark, Enhance/Upscaler, Optimizer, Blogger, or Imgur.",
+    keywords: [
+      "utilities",
+      "utilitarios",
+      "stitch",
+      "juntar",
+      "split",
+      "cortar",
+      "fatiar",
+      "watermark",
+      "marca dagua",
+      "enhance",
+      "upscale",
+      "melhorar",
+      "optimizer",
+      "otimizar",
+      "webtoon",
+    ],
+    shotIds: [
+      "topbar-utilities-menu",
+      "mode-enhance-panel",
+    ],
+  },
+  {
+    id: "integrations-and-presets",
+    title: "How to Configure Integrations (Discord RPC, Webhook, Blogger, Imgur) or AIO Presets",
+    summary:
+      "Open Settings -> Integrations for Discord Rich Presence, webhooks, and publishing, or Settings -> Presets to save default AIO model combinations.",
+    keywords: [
+      "integrations",
+      "integracoes",
+      "discord rpc",
+      "rich presence",
+      "webhook",
+      "blogger",
+      "imgur",
+      "mcp",
+      "presets",
+      "predefinicoes",
+    ],
+    shotIds: [
+      "settings-presets",
+      "settings-integrations",
+    ],
+  },
+];
+
+/**
+ * Helper to ensure we are cleanly on the dashboard route with no stray modal.
+ * @param {CaptureContext} ctx
+ */
+async function ensureDashboard(ctx) {
+  const { page } = ctx;
+  const hash = await page.evaluate(() => window.location.hash);
+  if (!hash.startsWith("#/dashboard")) {
+    await page.evaluate(() => {
+      window.location.hash = "/dashboard";
+    });
+    await page.locator('[data-tour="topbar-main-nav"]').waitFor({
+      state: "visible",
+      timeout: 15_000,
+    });
+  }
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(220);
+}
+
+/**
+ * Helper to switch to a topbar primary tab (aio, cleaner, typesetter, translator).
+ * @param {CaptureContext} ctx
+ * @param {string} mode
+ */
+async function switchMainMode(ctx, mode) {
+  await ensureDashboard(ctx);
+  const tab = ctx.page.locator(`button[role="tab"][data-mode="${mode}"]`);
+  await tab.click();
+  await ctx.page.waitForTimeout(350);
+}
+
+/**
+ * Helper to select a utility mode from the topbar Utilities dropdown.
+ * @param {CaptureContext} ctx
+ * @param {string} labelRegex
+ */
+async function switchUtilityMode(ctx, labelRegex) {
+  await ensureDashboard(ctx);
+  await ctx.page.locator('[data-tour="topbar-utils-trigger"]').click();
+  await ctx.page.locator('[data-tour="topbar-utils-panel"]').waitFor({
+    state: "visible",
+    timeout: 5_000,
+  });
+  await ctx.page
+    .locator('[data-tour="topbar-utils-panel"] [role="menuitemradio"]')
+    .filter({ hasText: labelRegex })
+    .first()
+    .click();
+  await ctx.page.waitForTimeout(400);
+}
+
+/**
+ * Helper to open Settings and switch to a specific tab (0..5).
+ * @param {CaptureContext} ctx
+ * @param {number} tabIndex
+ */
+async function openSettingsTab(ctx, tabIndex) {
+  const { page } = ctx;
+  const backBtn = page.locator("button").filter({ hasText: /Back to Dashboard|Voltar/i }).first();
+  if ((await backBtn.count()) === 0) {
+    await page.evaluate(() => {
+      window.location.hash = "/settings";
+    });
+    await backBtn.waitFor({ state: "visible", timeout: 25_000 });
+    await page.waitForTimeout(350);
+  }
+  await page.locator('nav[role="tablist"] button[role="tab"]').nth(tabIndex).click();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(450);
+}
+
+/**
+ * Scrolls the AIO right sidebar down so MODELS & CONFIG sits clearly above
+ * the sticky RUN AIO footer bar, optionally selecting a stage tab (0=Detect,
+ * 1=OCR, 2=Translate, 3=Segment, 4=Clean).
+ * @param {CaptureContext} ctx
+ * @param {number} stageTabIndex
+ */
+async function revealAioModelsSection(ctx, stageTabIndex = 0) {
+  await switchMainMode(ctx, "aio");
+  const rightPanel = ctx.page.locator('[data-tour="dashboard-tools-panel"]');
+  const scrollBox = rightPanel.locator(".custom-scrollbar").first();
+  await scrollBox.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await ctx.page.waitForTimeout(300);
+
+  // Select the requested stage tab inside MODELS & CONFIG if present.
+  const stageTabs = rightPanel.locator(".koma-aio-stage-tabs__bar .koma-aio-stage-tab");
+  if ((await stageTabs.count()) > stageTabIndex) {
+    await stageTabs.nth(stageTabIndex).click();
+    await ctx.page.waitForTimeout(250);
+    await scrollBox.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await ctx.page.waitForTimeout(200);
+  }
+}
+
+/**
+ * Helper to open a Model Manager modal from the AIO right sidebar.
+ * @param {CaptureContext} ctx
+ * @param {"detect" | "ocr" | "translation" | "segment" | "clean"} stage
+ */
+async function openAioModelManager(ctx, stage = "translation") {
+  const tabIndexByStage = {
+    detect: 0,
+    ocr: 1,
+    translation: 2,
+    segment: 3,
+    clean: 4,
+  };
+  await revealAioModelsSection(ctx, tabIndexByStage[stage] ?? 2);
+
+  const rightPanel = ctx.page.locator('[data-tour="dashboard-tools-panel"]');
+  const manageBtn = rightPanel
+    .locator(".koma-stage-config button")
+    .filter({ hasText: /Models|Manage|Modelos|Gerenciar/i })
+    .first();
+  await manageBtn.click();
+  await ctx.page.locator("#mm-title").waitFor({ state: "visible", timeout: 12_000 });
+  await ctx.page.waitForTimeout(450);
+}
+
+/**
+ * Full catalog of KŌMA Studio UI screenshots to capture & crop.
+ */
+export const UI_SHOTS = [
+  // ── 1. OVERVIEW & NAVIGATION ──────────────────────────────────────────────
+  {
+    id: "dashboard-overview",
+    title: "KŌMA Studio Main Workspace Overview",
+    category: "navigation",
+    description:
+      "Full KŌMA Studio dashboard showing the top navigation bar (AIO, Cleaner, Typesetter, Translator, Utilities, Export, User Menu), left page sidebar, center canvas stage, and right tools panel.",
+    keywords: [
+      "dashboard",
+      "overview",
+      "interface",
+      "workspace",
+      "main screen",
+      "tela inicial",
+      "visao geral",
+      "layout",
+    ],
+    relatedFiles: ["packages/interface/src/pages/Dashboard.tsx"],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchMainMode(ctx, "aio");
+    },
+    crop: { mode: "viewport" },
+  },
+  {
+    id: "topbar-navigation",
+    title: "Top Navigation Bar (Modes, Utilities, Info, View & Export)",
+    category: "navigation",
+    description:
+      "Close-up of the topbar showing main production tabs (AIO, Cleaner, Typesetter, Translator), Utilities & Info dropdowns, Zoom, Batch Threads, Paginated/Long-Strip view toggle, Undo/Redo, Export, Shortcuts, and User Menu.",
+    keywords: [
+      "topbar",
+      "navigation",
+      "tabs",
+      "modes",
+      "barra superior",
+      "menu",
+      "aio",
+      "cleaner",
+      "typesetter",
+      "translator",
+      "zoom",
+      "batch threads",
+      "long strip",
+      "paginated",
+    ],
+    relatedFiles: ["packages/interface/src/pages/KomaTopbarNoir.tsx"],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchMainMode(ctx, "aio");
+    },
+    crop: {
+      selector: "header",
+      padding: { top: 0, right: 0, bottom: 24, left: 0 },
+    },
+  },
+  {
+    id: "topbar-utilities-menu",
+    title: "Topbar Utilities Dropdown (Stitch, Split, Watermark, Enhance, Optimizer, Blogger, Imgur)",
+    category: "utilities",
+    description:
+      "The Utilities dropdown open in the topbar, listing Stitch, Split, Watermark, Enhance (Upscaler), Optimizer, Blogger, and Imgur.",
+    keywords: [
+      "utilities",
+      "utilitarios",
+      "stitch",
+      "split",
+      "watermark",
+      "enhance",
+      "upscale",
+      "optimizer",
+      "blogger",
+      "imgur",
+      "menu utilitarios",
+    ],
+    relatedFiles: [
+      "packages/interface/src/pages/koma-topbar/noir/KomaNavGroupDropdownNoir.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await ensureDashboard(ctx);
+      await ctx.page.locator('[data-tour="topbar-utils-trigger"]').click();
+      await ctx.page.locator('[data-tour="topbar-utils-panel"]').waitFor({
+        state: "visible",
+        timeout: 5_000,
+      });
+      await ctx.page.waitForTimeout(300);
+    },
+    crop: {
+      selectors: ['[data-tour="topbar-utils-trigger"]', '[data-tour="topbar-utils-panel"]'],
+      padding: { top: 18, right: 48, bottom: 28, left: 48 },
+      highlight: '[data-tour="topbar-utils-trigger"]',
+    },
+  },
+  {
+    id: "topbar-info-menu",
+    title: "Topbar Info Dropdown (Guides & Resources)",
+    category: "navigation",
+    description:
+      "The Info dropdown in the topbar providing quick access to built-in Guides and Scanlation Resources.",
+    keywords: [
+      "info",
+      "guides",
+      "guias",
+      "resources",
+      "recursos",
+      "tutoriais",
+      "ajuda",
+      "help",
+    ],
+    relatedFiles: [
+      "packages/interface/src/pages/koma-topbar/noir/KomaNavGroupDropdownNoir.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await ensureDashboard(ctx);
+      await ctx.page.locator('[data-tour="topbar-info-trigger"]').click();
+      await ctx.page.locator('[data-tour="topbar-info-panel"]').waitFor({
+        state: "visible",
+        timeout: 5_000,
+      });
+      await ctx.page.waitForTimeout(300);
+    },
+    crop: {
+      selectors: ['[data-tour="topbar-info-trigger"]', '[data-tour="topbar-info-panel"]'],
+      padding: { top: 18, right: 48, bottom: 28, left: 48 },
+      highlight: '[data-tour="topbar-info-trigger"]',
+    },
+  },
+  {
+    id: "topbar-user-menu",
+    title: "Top-Right User Menu (Language, Theme, Settings, Workspace Export/Import, Rankings)",
+    category: "navigation",
+    description:
+      "Top-right user menu open, showing quick Language switcher, Dark/Light theme buttons, Settings/Profile, Export/Import/Close Workspace, Onboarding, Replay Tour, Scanlation Feed, and Model Rankings.",
+    keywords: [
+      "user menu",
+      "profile",
+      "settings",
+      "configuracoes",
+      "language",
+      "idioma",
+      "dark mode",
+      "light mode",
+      "export workspace",
+      "import workspace",
+      "onboarding",
+      "tour",
+      "rankings",
+    ],
+    relatedFiles: [
+      "packages/interface/src/pages/koma-topbar/noir/KomaTopbarUserMenuNoir.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await ensureDashboard(ctx);
+      await ctx.page.locator('[data-tour="topbar-user-trigger"]').click();
+      await ctx.page.locator('[data-tour="topbar-user-panel"]').waitFor({
+        state: "visible",
+        timeout: 5_000,
+      });
+      await ctx.page.waitForTimeout(300);
+    },
+    crop: {
+      selectors: ['[data-tour="topbar-user-trigger"]', '[data-tour="topbar-user-panel"]'],
+      padding: { top: 14, right: 20, bottom: 24, left: 56 },
+      highlight: '[data-tour="topbar-user-trigger"]',
+    },
+  },
+  {
+    id: "topbar-shortcuts-button",
+    title: "Topbar Keyboard Shortcuts Button",
+    category: "shortcuts",
+    description:
+      "Close-up of the top-right topbar controls highlighting the Keyboard Shortcuts button next to Export and User Menu.",
+    keywords: [
+      "shortcuts button",
+      "keyboard icon",
+      "atalhos",
+      "onde ficam os atalhos",
+      "keybinds",
+    ],
+    relatedFiles: ["packages/interface/src/pages/KomaTopbarNoir.tsx"],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await ensureDashboard(ctx);
+    },
+    crop: {
+      selector: 'header button[aria-label*="Shortcut" i], header button[aria-label*="Atalho" i]',
+      padding: { top: 14, right: 160, bottom: 36, left: 220 },
+      highlight: 'header button[aria-label*="Shortcut" i], header button[aria-label*="Atalho" i]',
+    },
+  },
+
+  // ── 2. LEFT SIDEBAR & WORKSPACE ───────────────────────────────────────────
+  {
+    id: "left-sidebar-import",
+    title: "Left Sidebar — Page List, Upload Dropzone & Watch Folder",
+    category: "workspace",
+    description:
+      "Left sidebar showing loaded chapter pages (reorder, rotate, remove, multi-select), the drag-and-drop image/archive upload zone (PNG/JPG/WebP/ZIP/CBZ/PDF), and Watch Folder toggle.",
+    keywords: [
+      "left sidebar",
+      "sidebar esquerda",
+      "upload",
+      "import",
+      "importar",
+      "adicionar imagens",
+      "dropzone",
+      "watch folder",
+      "monitorar pasta",
+      "pages",
+      "paginas",
+      "chapters",
+      "capitulos",
+      "reorder",
+    ],
+    relatedFiles: [
+      "packages/interface/src/components/dashboard/noir/DashboardLeftSidebarNoir.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchMainMode(ctx, "aio");
+    },
+    crop: {
+      selector: '[data-tour="dashboard-sidebar"]',
+      padding: { top: 0, right: 40, bottom: 0, left: 0 },
+      highlight: '[data-tour="dashboard-dropzone"]',
+    },
+  },
+
+  // ── 3. AIO PIPELINE & MODEL MANAGER (STEP-BY-STEP MODEL GUIDE) ────────────
+  {
+    id: "aio-panel-overview",
+    title: "AIO Right Sidebar — Languages, Presets & Pipeline Stages",
+    category: "aio",
+    description:
+      "Full right sidebar in AIO mode showing source/target language selectors, pipeline presets, Auto/Manual mode toggle, stage toggles, and the Run AIO button.",
+    keywords: [
+      "aio",
+      "all in one",
+      "pipeline",
+      "right sidebar",
+      "painel direito",
+      "source language",
+      "target language",
+      "idioma",
+      "run aio",
+      "rodar",
+      "presets",
+    ],
+    relatedFiles: [
+      "packages/interface/src/components/dashboard/WorkflowSidebarPanels.tsx",
+      "packages/interface/src/components/dashboard/noir/DashboardRightSidebarNoir.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchMainMode(ctx, "aio");
+      const scrollBox = ctx.page
+        .locator('[data-tour="dashboard-tools-panel"] .custom-scrollbar')
+        .first();
+      await scrollBox.evaluate((el) => {
+        el.scrollTop = 0;
+      });
+      await ctx.page.waitForTimeout(250);
+    },
+    crop: {
+      selector: '[data-tour="dashboard-tools-panel"]',
+      padding: { top: 0, right: 0, bottom: 0, left: 48 },
+    },
+  },
+  {
+    id: "aio-sidebar-manage-models",
+    title: "Step 1: 'Manage Models' Button in the Right AIO Sidebar",
+    category: "models",
+    description:
+      "Zoomed-in view of the right AIO sidebar around the stage model selector, highlighting the 'Manage Models' button that opens the Model Vault for downloading and configuring AI models.",
+    keywords: [
+      "manage models",
+      "gerenciar modelos",
+      "baixar modelos",
+      "configurar modelos",
+      "download models",
+      "onde baixar",
+      "aonde baixo",
+      "sidebar",
+      "model selector",
+      "aio models",
+    ],
+    relatedFiles: [
+      "packages/interface/src/components/AioStageModelControls/StageModelSelect.tsx",
+      "packages/interface/src/components/AioStageModelControls/TranslationModelControl.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await revealAioModelsSection(ctx, 2);
+    },
+    crop: {
+      selector: '[data-tour="dashboard-tools-panel"] section:has(.koma-stage-config)',
+      padding: { top: 24, right: 16, bottom: 20, left: 56 },
+      highlight:
+        '[data-tour="dashboard-tools-panel"] .koma-stage-config button:has-text("Models"), [data-tour="dashboard-tools-panel"] .koma-stage-config button:has-text("Manage")',
+      highlightFirst: true,
+    },
+  },
+  {
+    id: "model-manager-modal",
+    title: "Step 2: Model Manager (Model Vault) Open",
+    category: "models",
+    description:
+      "The Model Vault modal open showing installed count, Benchmark Explorer button, hardware compatibility bar, source/language/status filters, local model cards, and bottom disk space + storage folder bar.",
+    keywords: [
+      "model manager",
+      "model vault",
+      "gerenciador de modelos",
+      "baixar modelos",
+      "instalar modelos",
+      "hardware compatibility",
+      "filters",
+      "install all",
+      "check updates",
+      "benchmarks",
+    ],
+    relatedFiles: [
+      "packages/interface/src/components/ModelManagerModal/noir/ModelManagerModalNoir.tsx",
+      "packages/interface/src/components/ModelManagerModal/noir/ModelManagerHeaderNoir.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await openAioModelManager(ctx, "translation");
+    },
+    crop: {
+      selector: '[role="dialog"] > div',
+      padding: { top: 18, right: 24, bottom: 18, left: 24 },
+    },
+  },
+  {
+    id: "model-card-install",
+    title: "Step 3: Model Card & 'Install' Button",
+    category: "models",
+    description:
+      "Close-up of an uninstalled AI model card inside the Model Vault showing model name, stage, GPU/CPU tag, file size, hardware fit, and the highlighted crimson 'Install' button.",
+    keywords: [
+      "install model",
+      "instalar modelo",
+      "baixar modelo",
+      "download button",
+      "botao instalar",
+      "model card",
+      "card do modelo",
+      "vram",
+      "recommended",
+    ],
+    relatedFiles: [
+      "packages/interface/src/components/ModelManagerModal/noir/ModelCardNoir.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await openAioModelManager(ctx, "translation");
+      const card = ctx.page
+        .locator('[role="dialog"] article[data-install-status="not_installed"]')
+        .first();
+      await card.scrollIntoViewIfNeeded();
+      await ctx.page.waitForTimeout(300);
+    },
+    crop: {
+      selector: '[role="dialog"] article[data-install-status="not_installed"]',
+      index: 0,
+      padding: { top: 28, right: 32, bottom: 28, left: 32 },
+      highlight:
+        '[role="dialog"] article[data-install-status="not_installed"] footer button:has-text("Install")',
+      highlightFirst: true,
+    },
+  },
+  {
+    id: "model-card-installed-select",
+    title: "Installed Model Card — 'Use / Active' & 'Remove' Controls",
+    category: "models",
+    description:
+      "Close-up of an already-installed model card inside the Model Vault highlighting the 'Use / Active' selection button and the 'Remove' (uninstall) button.",
+    keywords: [
+      "select model",
+      "selecionar modelo",
+      "ativar modelo",
+      "uninstall",
+      "desinstalar",
+      "remover modelo",
+      "installed model",
+    ],
+    relatedFiles: [
+      "packages/interface/src/components/ModelManagerModal/noir/ModelCardNoir.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await openAioModelManager(ctx, "detect");
+      const card = ctx.page
+        .locator(
+          '[role="dialog"] article[data-install-status="installed"], [role="dialog"] article[data-install-status="update_available"]',
+        )
+        .first();
+      await card.scrollIntoViewIfNeeded();
+      await ctx.page.waitForTimeout(300);
+    },
+    crop: {
+      selector:
+        '[role="dialog"] article[data-install-status="installed"], [role="dialog"] article[data-install-status="update_available"]',
+      index: 0,
+      padding: { top: 28, right: 32, bottom: 28, left: 32 },
+      highlight:
+        '[role="dialog"] article[data-install-status="installed"] footer button, [role="dialog"] article[data-install-status="update_available"] footer button',
+      highlightFirst: true,
+    },
+  },
+  {
+    id: "model-manager-storage-folder",
+    title: "Model Vault Footer — Disk Space & Custom Storage Folder ('Change Folder')",
+    category: "models",
+    description:
+      "Close-up of the Model Manager footer highlighting free disk space, installed model count, current Model Vault folder path, and the 'Change' / 'Reset' / 'Open Folder' buttons plus 'Check Updates' and 'Install All'.",
+    keywords: [
+      "storage folder",
+      "change folder",
+      "mudar pasta",
+      "pasta dos modelos",
+      "diretorio",
+      "disk space",
+      "espaco em disco",
+      "model vault path",
+      "open folder",
+      "abrir pasta",
+      "install all",
+    ],
+    relatedFiles: [
+      "packages/interface/src/components/ModelManagerModal/noir/DiskSpaceIndicatorNoir.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await openAioModelManager(ctx, "detect");
+    },
+    crop: {
+      selector: '[role="dialog"] > div > footer',
+      padding: { top: 24, right: 16, bottom: 16, left: 16 },
+      highlight:
+        '[role="dialog"] > div > footer button:has-text("Change"), [role="dialog"] > div > footer button:has-text("Alterar")',
+      highlightFirst: true,
+    },
+  },
+  {
+    id: "model-manager-cloud-providers",
+    title: "Model Manager — Cloud / Free API Providers & Custom LLM Profiles",
+    category: "models",
+    description:
+      "Cloud Models section inside the Translation / OCR Model Manager showing Free Cloud Providers (BYOK API keys such as Gemini, Groq, OpenRouter) and the 'Add Custom' OpenAI-compatible LLM profile button.",
+    keywords: [
+      "cloud models",
+      "cloud providers",
+      "free providers",
+      "api key",
+      "chave api",
+      "byok",
+      "gemini",
+      "groq",
+      "openrouter",
+      "ollama",
+      "custom llm",
+      "provedor gratuito",
+    ],
+    relatedFiles: [
+      "packages/interface/src/components/ModelManagerModal/noir/ModelManagerModalNoir.tsx",
+      "packages/interface/src/components/dashboard/FreeProviderManagerSection.tsx",
+      "packages/interface/src/components/dashboard/CustomLlmProfilesManagerSection.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await openAioModelManager(ctx, "translation");
+      // Click the Cloud filter tab if available so Cloud Providers are right at the top.
+      const cloudBtn = ctx.page
+        .locator('[role="dialog"] button')
+        .filter({ hasText: /^Cloud$/i })
+        .first();
+      if ((await cloudBtn.count()) > 0) {
+        await cloudBtn.click();
+        await ctx.page.waitForTimeout(300);
+      }
+    },
+    crop: {
+      selector: '[role="dialog"] > div',
+      padding: { top: 16, right: 20, bottom: 16, left: 20 },
+      highlight: '[role="dialog"] button:has-text("Custom"), [role="dialog"] button:has-text("Add")',
+      highlightFirst: true,
+    },
+  },
+
+  // ── 4. PRODUCTION MODES (CLEANER, TYPESETTER, TRANSLATOR) ─────────────────
+  {
+    id: "mode-cleaner-panel",
+    title: "Cleaner Mode — AI Inpainting & Manual Brush / Mask Tools",
+    category: "cleaner",
+    description:
+      "Cleaner mode right sidebar showing AI inpainting model controls, mask/brush size, healing/redraw tools, and Clean controls.",
+    keywords: [
+      "cleaner",
+      "clean",
+      "limpar",
+      "limpeza",
+      "inpainting",
+      "lama",
+      "brush",
+      "pincel",
+      "mask",
+      "mascara",
+      "redraw",
+    ],
+    relatedFiles: [
+      "packages/interface/src/components/dashboard/CleanerToolsPanel.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchMainMode(ctx, "cleaner");
+    },
+    crop: {
+      selector: '[data-tour="dashboard-tools-panel"]',
+      padding: { top: 56, right: 0, bottom: 0, left: 80 },
+    },
+  },
+  {
+    id: "mode-typesetter-panel",
+    title: "Typesetter Mode — Fonts, Auto-Fit, Outline, Shadow & Effects",
+    category: "typesetter",
+    description:
+      "Typesetter mode right sidebar showing typography presets, font family, font size / auto-fit, color & gradient fills, outline, shadow, orientation, and text effects.",
+    keywords: [
+      "typesetter",
+      "typeset",
+      "tipografia",
+      "font",
+      "fonte",
+      "outline",
+      "contorno",
+      "shadow",
+      "sombra",
+      "effects",
+      "efeitos",
+      "vertical text",
+      "auto fit",
+    ],
+    relatedFiles: [
+      "packages/interface/src/components/dashboard/TypesetterToolsPanel.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchMainMode(ctx, "typesetter");
+    },
+    crop: {
+      selector: '[data-tour="dashboard-tools-panel"]',
+      padding: { top: 56, right: 0, bottom: 0, left: 80 },
+    },
+  },
+  {
+    id: "mode-translator-panel",
+    title: "Translator Mode — Languages, Model Selection & Visual/Text Toggle",
+    category: "translator",
+    description:
+      "Translator mode right sidebar showing Visual vs Text workspace toggle, source/target languages, translation model/provider picker, SFX/glossary options, and translate actions.",
+    keywords: [
+      "translator",
+      "tradutor",
+      "traduzir",
+      "translation",
+      "traducao",
+      "text mode",
+      "visual mode",
+      "glossary",
+      "glossario",
+      "sfx",
+    ],
+    relatedFiles: [
+      "packages/interface/src/components/dashboard/TranslatorToolsPanel.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchMainMode(ctx, "translator");
+    },
+    crop: {
+      selector: '[data-tour="dashboard-tools-panel"]',
+      padding: { top: 56, right: 0, bottom: 0, left: 80 },
+    },
+  },
+
+  // ── 5. EXPORT & DOWNLOAD ──────────────────────────────────────────────────
+  {
+    id: "topbar-export-button",
+    title: "Step 1: Topbar Export / Download Button",
+    category: "export",
+    description:
+      "Close-up of the topbar highlighting the crimson Export / Download button.",
+    keywords: [
+      "export button",
+      "download button",
+      "botao exportar",
+      "onde exportar",
+      "salvar paginas",
+    ],
+    relatedFiles: [
+      "packages/interface/src/pages/koma-topbar/noir/KomaTopbarDownloadMenuNoir.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchMainMode(ctx, "aio");
+    },
+    crop: {
+      selector: '[data-tour="topbar-download-trigger"]',
+      padding: { top: 14, right: 180, bottom: 40, left: 220 },
+      highlight: '[data-tour="topbar-download-trigger"]',
+    },
+  },
+  {
+    id: "topbar-download-menu",
+    title: "Step 2: Export Menu — Image Format, Quality, Naming Pattern & Archive (ZIP/CBZ/CB7/PDF)",
+    category: "export",
+    description:
+      "Export dropdown open showing Quick Export presets, image format (PNG/JPEG/WebP), quality, bundle format (PDF/CBZ/CB7/ZIP), file naming pattern, AIO text/inpainted inclusions, and Download Package button.",
+    keywords: [
+      "export menu",
+      "exportar",
+      "download",
+      "png",
+      "jpeg",
+      "webp",
+      "pdf",
+      "cbz",
+      "cb7",
+      "zip",
+      "naming pattern",
+      "padrao de nome",
+      "inpainted",
+      "text only",
+    ],
+    relatedFiles: [
+      "packages/interface/src/pages/koma-topbar/noir/KomaTopbarDownloadMenuNoir.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchMainMode(ctx, "aio");
+      const trigger = ctx.page.locator('[data-tour="topbar-download-trigger"]');
+      const disabled = await trigger.isDisabled();
+      if (!disabled) {
+        await trigger.click();
+        await ctx.page.locator('[data-tour="topbar-download-panel"]').waitFor({
+          state: "visible",
+          timeout: 5_000,
+        });
+        await ctx.page.waitForTimeout(300);
+      }
+    },
+    crop: {
+      selectors: [
+        '[data-tour="topbar-download-trigger"]',
+        '[data-tour="topbar-download-panel"]',
+      ],
+      padding: { top: 14, right: 32, bottom: 24, left: 48 },
+      highlight: '[data-tour="topbar-download-trigger"]',
+    },
+  },
+  {
+    id: "topbar-download-psd",
+    title: "Export Menu — Layered PSD Export Options",
+    category: "export",
+    description:
+      "Lower section of the Export menu scrolled to show PSD Export settings: compression (RLE/ZIP/Raw), DPI, OCR overlay, individual crops, raw/translated text layers, Photoshop text layers, and metadata JSON.",
+    keywords: [
+      "psd",
+      "photoshop",
+      "export psd",
+      "exportar psd",
+      "camadas",
+      "layers",
+      "dpi",
+      "photoshop text layers",
+    ],
+    relatedFiles: [
+      "packages/interface/src/pages/koma-topbar/noir/KomaTopbarDownloadMenuPsdSectionNoir.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchMainMode(ctx, "aio");
+      const trigger = ctx.page.locator('[data-tour="topbar-download-trigger"]');
+      if (!(await trigger.isDisabled())) {
+        await trigger.click();
+        const panel = ctx.page.locator('[data-tour="topbar-download-panel"]');
+        await panel.waitFor({ state: "visible", timeout: 5_000 });
+        const scroll = panel.locator(".koma-noir-scrollbar").first();
+        await scroll.evaluate((el) => {
+          el.scrollTop = el.scrollHeight;
+        });
+        await ctx.page.waitForTimeout(300);
+      }
+    },
+    crop: {
+      selector: '[data-tour="topbar-download-panel"]',
+      padding: { top: 16, right: 24, bottom: 20, left: 24 },
+    },
+  },
+
+  // ── 6. UTILITIES MODES ────────────────────────────────────────────────────
+  {
+    id: "mode-stitch-panel",
+    title: "Stitch Utility — Long-Strip / Webtoon Image Stitcher",
+    category: "utilities",
+    description:
+      "Stitch tool panel in the right sidebar for combining multiple vertical webtoon/manhwa strips into continuous images.",
+    keywords: [
+      "stitch",
+      "juntar",
+      "unir",
+      "long strip",
+      "webtoon",
+      "manhwa",
+      "vertical",
+    ],
+    relatedFiles: [
+      "packages/interface/src/components/dashboard/WorkflowSidebarPanels.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchUtilityMode(ctx, /Stitch|Juntar|Costurar/i);
+    },
+    crop: {
+      selector: '[data-tour="dashboard-tools-panel"]',
+      padding: { top: 56, right: 0, bottom: 0, left: 80 },
+    },
+  },
+  {
+    id: "mode-split-panel",
+    title: "Split Utility — Smart Webtoon / Tall Page Splitter",
+    category: "utilities",
+    description:
+      "Split tool panel in the right sidebar for slicing tall webtoon strips into clean pages with smart gutter detection.",
+    keywords: [
+      "split",
+      "cortar",
+      "fatiar",
+      "dividir",
+      "webtoon",
+      "gutter",
+      "slice",
+    ],
+    relatedFiles: [
+      "packages/interface/src/components/dashboard/WorkflowSidebarPanels.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchUtilityMode(ctx, /Split|Dividir|Cortar/i);
+    },
+    crop: {
+      selector: '[data-tour="dashboard-tools-panel"]',
+      padding: { top: 56, right: 0, bottom: 0, left: 80 },
+    },
+  },
+  {
+    id: "mode-watermark-panel",
+    title: "Watermark Utility — Text & Image Watermarking",
+    category: "utilities",
+    description:
+      "Watermark tool panel in the right sidebar for stamping scanlation group logos or text watermarks across pages.",
+    keywords: [
+      "watermark",
+      "marca dagua",
+      "logo",
+      "carimbo",
+      "stamp",
+    ],
+    relatedFiles: [
+      "packages/interface/src/components/dashboard/WorkflowSidebarPanels.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchUtilityMode(ctx, /Watermark|Marca/i);
+    },
+    crop: {
+      selector: '[data-tour="dashboard-tools-panel"]',
+      padding: { top: 56, right: 0, bottom: 0, left: 80 },
+    },
+  },
+  {
+    id: "mode-enhance-panel",
+    title: "Enhance Utility — AI Upscaler & Image Restoration",
+    category: "utilities",
+    description:
+      "Enhance tool panel in the right sidebar showing AI upscaling models, Enhance Model Manager trigger, scale factor, and denoise/sharpen options.",
+    keywords: [
+      "enhance",
+      "upscale",
+      "upscaler",
+      "melhorar",
+      "qualidade",
+      "resolucao",
+      "esrgan",
+      "real-esrgan",
+      "waifu2x",
+    ],
+    relatedFiles: [
+      "packages/interface/src/components/dashboard/EnhanceToolsPanel.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchUtilityMode(ctx, /Enhance|Melhorar|Aprimorar/i);
+    },
+    crop: {
+      selector: '[data-tour="dashboard-tools-panel"]',
+      padding: { top: 56, right: 0, bottom: 0, left: 80 },
+    },
+  },
+  {
+    id: "mode-optimizer-panel",
+    title: "Optimizer Utility — Batch Image Compression & Format Conversion",
+    category: "utilities",
+    description:
+      "Optimizer tool panel in the right sidebar for compressing and converting pages to WebP/JPEG/PNG with target file size or quality.",
+    keywords: [
+      "optimizer",
+      "otimizar",
+      "compress",
+      "comprimir",
+      "tamanho",
+      "webp",
+      "reduce size",
+    ],
+    relatedFiles: [
+      "packages/interface/src/components/dashboard/WorkflowSidebarPanels.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchUtilityMode(ctx, /Optim|Otimiz/i);
+    },
+    crop: {
+      selector: '[data-tour="dashboard-tools-panel"]',
+      padding: { top: 56, right: 0, bottom: 0, left: 80 },
+    },
+  },
+
+  // ── 7. SETTINGS (ALL 6 TABS) ──────────────────────────────────────────────
+  {
+    id: "settings-nav-tabs",
+    title: "Settings Navigation Sidebar (General, Presets, Typographer, Integrations, Runtime, Performance)",
+    category: "settings",
+    description:
+      "Settings page header and vertical tab bar showing all 6 configuration sections: 01 General, 02 Presets, 03 Typographer, 04 Integrations, 05 Runtime, and 06 Performance.",
+    keywords: [
+      "settings",
+      "configuracoes",
+      "preferencias",
+      "tabs",
+      "abas",
+      "general",
+      "presets",
+      "typographer",
+      "integrations",
+      "runtime",
+      "performance",
+    ],
+    relatedFiles: [
+      "packages/interface/src/pages/settings/noir/SettingsPageShellNoir.tsx",
+    ],
+    needsSamplePages: false,
+    setup: async (ctx) => {
+      await openSettingsTab(ctx, 0);
+    },
+    crop: {
+      selector: 'nav[role="tablist"]',
+      padding: { top: 36, right: 120, bottom: 36, left: 36 },
+    },
+  },
+  {
+    id: "settings-general-appearance",
+    title: "Settings -> General (Language, Theme Classic/Noir, Accent Color, UI Scale)",
+    category: "settings",
+    description:
+      "Settings General tab scrolled to Language, Theme family (Noir / Classic), Dark/Light mode, Noir Accent color picker, UI Scale, Tool Tips, and Reset Local Settings.",
+    keywords: [
+      "settings general",
+      "language",
+      "idioma",
+      "theme",
+      "tema",
+      "noir",
+      "classic",
+      "accent",
+      "cor",
+      "ui scale",
+      "escala",
+      "tool tips",
+      "reset settings",
+      "backups",
+    ],
+    relatedFiles: [
+      "packages/interface/src/pages/settings/noir/SettingsGeneralTabNoir.tsx",
+      "packages/interface/src/pages/settings/noir/NoirAccentSectionNoir.tsx",
+    ],
+    needsSamplePages: false,
+    setup: async (ctx) => {
+      await openSettingsTab(ctx, 0);
+      await ctx.page.evaluate(() => window.scrollTo(0, 480));
+      await ctx.page.waitForTimeout(300);
+    },
+    crop: { mode: "viewport" },
+  },
+  {
+    id: "settings-presets",
+    title: "Settings -> Presets (AIO Pipeline Model Presets by Language)",
+    category: "settings",
+    description:
+      "Settings Presets tab for creating, editing, and activating AIO pipeline presets that bind Detect, OCR, Translate, Segment, and Clean models per source language.",
+    keywords: [
+      "presets",
+      "predefinicoes",
+      "aio presets",
+      "default models",
+      "modelos padrao",
+      "salvar configuracao",
+    ],
+    relatedFiles: [
+      "packages/interface/src/pages/settings/noir/SettingsPresetsTabNoir.tsx",
+    ],
+    needsSamplePages: false,
+    setup: async (ctx) => {
+      await openSettingsTab(ctx, 1);
+    },
+    crop: { mode: "viewport" },
+  },
+  {
+    id: "settings-typographer",
+    title: "Settings -> Typographer (Fonts, Typography Presets & Render Modes)",
+    category: "settings",
+    description:
+      "Settings Typographer tab for importing custom fonts (.ttf/.otf), managing saved Typography Presets, and customizing auto Render Mode styles.",
+    keywords: [
+      "typographer",
+      "tipografia",
+      "custom fonts",
+      "importar fonte",
+      "adicionar fonte",
+      "ttf",
+      "otf",
+      "render mode",
+      "typography presets",
+    ],
+    relatedFiles: [
+      "packages/interface/src/pages/settings/noir/SettingsTypographerTabNoir.tsx",
+    ],
+    needsSamplePages: false,
+    setup: async (ctx) => {
+      await openSettingsTab(ctx, 2);
+    },
+    crop: { mode: "viewport" },
+  },
+  {
+    id: "settings-integrations",
+    title: "Settings -> Integrations (Discord RPC, Webhook, Blogger, Imgur, MCP)",
+    category: "settings",
+    description:
+      "Settings Integrations tab for configuring Discord Rich Presence, Discord Webhooks, Blogger/Imgur publishing credentials, and external integrations.",
+    keywords: [
+      "integrations",
+      "integracoes",
+      "discord rpc",
+      "rich presence",
+      "webhook",
+      "blogger",
+      "imgur",
+      "mcp",
+    ],
+    relatedFiles: [
+      "packages/interface/src/pages/settings/noir/SettingsIntegrationsTabNoir.tsx",
+    ],
+    needsSamplePages: false,
+    setup: async (ctx) => {
+      await openSettingsTab(ctx, 3);
+    },
+    crop: { mode: "viewport" },
+  },
+  {
+    id: "settings-runtime",
+    title: "Settings -> Runtime (App Updates, Stable/Beta Channel & Python AI Engine)",
+    category: "settings",
+    description:
+      "Settings Runtime tab showing App Updates (Check Now, Stable vs Beta channel) and the local Python AI Runtime Engine profile installer (NVIDIA CUDA, DirectML, CPU).",
+    keywords: [
+      "runtime",
+      "updates",
+      "atualizacao",
+      "atualizar",
+      "check for updates",
+      "beta",
+      "stable",
+      "python",
+      "sidecar",
+      "cuda",
+      "directml",
+      "gpu",
+      "engine",
+    ],
+    relatedFiles: [
+      "packages/interface/src/pages/settings/noir/SettingsRuntimeTabNoir.tsx",
+      "packages/interface/src/components/runtime/RuntimeProfileSection.tsx",
+    ],
+    needsSamplePages: false,
+    setup: async (ctx) => {
+      await openSettingsTab(ctx, 4);
+    },
+    crop: { mode: "viewport" },
+  },
+  {
+    id: "settings-performance",
+    title: "Settings -> Performance (CPU Threads, VRAM / Working Resolution, Cache & Calibration)",
+    category: "settings",
+    description:
+      "Settings Performance tab for tuning sidecar CPU threads, idle engine timeout, working resolution megapixels, hardware calibration, and clearing local caches.",
+    keywords: [
+      "performance",
+      "desempenho",
+      "threads",
+      "vram",
+      "working resolution",
+      "cache",
+      "limpar cache",
+      "idle timeout",
+      "calibration",
+      "slow",
+      "lento",
+      "gpu",
+    ],
+    relatedFiles: [
+      "packages/interface/src/pages/settings/noir/SettingsPerformanceTabNoir.tsx",
+      "packages/interface/src/pages/settings/noir/SettingsCacheSectionNoir.tsx",
+    ],
+    needsSamplePages: false,
+    setup: async (ctx) => {
+      await openSettingsTab(ctx, 5);
+    },
+    crop: { mode: "viewport" },
+  },
+
+  // ── 8. MODALS, SHORTCUTS & RANKINGS ───────────────────────────────────────
+  {
+    id: "shortcut-center-modal",
+    title: "Keyboard Shortcuts Center Modal",
+    category: "shortcuts",
+    description:
+      "Shortcut Center modal showing searchable keyboard shortcuts across workspace, canvas, tools, and modes with custom rebinding and reset controls.",
+    keywords: [
+      "shortcut center",
+      "keyboard shortcuts",
+      "atalhos",
+      "hotkeys",
+      "rebind",
+      "remapeamento",
+      "teclado",
+    ],
+    relatedFiles: [
+      "packages/interface/src/components/ShortcutCenterModalNoir.tsx",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await ensureDashboard(ctx);
+      await ctx.page
+        .locator('header button[aria-label*="Shortcut" i], header button[aria-label*="Atalho" i]')
+        .first()
+        .click();
+      await ctx.page.locator('[role="dialog"]').waitFor({
+        state: "visible",
+        timeout: 8_000,
+      });
+      await ctx.page.waitForTimeout(350);
+    },
+    crop: {
+      selector: '[role="dialog"] > div',
+      padding: { top: 20, right: 24, bottom: 20, left: 24 },
+    },
+  },
+  {
+    id: "command-palette-modal",
+    title: "Command Palette (Ctrl+K)",
+    category: "shortcuts",
+    description:
+      "Quick Command Palette modal opened with Ctrl+K for jumping to modes, settings, actions, and workspace commands from the keyboard.",
+    keywords: [
+      "command palette",
+      "ctrl+k",
+      "paleta de comandos",
+      "quick search",
+      "busca rapida",
+    ],
+    relatedFiles: ["packages/interface/src/components/CommandPaletteNoir.tsx"],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await ensureDashboard(ctx);
+      await ctx.page.keyboard.press("Control+k");
+      await ctx.page.waitForTimeout(350);
+    },
+    crop: {
+      selector: '[role="dialog"] > div, [data-command-palette]',
+      padding: { top: 24, right: 32, bottom: 24, left: 32 },
+    },
+  },
+  {
+    id: "onboarding-modal",
+    title: "Studio Setup / Onboarding Wizard (Style, Tiers, Models, Stages, Tools)",
+    category: "onboarding",
+    description:
+      "The 7-step Studio Setup wizard for first-time configuration of Visual Style (Classic/Noir), Accent Color, Color Mode, Interface Language, Hardware Tiers, and Recommended Models.",
+    keywords: [
+      "onboarding",
+      "studio setup",
+      "wizard",
+      "first run",
+      "configuracao inicial",
+      "guia inicial",
+      "setup",
+    ],
+    relatedFiles: [
+      "packages/interface/src/components/onboarding/OnboardingModal.tsx",
+    ],
+    needsSamplePages: false,
+    setup: async (ctx) => {
+      await ensureDashboard(ctx);
+      await ctx.page.locator('[data-tour="topbar-user-trigger"]').click();
+      await ctx.page.locator('[data-tour="topbar-user-onboarding"]').waitFor({
+        state: "visible",
+        timeout: 5_000,
+      });
+      await ctx.page.locator('[data-tour="topbar-user-onboarding"]').click();
+      await ctx.page.locator('[role="dialog"]').waitFor({
+        state: "visible",
+        timeout: 8_000,
+      });
+      await ctx.page.waitForTimeout(450);
+    },
+    crop: {
+      selector: '[role="dialog"]',
+      padding: { top: 18, right: 24, bottom: 18, left: 24 },
+    },
+  },
+  {
+    id: "model-rankings-page",
+    title: "Model Rankings & Quality Benchmarks Page",
+    category: "models",
+    description:
+      "Model Rankings page comparing detection, OCR, translation, segmentation, and cleaning models across languages, quality scores, and latency.",
+    keywords: [
+      "rankings",
+      "model rankings",
+      "benchmark",
+      "benchmarks",
+      "qual melhor modelo",
+      "best model",
+      "comparacao",
+      "compare models",
+    ],
+    relatedFiles: ["packages/interface/src/pages/ModelRankings.tsx"],
+    needsSamplePages: false,
+    setup: async (ctx) => {
+      await ctx.page.evaluate(() => {
+        window.location.hash = "/model-rankings";
+      });
+      await ctx.page.waitForTimeout(600);
+    },
+    crop: { mode: "viewport" },
+  },
+];

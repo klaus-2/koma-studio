@@ -1,3 +1,4 @@
+pub mod admin_commands;
 pub mod commands;
 pub mod formatting;
 pub mod handler;
@@ -18,6 +19,7 @@ use crate::config::AppConfig;
 use crate::github::GitHubClient;
 use crate::moderation::Moderator;
 use crate::rag::RagStore;
+use crate::ui_atlas::UiAtlas;
 
 const MAX_MEMORY_CHANNELS: usize = 256;
 
@@ -27,6 +29,7 @@ pub struct BotState {
     pub rag: Arc<RagStore>,
     pub github: Arc<GitHubClient>,
     pub moderator: Arc<Moderator>,
+    pub ui_atlas: Arc<UiAtlas>,
     pub started_at: Instant,
     pub channel_memory: Mutex<HashMap<u64, VecDeque<ChatMessage>>>,
     pub user_cooldowns: Mutex<HashMap<u64, Instant>>,
@@ -43,6 +46,7 @@ impl BotState {
         rag: Arc<RagStore>,
         github: Arc<GitHubClient>,
         moderator: Arc<Moderator>,
+        ui_atlas: Arc<UiAtlas>,
     ) -> Self {
         Self {
             config,
@@ -50,6 +54,7 @@ impl BotState {
             rag,
             github,
             moderator,
+            ui_atlas,
             started_at: Instant::now(),
             channel_memory: Mutex::new(HashMap::new()),
             user_cooldowns: Mutex::new(HashMap::new()),

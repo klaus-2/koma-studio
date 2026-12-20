@@ -295,10 +295,26 @@ impl EventHandler for Handler {
         .await;
         drop(typing);
 
-        let reply_chunks =
-            compose_discord_reply(&result.answer, &result.citations, &result.web_sources);
+        let reply_chunks = compose_discord_reply(
+            &result.answer,
+            &result.citations,
+            &result.web_sources,
+            &result.ui_screenshots,
+        );
 
-        let mut audio_attachment: Option<CreateAttachment> = None;
+        let mut attachments: Vec<CreateAttachment> = result
+            .ui_screenshots
+            .iter()
+            .enumerate()
+            .map(|(idx, shot)| {
+                CreateAttachment::bytes(
+                    shot.bytes.clone(),
+                    format!("{:02}-{}.png", idx + 1, shot.shot.id),
+                )
+                .description(truncate_chars(&shot.caption, 200))
+            })
+            .collect();
+
         if result.wants_audio
             && self.state.config.ai_tts_enabled
             && self.state.ai.tts_likely_available()
@@ -312,7 +328,7 @@ impl EventHandler for Handler {
                     .await
                 {
                     Ok(audio) => {
-                        audio_attachment = Some(CreateAttachment::bytes(
+                        attachments.push(CreateAttachment::bytes(
                             audio.bytes,
                             format!("koma-reply.{}", audio.file_ext),
                         ));
@@ -371,7 +387,7 @@ impl EventHandler for Handler {
                     for (idx, chunk) in reply_chunks.iter().enumerate() {
                         let mut m = CreateMessage::new().content(chunk);
                         if idx + 1 == reply_chunks.len() {
-                            if let Some(att) = audio_attachment.take() {
+                            for att in attachments.drain(..) {
                                 m = m.add_file(att);
                             }
                         }
@@ -384,14 +400,14 @@ impl EventHandler for Handler {
                 }
                 Err(err) => {
                     warn!("could not create support thread (falling back to reply): {err}");
-                    if !send_reply_chunks(&ctx, &msg, &reply_chunks, audio_attachment).await {
+                    if !send_reply_chunks(&ctx, &msg, &reply_chunks, attachments).await {
                         return;
                     }
                     msg.channel_id
                 }
             }
         } else {
-            if !send_reply_chunks(&ctx, &msg, &reply_chunks, audio_attachment).await {
+            if !send_reply_chunks(&ctx, &msg, &reply_chunks, attachments).await {
                 return;
             }
             msg.channel_id
@@ -464,7 +480,7 @@ async fn send_reply_chunks(
     ctx: &Context,
     msg: &Message,
     chunks: &[String],
-    mut audio_attachment: Option<CreateAttachment>,
+    mut attachments: Vec<CreateAttachment>,
 ) -> bool {
     for (idx, chunk) in chunks.iter().enumerate() {
         let mut m = CreateMessage::new().content(chunk);
@@ -472,7 +488,7 @@ async fn send_reply_chunks(
             m = m.reference_message(msg);
         }
         if idx + 1 == chunks.len() {
-            if let Some(att) = audio_attachment.take() {
+            for att in attachments.drain(..) {
                 m = m.add_file(att);
             }
         }

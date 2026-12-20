@@ -45,7 +45,8 @@
     "release:engine": "node scripts/release/build-engine-base.mjs",
     "release:delta": "node scripts/release/build-delta.mjs",
     "release:sign-publish": "node scripts/release/sign-and-publish.mjs",
-    "release:verify": "node scripts/release/verify-release.mjs"
+    "release:verify": "node scripts/release/verify-release.mjs",
+    "ui-atlas:capture": "node scripts/ui-atlas/capture-ui-atlas.mjs"
   },
   "devDependencies": {
     "@types/react": "^19",

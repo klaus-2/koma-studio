@@ -34,6 +34,10 @@ pub struct AppConfig {
     pub rag_chunk_overlap: usize,
     pub rag_sync_interval_secs: u64,
 
+    pub ui_atlas_dir: PathBuf,
+    pub ui_atlas_enabled: bool,
+    pub ui_atlas_max_images: usize,
+
     pub github_token: Option<String>,
     pub github_owner: String,
     pub github_repo: String,
@@ -74,6 +78,22 @@ impl AppConfig {
         let rag_db_path = PathBuf::from(
             env::var("RAG_DB_PATH").unwrap_or_else(|_| "./data/koma-rag.sqlite".to_string()),
         );
+
+        let ui_atlas_dir = match env::var("UI_ATLAS_DIR")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+        {
+            Some(custom) => PathBuf::from(custom),
+            None => {
+                let repo_atlas = repo_root.join("apps/discord-support-bot/ui-atlas");
+                if repo_atlas.join("manifest.json").exists() {
+                    repo_atlas
+                } else {
+                    PathBuf::from("./ui-atlas")
+                }
+            }
+        };
 
         Ok(Self {
             discord_token: discord_token.trim().to_string(),
@@ -125,6 +145,10 @@ impl AppConfig {
             rag_chunk_lines: parse_usize("RAG_CHUNK_LINES", 85).max(20),
             rag_chunk_overlap: parse_usize("RAG_CHUNK_OVERLAP", 15).min(40),
             rag_sync_interval_secs: parse_u64("RAG_SYNC_INTERVAL_SECS", 1800),
+
+            ui_atlas_dir,
+            ui_atlas_enabled: parse_bool("UI_ATLAS_ENABLED", true),
+            ui_atlas_max_images: parse_usize("UI_ATLAS_MAX_IMAGES", 4).clamp(1, 6),
 
             github_token: env::var("GITHUB_TOKEN")
                 .ok()

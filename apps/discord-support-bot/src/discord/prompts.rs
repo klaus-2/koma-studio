@@ -17,6 +17,7 @@ pub fn build_agent_system_prompt(
     extra_context: Option<&str>,
     web_context: Option<&str>,
     intent_hint: Option<&str>,
+    ui_atlas_context: Option<&str>,
 ) -> String {
     let context_block = if initial_chunks.is_empty() {
         "No initial RAG snippets matched directly — use your repository tools (`get_release_info`, `grep_repo`, `list_files`, `search_codebase`, `read_file_lines`) to investigate before answering."
@@ -63,6 +64,10 @@ pub fn build_agent_system_prompt(
         .map(|h| format!("\n\n## Turn Routing Hint\n{h}"))
         .unwrap_or_default();
 
+    let ui_atlas_block = ui_atlas_context
+        .map(|u| format!("\n\n## KŌMA Studio UI Visual Atlas (Step-by-Step Screenshots)\n{u}"))
+        .unwrap_or_default();
+
     format!(
         "You are **KŌMA Assistant**, the senior technical support engineer for **KŌMA Studio** (a desktop manga/webtoon scanlation & typesetting workstation built with Tauri v2/Rust, React/TypeScript, and a Python AI sidecar).\n\n\
         ## Core Rules\n\
@@ -76,13 +81,17 @@ pub fn build_agent_system_prompt(
            - NEVER use Markdown tables (`|---|---|`), horizontal rules (`---`), HTML tags, or `![alt](url)`.\n\
            - Do NOT write a `Sources:` footer manually — the bot automatically appends `-# Sources: ...` from your verified citations.\n\
            - Keep answers crisp, scannable, and ideally under 1,500 characters unless debugging logs.\n\
-        6. **Proactive GitHub Issue / PR Guidance:**\n\
+        6. **Step-by-Step Visual UI Guidance (Screenshots):**\n\
+           - Whenever the user asks *where* a button/setting/feature is located or *how* to perform a UI workflow (e.g., downloading models, changing storage folder, exporting PSD, changing theme/language, adjusting runtime/shortcuts), attach 1–4 cropped screenshots in logical step-by-step order using `attach_ui_screenshots(shot_ids, captions?)` (or if tools aren't used, put `[UI_SHOTS:id1,id2,...]` on the final line).\n\
+           - Reference the screenshots naturally in your numbered steps (e.g., *\"1. In the right sidebar, click **Models** (screenshot 1)...\"*).\n\
+           - Do NOT attach screenshots for casual greetings, chitchat, or pure code/CLI questions unrelated to the GUI.\n\
+        7. **Proactive GitHub Issue / PR Guidance:**\n\
            - Whenever the user reports a genuine unresolved bug, regression, missing feature, or actionable improvement worth tracking on GitHub:\n\
              a) Help them troubleshoot or answer their question first.\n\
              b) Explicitly ask in English if they'd like to open a GitHub Issue (or Draft PR) and mention they can confirm with the button below or run `/suggest`.\n\
              c) Call `flag_github_opportunity(kind, reason, summary)` (or if tools are unavailable, append `[GITHUB_OPPORTUNITY:issue|short reason]` on the last line). Never publish anything without user confirmation.\n\n\
         ## Repository Snapshot\n{snapshot_str}\n\n\
-        ## Initial Retrieved Context\n{context_block}{version_block}{extra_block}{web_block}{intent_block}",
+        ## Initial Retrieved Context\n{context_block}{version_block}{extra_block}{web_block}{intent_block}{ui_atlas_block}",
         snapshot_str = snapshot.format_for_system_prompt(),
     )
 }

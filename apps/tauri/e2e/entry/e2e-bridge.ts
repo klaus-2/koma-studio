@@ -3,9 +3,14 @@ import type {
   DesktopCommandName,
   DesktopSessionLogPayload,
   IDesktopBridge,
+  IUpdaterBridge,
   RuntimeConfig,
 } from "@shared/desktop-api";
-import type { ModelManagerEvent, ModelManagerListener } from "@shared/desktop-events";
+import type {
+  ModelManagerEvent,
+  ModelManagerListener,
+  UpdaterListener,
+} from "@shared/desktop-events";
 import type { DesktopBridgeProvider } from "@koma/interface/lib/desktop-bridge";
 
 const call = <T>(
@@ -32,6 +37,7 @@ const toBase64 = (buffer: ArrayBuffer): string => {
 };
 
 const modelListeners = new Set<ModelManagerListener>();
+const updaterListeners = new Set<UpdaterListener>();
 const miniBackendListeners = new Set<
   Parameters<IDesktopBridge["onMiniBackendRuntimeState"]>[0]
 >();
@@ -87,6 +93,9 @@ const desktop: IDesktopBridge = {
       known: true,
       activeModelIds: await call<string[]>(channels.models.listActive),
     }),
+    getStorageConfig: () => call(channels.models.getStorageConfig),
+    chooseStorageDir: () => call(channels.models.chooseStorageDir),
+    resetStorageDir: () => call(channels.models.resetStorageDir),
     on: async (listener) => {
       modelListeners.add(listener);
       return true;
@@ -255,6 +264,24 @@ const desktop: IDesktopBridge = {
     isEnabled: () => call(channels.discordRPC.isEnabled),
     getPresetAssets: () => call(channels.discordRPC.getPresetAssets),
   },
+  system: {
+    revealPath: (path) => call(channels.system.revealPath, { path }),
+  },
+};
+
+const updater: IUpdaterBridge = {
+  getState: () => call(channels.updater.getState),
+  check: (payload) => call(channels.updater.check, { payload }),
+  download: (payload) => call(channels.updater.download, { payload }),
+  install: () => call(channels.updater.install),
+  setAutoInstall: (payload) => call(channels.updater.setAutoInstall, { payload }),
+  ackUiReady: () => call(channels.updater.ackUiReady),
+  on: (listener) => {
+    updaterListeners.add(listener);
+    return () => {
+      updaterListeners.delete(listener);
+    };
+  },
 };
 
 let runtimeConfig: RuntimeConfig = {
@@ -267,6 +294,7 @@ export const createE2eBridge = (config: RuntimeConfig): DesktopBridgeProvider =>
   runtimeConfig = config;
   return {
     desktop,
+    updater,
     isDesktopRuntime: () => true,
     getRuntimeConfig: () => runtimeConfig,
     hydrateRuntimeConfig: async () => runtimeConfig,

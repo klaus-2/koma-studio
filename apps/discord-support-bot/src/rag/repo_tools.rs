@@ -355,7 +355,10 @@ pub fn extract_version_mention(text: &str) -> Option<String> {
     None
 }
 
-pub fn support_tool_definitions(include_web_search: bool) -> Vec<ToolDefinition> {
+pub fn support_tool_definitions(
+    include_web_search: bool,
+    include_ui_atlas: bool,
+) -> Vec<ToolDefinition> {
     let mut tools = vec![
         ToolDefinition::function(
             "get_release_info",
@@ -499,6 +502,51 @@ pub fn support_tool_definitions(include_web_search: bool) -> Vec<ToolDefinition>
             }),
         ),
     ];
+
+    if include_ui_atlas {
+        tools.push(ToolDefinition::function(
+            "search_ui_screenshots",
+            "Search the KŌMA Studio UI Visual Atlas for cropped screenshots of specific buttons, panels, modals, or settings tabs.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Keywords describing the UI screen, button, or workflow (English or Portuguese)"
+                    },
+                    "category": {
+                        "type": "string",
+                        "description": "Optional category filter: navigation, workspace, aio, models, cleaner, typesetter, translator, export, utilities, settings, shortcuts"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Max matching screenshots to return (1-8)"
+                    }
+                },
+                "required": ["query"]
+            }),
+        ));
+        tools.push(ToolDefinition::function(
+            "attach_ui_screenshots",
+            "Attach 1 to 4 cropped KŌMA Studio UI screenshots to your Discord reply in step-by-step order to visually guide the user to exact buttons, menus, or settings.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "shot_ids": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Ordered list of 1-4 valid UI shot IDs from the UI Visual Atlas (e.g. ['aio-sidebar-manage-models', 'model-manager-modal', 'model-card-install'])"
+                    },
+                    "captions": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional concise step labels matching each shot_id in order"
+                    }
+                },
+                "required": ["shot_ids"]
+            }),
+        ));
+    }
 
     if include_web_search {
         tools.push(ToolDefinition::function(

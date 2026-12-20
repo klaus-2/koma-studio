@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use crate::ai::agent::{extract_github_opportunity_marker, SourceCitation};
 use crate::ai::client::{strip_think_tags, strip_tool_call_tags};
+use crate::ui_atlas::{extract_ui_shots_marker, format_visual_guide_subtext, AttachedUiShot};
 
 pub fn format_sources_subtext(
     citations: &[SourceCitation],
@@ -50,7 +51,8 @@ pub fn format_sources_subtext(
 pub fn normalize_discord_markdown(raw: &str) -> String {
     let no_think = strip_think_tags(raw);
     let no_tools = strip_tool_call_tags(&no_think);
-    let (no_marker, _) = extract_github_opportunity_marker(&no_tools);
+    let (no_gh_marker, _) = extract_github_opportunity_marker(&no_tools);
+    let (no_marker, _) = extract_ui_shots_marker(&no_gh_marker);
 
     let lines: Vec<&str> = no_marker.lines().collect();
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
@@ -208,13 +210,21 @@ pub fn compose_discord_reply(
     answer: &str,
     citations: &[SourceCitation],
     web_sources: &[(String, String)],
+    ui_screenshots: &[AttachedUiShot],
 ) -> Vec<String> {
     let mut full = normalize_discord_markdown(answer);
+    let mut footer_lines = Vec::new();
+    if let Some(visual) = format_visual_guide_subtext(ui_screenshots) {
+        footer_lines.push(visual);
+    }
     if let Some(subtext) = format_sources_subtext(citations, web_sources) {
+        footer_lines.push(subtext);
+    }
+    if !footer_lines.is_empty() {
         if !full.is_empty() {
             full.push_str("\n\n");
         }
-        full.push_str(&subtext);
+        full.push_str(&footer_lines.join("\n"));
     }
     split_discord_message(&full, 1950)
 }

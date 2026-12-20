@@ -13,14 +13,14 @@ use serenity::model::Colour;
 use tracing::{error, warn};
 
 use crate::ai::run_support_agent;
+use crate::discord::admin_commands::{handle_modstatus, handle_reindex, handle_status};
 use crate::discord::formatting::{compose_discord_reply, prepare_text_for_tts};
 use crate::discord::prompts::truncate_chars;
 use crate::discord::release_commands::{handle_release, register_release_command};
-use crate::discord::releases::effective_release_channel_id;
 use crate::discord::BotState;
 use crate::github::{evaluate_viability, GitHubClient};
 use crate::rag::repo_tools::build_repo_snapshot_async;
-use crate::rag::{sync_repository, PendingProposal, ProposalKind, SyncOutcome};
+use crate::rag::{PendingProposal, ProposalKind};
 
 pub use super::interactions::{handle_component_interaction, handle_modal_interaction};
 
@@ -383,7 +383,12 @@ async fn handle_ask(ctx: &Context, cmd: &CommandInteraction, state: &BotState) -
     .await?;
 
     let result = run_support_agent(state, cmd.channel_id.get(), &question, None).await;
-    let chunks = compose_discord_reply(&result.answer, &result.citations, &result.web_sources);
+    let chunks = compose_discord_reply(
+        &result.answer,
+        &result.citations,
+        &result.web_sources,
+        &result.ui_screenshots,
+    );
 
     let first = chunks
         .first()
@@ -409,7 +414,19 @@ async fn handle_ask(ctx: &Context, cmd: &CommandInteraction, state: &BotState) -
         }
     }
 
-    let mut audio_attachment: Option<CreateAttachment> = None;
+    let mut attachments: Vec<CreateAttachment> = result
+        .ui_screenshots
+        .iter()
+        .enumerate()
+        .map(|(idx, shot)| {
+            CreateAttachment::bytes(
+                shot.bytes.clone(),
+                format!("{:02}-{}.png", idx + 1, shot.shot.id),
+            )
+            .description(truncate_chars(&shot.caption, 200))
+        })
+        .collect();
+
     if (want_audio || result.wants_audio)
         && state.config.ai_tts_enabled
         && state.ai.tts_likely_available()
@@ -418,7 +435,7 @@ async fn handle_ask(ctx: &Context, cmd: &CommandInteraction, state: &BotState) -
         if !tts_text.is_empty() {
             match state.ai.text_to_speech(&tts_text, None, Some("mp3")).await {
                 Ok(audio) => {
-                    audio_attachment = Some(CreateAttachment::bytes(
+                    attachments.push(CreateAttachment::bytes(
                         audio.bytes,
                         format!("koma-reply.{}", audio.file_ext),
                     ));
@@ -443,7 +460,7 @@ async fn handle_ask(ctx: &Context, cmd: &CommandInteraction, state: &BotState) -
                     &state.github,
                 ));
         }
-        if let Some(att) = audio_attachment.take() {
+        for att in attachments.drain(..) {
             edit = edit.new_attachment(att);
         }
     }
@@ -469,7 +486,7 @@ async fn handle_ask(ctx: &Context, cmd: &CommandInteraction, state: &BotState) -
                         &state.github,
                     ));
             }
-            if let Some(att) = audio_attachment.take() {
+            for att in attachments.drain(..) {
                 followup = followup.add_file(att);
             }
         }
@@ -671,252 +688,6 @@ async fn handle_suggest(ctx: &Context, cmd: &CommandInteraction, state: &BotStat
         EditInteractionResponse::new()
             .embed(embed)
             .components(buttons),
-    )
-    .await?;
-    Ok(())
-}
-
-async fn handle_status(ctx: &Context, cmd: &CommandInteraction, state: &BotState) -> Result<()> {
-    cmd.create_response(
-        &ctx.http,
-        CreateInteractionResponse::Defer(CreateInteractionResponseMessage::new()),
-    )
-    .await?;
-
-    let health = state.ai.health_check().await;
-    let stats = state.rag.run_blocking(|store| store.stats()).await?;
-    let embed_sig = state
-        .rag
-        .run_blocking(|store| store.get_meta("embed_family_sig"))
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| "none".to_string());
-    let decision_models = if state.config.ai_decisions_enabled {
-        state
-            .ai
-            .list_decision_models()
-            .await
-            .map(|m| format!("{} models", m.iter().filter(|x| x.available).count()))
-            .unwrap_or_else(|_| "unavailable".to_string())
-    } else {
-        "disabled".to_string()
-    };
-    let search_engines = if state.config.ai_search_enabled {
-        state
-            .ai
-            .list_search_engines()
-            .await
-            .map(|e| {
-                if e.is_empty() {
-                    "none".to_string()
-                } else {
-                    e.join(", ")
-                }
-            })
-            .unwrap_or_else(|_| "unavailable".to_string())
-    } else {
-        "disabled".to_string()
-    };
-    let mod_stats = state.moderator.stats();
-    let uptime_secs = state.started_at.elapsed().as_secs();
-    let snapshot = build_repo_snapshot_async(state.config.repo_root.clone()).await?;
-
-    let ai_summary = if health.reachable {
-        format!(
-            "Online (`{}` • {} models)\nChat: `{}` • Tools: `{}` (max `{}`)\nDecisions (`/v1/decisions`): `{}`",
-            state.ai.base_url(),
-            health.models_count,
-            state.ai.chat_model(),
-            state.config.ai_tools_enabled,
-            state.config.ai_max_tool_rounds,
-            decision_models
-        )
-    } else {
-        format!(
-            "Offline (`{}` • {})\nChat: `{}` • Decisions: `{}`",
-            state.ai.base_url(),
-            health.error.as_deref().unwrap_or("unreachable"),
-            state.ai.chat_model(),
-            decision_models
-        )
-    };
-
-    let gh_status = if state.github.is_configured() {
-        match state.github.check_auth().await {
-            Ok(login) => format!("Connected as `@{login}` (Issues + Draft PRs)"),
-            Err(err) => format!("Token error (`{}`)", truncate_chars(&err.to_string(), 60)),
-        }
-    } else {
-        "Disabled (missing `GITHUB_TOKEN`, pre-filled link fallback active)".to_string()
-    };
-
-    let embed = CreateEmbed::new()
-        .title(format!(
-            "KŌMA Support Bot Status (Repo v{})",
-            snapshot.current_version
-        ))
-        .colour(if health.reachable {
-            Colour::from_rgb(62, 242, 176)
-        } else {
-            Colour::from_rgb(255, 200, 87)
-        })
-        .field("Chat & Decisions", ai_summary, false)
-        .field(
-            "SQLite Hybrid RAG & Embeddings",
-            format!(
-                "Files: `{}` • Chunks: `{}` • Vectors: `{}`\nEmbed Model: `{}` • Family: `{}`",
-                stats.files_count,
-                stats.chunks_count,
-                stats.embedded_chunks_count,
-                state.ai.embed_model(),
-                embed_sig
-            ),
-            false,
-        )
-        .field(
-            "Search & Speech APIs",
-            format!(
-                "Search (`/v1/search`): `{}`\nTTS (`/v1/audio/speech`): `{}` (voice: `{}`)",
-                search_engines,
-                state.config.ai_tts_enabled,
-                state.ai.tts_voice()
-            ),
-            false,
-        )
-        .field(
-            "GitHub Integration",
-            format!("Repo: `{}`\n{}", state.github.repo_slug(), gh_status),
-            true,
-        )
-        .field(
-            "Moderation & Uptime",
-            format!(
-                "Enabled: `{}` • Checked: `{}` • Uptime: `{}m {}s`",
-                mod_stats.enabled,
-                mod_stats.messages_checked,
-                uptime_secs / 60,
-                uptime_secs % 60
-            ),
-            true,
-        )
-        .field(
-            "Release Watcher",
-            {
-                let ch = effective_release_channel_id(state)
-                    .await
-                    .map(|id| format!("<#{id}>"))
-                    .unwrap_or_else(|| "unset".to_string());
-                let last = state
-                    .rag
-                    .run_blocking(|store| store.latest_announced_release())
-                    .await
-                    .ok()
-                    .flatten()
-                    .map(|(tag, _)| format!("`{tag}`"))
-                    .unwrap_or_else(|| "none".to_string());
-                format!(
-                    "Channel: {ch} • Interval: `{}s` • Last: {last}",
-                    state.config.release_check_interval_secs
-                )
-            },
-            false,
-        );
-
-    cmd.edit_response(&ctx.http, EditInteractionResponse::new().embed(embed))
-        .await?;
-    Ok(())
-}
-
-async fn handle_reindex(
-    ctx: &Context,
-    cmd: &CommandInteraction,
-    state: &Arc<BotState>,
-) -> Result<()> {
-    if !is_staff_member(cmd, &state.config.staff_role_ids) {
-        cmd.create_response(
-            &ctx.http,
-            CreateInteractionResponse::Message(
-                CreateInteractionResponseMessage::new()
-                    .ephemeral(true)
-                    .content("Only configured staff members or server admins can run `/reindex`."),
-            ),
-        )
-        .await?;
-        return Ok(());
-    }
-
-    let force = get_bool_opt(&cmd.data.options(), "force").unwrap_or(false);
-    cmd.create_response(
-        &ctx.http,
-        CreateInteractionResponse::Defer(CreateInteractionResponseMessage::new().ephemeral(true)),
-    )
-    .await?;
-
-    let outcome = sync_repository(
-        Arc::clone(&state.rag),
-        Arc::clone(&state.ai),
-        &state.config,
-        force,
-    )
-    .await?;
-
-    let msg = match outcome {
-        SyncOutcome::Completed(report) => format!(
-            "Repository RAG re-index finished:\n- Scanned: `{}` files\n- Updated: `{}` (`{}` chunks)\n- Unchanged skipped: `{}`\n- Removed stale: `{}`\n- Embeddings enabled: `{}`",
-            report.scanned_files,
-            report.updated_files,
-            report.indexed_chunks,
-            report.skipped_unchanged,
-            report.removed_files,
-            report.embeddings_enabled
-        ),
-        SyncOutcome::AlreadyInProgress => {
-            "Repository RAG re-index was skipped: another sync is already in progress.".to_string()
-        }
-    };
-    cmd.edit_response(&ctx.http, EditInteractionResponse::new().content(msg))
-        .await?;
-    Ok(())
-}
-
-async fn handle_modstatus(ctx: &Context, cmd: &CommandInteraction, state: &BotState) -> Result<()> {
-    if !is_staff_member(cmd, &state.config.staff_role_ids) {
-        cmd.create_response(
-            &ctx.http,
-            CreateInteractionResponse::Message(
-                CreateInteractionResponseMessage::new()
-                    .ephemeral(true)
-                    .content(
-                        "Only configured staff members or server admins can run `/modstatus`.",
-                    ),
-            ),
-        )
-        .await?;
-        return Ok(());
-    }
-
-    let s = state.moderator.stats();
-    let embed = CreateEmbed::new()
-        .title("Moderation Status")
-        .description(format!(
-            "Enabled: `{}`\nChecked messages: `{}`\nFlood actions: `{}`\nBlocked invites: `{}`\nPhishing blocks: `{}`\nMass-mention blocks: `{}`",
-            s.enabled,
-            s.messages_checked,
-            s.flagged_flood,
-            s.flagged_invites,
-            s.flagged_phishing,
-            s.flagged_mentions
-        ))
-        .colour(Colour::from_rgb(77, 201, 255));
-
-    cmd.create_response(
-        &ctx.http,
-        CreateInteractionResponse::Message(
-            CreateInteractionResponseMessage::new()
-                .ephemeral(true)
-                .embed(embed),
-        ),
     )
     .await?;
     Ok(())

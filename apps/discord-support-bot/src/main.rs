@@ -4,6 +4,7 @@ mod discord;
 mod github;
 mod moderation;
 mod rag;
+mod ui_atlas;
 
 use std::sync::Arc;
 
@@ -19,6 +20,7 @@ use crate::discord::BotState;
 use crate::github::GitHubClient;
 use crate::moderation::Moderator;
 use crate::rag::RagStore;
+use crate::ui_atlas::UiAtlas;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -56,8 +58,20 @@ async fn main() -> Result<()> {
         cfg.mod_max_mentions,
         cfg.mod_block_invites,
     ));
+    let ui_atlas = Arc::new(UiAtlas::new(
+        cfg.ui_atlas_dir.clone(),
+        cfg.ui_atlas_enabled,
+        cfg.ui_atlas_max_images,
+    ));
 
-    let state = Arc::new(BotState::new(cfg.clone(), ai, rag, github, moderator));
+    let state = Arc::new(BotState::new(
+        cfg.clone(),
+        ai,
+        rag,
+        github,
+        moderator,
+        ui_atlas,
+    ));
 
     let intents = GatewayIntents::GUILD_MESSAGES
         | GatewayIntents::DIRECT_MESSAGES

@@ -27,8 +27,32 @@ export const stubHandlers: Record<string, () => unknown> = {
   [channels.runtime.resetLocalSettings]: () => undefined,
   [channels.runtime.restartApp]: () => undefined,
 
-  // locale / local backend / logging / links
+  // locale / local backend / logging / links / updater / storage
   [channels.locale.getPreferences]: () => ({ locale: "en" }),
+  [channels.updater.getState]: () => null,
+  [channels.updater.check]: () => null,
+  [channels.updater.download]: () => undefined,
+  [channels.updater.install]: () => undefined,
+  [channels.updater.setAutoInstall]: () => null,
+  [channels.updater.ackUiReady]: () => true,
+  [channels.models.getStorageConfig]: () => ({
+    path: "",
+    defaultPath: "",
+    isCustom: false,
+  }),
+  [channels.models.chooseStorageDir]: () => ({
+    cancelled: true,
+    changed: false,
+    config: { path: "", defaultPath: "", isCustom: false },
+    sidecarRestarted: false,
+  }),
+  [channels.models.resetStorageDir]: () => ({
+    cancelled: false,
+    changed: false,
+    config: { path: "", defaultPath: "", isCustom: false },
+    sidecarRestarted: false,
+  }),
+  [channels.system.revealPath]: () => ({ opened: true, path: null }),
   [channels.localBackend.check]: () => true,
   [channels.localBackend.restart]: () => true,
   [channels.logging.sessionLog]: () => undefined,

@@ -17,6 +17,7 @@ use crate::rag::repo_tools::{
     read_repo_file_lines_async, support_tool_definitions, RepoSnapshot,
 };
 use crate::rag::{ProposalKind, RetrievedChunk};
+use crate::ui_atlas::{extract_ui_shots_marker, AttachedUiShot};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceCitation {
@@ -39,6 +40,7 @@ pub struct SupportAnswer {
     pub web_sources: Vec<(String, String)>,
     pub github_opportunity: Option<GitHubOpportunity>,
     pub wants_audio: bool,
+    pub ui_screenshots: Vec<AttachedUiShot>,
 }
 
 fn value_to_usize(v: &serde_json::Value) -> Option<usize> {
@@ -137,6 +139,23 @@ struct FlagGithubArgs {
     kind: String,
     reason: String,
     summary: String,
+}
+
+#[derive(Deserialize)]
+struct SearchUiScreenshotsArgs {
+    query: String,
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_usize_lenient")]
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+struct AttachUiScreenshotsArgs {
+    #[serde(default)]
+    shot_ids: Vec<String>,
+    #[serde(default)]
+    captions: Vec<String>,
 }
 
 pub async fn run_support_agent(
@@ -253,6 +272,12 @@ pub async fn run_support_agent(
         None
     };
 
+    let ui_atlas_context = if classification.intent == "chitchat" {
+        None
+    } else {
+        state.ui_atlas.build_prompt_catalog(question)
+    };
+
     let history = state.recent_history(channel_id).await;
     let system_prompt = build_agent_system_prompt(
         &snapshot,
@@ -261,6 +286,7 @@ pub async fn run_support_agent(
         extra_context,
         web_context_buf.as_deref(),
         intent_hint.as_deref(),
+        ui_atlas_context.as_deref(),
     );
 
     let mut messages = Vec::with_capacity(12);
@@ -272,6 +298,7 @@ pub async fn run_support_agent(
 
     let mut verified_citations: Vec<SourceCitation> = Vec::new();
     let mut github_opportunity: Option<GitHubOpportunity> = None;
+    let mut selected_ui_shots: Vec<(String, Option<String>)> = Vec::new();
     let mut tool_calls_used = 0usize;
 
     if let Some((s, e)) = version_line_span {
@@ -301,7 +328,8 @@ pub async fn run_support_agent(
 
     if !tools_rejected {
         let include_web_tool = state.config.ai_search_enabled && state.ai.search_likely_available();
-        let tools = support_tool_definitions(include_web_tool);
+        let include_ui_atlas = state.ui_atlas.has_shots();
+        let tools = support_tool_definitions(include_web_tool, include_ui_atlas);
         let max_rounds = state.config.ai_max_tool_rounds.clamp(1, 6);
         let mut seen_tool_calls: HashSet<String> = HashSet::new();
 
@@ -339,6 +367,7 @@ pub async fn run_support_agent(
                                 &mut verified_citations,
                                 &mut web_sources,
                                 &mut github_opportunity,
+                                &mut selected_ui_shots,
                             )
                             .await;
                             let capped: String = out.chars().take(2400).collect();
@@ -369,6 +398,7 @@ pub async fn run_support_agent(
                                 &mut verified_citations,
                                 &mut web_sources,
                                 &mut github_opportunity,
+                                &mut selected_ui_shots,
                             )
                             .await;
                             let capped: String = out.chars().take(2800).collect();
@@ -426,9 +456,15 @@ pub async fn run_support_agent(
     let answer = match final_raw_answer {
         Some(raw) => {
             let no_tags = strip_tool_call_tags(&raw);
-            let (cleaned, marker_opp) = extract_github_opportunity_marker(&no_tags);
+            let (no_gh, marker_opp) = extract_github_opportunity_marker(&no_tags);
+            let (cleaned, marker_shots) = extract_ui_shots_marker(&no_gh);
             if github_opportunity.is_none() {
                 github_opportunity = marker_opp;
+            }
+            if selected_ui_shots.is_empty() && !marker_shots.is_empty() {
+                for id in marker_shots {
+                    selected_ui_shots.push((id, None));
+                }
             }
             if cleaned.trim().is_empty() {
                 build_offline_fallback_answer(state, &initial_chunks)
@@ -475,12 +511,34 @@ pub async fn run_support_agent(
 
     let citations = merge_and_dedup_citations(verified_citations, &initial_chunks, 4);
 
+    let ui_screenshots = if classification.intent == "chitchat" {
+        Vec::new()
+    } else if !selected_ui_shots.is_empty() {
+        let ids: Vec<String> = selected_ui_shots.iter().map(|(id, _)| id.clone()).collect();
+        let captions: Vec<String> = selected_ui_shots
+            .iter()
+            .map(|(_, cap)| cap.clone().unwrap_or_default())
+            .collect();
+        let atlas = Arc::clone(&state.ui_atlas);
+        tokio::task::spawn_blocking(move || atlas.resolve_attachments(&ids, &captions))
+            .await
+            .unwrap_or_default()
+    } else {
+        let atlas = Arc::clone(&state.ui_atlas);
+        let q = question.to_string();
+        let intent = classification.intent.clone();
+        tokio::task::spawn_blocking(move || atlas.auto_select_for_question(&q, &intent))
+            .await
+            .unwrap_or_default()
+    };
+
     SupportAnswer {
         answer,
         citations,
         web_sources,
         github_opportunity,
         wants_audio: classification.wants_audio_reply,
+        ui_screenshots,
     }
 }
 
@@ -503,12 +561,21 @@ async fn run_dedup_tool(
     citations: &mut Vec<SourceCitation>,
     web_sources: &mut Vec<(String, String)>,
     github_opp: &mut Option<GitHubOpportunity>,
+    selected_ui_shots: &mut Vec<(String, Option<String>)>,
 ) -> String {
     let dedup_key = format!("{}:{}", call.function.name, call.function.arguments);
     if !seen_tool_calls.insert(dedup_key) {
         return "Already executed this exact tool call earlier in this turn; use the previous output or try different parameters.".to_string();
     }
-    execute_repo_tool(state, call, citations, web_sources, github_opp).await
+    execute_repo_tool(
+        state,
+        call,
+        citations,
+        web_sources,
+        github_opp,
+        selected_ui_shots,
+    )
+    .await
 }
 
 async fn execute_repo_tool(
@@ -517,6 +584,7 @@ async fn execute_repo_tool(
     citations: &mut Vec<SourceCitation>,
     web_sources: &mut Vec<(String, String)>,
     github_opp: &mut Option<GitHubOpportunity>,
+    selected_ui_shots: &mut Vec<(String, Option<String>)>,
 ) -> String {
     let name = call.function.name.as_str();
     let args = call.function.arguments.as_str();
@@ -711,6 +779,52 @@ async fn execute_repo_tool(
                 }
                 Err(err) => format!("web_search unavailable: {err}"),
             }
+        }
+        "search_ui_screenshots" => {
+            let Ok(parsed) = serde_json::from_str::<SearchUiScreenshotsArgs>(args) else {
+                return "Invalid JSON arguments for search_ui_screenshots.".to_string();
+            };
+            let limit = parsed.limit.unwrap_or(6).clamp(1, 8);
+            let shots = state
+                .ui_atlas
+                .search_shots(&parsed.query, parsed.category.as_deref(), limit);
+            if shots.is_empty() {
+                return format!("No UI screenshots matched `{}`.", parsed.query);
+            }
+            shots
+                .into_iter()
+                .map(|s| format!("- `{}` [{}] — {}: {}", s.id, s.category, s.title, s.description))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        "attach_ui_screenshots" => {
+            let Ok(parsed) = serde_json::from_str::<AttachUiScreenshotsArgs>(args) else {
+                return "Invalid JSON arguments for attach_ui_screenshots.".to_string();
+            };
+            if parsed.shot_ids.is_empty() {
+                return "Provide at least one valid shot_id to attach.".to_string();
+            }
+            let max_images = state.ui_atlas.max_images();
+            let resolved = state
+                .ui_atlas
+                .resolve_attachments(&parsed.shot_ids, &parsed.captions);
+            if resolved.is_empty() {
+                return "None of the requested shot_ids exist in the UI Visual Atlas. Use `search_ui_screenshots` to find valid IDs.".to_string();
+            }
+            selected_ui_shots.clear();
+            for item in &resolved {
+                selected_ui_shots.push((item.shot.id.clone(), Some(item.caption.clone())));
+            }
+            let summary = resolved
+                .iter()
+                .enumerate()
+                .map(|(i, s)| format!("{}. `{}` ({})", i + 1, s.shot.id, s.caption))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "Queued {} UI screenshot(s) (max {max_images}) to attach to your Discord reply in order: {summary}. Reference them naturally in your steps.",
+                resolved.len()
+            )
         }
         "flag_github_opportunity" => {
             let Ok(parsed) = serde_json::from_str::<FlagGithubArgs>(args) else {

@@ -14,5 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 WORKDIR /app
 
 COPY --from=builder /app/target/release/koma-discord-support-bot /usr/local/bin/koma-discord-support-bot
+COPY apps/discord-support-bot/ui-atlas /app/ui-atlas
+ENV UI_ATLAS_DIR=/app/ui-atlas
 ENV RUST_LOG=info,koma_discord_support_bot=debug
 CMD ["koma-discord-support-bot"]
