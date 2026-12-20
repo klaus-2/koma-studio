@@ -27,6 +27,8 @@ export type ModelQualityEvidence =
       readonly profile: string;
       readonly reviewStatus: ModelBenchmarkReviewStatus;
       readonly caveat?: string;
+      readonly latencyMs?: number | null;
+      readonly metricName?: string;
     }
   | {
       readonly state: "untested";
