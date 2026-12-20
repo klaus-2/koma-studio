@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.9.0] - 2026-12-20
+## [1.9.1] - 2026-12-20
 
 This native release ports the Hibi OCR path into KŌMA, expands source and target languages, and rebuilds the model vault around the measured benchmark. Older desktop binaries need the new installer because the native model catalog now recognizes Index-Translate 9B.
 
