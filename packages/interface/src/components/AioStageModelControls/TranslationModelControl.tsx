@@ -26,11 +26,8 @@ interface TranslationModelControlProps {
   updatesCount: number;
   selectedSummary: string;
   supportSummary: string;
-  /** Structured backend refusal for the current selection (warn, never block). */
   refusal?: StageModelRefusalDetail | null;
-  /** Resolver output for the Auto sentinel selection (null = nothing installed). */
   autoResolved?: TranslationAutoResolved | null;
-  /** Switches the persisted selection to the stage's default model (user consent only). */
   onUseDefaultModel?: () => void;
   onSelectModel: (modelId: string) => void;
   onOpenManager: (args?: { language?: string; focusedModelId?: string | null }) => void;
@@ -91,9 +88,6 @@ const TranslationModelControlBase = ({
         (option) =>
           !allLocalModelIds.has(option.key) &&
           option.implemented &&
-          // Configurable services (DeepL, LibreTranslate) stay listed even
-          // unconfigured: the label marks them and running one surfaces the
-          // structured refusal naming what to set up (warn-not-block).
           (option.available ||
             option.key in TRANSLATION_SERVICE_BACKEND_KEYS),
       ),
@@ -244,6 +238,8 @@ const TranslationModelControlBase = ({
         <ModelQualityBadge
           modelKey={selectedQualityKey}
           stage="translation"
+          sourceLanguage={sourceLanguage}
+          targetLanguage={targetLanguage}
           downloadOnly={
             selectedLocalModel?.id === selectedQualityKey
               ? isDownloadOnlyModel(selectedLocalModel)

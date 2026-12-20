@@ -1,3 +1,10 @@
+import {
+  AlertTriangle,
+  CheckCircle2,
+  CircleDot,
+  HelpCircle,
+  Sparkles,
+} from "lucide-react";
 import { useThemeStore } from "@koma/ui/stores/theme-store";
 
 import { useI18n } from "../../i18n";
@@ -18,9 +25,27 @@ export interface ModelQualityBadgeProps {
   stage?: AioLocalModelStage | AioStageKey;
   downloadOnly?: boolean;
   extension?: boolean;
+  sourceLanguage?: string | null;
+  targetLanguage?: string | null;
+  showScore?: boolean;
   skin?: "classic" | "noir";
   classNameForRating?: (rating: ModelQualityBadgeTone) => string;
   wrapperClassName?: string;
+}
+
+function renderTierIcon(rating: ModelQualityBadgeTone) {
+  switch (rating) {
+    case "excellent":
+      return <Sparkles size={11} aria-hidden="true" className="shrink-0" />;
+    case "good":
+      return <CheckCircle2 size={11} aria-hidden="true" className="shrink-0" />;
+    case "ok":
+      return <CircleDot size={11} aria-hidden="true" className="shrink-0" />;
+    case "bad":
+      return <AlertTriangle size={11} aria-hidden="true" className="shrink-0" />;
+    default:
+      return <HelpCircle size={11} aria-hidden="true" className="shrink-0" />;
+  }
 }
 
 export const ModelQualityBadge = ({
@@ -28,6 +53,9 @@ export const ModelQualityBadge = ({
   stage,
   downloadOnly,
   extension,
+  sourceLanguage,
+  targetLanguage,
+  showScore = true,
   skin,
   classNameForRating,
   wrapperClassName,
@@ -38,6 +66,8 @@ export const ModelQualityBadge = ({
     ...(stage ? { stage } : {}),
     ...(downloadOnly !== undefined ? { downloadOnly } : {}),
     ...(extension !== undefined ? { extension } : {}),
+    ...(sourceLanguage !== undefined ? { sourceLanguage } : {}),
+    ...(targetLanguage !== undefined ? { targetLanguage } : {}),
   });
   if (!badge) return null;
 
@@ -50,6 +80,11 @@ export const ModelQualityBadge = ({
     ? classNameForRating(rating)
     : getQualityBadgeClass(resolvedSkin, rating);
 
+  const scoreText =
+    showScore && badge.kind === "measured" && badge.score !== undefined
+      ? badge.score.toFixed(2)
+      : null;
+
   const badgeElement = (
     <span
       role="note"
@@ -57,8 +92,16 @@ export const ModelQualityBadge = ({
       title={title}
       aria-label={title}
       data-quality-rating={rating}
+      data-quality-scope={badge.scopeLabel ?? "overall"}
     >
-      {label}
+      {renderTierIcon(rating)}
+      <span>{label}</span>
+      {scoreText !== null && (
+        <span className="tabular-nums opacity-90">· {scoreText}</span>
+      )}
+      {badge.scopeLabel && (
+        <span className="opacity-85">· {badge.scopeLabel}</span>
+      )}
     </span>
   );
 
@@ -72,12 +115,16 @@ export const ModelQualityBadge = ({
 export interface ModelCardQualityBadgeProps {
   model: TranslationModel;
   skin: "classic" | "noir";
+  sourceLanguage?: string | null;
+  targetLanguage?: string | null;
   wrapperClassName?: string;
 }
 
 export const ModelCardQualityBadge = ({
   model,
   skin,
+  sourceLanguage,
+  targetLanguage,
   wrapperClassName,
 }: ModelCardQualityBadgeProps) => (
   <ModelQualityBadge
@@ -85,6 +132,8 @@ export const ModelCardQualityBadge = ({
     stage={model.stage}
     downloadOnly={isDownloadOnlyModel(model)}
     extension={model.modelRole === "extension"}
+    sourceLanguage={sourceLanguage}
+    targetLanguage={targetLanguage}
     skin={skin}
     wrapperClassName={wrapperClassName}
   />

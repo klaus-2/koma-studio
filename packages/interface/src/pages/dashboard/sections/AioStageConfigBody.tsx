@@ -339,7 +339,7 @@ export default memo(function AioStageConfigBody({
       {activeStageTab === 'recognizeText' && (
         <StageModelSelect
           label={t('aio.stage.recognizeText')}
-          stage="recognizeText"
+          stage="recognizeText" sourceLanguage={aioSrcLang}
           value={aioStageSelection.recognizeText}
           options={availableOcrStageOptions}
           selectedModel={selectedOcrModel}

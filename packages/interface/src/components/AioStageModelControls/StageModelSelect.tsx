@@ -15,20 +15,19 @@ export type StageModelHint = "device" | "languages" | "useCase" | "status";
 export interface StageModelSelectProps {
   label: string;
   stage?: AioStageKey;
+  sourceLanguage?: string | null;
+  targetLanguage?: string | null;
   labelTooltip?: { content: string; ariaLabel: string };
   value: string;
   options: AioStageModelOption[];
   selectedModel: AioStageModelOption | null;
   statusText: string | null;
-  /** VRAM reported by `/device/info` (GB); null when unknown. */
   deviceVramGb?: number | null;
   formatOptionLabel: (option: AioStageModelOption) => string;
   onSelectModel: (modelKey: string) => void;
   onOpenManager: () => void;
   hints?: readonly StageModelHint[];
-  /** Structured backend refusal for the current selection (warn, never block). */
   refusal?: StageModelRefusalDetail | null;
-  /** Switches the persisted selection to the stage's default model (user consent only). */
   onUseDefaultModel?: () => void;
   children?: ReactNode;
 }
@@ -44,13 +43,11 @@ export const STAGE_HINTS_RECOGNIZE: readonly StageModelHint[] = [
 
 export const STAGE_HINTS_CLEAN: readonly StageModelHint[] = ["useCase", "status"];
 
-/**
- * One select + manage + meta-hints for an AIO stage model.
- * Theme family tokens stay inside `useStageControlTokens` — callers never branch on family.
- */
 const StageModelSelectBase = ({
   label,
   stage,
+  sourceLanguage,
+  targetLanguage,
   labelTooltip,
   value,
   options,
@@ -142,6 +139,8 @@ const StageModelSelectBase = ({
         <ModelQualityBadge
           modelKey={selectedModel.key}
           stage={stage}
+          sourceLanguage={sourceLanguage}
+          targetLanguage={targetLanguage}
           classNameForRating={tokens.qualityBadgeClass}
         />
       ) : null}

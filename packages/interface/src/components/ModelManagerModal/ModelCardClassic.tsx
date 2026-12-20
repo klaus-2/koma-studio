@@ -1,12 +1,12 @@
 import {
   AlertTriangle,
   CheckCircle2,
+  Clock,
   Download,
   RefreshCcw,
+  Star,
   Trash2,
   XCircle,
-  Zap,
-  Star,
 } from 'lucide-react';
 import { useI18n } from '../../i18n';
 
@@ -17,14 +17,14 @@ import {
 } from '../../models/translation-models-registry';
 import { useEffectiveHardware } from '../../hooks/useEffectiveHardware';
 import {
-  GRADES,
   evaluateKomaModel,
-  getMemoryUsageStyle,
-  getToksStyle,
   usesUnifiedMemory,
   type ModelEvaluation,
 } from '../../models/hardware-compatibility';
+import { buildCardBenchmarkSummary } from './modelCardMeta';
+import { ClassicHardwareFitStrip } from './ModelCardClassicParts';
 import { ModelCardQualityBadge } from './ModelQualityBadge';
+import { getHighlightChipClass } from './qualityBadgeTokens';
 import { ModelInfoTooltipClassic } from './ModelInfoTooltipClassic';
 import { ModelProgressBarClassic } from './ModelProgressBarClassic';
 import styles from './styles.module.css';
@@ -32,6 +32,8 @@ import styles from './styles.module.css';
 export interface ModelCardProps {
   entry: ModelInstallState;
   evaluation?: ModelEvaluation;
+  sourceLanguage?: string | null;
+  targetLanguage?: string | null;
   focused?: boolean;
   selected?: boolean;
   selectable?: boolean;
@@ -43,17 +45,11 @@ export interface ModelCardProps {
   onSelect?: (modelId: string) => void;
 }
 
-const SPEED_CONFIG: Record<string, { label: string; class: string }> = {
-  fast: { label: 'fast', class: 'speedBadgeFast' },
-  ok: { label: 'ok', class: 'speedBadgeOk' },
-  good: { label: 'good', class: 'speedBadgeGood' },
-  excellent: { label: 'excellent', class: 'speedBadgeExcellent' },
-};
-const DEFAULT_SPEED_CONFIG = { label: 'ok', class: 'speedBadgeOk' };
-
 export const ModelCardClassic = ({
   entry,
   evaluation: passedEvaluation,
+  sourceLanguage,
+  targetLanguage,
   focused = false,
   selected = false,
   selectable = true,
@@ -68,27 +64,28 @@ export const ModelCardClassic = ({
   const { model } = entry;
   const { effectiveHardware } = useEffectiveHardware();
   const evaluation =
-    passedEvaluation ?? evaluateKomaModel(model, effectiveHardware);
+    passedEvaluation ??
+    evaluateKomaModel(model, effectiveHardware, { sourceLanguage, targetLanguage });
   const aboveHardware = evaluation.aboveHardware;
   const isRecommended = evaluation.recommendedForHardware && !aboveHardware;
-  const gradeInfo = GRADES[evaluation.grade];
   const usesRamPool =
     usesUnifiedMemory(effectiveHardware) || effectiveHardware.estimatedVRAM === null;
-  const speedCfg = SPEED_CONFIG[model.speed] ?? DEFAULT_SPEED_CONFIG;
+  const bench = buildCardBenchmarkSummary(model, sourceLanguage, targetLanguage);
 
   const isActive =
     entry.status === 'downloading' ||
     entry.status === 'queued' ||
     entry.status === 'verifying';
+  const isExtension = model.modelRole === 'extension';
+  const isInstalledStatus =
+    entry.status === 'installed' || entry.status === 'update_available';
+  const canSelect = selectable && !isExtension && isInstalledStatus;
 
   const statusBadge = (() => {
-    if (
-      selected &&
-      (entry.status === 'installed' || entry.status === 'update_available')
-    ) {
+    if (selected && isInstalledStatus) {
       return (
         <span className={styles.statusInstalled}>
-          <CheckCircle2 size={11} /> {t('modelCard.status.selected')}
+          <CheckCircle2 size={11} aria-hidden="true" /> {t('modelCard.status.selected')}
         </span>
       );
     }
@@ -102,14 +99,14 @@ export const ModelCardClassic = ({
     if (entry.status === 'update_available') {
       return (
         <span className={styles.statusUpdate}>
-          <AlertTriangle size={11} /> v{model.version}
+          <AlertTriangle size={11} aria-hidden="true" /> v{model.version}
         </span>
       );
     }
     if (entry.status === 'failed') {
       return (
         <span className={styles.statusFailed}>
-          <XCircle size={11} /> {t('modelCard.status.failed')}
+          <XCircle size={11} aria-hidden="true" /> {t('modelCard.status.failed')}
         </span>
       );
     }
@@ -118,8 +115,12 @@ export const ModelCardClassic = ({
     if (entry.status === 'queued')
       return <span className={styles.statusPending}>{t('modelCard.status.queued')}</span>;
     if (entry.status === 'downloading') {
-      const downloadComplete = (entry.progress?.percent ?? 0) >= 100;
-      return <span className={styles.statusPending}>{t(downloadComplete ? 'modelCard.status.installing' : 'modelCard.status.downloading')}</span>;
+      const done = (entry.progress?.percent ?? 0) >= 100;
+      return (
+        <span className={styles.statusPending}>
+          {t(done ? 'modelCard.status.installing' : 'modelCard.status.downloading')}
+        </span>
+      );
     }
     if (entry.status === 'cancelled')
       return <span className={styles.statusNeutral}>{t('modelCard.status.cancelled')}</span>;
@@ -144,87 +145,50 @@ export const ModelCardClassic = ({
   const actionButton = (() => {
     if (isActive) {
       return (
-        <button
-          type="button"
-          className={styles.warningButton}
-          onClick={() => void onCancel(model.id)}
-        >
+        <button type="button" className={styles.warningButton} onClick={() => void onCancel(model.id)}>
           {t('modelCard.action.cancel')}
         </button>
       );
     }
     if (entry.status === 'installed') {
       return (
-        <button
-          type="button"
-          className={styles.ghostButton}
-          onClick={() => void onUninstall(model.id)}
-        >
-          <Trash2 size={12} /> {t('modelCard.action.remove')}
+        <button type="button" className={styles.ghostButton} onClick={() => void onUninstall(model.id)}>
+          <Trash2 size={12} aria-hidden="true" /> {t('modelCard.action.remove')}
         </button>
       );
     }
     if (entry.status === 'update_available') {
       return (
-        <button
-          type="button"
-          className={styles.primaryButton}
-          onClick={() => void onUpdate(model.id)}
-        >
-          <RefreshCcw size={12} /> {t('modelCard.action.update')}
+        <button type="button" className={styles.primaryButton} onClick={() => void onUpdate(model.id)}>
+          <RefreshCcw size={12} aria-hidden="true" /> {t('modelCard.action.update')}
         </button>
       );
     }
     if (entry.status === 'incomplete') {
       return (
         <>
-          <button
-            type="button"
-            className={styles.primaryButton}
-            onClick={() => void onInstall(model.id)}
-          >
-            <RefreshCcw size={12} /> {t('modelCard.action.resume')}
+          <button type="button" className={styles.primaryButton} onClick={() => void onInstall(model.id)}>
+            <RefreshCcw size={12} aria-hidden="true" /> {t('modelCard.action.resume')}
           </button>
-          <button
-            type="button"
-            className={styles.ghostButton}
-            onClick={() => void onUninstall(model.id)}
-          >
-            <Trash2 size={12} /> {t('modelCard.action.remove')}
+          <button type="button" className={styles.ghostButton} onClick={() => void onUninstall(model.id)}>
+            <Trash2 size={12} aria-hidden="true" /> {t('modelCard.action.remove')}
           </button>
         </>
       );
     }
     if (entry.status === 'failed' || entry.status === 'cancelled') {
       return (
-        <button
-          type="button"
-          className={styles.primaryButton}
-          onClick={() => void onRetry(model.id)}
-        >
-          <RefreshCcw size={12} /> {t('modelCard.action.retry')}
+        <button type="button" className={styles.primaryButton} onClick={() => void onRetry(model.id)}>
+          <RefreshCcw size={12} aria-hidden="true" /> {t('modelCard.action.retry')}
         </button>
       );
     }
     return (
-      <button
-        type="button"
-        className={styles.primaryButton}
-        onClick={() => void onInstall(model.id)}
-      >
-        <Download size={12} /> {t('modelCard.action.install')}
+      <button type="button" className={styles.primaryButton} onClick={() => void onInstall(model.id)}>
+        <Download size={12} aria-hidden="true" /> {t('modelCard.action.install')}
       </button>
     );
   })();
-
-  const isExtension = model.modelRole === 'extension';
-  const isInstalledStatus =
-    entry.status === 'installed' || entry.status === 'update_available';
-  const canSelect = selectable && !isExtension && isInstalledStatus;
-
-  const speedLabel = speedCfg.label === 'fast' ? t('modelManager.tooltip.speed.fast') :
-                     speedCfg.label === 'excellent' ? t('modelManager.tooltip.speed.excellent') :
-                     speedCfg.label === 'good' ? t('modelManager.tooltip.speed.good') : t('modelManager.tooltip.speed.ok');
 
   return (
     <article
@@ -233,130 +197,99 @@ export const ModelCardClassic = ({
         .join(' ')}
     >
       <header className={styles.modelCardHeader}>
-        <div>
-          <h4 className={styles.modelCardTitle}>
-            <span className={styles.modelCardEmoji} aria-hidden="true">
-              📦
-            </span>
-            {model.name}
+        <div className={styles.modelCardIdentity}>
+          <div className={styles.modelCardTitleRow}>
+            <h4 className={styles.modelCardTitle}>{model.name}</h4>
             {isRecommended && (
               <span className={styles.recommendedBadge}>
-                <Star size={7} /> {t('modelCard.recommended')}
+                <Star size={8} aria-hidden="true" /> {t('modelCard.recommended')}
               </span>
             )}
-            {evaluation.grade !== '?' && (
-              <span
-                className={styles.gradeBadge}
-                style={{
-                  borderColor: `${gradeInfo.color}66`,
-                  backgroundColor: `${gradeInfo.color}1a`,
-                  color: gradeInfo.color,
-                }}
-                title={t('modelCard.compat.scoreTooltip', { score: evaluation.score })}
-              >
-                <strong>{gradeInfo.letter}</strong> {t(gradeInfo.labelKey)}
+            {isExtension && (
+              <span className={styles.flagChip} title={t('modelManager.sections.extensionsSubtitle')}>
+                {t('modelCard.badge.autoExtension')}
               </span>
             )}
-          </h4>
-          {isExtension && (
-            <span
-              className={styles.downloadOnlyBadge}
-              title={t('modelManager.sections.extensionsSubtitle')}
-            >
-              {t('modelCard.badge.autoExtension')}
-            </span>
-          )}
-          {isDownloadOnlyModel(model) && (
-            <span
-              className={styles.downloadOnlyBadge}
-              title={t('modelCard.badge.downloadOnly')}
-            >
-              {t('modelCard.badge.downloadOnly')}
-            </span>
-          )}
-          {aboveHardware && (
-            <span
-              className={styles.vramBadge}
-              title={t('modelCard.badge.aboveHardware')}
-            >
-              <AlertTriangle size={10} /> {t('modelCard.badge.aboveHardware')}
-            </span>
-          )}
-          <ModelCardQualityBadge model={model} skin="classic" />
-          {model.nonCommercial && (
-            <span
-              className={styles.untestedBadge}
-              title={t('modelCard.badge.nonCommercialHint')}
-            >
-              {t('modelCard.badge.nonCommercial')}
-            </span>
-          )}
+            {isDownloadOnlyModel(model) && (
+              <span className={styles.flagChip} title={t('modelCard.badge.downloadOnly')}>
+                {t('modelCard.badge.downloadOnly')}
+              </span>
+            )}
+            {model.nonCommercial && (
+              <span className={styles.flagChipWarn} title={t('modelCard.badge.nonCommercialHint')}>
+                {t('modelCard.badge.nonCommercial')}
+              </span>
+            )}
+          </div>
           <p className={styles.modelCardMeta}>
-            {modelStageLabel(model.stage)}
+            <span>{modelStageLabel(model.stage)}</span>
             <span className={styles.metaDot} aria-hidden="true" />
-            {model.requirements.gpu ? t('modelCard.hardware.gpu') : t('modelCard.hardware.cpu')}
+            <span>{model.requirements.gpu ? t('modelCard.hardware.gpu') : t('modelCard.hardware.cpu')}</span>
             <span className={styles.metaDot} aria-hidden="true" />
-            {model.fileSize}
-            <span className={styles.metaDot} aria-hidden="true" />
-            <span
-              className={[styles.speedBadge, styles[speedCfg.class] ?? ''].join(' ')}
-            >
-              <Zap size={8} /> {speedLabel}
-            </span>
+            <span>{model.fileSize}</span>
           </p>
-          {evaluation.grade !== '?' && (
-            <p className={styles.compatMeta}>
-              <span>{evaluation.vramNeededGB.toFixed(1)} GB</span>
-              {evaluation.memPct !== null && (() => {
-                const usageStyle = getMemoryUsageStyle(evaluation.memPct);
-                return (
-                  <span
-                    className={styles.memUsageBadge}
-                    style={{
-                      borderColor: `${usageStyle.color}66`,
-                      backgroundColor: `${usageStyle.color}1a`,
-                      color: usageStyle.color,
-                    }}
-                  >
-                    {t(
-                      usesRamPool
-                        ? 'modelCard.compat.ramUsage'
-                        : 'modelCard.compat.vramUsage',
-                      { pct: evaluation.memPct },
-                    )}
-                  </span>
-                );
-              })()}
-              {evaluation.toksPerSec !== null && (() => {
-                const offloading =
-                  evaluation.status === 'can-run-slow' || (evaluation.memPct ?? 0) > 100;
-                const toksStyle = getToksStyle(evaluation.toksPerSec, offloading);
-                const range = evaluation.toksPerSecRange;
-                const toksLabel =
-                  range && range[0] !== range[1]
-                    ? `~${range[0]}–${range[1]}`
-                    : `~${evaluation.toksPerSec}`;
-                return (
-                  <>
-                    <span className={styles.metaDot} aria-hidden="true" />
-                    <span style={{ color: toksStyle.color }}>
-                      {toksLabel} {t('modelCard.compat.toksUnit')}
-                    </span>
-                  </>
-                );
-              })()}
-              {evaluation.ramLimited && (
-                <>
-                  <span className={styles.metaDot} aria-hidden="true" />
-                  <span className={styles.compatRamWarn}>
-                    {t('modelCard.compat.needsRam', { ram: evaluation.ramMinGB })}
-                  </span>
-                </>
-              )}
-            </p>
-          )}
         </div>
       </header>
+
+      {bench.badge && (
+        <div className={styles.benchmarkStrip}>
+          <div className={styles.benchmarkRow}>
+            <ModelCardQualityBadge
+              model={model}
+              skin="classic"
+              sourceLanguage={sourceLanguage}
+              targetLanguage={targetLanguage}
+            />
+            {bench.latencyText && (
+              <span className={styles.benchmarkMetaItem}>
+                <Clock size={10} aria-hidden="true" /> {bench.latencyText}
+              </span>
+            )}
+            {bench.hasFailedPages && bench.badge.failedPages && bench.badge.coveredPages && (
+              <span className={styles.benchmarkFailChip}>
+                <AlertTriangle size={10} aria-hidden="true" />
+                {t('modelCard.benchmark.failedPagesShort', {
+                  failed: bench.badge.failedPages,
+                  total: bench.badge.coveredPages,
+                })}
+              </span>
+            )}
+            {bench.pendingHumanReview && (
+              <span className={styles.benchmarkReviewChip}>
+                {t('modelCard.benchmark.pendingReviewShort')}
+              </span>
+            )}
+            {bench.overallFallbackScore !== null && (
+              <span className={styles.benchmarkMetaItem}>
+                {t('modelCard.benchmark.overallRef', {
+                  score: bench.overallFallbackScore.toFixed(2),
+                })}
+              </span>
+            )}
+          </div>
+
+          {bench.languageHighlights.length > 0 && (
+            <div className={styles.langChipRow} aria-label={t('modelCard.benchmark.byLanguageTitle')}>
+              {bench.languageHighlights.map((item) => (
+                <span
+                  key={item.code}
+                  className={getHighlightChipClass('classic', item.rating)}
+                  title={`${item.label}: ${item.score.toFixed(2)} (${item.pages}p)`}
+                >
+                  {item.label} {item.score.toFixed(2)}
+                </span>
+              ))}
+              {bench.hiddenHighlightsCount > 0 && (
+                <span className={styles.langChipMore}>
+                  {t('modelCard.benchmark.moreLanguages', { count: bench.hiddenHighlightsCount })}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      <ClassicHardwareFitStrip evaluation={evaluation} usesRamPool={usesRamPool} />
 
       <p className={styles.modelCardDescription}>{translateDynamic(model.description)}</p>
 
@@ -372,7 +305,7 @@ export const ModelCardClassic = ({
         <div className={styles.actionsSlot}>
           {isExtension && isInstalledStatus && (
             <span className={styles.headerChipInstalled}>
-              <CheckCircle2 size={10} /> {t('modelCard.status.activeAutomatically')}
+              <CheckCircle2 size={10} aria-hidden="true" /> {t('modelCard.status.activeAutomatically')}
             </span>
           )}
           {canSelect && (
@@ -384,7 +317,7 @@ export const ModelCardClassic = ({
             >
               {selected ? (
                 <>
-                  <CheckCircle2 size={11} /> {t('modelCard.action.active')}
+                  <CheckCircle2 size={11} aria-hidden="true" /> {t('modelCard.action.active')}
                 </>
               ) : (
                 t('modelCard.action.use')
@@ -392,16 +325,18 @@ export const ModelCardClassic = ({
             </button>
           )}
           {actionButton}
-          <ModelInfoTooltipClassic model={model} />
+          <ModelInfoTooltipClassic
+            model={model}
+            sourceLanguage={sourceLanguage}
+            targetLanguage={targetLanguage}
+          />
         </div>
       </div>
 
       {entry.error && (
         <p className={styles.errorText}>
           {entry.errorCode
-            ? // Friendly message by taxonomy; translateMessage returns the
-              // same key if it does not exist.
-              t(`modelManager.downloadError.${entry.errorCode}`)
+            ? t(`modelManager.downloadError.${entry.errorCode}`)
             : translateDynamic(entry.error)}
         </p>
       )}

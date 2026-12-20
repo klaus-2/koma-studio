@@ -135,16 +135,22 @@ describe("above-hardware VRAM warning (warn-not-block)", () => {
     expect(screen.queryByText(ABOVE_HARDWARE)).toBeNull();
   });
 
-  it("hides the Recommended badge when the model exceeds device VRAM (classic & noir)", () => {
+  it("hides the Recommended badge when a recommended model exceeds device VRAM (classic & noir)", () => {
     setDevice(4);
-    const classic = renderClassic("hy_mt3_7b");
+    const classic = renderClassic("hayai_ocr_v2_7");
     expect(screen.getByText(ABOVE_HARDWARE)).toBeDefined();
-    expect(screen.queryByText("Recommended")).toBeNull();
+    expect(screen.queryByText("REC")).toBeNull();
     classic.unmount();
 
-    renderNoir("hy_mt3_7b");
+    const noir = renderNoir("hayai_ocr_v2_7");
     expect(screen.getByText(ABOVE_HARDWARE)).toBeDefined();
-    expect(screen.queryByText("Recommended")).toBeNull();
+    expect(screen.queryByText("REC")).toBeNull();
+    noir.unmount();
+
+    setDevice(8);
+    renderClassic("hayai_ocr_v2_7");
+    expect(screen.queryByText(ABOVE_HARDWARE)).toBeNull();
+    expect(screen.getByText("REC")).toBeDefined();
   });
 });
 
@@ -170,7 +176,10 @@ describe("maintainer untested badge", () => {
     renderClassic("font_rtdetr_v2");
 
     expect(screen.queryByText("Not tested")).toBeNull();
-    expect(screen.getByText("OK")).toBeDefined();
+    const note = screen.getByRole("note");
+    expect(note.getAttribute("data-quality-rating")).toBe("ok");
+    expect(note.textContent).toContain("OK");
+    expect(note.textContent).toContain("0.78");
   });
 });
 

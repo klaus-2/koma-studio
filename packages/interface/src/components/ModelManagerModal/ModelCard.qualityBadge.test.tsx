@@ -9,11 +9,20 @@ import { useThemeStore } from "@koma/ui/stores/theme-store";
 
 import { I18nProvider } from "../../i18n";
 import { LOCALE_STORAGE_KEY } from "../../i18n/config";
-import { loadTranslationCatalog } from "../../i18n/messages";
+import { loadTranslationCatalog, translateDynamicMessage } from "../../i18n/messages";
 import {
+  LOCAL_AIO_MODELS_REGISTRY,
+  TRANSLATION_MODELS_REGISTRY,
   getLocalAioModelById,
   getTranslationModelById,
 } from "../../models/translation-models-registry";
+import {
+  applyHardwareOverrides,
+  emptyHardware,
+  evaluateKomaModel,
+  getDeviceOverrides,
+} from "../../models/hardware-compatibility";
+import { resolveModelTooltipCopy } from "./modelCardMeta";
 import type { ModelInstallState, TranslationModel } from "../../models/types";
 import type { ModelQualityBadgeInfo } from "../../models/untested-models";
 import { TRANSLATION_AUTO_MODEL_KEY } from "../../utils/translationAutoResolution";
@@ -189,7 +198,6 @@ describe("Item 20 quality classification and single-badge parity", () => {
     expect(UNTESTED_MODEL_KEYS.has("koharu_text_sam_ts_l")).toBe(true);
     expect(UNTESTED_MODEL_KEYS.has("opus-mt-ja-en")).toBe(true);
 
-    // Other-stage list preserved
     expect(isUntestedModel("sdxl_instruct_pix2pix")).toBe(true);
     expect(isUntestedModel("waifu2x_swin_unet_art_scan_2x")).toBe(false);
     expect(
@@ -199,7 +207,6 @@ describe("Item 20 quality classification and single-badge parity", () => {
       }),
     ).toBeNull();
 
-    // New unbenchmarked ID inside a benchmarked stage defaults to untested
     expect(
       getModelQualityBadge("future_ocr_model", { stage: "recognizeText" })?.kind,
     ).toBe("untested");
@@ -225,7 +232,8 @@ describe("Item 20 quality classification and single-badge parity", () => {
           expect(notes.length).toBe(1);
           const note = notes[0];
           expect(note?.getAttribute("data-quality-rating")).toBe(expectedAttr);
-          expect(note?.textContent?.trim()).toBe(expectedText);
+          expect(note?.textContent).toContain(expectedText);
+          expect(note?.querySelector("svg[aria-hidden='true']")).not.toBeNull();
           expect(note?.getAttribute("aria-label")).toContain(expectedNamePart);
         });
         expect(screen.getByRole("note", { name: new RegExp(expectedNamePart) })).toBeDefined();
@@ -234,31 +242,91 @@ describe("Item 20 quality classification and single-badge parity", () => {
     }
   });
 
-  it("renders real measured tiers and keeps speed separate on hostile meiki_ocr in Classic and Noir", async () => {
-    const cases: ReadonlyArray<readonly [string, string, string]> = [
-      ["lama_manga", "good", "Good"],
-      ["font_rtdetr_v2", "ok", "OK"],
-      ["meiki_ocr", "bad", "Bad"],
-      ["hunyuan_7b_mt_v1_0", "untested", "Not tested"],
+  it("renders real measured tiers, real latency, and removes misleading legacy speed pill on meiki_ocr", async () => {
+    const cases: ReadonlyArray<readonly [string, string, string, string]> = [
+      ["lama_manga", "good", "Good", "0.86"],
+      ["font_rtdetr_v2", "ok", "OK", "0.78"],
+      ["meiki_ocr", "bad", "Bad", "0.09"],
+      ["hunyuan_7b_mt_v1_0", "untested", "Not tested", ""],
     ];
 
     for (const skin of ["classic", "noir"] as const) {
-      for (const [modelId, expectedAttr, expectedText] of cases) {
+      for (const [modelId, expectedAttr, expectedText, expectedScore] of cases) {
         const view = renderCard(skin, makeState(modelId, { status: "not_installed" }), "en");
         await waitFor(() => {
           const notes = within(view.container).getAllByRole("note");
           expect(notes.length).toBe(1);
           expect(notes[0]?.getAttribute("data-quality-rating")).toBe(expectedAttr);
-          expect(notes[0]?.textContent?.trim()).toBe(expectedText);
+          expect(notes[0]?.textContent).toContain(expectedText);
+          if (expectedScore) {
+            expect(notes[0]?.textContent).toContain(expectedScore);
+          }
         });
         if (modelId === "meiki_ocr") {
-          // Speed indicator remains independently visible as "Excellent" while quality is "Bad"
-          expect(within(view.container).getByText("Excellent")).toBeDefined();
+          expect(within(view.container).queryByText("Excellent")).toBeNull();
+          expect(within(view.container).getByText("447 ms")).toBeDefined();
         }
         expect(screen.getByRole("button", { name: /install/i })).toBeEnabled();
         view.unmount();
       }
     }
+  });
+
+  it("varies quality badges honestly by source language and translation pair", async () => {
+    const baberuEn = getModelQualityBadge("baberu_ocr_v1_2", {
+      stage: "recognizeText",
+      sourceLanguage: "en",
+    });
+    const baberuJa = getModelQualityBadge("baberu_ocr_v1_2", {
+      stage: "recognizeText",
+      sourceLanguage: "ja",
+    });
+    const baberuZhTw = getModelQualityBadge("baberu_ocr_v1_2", {
+      stage: "recognizeText",
+      sourceLanguage: "zh-tw",
+    });
+    expect(baberuEn?.rating).toBe("good");
+    expect(baberuEn?.score).toBeCloseTo(0.8543, 3);
+    expect(baberuEn?.scopeLabel).toBe("EN");
+    expect(baberuJa?.rating).toBe("ok");
+    expect(baberuJa?.score).toBeCloseTo(0.7085, 3);
+    expect(baberuZhTw?.rating).toBe("bad");
+    expect(baberuZhTw?.score).toBeCloseTo(0.6769, 3);
+
+    const latinId = getModelQualityBadge("paddleocr_latin_v5", {
+      stage: "recognizeText",
+      sourceLanguage: "id",
+    });
+    const latinDe = getModelQualityBadge("paddleocr_latin_v5", {
+      stage: "recognizeText",
+      sourceLanguage: "de",
+    });
+    const latinFr = getModelQualityBadge("paddleocr_latin_v5", {
+      stage: "recognizeText",
+      sourceLanguage: "fr",
+    });
+    expect(latinId?.rating).toBe("good");
+    expect(latinDe?.rating).toBe("bad");
+    expect(latinFr?.kind).toBe("untested");
+    expect(latinFr?.scopeLabel).toBe("FR");
+    expect(latinFr?.overallScore).toBeCloseTo(0.7768, 3);
+
+    const hyEsEn = getModelQualityBadge("hy_mt3_1_8b", {
+      stage: "translation",
+      sourceLanguage: "es",
+      targetLanguage: "en",
+    });
+    const hyKoPtBr = getModelQualityBadge("hy_mt3_1_8b", {
+      stage: "translation",
+      sourceLanguage: "ko",
+      targetLanguage: "pt-br",
+    });
+    expect(hyEsEn?.rating).toBe("good");
+    expect(hyEsEn?.score).toBeCloseTo(0.8693, 3);
+    expect(hyEsEn?.scopeLabel).toBe("ES→EN");
+    expect(hyEsEn?.reviewStatus).toBe("pending_human_review");
+    expect(hyKoPtBr?.rating).toBe("bad");
+    expect(hyKoPtBr?.score).toBeCloseTo(0.45, 3);
   });
 
   it("never gives a measured quality grade to a download_only model (hostile)", async () => {
@@ -289,7 +357,7 @@ describe("Item 20 quality classification and single-badge parity", () => {
         await waitFor(() => {
           expect(document.documentElement.dir).toBe("ltr");
           const note = within(view.container).getByRole("note", { name: nameRe });
-          expect(note.textContent?.trim()).toBe(label);
+          expect(note.textContent).toContain(label);
         });
         view.unmount();
       }
@@ -307,7 +375,7 @@ describe("Item 20 quality classification and single-badge parity", () => {
         await waitFor(() => {
           expect(document.documentElement.dir).toBe("rtl");
           const note = within(view.container).getByRole("note", { name: nameRe });
-          expect(note.textContent?.trim()).toBe(label);
+          expect(note.textContent).toContain(label);
         });
         view.unmount();
       }
@@ -385,7 +453,8 @@ describe("Item 20 quality classification and single-badge parity", () => {
       await waitFor(() => {
         const note = within(view.container).getByRole("note", { name: /0\.43/ });
         expect(note.getAttribute("data-quality-rating")).toBe("bad");
-        expect(note.textContent?.trim()).toBe("Bad");
+        expect(note.textContent).toContain("Bad");
+        expect(note.textContent).toContain("0.43");
         expect(within(view.container).getAllByRole("note").length).toBe(1);
       });
       view.unmount();
@@ -404,7 +473,6 @@ describe("Item 20 quality classification and single-badge parity", () => {
       window.localStorage.setItem(LOCALE_STORAGE_KEY, "en");
       useThemeStore.setState({ family: skin });
 
-      // All 4 remote/legacy services -> Not tested
       for (const remote of legacyOptions) {
         const view = render(
           <I18nProvider>
@@ -432,7 +500,6 @@ describe("Item 20 quality classification and single-badge parity", () => {
         view.unmount();
       }
 
-      // Auto unresolved -> Not tested
       const autoEmpty = render(
         <I18nProvider>
           <TranslationModelControl
@@ -457,7 +524,6 @@ describe("Item 20 quality classification and single-badge parity", () => {
       });
       autoEmpty.unmount();
 
-      // Auto resolved to measured hy_mt3_1_8b -> reflects real executor rating + pending review caveat
       const autoResolved = render(
         <I18nProvider>
           <TranslationModelControl
@@ -481,7 +547,9 @@ describe("Item 20 quality classification and single-badge parity", () => {
           name: /pending human review/i,
         });
         expect(note.getAttribute("data-quality-rating")).toBe("bad");
-        expect(note.textContent?.trim()).toBe("Bad");
+        expect(note.textContent).toContain("Bad");
+        expect(note.textContent).toContain("0.69");
+        expect(note.textContent).toContain("JA→EN");
       });
       autoResolved.unmount();
 
@@ -536,7 +604,7 @@ describe("Item 20 quality classification and single-badge parity", () => {
           const note = within(cardView.container).getByRole("note", { name: expectedFailureText });
           expect(note.getAttribute("data-quality-rating")).toBe("bad");
           expect(note.getAttribute("title")).toMatch(/0\.11/);
-          expect(note.textContent?.trim()).toBe(expectedLabel);
+          expect(note.textContent).toContain(expectedLabel);
           expect(within(cardView.container).getAllByRole("note").length).toBe(1);
         });
         cardView.unmount();
@@ -577,10 +645,164 @@ describe("Item 20 quality classification and single-badge parity", () => {
         await waitFor(() => {
           const note = within(selectView.container).getByRole("note", { name: expectedFailureText });
           expect(note.getAttribute("data-quality-rating")).toBe("bad");
-          expect(note.textContent?.trim()).toBe(expectedLabel);
+          expect(note.textContent).toContain(expectedLabel);
         });
         selectView.unmount();
       }
+    }
+  });
+
+  it("never leaks raw i18n tooltip keys for any catalog model in Classic or Noir tooltips", async () => {
+    const enCatalog = await loadTranslationCatalog("en");
+    const ptBrCatalog = await loadTranslationCatalog("pt-br");
+    const catalogs = { en: enCatalog, "pt-br": ptBrCatalog };
+
+    const seen = new Set<string>();
+    const allModels = [...LOCAL_AIO_MODELS_REGISTRY, ...TRANSLATION_MODELS_REGISTRY].filter(
+      (model) => (seen.has(model.id) ? false : (seen.add(model.id), true)),
+    );
+
+    for (const locale of ["en", "pt-br"] as const) {
+      const translateDyn = (key: string) =>
+        translateDynamicMessage(locale, key, undefined, catalogs);
+      for (const model of allModels) {
+        const resolved = resolveModelTooltipCopy(model, translateDyn);
+        const texts = [
+          resolved.highlights,
+          resolved.unique,
+          resolved.bestFor,
+          resolved.performance,
+          resolved.notes,
+          resolved.fallbackText,
+        ].filter((value): value is string => value !== null);
+        expect(texts.length).toBeGreaterThan(0);
+        for (const text of texts) {
+          expect(text).not.toMatch(/model\.tooltip\./);
+          expect(text).not.toMatch(/^model\.[a-z0-9_.-]+\.(description|highlights|unique|bestFor|performance|notes)$/i);
+        }
+      }
+    }
+
+    const sampleIds = ["baberu_ocr_v1_2", "hayai_ocr_v2_7", "hy_mt3_1_8b", "ppocr_v6_medium"];
+    for (const skin of ["classic", "noir"] as const) {
+      for (const locale of ["en", "pt-br"] as const) {
+        window.localStorage.setItem(LOCALE_STORAGE_KEY, locale);
+        useThemeStore.setState({ family: skin });
+        for (const modelId of sampleIds) {
+          const model = getTranslationModelById(modelId) ?? getLocalAioModelById(modelId);
+          if (!model) throw new Error(`Missing model fixture: ${modelId}`);
+          const view = render(
+            <I18nProvider>
+              {skin === "classic" ? (
+                <ModelInfoTooltipClassic model={model} sourceLanguage="en" />
+              ) : (
+                <ModelInfoTooltipNoir model={model} sourceLanguage="en" />
+              )}
+            </I18nProvider>,
+          );
+          await waitFor(() => {
+            const content = within(view.container).getByTestId("tooltip-content");
+            expect(content.textContent ?? "").not.toContain("model.tooltip.");
+            expect(content.textContent ?? "").not.toContain(".highlights");
+            expect(content.textContent ?? "").not.toContain(".bestFor");
+          });
+          view.unmount();
+        }
+      }
+    }
+  });
+
+  it("renders structured Hardware Fit grid columns cleanly in both Classic and Noir", async () => {
+    const preset = getDeviceOverrides("gpu:GTX 1050 Ti");
+    if (!preset) throw new Error("Missing GTX 1050 Ti hardware preset");
+    const gtx1050 = applyHardwareOverrides(emptyHardware(), { ...preset, systemRAM: 16 });
+
+    const heavyModel = getTranslationModelById("index_translate_9b");
+    const visionModel = getLocalAioModelById("ppocr_v6_medium");
+    if (!heavyModel || !visionModel) throw new Error("Missing hardware fit test fixtures");
+
+    const heavyEval = evaluateKomaModel(heavyModel, gtx1050);
+    const visionEval = evaluateKomaModel(visionModel, gtx1050, { sourceLanguage: "en" });
+
+    for (const skin of ["classic", "noir"] as const) {
+      window.localStorage.setItem(LOCALE_STORAGE_KEY, "en");
+      useThemeStore.setState({ family: skin });
+
+      const heavyView = render(
+        <I18nProvider>
+          {skin === "classic" ? (
+            <ModelCardClassic
+              entry={makeState("index_translate_9b")}
+              evaluation={heavyEval}
+              onInstall={noopAsync}
+              onUpdate={noopAsync}
+              onUninstall={noopAsync}
+              onRetry={noopAsync}
+              onCancel={noopAsync}
+            />
+          ) : (
+            <ModelCardNoir
+              entry={makeState("index_translate_9b")}
+              evaluation={heavyEval}
+              onInstall={noopAsync}
+              onUpdate={noopAsync}
+              onUninstall={noopAsync}
+              onRetry={noopAsync}
+              onCancel={noopAsync}
+            />
+          )}
+        </I18nProvider>,
+      );
+
+      await waitFor(() => {
+        const panel = within(heavyView.container).getByTestId("hardware-fit-panel");
+        const grid = within(panel).getByTestId("hardware-fit-grid");
+        expect(grid.children.length).toBe(3);
+        expect(panel.textContent).toContain("8.0 GB");
+        expect(panel.textContent).toContain("200%");
+        expect(panel.textContent).toContain("tok/s");
+        expect(panel.textContent).toContain("Above your hardware");
+        expect(within(heavyView.container).getAllByRole("note").length).toBe(1);
+      });
+      heavyView.unmount();
+
+      const visionView = render(
+        <I18nProvider>
+          {skin === "classic" ? (
+            <ModelCardClassic
+              entry={makeState("ppocr_v6_medium")}
+              evaluation={visionEval}
+              sourceLanguage="en"
+              onInstall={noopAsync}
+              onUpdate={noopAsync}
+              onUninstall={noopAsync}
+              onRetry={noopAsync}
+              onCancel={noopAsync}
+            />
+          ) : (
+            <ModelCardNoir
+              entry={makeState("ppocr_v6_medium")}
+              evaluation={visionEval}
+              sourceLanguage="en"
+              onInstall={noopAsync}
+              onUpdate={noopAsync}
+              onUninstall={noopAsync}
+              onRetry={noopAsync}
+              onCancel={noopAsync}
+            />
+          )}
+        </I18nProvider>,
+      );
+
+      await waitFor(() => {
+        const panel = within(visionView.container).getByTestId("hardware-fit-panel");
+        const grid = within(panel).getByTestId("hardware-fit-grid");
+        expect(grid.children.length).toBe(2);
+        expect(panel.textContent).toContain("0.5 GB");
+        expect(within(visionView.container).queryByText("REC")).toBeNull();
+        expect(within(visionView.container).getAllByRole("note").length).toBe(1);
+      });
+      visionView.unmount();
     }
   });
 });
