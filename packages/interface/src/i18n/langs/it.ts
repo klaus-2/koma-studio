@@ -2,6 +2,7 @@ import type { TranslationCatalog } from '../messages';
 import { applyCanonicalAliases } from '../canonicalAliases';
 import { aioMessages } from './it/aio';
 import { authMessages } from './it/auth';
+import { benchmarkMessages } from './it/benchmark';
 import { commonMessages } from './it/common';
 import { dashboardMessages } from './it/dashboard';
 import { dashboardEditorMessages } from './it/dashboardEditor';
@@ -16,6 +17,7 @@ import { typographyMessages } from './it/typography';
 export const itMessages: TranslationCatalog = applyCanonicalAliases({
   ...aioMessages,
   ...authMessages,
+  ...benchmarkMessages,
   ...commonMessages,
   ...dashboardMessages,
   ...dashboardEditorMessages,

@@ -2,6 +2,7 @@ import type { TranslationCatalog } from '../messages';
 import { applyCanonicalAliases } from '../canonicalAliases';
 import { aioMessages } from './ko/aio';
 import { authMessages } from './ko/auth';
+import { benchmarkMessages } from './ko/benchmark';
 import { commonMessages } from './ko/common';
 import { dashboardMessages } from './ko/dashboard';
 import { dashboardEditorMessages } from './ko/dashboardEditor';
@@ -16,6 +17,7 @@ import { typographyMessages } from './ko/typography';
 export const koMessages: TranslationCatalog = applyCanonicalAliases({
   ...aioMessages,
   ...authMessages,
+  ...benchmarkMessages,
   ...commonMessages,
   ...dashboardMessages,
   ...dashboardEditorMessages,

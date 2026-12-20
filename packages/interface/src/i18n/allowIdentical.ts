@@ -8,12 +8,6 @@ function fromReasonGroups(groups: ReadonlyArray<readonly [string, ReadonlyArray<
   return out;
 }
 
-/**
- * Keys legitimately identical to English across locales (formats, placeholders,
- * acronyms, brand/provider/model identifiers, and universal technical terms).
- * Every entry carries an explicit rationale so real untranslated prose is caught
- * by `src/i18n/untranslated.test.ts`.
- */
 export const GLOBAL_ALLOW_IDENTICAL: Readonly<Record<string, string>> = fromReasonGroups([
   ["Product, brand, provider, or ML model identifier", [
     "aio.model.languages.multi", "blogger.post.defaultLabelsPlaceholder", "blogger.title", "brand.name",
@@ -83,10 +77,6 @@ export const GLOBAL_ALLOW_IDENTICAL: Readonly<Record<string, string>> = fromReas
   ]],
 ]);
 
-/**
- * Locale-specific allow-list for orthographic cognates and technical UI terms
- * whose natural spelling in the target language is byte-identical to English.
- */
 export const LOCALE_ALLOW_IDENTICAL: Readonly<
   Partial<Record<AppLocale, Readonly<Record<string, string>>>>
 > = {
@@ -105,11 +95,11 @@ export const LOCALE_ALLOW_IDENTICAL: Readonly<
     ]],
     ["Format/placeholder template", [
       "aio.model.auto.resolved", "aio.model.auto.summary", "aioPreset.autoName", "dashboard.footer.timing.providerCloud",
-      "dashboard.topbar.batchStatus", "onboarding.finish.cleanProfileTag", "splitter.workspace.segmentAlt", "splitter.workspace.segmentCard",
+      "dashboard.topbar.batchStatus", "modelCard.benchmark.latencyLabel", "onboarding.finish.cleanProfileTag", "splitter.workspace.segmentAlt", "splitter.workspace.segmentCard",
       "versionBadge.tooltip",
     ]],
     ["Orthographic cognate or technical term identical in target locale", [
-      "auth.noir.serverOnline", "bugReport.details", "bugReport.screenshot.alt", "common.format",
+      "auth.noir.serverOnline", "benchmark.openButton", "bugReport.details", "bugReport.screenshot.alt", "common.format",
       "common.genres", "common.multi", "common.name", "common.original",
       "common.smart", "common.status", "customProvider.field.name", "dashboard.aio.clean.hdStrategy.original",
       "dashboard.aio.customAi.name", "dashboard.aio.pipeline.snapshot", "dashboard.aio.presets.optional", "dashboard.cleaner.modeTag",
@@ -159,7 +149,7 @@ export const LOCALE_ALLOW_IDENTICAL: Readonly<
       "aioStage.lang.yo",
     ]],
     ["Orthographic cognate or technical term identical in target locale", [
-      "auth.cover.popular", "auth.noir.cap", "common.no", "common.original",
+      "auth.cover.popular", "auth.noir.cap", "benchmark.heatmap.overallCol", "benchmark.openButton", "common.no", "common.original",
       "dashboard.aio.clean.hdStrategy.original", "dashboard.compareReview.viewOriginal", "dashboard.dashboardLlm.original", "dashboard.dock.areaSelection.btnToSquare",
       "dashboard.dock.areaSelection.optionSquare", "dashboard.dock.config.badge", "dashboard.dock.imageTool.colorLabel", "dashboard.enhance.profile.general",
       "dashboard.footer.runtime.fallback.label", "dashboard.topbar.rankings", "dashboard.translator.workspace.visual", "detectionPreview.manual",
@@ -211,7 +201,7 @@ export const LOCALE_ALLOW_IDENTICAL: Readonly<
       "stitch.workspace.imagesCount", "versionBadge.tooltip",
     ]],
     ["Orthographic cognate or technical term identical in target locale", [
-      "auth.noir.accentConfirm", "banned.permanent", "bugReport.field.contact", "bugReport.field.description",
+      "auth.noir.accentConfirm", "banned.permanent", "benchmark.heatmap.overallCol", "benchmark.openButton", "benchmark.table.coverage", "bugReport.field.contact", "bugReport.field.description",
       "commandPalette.category.pages", "commandPalette.category.styles", "common.format", "common.genres",
       "common.original", "dashboard.aio.clean.hdStrategy.original", "dashboard.aio.cloudPreview.destination", "dashboard.aio.gpuStages.segment",
       "dashboard.aio.pause", "dashboard.aio.presets.description", "dashboard.cleaner.inspect.segments", "dashboard.cleaner.inspect.title",
@@ -303,7 +293,7 @@ export const LOCALE_ALLOW_IDENTICAL: Readonly<
       "aioStage.lang.yo", "aioStage.lang.yue", "aioStage.lang.zu",
     ]],
     ["Orthographic cognate or technical term identical in target locale", [
-      "auth.noir.cap", "bugReport.screenshot.alt", "common.account", "common.multi",
+      "auth.noir.cap", "benchmark.heatmap.overallCol", "benchmark.openButton", "bugReport.screenshot.alt", "common.account", "common.multi",
       "common.no", "common.smart", "dashboard.aio.pipeline.snapshot", "dashboard.aio.review.kind.overflow",
       "dashboard.cleaner.ai.defaultProvider", "dashboard.dock.config.badge", "dashboard.footer.runtime.fallback.label", "dashboard.imageEdit.config.fidelity.low",
       "dashboard.imageEdit.config.quality.1k", "dashboard.imageEdit.config.quality.auto", "dashboard.mode.typesetter", "dashboard.nav.short.cleaner",
@@ -377,7 +367,7 @@ export const LOCALE_ALLOW_IDENTICAL: Readonly<
     ]],
     ["Orthographic cognate or technical term identical in target locale", [
       "aio.pipeline.forward", "aio.pipeline.rewind", "auth.cover.cleanRedraw", "auth.cover.popular",
-      "auth.noir.cap", "common.label", "common.manual", "common.multi",
+      "auth.noir.cap", "benchmark.heatmap.overallCol", "benchmark.openButton", "common.label", "common.manual", "common.multi",
       "common.original", "common.status", "dashboard.aio.clean.hdStrategy.original", "dashboard.aio.customAi.protocol.cloudflare",
       "dashboard.aio.customAi.protocol.fal", "dashboard.aio.customAi.protocol.replicate", "dashboard.aio.customAi.protocol.stability", "dashboard.aio.customAi.title",
       "dashboard.aio.customAi.titleOcr", "dashboard.aio.pipeline.snapshot", "dashboard.cleaner.ai.automaticClean", "dashboard.cleaner.mode.automaticAi",
@@ -448,7 +438,7 @@ export const LOCALE_ALLOW_IDENTICAL: Readonly<
     ]],
     ["Orthographic cognate or technical term identical in target locale", [
       "aio.pipeline.forward", "aio.pipeline.rewind", "auth.cover.cleanRedraw", "auth.cover.popular",
-      "auth.noir.cap", "common.label", "common.manual", "common.multi",
+      "auth.noir.cap", "benchmark.heatmap.overallCol", "benchmark.openButton", "common.label", "common.manual", "common.multi",
       "common.original", "common.status", "dashboard.aio.clean.hdStrategy.original", "dashboard.aio.customAi.protocol.cloudflare",
       "dashboard.aio.customAi.protocol.fal", "dashboard.aio.customAi.protocol.replicate", "dashboard.aio.customAi.protocol.stability", "dashboard.aio.customAi.title",
       "dashboard.aio.customAi.titleOcr", "dashboard.aio.pipeline.snapshot", "dashboard.cleaner.ai.automaticClean", "dashboard.cleaner.mode.automaticAi",

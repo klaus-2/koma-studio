@@ -2,6 +2,7 @@ import type { TranslationCatalog } from '../messages';
 import { applyCanonicalAliases } from '../canonicalAliases';
 import { aioMessages } from './zhTW/aio';
 import { authMessages } from './zhTW/auth';
+import { benchmarkMessages } from './zhTW/benchmark';
 import { commonMessages } from './zhTW/common';
 import { dashboardMessages } from './zhTW/dashboard';
 import { dashboardEditorMessages } from './zhTW/dashboardEditor';
@@ -16,6 +17,7 @@ import { typographyMessages } from './zhTW/typography';
 export const zhMessages: TranslationCatalog = applyCanonicalAliases({
   ...aioMessages,
   ...authMessages,
+  ...benchmarkMessages,
   ...commonMessages,
   ...dashboardMessages,
   ...dashboardEditorMessages,

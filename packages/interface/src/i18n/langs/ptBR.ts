@@ -2,6 +2,7 @@ import type { TranslationCatalog } from '../messages';
 import { applyCanonicalAliases } from '../canonicalAliases';
 import { aioMessages } from './ptBR/aio';
 import { authMessages } from './ptBR/auth';
+import { benchmarkMessages } from './ptBR/benchmark';
 import { commonMessages } from './ptBR/common';
 import { dashboardMessages } from './ptBR/dashboard';
 import { dashboardEditorMessages } from './ptBR/dashboardEditor';
@@ -16,6 +17,7 @@ import { typographyMessages } from './ptBR/typography';
 export const ptBrMessages: TranslationCatalog = applyCanonicalAliases({
   ...aioMessages,
   ...authMessages,
+  ...benchmarkMessages,
   ...commonMessages,
   ...dashboardMessages,
   ...dashboardEditorMessages,

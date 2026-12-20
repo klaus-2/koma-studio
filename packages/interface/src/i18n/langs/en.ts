@@ -1,6 +1,7 @@
 import { applyCanonicalAliases } from '../canonicalAliases';
 import { aioMessages } from './en/aio';
 import { authMessages } from './en/auth';
+import { benchmarkMessages } from './en/benchmark';
 import { commonMessages } from './en/common';
 import { dashboardMessages } from './en/dashboard';
 import { dashboardEditorMessages } from './en/dashboardEditor';
@@ -15,6 +16,7 @@ import { typographyMessages } from './en/typography';
 export const enMessages = applyCanonicalAliases({
   ...aioMessages,
   ...authMessages,
+  ...benchmarkMessages,
   ...commonMessages,
   ...dashboardMessages,
   ...dashboardEditorMessages,
