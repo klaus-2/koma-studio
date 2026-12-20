@@ -436,6 +436,7 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "modelCard.badge.nonCommercialHint": "Licença não comercial opt-in (CC-BY-NC-SA-4.0).",
   "model.hy_mt3_1_8b.description": "Tencent Hy-MT3 1.8B GGUF compacto (102 idiomas).",
   "model.hy_mt3_7b.description": "Tencent Hy-MT3 7B GGUF recomendado (102 idiomas).",
+  "model.index_translate_9b.description": "Tradução local de texto com CPU ou GPU. Recomendam-se 8 GB de VRAM para carregar todo o modelo na GPU.",
   "model.hy_mt3_30b_a3b.description": "MoE Hy-MT3 30B-A3B GGUF com suporte a --cpu-moe.",
   "model.gemma4_e4b_mt.description": "Gemma 4 E4B IT GGUF multimodal com visão mmproj.",
   "model.gemma4_12b_mt.description": "Gemma 4 12B IT GGUF multimodal com visão mmproj.",

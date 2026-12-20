@@ -214,6 +214,7 @@ pub fn is_installed_payload_present(model_id: &str, directory: &Path) -> AppResu
         SAKURA_1_5B_MODEL_ID => has_one("sakura-1.5b-qwen2.5-v1.0-Q5KS.gguf"),
         HUNYUAN_MODEL_ID => has_one("Hunyuan-MT-7B-q4_k_m.gguf"),
         "hy_mt3_1_8b" => has_one("Hy-MT3-1.8B-Q4_K_M.gguf"),
+        "index_translate_9b" => has_one("Index-Translate-9B.Q4_K_M.gguf"),
         "hy_mt3_7b" => has_one("Hy-MT3-7B-Q4_K_M.gguf"),
         "hy_mt3_30b_a3b" => has_one("Hy-MT3-30B-A3B-Q4_K_M.gguf"),
         "gemma4_e4b_mt" => has_files(&["gemma-4-E4B-it-Q4_K_M.gguf", "mmproj-F16.gguf"]),

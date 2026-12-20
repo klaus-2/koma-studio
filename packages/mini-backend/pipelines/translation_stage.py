@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Callable
 
-from core.config import LLMRequestSettings, normalize_stage_model_key
+from core.config import GlossaryTerm, LLMRequestSettings, normalize_stage_model_key
 from core.languages import normalize_language_code
 from models.translation.base_translator import (
     BaseTranslator,
@@ -43,6 +43,7 @@ from models.translation.fallback import (
     validate_translation_chain_keys,
 )
 from models.translation.local_base import LocalTranslatorBase
+from models.translation.index_translate import INDEX_KEY
 from models.translation.providers import (
     build_current_image_translation_context,
     build_request_scoped_custom_translation_engine,
@@ -493,6 +494,7 @@ async def _translate_masked(
     extra_context: str,
     translation_notes_enabled: bool,
     translation_mode: str,
+    glossary: tuple[GlossaryTerm, ...] = (),
 ) -> list[TranslationTextResult]:
     """Fresh dispatch through the never-translate mask (local engines only).
 
@@ -535,6 +537,7 @@ async def _translate_masked(
         extra_context=extra_context,
         translation_notes_enabled=translation_notes_enabled,
         translation_mode=translation_mode,
+        **({"glossary": glossary} if glossary else {}),
     )
     blank_runs = [result for result in results if not result.translated_text.strip()]
     if blank_runs:
@@ -685,7 +688,15 @@ async def run_cached_translation(
             )
 
     tm_by_id: dict[str, TranslationRecord] = {}
-    if missing and settings.translation_memory_enabled and not request.bypass_cache:
+    index_has_glossary = engine_key == INDEX_KEY and any(
+        not term.never_translate for term in settings.glossary
+    )
+    if (
+        missing
+        and settings.translation_memory_enabled
+        and not request.bypass_cache
+        and not index_has_glossary
+    ):
         tm_by_id, missing = await _consult_translation_memory(
             request=request,
             settings=settings,
@@ -752,6 +763,7 @@ async def run_cached_translation(
             grouped_reps = {request.source_language: dedup_reps}
 
         results_by_id: dict[str, TranslationTextResult] = {}
+        glossary = settings.glossary if translator.key == INDEX_KEY else ()
         for eff_src, grp_reps in grouped_reps.items():
             if masking_plans and isinstance(translator, LocalTranslatorBase):
                 grp_results = await _translate_masked(
@@ -763,6 +775,7 @@ async def run_cached_translation(
                     extra_context=effective_context,
                     translation_notes_enabled=settings.translation_notes_enabled,
                     translation_mode=request.translation_mode,
+                    glossary=glossary,
                 )
             else:
                 grp_results = await translator.translate(
@@ -772,6 +785,7 @@ async def run_cached_translation(
                     extra_context=effective_context,
                     translation_notes_enabled=settings.translation_notes_enabled,
                     translation_mode=request.translation_mode,
+                    **({"glossary": glossary} if glossary else {}),
                 )
             for item in grp_results:
                 results_by_id[item.id] = item

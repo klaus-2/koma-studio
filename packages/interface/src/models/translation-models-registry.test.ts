@@ -16,6 +16,11 @@ import {
   LOCAL_AIO_MODELS_REGISTRY,
   TRANSLATION_MODELS_REGISTRY,
 } from "./translation-models-registry";
+import {
+  BENCHMARK_MODEL_RATINGS,
+  TESTED_MODEL_KEYS,
+  UNTESTED_MODEL_KEYS,
+} from "./untested-models";
 
 const TRANSFORMERS_MODEL_IDS = ["opus-mt-ja-en", "opus-mt-zh-en", "nllb-200-3.3b"] as const;
 const NLLB_MANAGED_MODEL_IDS = [
@@ -50,6 +55,11 @@ describe("translation models registry", () => {
     ["opus-mt-ja-en", "ja", "en", true],
     ["opus-mt-ja-en", "en", "ja", false],
     ["hy_mt3_7b", "yue", "en", true],
+    ["index_translate_9b", "ko", "en", true],
+    ["index_translate_9b", "auto", "PT_BR", true],
+    ["index_translate_9b", "zh-Hant", "ja", true],
+    ["index_translate_9b", "ko", "auto", false],
+    ["index_translate_9b", "ast", "en", false],
     ["hunyuan_7b_mt_v1_0", "pt-br", "yue", true],
     ["gemma4_e4b_mt", "yue", "fi", true],
     ["qwen3_8b_mt", "ast", "en", false],
@@ -91,6 +101,7 @@ describe("translation models registry", () => {
     expect(languages).toEqual([...languages].sort((a, b) => a.localeCompare(b)));
     expect(languages).not.toContain("*");
     expect(languages).not.toContain("multi");
+    expect(languages).not.toContain("auto");
   });
 
   test("routes the three transformers entries through the backend installer", () => {
@@ -175,5 +186,19 @@ describe("translation models registry", () => {
       expect(ratio, `${model.id} diskSpace/fileSize ratio`).toBeGreaterThanOrEqual(0.95);
       expect(ratio, `${model.id} diskSpace/fileSize ratio`).toBeLessThanOrEqual(1.05);
     }
+  });
+
+  test("records measured quality evidence for index_translate_9b", () => {
+    expect(TESTED_MODEL_KEYS.has("index_translate_9b")).toBe(true);
+    expect(UNTESTED_MODEL_KEYS.has("index_translate_9b")).toBe(false);
+    expect(BENCHMARK_MODEL_RATINGS.index_translate_9b).toMatchObject({
+      state: "measured",
+      stage: "translation",
+      rating: "bad",
+      score: 0.6418,
+      coveredPages: 32,
+      profile: "group_primary",
+      reviewStatus: "pending_human_review",
+    });
   });
 });

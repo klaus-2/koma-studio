@@ -69,6 +69,12 @@ _LOCAL_TRANSLATION_MODELS: dict[str, dict[str, Any]] = {
         "files": ["Hy-MT3-1.8B-Q4_K_M.gguf"],
         "kind": "gguf",
     },
+    "index_translate_9b": {
+        "repo": "IndexTeam/Index-Translate-9B-GGUF",
+        "revision": "645939fbab839a656f1bc39975a872bc8ad749f8",
+        "files": ["Index-Translate-9B.Q4_K_M.gguf"],
+        "kind": "gguf",
+    },
     "hy_mt3_7b": {
         "repo": "tencent/Hy-MT3-7B-GGUF",
         "files": ["Hy-MT3-7B-Q4_K_M.gguf"],
@@ -309,7 +315,7 @@ def ensure_local_translation_model_installed(model_id: str) -> dict[str, Any]:
             repo=str(source["repo"]),
             candidate_paths=[relative_path],
             target_path=target_path,
-            revision="main",
+            revision=source.get("revision", "main"),
             expected_sha256=str(asset["sha256"]),
             expected_size=int(asset["size"]),
         )

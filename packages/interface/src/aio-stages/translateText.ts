@@ -3,12 +3,9 @@ import type {
   TranslationApiResponse,
   TranslatorTextRequestRegion,
 } from '../types/dashboard.types';
-import {
-  toCustomLlmRequestPayload,
-  type CustomLlmRequestProfile,
-  type LlmRequestSettings,
-} from '../utils/customLlm';
-import { STAGE_TIMEOUT_MS, runStageForm, type StageRunOptions } from './transport';
+import type { CustomLlmRequestProfile, LlmRequestSettings } from '../utils/customLlm';
+import { appendTranslationSettings, translationTimeout } from './getTranslations';
+import { runStageForm, type StageRunOptions } from './transport';
 import type { FinishedStageRun, StageRuntime } from './types';
 
 export interface TranslateTextStageArgs {
@@ -16,6 +13,7 @@ export interface TranslateTextStageArgs {
   sourceLanguage: string;
   targetLanguage: string;
   requestRegions: readonly TranslatorTextRequestRegion[];
+  glossary?: LlmRequestSettings['glossary'];
   llmSettings?: LlmRequestSettings | null;
   customProfile?: CustomLlmRequestProfile | null;
 }
@@ -31,18 +29,12 @@ export function runTranslateTextStage(
   form.append('source_language', args.sourceLanguage);
   form.append('target_language', args.targetLanguage);
   form.append('regions', JSON.stringify(args.requestRegions));
-  if (args.llmSettings) {
-    form.append('llm_settings', JSON.stringify(args.llmSettings));
-    const customPayload = toCustomLlmRequestPayload(args.customProfile);
-    if (customPayload) {
-      form.append('custom_llm', JSON.stringify(customPayload));
-    }
-  }
+  appendTranslationSettings(form, args);
 
   return runStageForm(runtime, options, {
     path: '/translate',
     form,
-    timeoutMs: STAGE_TIMEOUT_MS.getTranslations,
+    timeoutMs: translationTimeout(args.modelKey),
     parse: async (response) =>
       (await response.json()) as TranslationApiResponse,
   });

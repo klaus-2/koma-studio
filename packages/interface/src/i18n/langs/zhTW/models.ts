@@ -416,6 +416,7 @@ export const modelsMessages: Readonly<Record<string, string>> = {
   "modelCard.badge.nonCommercialHint": "非商業可選授權條款（CC-BY-NC-SA-4.0）。",
   "model.hy_mt3_1_8b.description": "緊湊型騰訊 Hy-MT3 1.8B GGUF（支援 102 種語言）。",
   "model.hy_mt3_7b.description": "推薦騰訊 Hy-MT3 7B GGUF（支援 102 種語言）。",
+  "model.index_translate_9b.description": "在 CPU 或 GPU 上本機翻譯文字。建議使用 8 GB 顯示記憶體將整個模型載入 GPU。",
   "model.hy_mt3_30b_a3b.description": "支援 --cpu-moe 的 MoE Hy-MT3 30B-A3B GGUF。",
   "model.gemma4_e4b_mt.description": "支援 mmproj 視覺的多模態 Gemma 4 E4B IT GGUF。",
   "model.gemma4_12b_mt.description": "支援 mmproj 視覺的多模態 Gemma 4 12B IT GGUF。",

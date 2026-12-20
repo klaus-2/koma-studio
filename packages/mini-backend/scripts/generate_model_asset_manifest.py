@@ -340,7 +340,12 @@ def _translation_models(verify: bool) -> dict[str, dict[str, Any]]:
     models: dict[str, dict[str, Any]] = {}
     for model_id, source in _LOCAL_TRANSLATION_MODELS.items():
         files = [str(item).strip() for item in source["files"]]
-        models[model_id] = {"assets": _hf_bundle(str(source["repo"]), files, verify=verify)}
+        models[model_id] = {
+            "assets": _hf_bundle(
+                str(source["repo"]), files, verify=verify,
+                revision=str(source.get("revision", HF_REVISION)),
+            )
+        }
     _model_total(models)
     return models
 

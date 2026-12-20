@@ -100,6 +100,7 @@ const BACKEND_MANAGED_MODEL_IDS: &[&str] = &[
     "firered_image_edit_1_1_gguf_q3",
     "firered_image_edit_1_1",
     "hy_mt3_1_8b",
+    "index_translate_9b",
     "hy_mt3_7b",
     "hy_mt3_30b_a3b",
     "gemma4_e4b_mt",

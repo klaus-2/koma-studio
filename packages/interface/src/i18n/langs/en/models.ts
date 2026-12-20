@@ -449,6 +449,7 @@ export const modelsMessages = {
   "modelCard.compat.scoreTooltip": "Compatibility score {score}/100",
   "model.hy_mt3_1_8b.description": "Compact Tencent Hy-MT3 1.8B GGUF (102 languages).",
   "model.hy_mt3_7b.description": "Recommended Tencent Hy-MT3 7B GGUF (102 languages).",
+  "model.index_translate_9b.description": "Local text translation on CPU or GPU. Allow 8 GB of VRAM to load the full model on the GPU.",
   "model.hy_mt3_30b_a3b.description": "MoE Hy-MT3 30B-A3B GGUF with --cpu-moe support.",
   "model.gemma4_e4b_mt.description": "Multimodal Gemma 4 E4B IT GGUF with mmproj vision.",
   "model.gemma4_12b_mt.description": "Multimodal Gemma 4 12B IT GGUF with mmproj vision.",

@@ -23,6 +23,7 @@ import { runCleanImageAiStage, runSfxClassifyStage } from './cleanImageAi';
 import { runCleanImageStage } from './cleanImage';
 import { runDetectTextStage } from './detectText';
 import { runGetTranslationsStage } from './getTranslations';
+import { runTranslateTextStage } from './translateText';
 import { runRecognizeTextStage } from './recognizeText';
 import { runSegmentTextStage } from './segmentText';
 import type { StageRunOptions } from './transport';
@@ -344,6 +345,27 @@ describe('runRecognizeTextStage form shape', () => {
 });
 
 describe('runGetTranslationsStage form shape', () => {
+  it.each(['image', 'text'])('forwards only glossary settings for Index %s requests', (mode) => {
+    const glossary = [{ source: '선배', target: 'Sunbae', never_translate: false }];
+    const args = { modelKey: 'index_translate_9b', sourceLanguage: 'ko', targetLanguage: 'en', glossary };
+    if (mode === 'image') {
+      void runGetTranslationsStage({
+        ...args, image, regions: [region('r1')], fallbackOcrModelKey: 'pororo', llmSettings,
+      }, runtime, stageOptions);
+    } else {
+      void runTranslateTextStage({
+        ...args, requestRegions: [{
+          id: 'r1', text: '선배!', source: 'manual', detector_model_key: '', ocr_model_key: '',
+        }],
+      }, runtime, stageOptions);
+    }
+    const { form, timeoutMs } = capturedSpec();
+    expect(expectJsonField(form, 'llm_settings')).toEqual({ glossary });
+    expect(form.has('file')).toBe(false);
+    expect(form.has('custom_llm')).toBe(false);
+    expect(timeoutMs).toBe(600_000);
+  });
+
   it.each([
     ['nllb-200-1.3b-int8-ct2', 300_000],
     ['hy_mt3_1_8b', 120_000],

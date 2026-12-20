@@ -266,6 +266,7 @@ export const CANONICAL_KEY_ALIASES = {
   "model.tooltip.hy_mt3_1_8b": "model.hy_mt3_1_8b.description",
   "model.tooltip.hy_mt3_30b_a3b": "model.hy_mt3_30b_a3b.description",
   "model.tooltip.hy_mt3_7b": "model.hy_mt3_7b.description",
+  "model.tooltip.index_translate_9b": "model.index_translate_9b.description",
   "model.tooltip.manga_ocr_charspot": "model.manga_ocr_charspot.description",
   "model.tooltip.manga_ocr_mobile": "model.manga_ocr_mobile.description",
   "model.tooltip.osd_script_router": "model.osd_script_router.description",
