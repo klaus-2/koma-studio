@@ -3,9 +3,11 @@ from __future__ import annotations
 import asyncio
 import base64
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
+from fastapi.testclient import TestClient
 
 from models.errors import InvalidInputImageError
 from models.geometry import BBox
@@ -28,6 +30,24 @@ def _page_png() -> bytes:
     cv2.rectangle(canvas, (120, 100), (160, 140), 0, thickness=cv2.FILLED)
     cv2.rectangle(canvas, (168, 100), (208, 140), 0, thickness=cv2.FILLED)
     return _png(canvas)
+
+
+class SegmentationRouteTests(unittest.TestCase):
+    def test_empty_regions_explains_required_input_before_loading_model(self) -> None:
+        from app import app
+
+        with patch("routers.segmentation.get_segmenter") as load:
+            response = TestClient(app).post(
+                "/segment",
+                data={"regions": "[]"},
+                files={"file": ("page.png", _page_png(), "image/png")},
+            )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.json()["detail"],
+            "The regions list is empty. Run text detection or provide at least one region with id and bbox.",
+        )
+        load.assert_not_called()
 
 
 class BakaSegmenterTests(unittest.TestCase):

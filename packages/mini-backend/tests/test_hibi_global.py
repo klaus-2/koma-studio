@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -178,6 +179,24 @@ class TextLanguageIdAndScriptTests(unittest.TestCase):
         ja_info = router.detect_script_info(crop)
         self.assertEqual(ja_info.script, "japanese")
         self.assertEqual(ja_info.unambiguous_language, "ja")
+
+    def test_osd_ignores_residual_scores_when_only_ctc_blanks_win(self) -> None:
+        router = OsdScriptRouter(Path("."))
+        labels = ["NULL", "Joined", "Broken", "Arabic", "Latin"]
+        blank = [0.0, 0.0, 0.95, 0.04, 0.01]
+        arabic = [0.0, 0.0, 0.0, 1.0, 0.0]
+        latin = [0.0, 0.0, 0.0, 0.0, 1.0]
+        crop = np.full((48, 64, 3), 255, dtype=np.uint8)
+        with patch.object(router, "_ensure_loaded") as load:
+            session = load.return_value[0]
+            session.get_inputs.return_value = [SimpleNamespace(name="image", shape=[1, 1, 48, "width"])]
+            load.return_value = session, labels
+            session.run.return_value = [np.array([blank, blank])]
+            self.assertEqual(router.detect_script_info(crop), ScriptDetection("unknown", None))
+            session.run.return_value = [np.array([arabic, arabic, arabic, latin, blank, latin])]
+            info = router.detect_script_info(crop)
+            self.assertEqual(info.script, "latin")
+            self.assertAlmostEqual(info.confidence, 2 / 3, places=4)
 
     def test_cross_engine_comparison_does_not_compare_incompatible_raw_scores(self) -> None:
         # Provider A (e.g. WinRT) returned clean Japanese with score 0.0;
@@ -577,6 +596,11 @@ class HibiGlobalRegistrationAndCacheIsolationTests(unittest.IsolatedAsyncioTestC
             self.assertIsNot(eng_ja_1, eng_en)
             self.assertIsNot(eng_ja_1, eng_auto)
             self.assertIsNot(eng_en, eng_auto)
+
+            current_auto = eng_auto.get_cache_context_fingerprint("auto")
+            with patch.object(ocr_factory, "HIBI_GLOBAL_STRATEGY_VERSION", "hibi-global-v1"):
+                before_osd_fix = ocr_factory.build_hibi_global_context_fingerprint("auto", has_gpu=False)
+            self.assertNotEqual(current_auto, before_osd_fix)
 
             fp_before = eng_ja_1.get_cache_context_fingerprint("ja")
 

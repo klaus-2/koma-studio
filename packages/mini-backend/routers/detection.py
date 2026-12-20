@@ -88,7 +88,7 @@ async def detect_text(
     detections, detection_variant, detector_key = outcome.result
     response.headers.update(outcome.fallback_headers(model_key=detector_key))
 
-    default_model = model_key or get_config().default_detection_model
+    default_model = detector_key or get_config().default_detection_model
     boxes = [
         DetectionBox(
             id=f"det-{index}",

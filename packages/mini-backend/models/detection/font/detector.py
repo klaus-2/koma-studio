@@ -39,6 +39,7 @@ from models.detection.errors import (
 from models.detection.font.classify import classify_text_regions
 from models.detection.reading_order import sort_detections_in_reading_order
 from models.detection.slicing import SliceParams, compute_slice_bounds
+from models.geometry import greedy_nms
 from models.onnx_utils import create_session_with_trt_fallback
 
 logger = logging.getLogger(__name__)
@@ -585,8 +586,11 @@ class FontRTDetrV2Detector(BaseDetector):
             text_scores = np.ones((len(text_boxes),), dtype=np.float32)
             text_class_ids = np.ones((len(text_boxes),), dtype=np.int64)
 
+        keep = sorted(greedy_nms(
+            text_boxes.astype(np.float64), text_scores.astype(np.float64), self.nms_threshold
+        ))
         text_boxes, text_scores, text_class_ids = merge_overlapping_boxes_with_metadata(
-            text_boxes, text_scores, text_class_ids
+            text_boxes[keep], text_scores[keep], text_class_ids[keep]
         )
         text_is_free = [int(cls_id) == 2 for cls_id in text_class_ids.tolist()]
 

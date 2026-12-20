@@ -59,6 +59,21 @@ class DetectionRouteTests(unittest.TestCase):
         image.save(buffer, format="PNG")
         return buffer.getvalue()
 
+    def test_empty_detection_reports_the_resolved_engine(self) -> None:
+        detector = _FakeDetector()
+        with (
+            patch.object(detection_router, "get_detector", return_value=detector),
+            patch.object(detector, "detect", return_value=[]),
+        ):
+            response = TestClient(mini_app.app).post(
+                "/detect",
+                data={"model_key": "auto", "use_gpu": "false"},
+                files={"file": ("white.png", self._image_bytes(), "image/png")},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["detections"], [])
+        self.assertEqual(response.json()["model_used"], detector.key)
+
     def test_detect_route_returns_optional_foreground_rgb(self) -> None:
         client = TestClient(mini_app.app)
         fake_device = SimpleNamespace(

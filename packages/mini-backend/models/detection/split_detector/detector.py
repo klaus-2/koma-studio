@@ -13,6 +13,7 @@ from core.device import OnnxProviderSpec
 from models.detection.base_detector import BaseDetector, Bbox, TextDetection
 from models.detection.storage import resolve_detection_model_dir
 from models.errors import ModelNotInstalledError
+from models.geometry import greedy_nms
 from models.onnx_utils import create_session_with_trt_fallback
 
 _BLOCK_INPUT_SIZE: Final[int] = 640
@@ -244,14 +245,19 @@ class SplitDetectorCpu(BaseDetector):
         line_boxes = self._run_line_detector(line_sess, image)
         block_boxes = [b for b, _ in block_scored]
         trimmed = half_width_trim_boxes(block_boxes, line_boxes)
+        if not trimmed:
+            return []
         scores = [s for _, s in block_scored] if len(trimmed) == len(block_scored) else [0.85] * len(trimmed)
+        keep = greedy_nms(
+            np.asarray(trimmed, dtype=np.float64), np.asarray(scores, dtype=np.float64), self._nms
+        )
         return [
             TextDetection(
-                bbox=bbox,
-                score=score,
+                bbox=trimmed[index],
+                score=scores[index],
                 label="text",
                 source="model",
                 model_key=self.key,
             )
-            for bbox, score in zip(trimmed, scores, strict=True)
+            for index in sorted(keep)
         ]

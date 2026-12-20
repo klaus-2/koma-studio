@@ -18,7 +18,7 @@ from models.ocr.ppocr_v6.storage import (
     PPOCR_V6_MEDIUM_MODEL_ID,
     _spec_entries,
 )
-from models.ocr.script_router import OsdScriptRouterOcrEngine, _osd_files
+from models.ocr.script_router import OsdScriptRouterOcrEngine, _osd_files, get_cached_script_router
 
 
 def _write_fake_ppocr_v6_manga(model_dir: Path, *, include_det: bool = True, flat_det: bool = False) -> None:
@@ -62,6 +62,17 @@ def test_ppocr_v6_medium_load_runtime_checks_relative_subdir_paths(tmp_path: Pat
     with patch("models.ocr.paddleocr.engine.create_session_with_trt_fallback", return_value=fake_session):
         runtime = engine._load_runtime()
     assert runtime is not None
+
+
+def test_cached_osd_router_loads_session_and_labels_from_same_directory(tmp_path: Path) -> None:
+    (tmp_path / "osd_labels.json").write_text('["japanese"]', encoding="utf-8")
+    router = get_cached_script_router(str(tmp_path))
+    assert get_cached_script_router(tmp_path) is router
+    with patch("models.ocr.script_router.create_session_with_trt_fallback") as create:
+        session, labels = router._ensure_loaded()
+        create.assert_called_once_with(str(tmp_path.resolve() / "osd_lstm.onnx"), ["CPUExecutionProvider"])
+        assert session is create.return_value
+        assert labels == ["japanese"]
 
 
 def test_osd_router_attributes_delegate_error_model_key(tmp_path: Path) -> None:

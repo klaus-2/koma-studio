@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 import logging
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
+from itertools import groupby
 from pathlib import Path
 from typing import Any, Final
 
@@ -205,29 +207,26 @@ class OsdScriptRouter:
         if len(shape) >= 4 and shape[1] == 3:
             tensor = np.repeat(tensor, 3, axis=1)
         out = np.asarray(session.run(None, {inp.name: tensor})[0])
-        if out.ndim >= 2:
-            logits = out.reshape(-1, out.shape[-1]).mean(axis=0).astype(np.float32, copy=True)
-        else:
-            logits = out.reshape(-1).astype(np.float32, copy=True)
-        if labels and len(logits) >= len(labels):
-            for idx, lbl in enumerate(labels):
-                if lbl.lower() in _NON_SCRIPT_LABELS:
-                    logits[idx] = -np.inf
-        finite_mask = np.isfinite(logits)
-        if not np.any(finite_mask):
+        if not out.size or out.ndim == 0 or out.shape[-1] != len(labels):
             return ScriptDetection(script="unknown", unambiguous_language=None)
-        idx = int(np.argmax(logits))
-        label = labels[idx] if idx < len(labels) else "Latin"
+        # Collapse consecutive CTC repeats before dropping blank and non-script labels.
+        frames = out.reshape(-1, len(labels))
+        winners = np.argmax(frames, axis=1)
+        winners[~np.isfinite(frames).all(axis=1)] = -1
+        votes = Counter(
+            labels[idx] for idx, _ in groupby(winners)
+            if idx >= 0 and labels[idx].lower() not in _NON_SCRIPT_LABELS
+        )
+        if not votes:
+            return ScriptDetection(script="unknown", unambiguous_language=None)
+        label, count = votes.most_common(1)[0]
         normalized = label.lower().removesuffix("-dn")
-        shifted = logits[finite_mask] - float(logits[idx])
-        probs = np.exp(np.clip(shifted, -50.0, 0.0))
-        conf = float(1.0 / max(1e-9, float(np.sum(probs))))
         script, unambiguous_lang = _SCRIPT_FAMILY_MAP.get(normalized, ("unknown", None))
         return ScriptDetection(
             script=script,
             unambiguous_language=unambiguous_lang,
             raw_label=label,
-            confidence=round(min(1.0, max(0.0, conf)), 4),
+            confidence=round(count / votes.total(), 4),
         )
 
     def detect_script(self, crop_rgb: np.ndarray) -> str:
@@ -236,7 +235,7 @@ class OsdScriptRouter:
         return _SCRIPT_TO_LANGUAGE.get(normalized, "en")
 
 
-_ROUTER_CACHE: LruEngineCache[str, OsdScriptRouter] = LruEngineCache(2, exempt_mru=False)
+_ROUTER_CACHE: LruEngineCache[Path, OsdScriptRouter] = LruEngineCache(2, exempt_mru=False)
 
 
 @register_gpu_cache_releaser
@@ -248,7 +247,7 @@ register_idle_cache("ocr_script_router", _ROUTER_CACHE)
 
 
 def get_cached_script_router(model_dir: str | Path) -> OsdScriptRouter:
-    resolved = str(Path(model_dir).expanduser().resolve())
+    resolved = Path(model_dir).expanduser().resolve()
     return _ROUTER_CACHE.get_or_build(resolved, lambda: OsdScriptRouter(resolved))
 
 

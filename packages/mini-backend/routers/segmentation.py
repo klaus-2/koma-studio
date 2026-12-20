@@ -109,7 +109,8 @@ async def segment_text(
     parsed_regions = _parse_regions(regions)
     if not parsed_regions:
         raise HTTPException(
-            status_code=400, detail="No region was provided for segmentation"
+            status_code=400,
+            detail="The regions list is empty. Run text detection or provide at least one region with id and bbox.",
         )
 
     input_regions = [

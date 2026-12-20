@@ -175,6 +175,28 @@ class GGUFLocalAccelerationTests(unittest.TestCase):
         self.assertTrue(fake_model.closed)
         self.assertIsNone(translator._llm)
 
+    def test_hunyuan_group_preserves_ids_without_relying_on_block_markup(self) -> None:
+        translator = GGUFLocalTranslator("hunyuan_7b_mt_v1_0", model_dir=self.model_dir)
+        translator._llm = MagicMock()
+        request = TranslationRequest(
+            regions=(_region(3, "Olá"), _region(2, "  "), _region(1, "Até amanhã")),
+            source_language="pt-br",
+            target_language="en",
+        )
+
+        def complete(model: object, *, messages: list[dict[str, str]], **settings: object) -> str:
+            content = messages[1]["content"]
+            if "<block" in content:
+                return '<block id="3">Hello</block>\n<block id="1">See you tomorrow'
+            return {"Olá": "Hello", "Até amanhã": "See you tomorrow"}[content]
+
+        with patch("models.translation.local_gguf._run_chat_completion_cancellable", side_effect=complete):
+            results = translator._infer(request)
+        self.assertEqual(
+            [(item.id, item.translated_text) for item in results],
+            [("3", "Hello"), ("2", ""), ("1", "See you tomorrow")],
+        )
+
     def test_empty_regions_skip_inference(self) -> None:
         translator = GGUFLocalTranslator("lfm2_350m_enjp_mt", model_dir=self.model_dir)
         fake_llm = MagicMock()

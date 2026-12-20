@@ -67,7 +67,7 @@ from models.ocr.script_router import (
 
 logger = logging.getLogger(__name__)
 
-HIBI_GLOBAL_STRATEGY_VERSION: Final[str] = "hibi-global-v1"
+HIBI_GLOBAL_STRATEGY_VERSION: Final[str] = "hibi-global-v1.1"
 
 type ResolveTargetEngine = Callable[[str, bool, str | None], tuple[str, BaseOCR]]
 type DetectScriptFn = Callable[[np.ndarray], ScriptDetection]

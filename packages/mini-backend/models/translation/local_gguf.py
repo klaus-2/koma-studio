@@ -563,7 +563,7 @@ class GGUFLocalTranslator(LocalTranslatorBase):
             return [self._result(region, "") for region in request.regions]
         effective_n_ctx = self._effective_n_ctx()
         output_budget = min(_MAX_TOKENS, max(128, effective_n_ctx // 2))
-        if self.key == "lfm2_350m_enjp_mt":
+        if self.key in {"lfm2_350m_enjp_mt", "hunyuan_7b_mt_v1_0"}:
             return self._infer_simple_per_region(request, non_empty, output_budget)
         system_prompt = _SYSTEM_PROMPT.format(
             source_language=get_language_label(request.source_language),
