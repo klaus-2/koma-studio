@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-20
+
+This native release ports the Hibi OCR path into KŌMA, expands source and target languages, and rebuilds the model vault around the measured benchmark. Older desktop binaries need the new installer because the native model catalog now recognizes Index-Translate 9B.
+
+### Added
+
+- **KŌMA can now run the Hibi global OCR engine on a page.** Bubble geometry, structured WinRT and Tesseract providers, per-region script routing, and empty-page recovery are available as `hibi_global`. Optional OCR.Space and Google Lens providers stay opt-in and require the user's own key. ([`fad5ef8a`](https://github.com/klaus-2/koma-studio/commit/fad5ef8a), [`53a782ca`](https://github.com/klaus-2/koma-studio/commit/53a782ca), [`4580aa3e`](https://github.com/klaus-2/koma-studio/commit/4580aa3e), [`35142143`](https://github.com/klaus-2/koma-studio/commit/35142143), [`9b93157b`](https://github.com/klaus-2/koma-studio/commit/9b93157b), [`9dd0e852`](https://github.com/klaus-2/koma-studio/commit/9dd0e852))
+
+- **Source and target selectors now expose 107 language codes.** The backend, OCR and translation support matrix, and interface presets share the same expanded list. ([`d0d34122`](https://github.com/klaus-2/koma-studio/commit/d0d34122), [`75b94a4b`](https://github.com/klaus-2/koma-studio/commit/75b94a4b), [`fa7c17de`](https://github.com/klaus-2/koma-studio/commit/fa7c17de))
+
+- **Index-Translate 9B is available as a local translation model.** The Q4_K_M weights are registered in the native model catalog and the interface. ([`1a7bb47e`](https://github.com/klaus-2/koma-studio/commit/1a7bb47e), [#68](https://github.com/klaus-2/koma-studio/pull/68))
+
+- **Glossary terms are enforced during translation.** User glossary entries are applied instead of being left as suggestions. ([`e42c88dc`](https://github.com/klaus-2/koma-studio/commit/e42c88dc), [#67](https://github.com/klaus-2/koma-studio/pull/67))
+
+- **The model vault now shows benchmark quality and opens an interactive explorer.** Cards show measured quality by language or translation pair, and the explorer lists the published benchmark dataset, charts, and sanitized visual comparisons. ([`96d264df`](https://github.com/klaus-2/koma-studio/commit/96d264df), [`4fa64e52`](https://github.com/klaus-2/koma-studio/commit/4fa64e52), [`a22715e7`](https://github.com/klaus-2/koma-studio/commit/a22715e7), [`2de57c79`](https://github.com/klaus-2/koma-studio/commit/2de57c79))
+
+- **Batch translation can choose CPU or GPU per request.** `/pipeline/batch` accepts optional `use_gpu_translation` and keeps the previous behavior when the field is omitted. ([`5cb919f4`](https://github.com/klaus-2/koma-studio/commit/5cb919f4))
+
+### Changed
+
+- **Default models, presets, and recommendations now follow the measured benchmark.** Weak or untested models are no longer marked recommended, and a model receives `REC` only when its measured score is at least `0.70` for the active language or pair and it fits the machine. ([`20c53ddd`](https://github.com/klaus-2/koma-studio/commit/20c53ddd), [`afe0a4b7`](https://github.com/klaus-2/koma-studio/commit/afe0a4b7), [`2624779b`](https://github.com/klaus-2/koma-studio/commit/2624779b))
+
+- **Published model notes and the benchmark matrix document the measured ratings.** `docs/MODEL-GUIDE.md` and `docs/model-benchmarks.csv` record quality, coverage, and models that were not tested. ([`b38aa268`](https://github.com/klaus-2/koma-studio/commit/b38aa268), [`4ade7789`](https://github.com/klaus-2/koma-studio/commit/4ade7789))
+
+### Fixed
+
+- **Hibi OCR no longer drops the script detector or clipped bubbles.** OSD decoding now follows the CTC path, bubbles split across overlapping bands are recovered, and detection thresholds that ignored NMS no longer leave duplicate boxes. ([`624da844`](https://github.com/klaus-2/koma-studio/commit/624da844), [`a7f4446f`](https://github.com/klaus-2/koma-studio/commit/a7f4446f), [`3a7768fa`](https://github.com/klaus-2/koma-studio/commit/3a7768fa))
+
+- **Grouped Hunyuan translation and echoed source text no longer skip regions.** Missing grouped blocks are recovered, and a second pass retries regions that came back identical to the source. ([`624da844`](https://github.com/klaus-2/koma-studio/commit/624da844), [`5cb919f4`](https://github.com/klaus-2/koma-studio/commit/5cb919f4))
+
 ## [1.8.0] - 2026-12-15
 
 This OTA release adds Persian (Farsi) target language support, bundles the Vazirmatn font family, and introduces right-to-left typography across the canvas renderer, text editors, and export pipelines.
