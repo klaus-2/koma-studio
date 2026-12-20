@@ -1,0 +1,204 @@
+import { getApiConfig } from '../../../config/api';
+import { fetchWithTimeoutAndRetry } from '../../../utils/http';
+import type {
+  DewatermarkApplyResponse,
+  DewatermarkApplySettings,
+  DewatermarkEstimateOptions,
+  DewatermarkEstimateResult,
+  DewatermarkOffset,
+  DewatermarkRoi,
+} from './dewatermarkTypes';
+
+const PNG_DATA_URL_PREFIX = 'data:image/png;base64,';
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isRoi = (value: unknown): value is DewatermarkRoi =>
+  isRecord(value) &&
+  typeof value.x === 'number' &&
+  typeof value.y === 'number' &&
+  typeof value.width === 'number' &&
+  typeof value.height === 'number';
+
+const isOffset = (value: unknown): value is DewatermarkOffset =>
+  isRecord(value) &&
+  typeof value.pageIndex === 'number' &&
+  typeof value.dx === 'number' &&
+  typeof value.dy === 'number' &&
+  typeof value.score === 'number';
+
+const isEstimateResult = (value: unknown): value is DewatermarkEstimateResult =>
+  isRecord(value) &&
+  typeof value.templateId === 'string' &&
+  isRoi(value.bbox) &&
+  typeof value.sampleCount === 'number' &&
+  typeof value.referenceWidth === 'number' &&
+  typeof value.referenceHeight === 'number' &&
+  typeof value.coverageRatio === 'number' &&
+  typeof value.meanAlpha === 'number' &&
+  typeof value.maxAlpha === 'number' &&
+  typeof value.confidence === 'number' &&
+  typeof value.alphaPreviewDataUrl === 'string' &&
+  value.alphaPreviewDataUrl.startsWith(PNG_DATA_URL_PREFIX) &&
+  typeof value.colorPreviewDataUrl === 'string' &&
+  value.colorPreviewDataUrl.startsWith(PNG_DATA_URL_PREFIX) &&
+  Array.isArray(value.offsets) &&
+  value.offsets.every(isOffset) &&
+  Array.isArray(value.warnings) &&
+  value.warnings.every((entry): entry is string => typeof entry === 'string');
+
+const extractErrorMessage = async (response: Response, fallback: string): Promise<string> => {
+  try {
+    const parsed: unknown = await response.json();
+    if (isRecord(parsed)) {
+      if (typeof parsed.detail === 'string' && parsed.detail.trim().length > 0) {
+        return parsed.detail;
+      }
+      if (isRecord(parsed.detail) && typeof parsed.detail.error === 'string' && parsed.detail.error.trim().length > 0) {
+        return parsed.detail.error;
+      }
+      if (typeof parsed.error === 'string' && parsed.error.trim().length > 0) {
+        return parsed.error;
+      }
+    }
+  } catch {
+    return `${fallback} (${response.status})`;
+  }
+  return `${fallback} (${response.status})`;
+};
+
+const parseHeaderInt = (value: string | null, fallback: number): number => {
+  if (value === null) return fallback;
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) ? parsed : fallback;
+};
+
+const parseHeaderFloat = (value: string | null, fallback: number): number => {
+  if (value === null) return fallback;
+  const parsed = Number.parseFloat(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+};
+
+export const normalizeOutputFormat = (outputType: string): 'png' | 'jpeg' | 'webp' => {
+  if (outputType === 'image/jpeg' || outputType === 'jpeg') return 'jpeg';
+  if (outputType === 'image/webp' || outputType === 'webp') return 'webp';
+  return 'png';
+};
+
+export const buildDewatermarkOutputName = (originalName: string, outputType: string): string => {
+  const stem =
+    originalName
+      .replace(/\.[^.]+$/u, '')
+      .trim()
+      .replace(/\s+/g, '-')
+      .replace(/[^a-zA-Z0-9_-]+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '') || 'page';
+  const format = normalizeOutputFormat(outputType);
+  const ext = format === 'jpeg' ? 'jpg' : format;
+  return `${stem}-clean.${ext}`;
+};
+
+export const deduplicateOutputName = (candidate: string, usedNames: Set<string>): string => {
+  if (!usedNames.has(candidate)) {
+    usedNames.add(candidate);
+    return candidate;
+  }
+  const dotIdx = candidate.lastIndexOf('.');
+  const stem = dotIdx > 0 ? candidate.slice(0, dotIdx) : candidate;
+  const ext = dotIdx > 0 ? candidate.slice(dotIdx) : '';
+  let suffix = 2;
+  while (usedNames.has(`${stem}-${suffix}${ext}`)) {
+    suffix += 1;
+  }
+  const unique = `${stem}-${suffix}${ext}`;
+  usedNames.add(unique);
+  return unique;
+};
+
+export const estimateDewatermark = async (
+  samples: ReadonlyArray<{ blob: Blob; name: string }>,
+  options: DewatermarkEstimateOptions,
+  signal?: AbortSignal,
+): Promise<DewatermarkEstimateResult> => {
+  const apiConfig = getApiConfig();
+  const formData = new FormData();
+  for (const sample of samples) {
+    formData.append('files', sample.blob, sample.name);
+  }
+  formData.append('options', JSON.stringify(options));
+
+  const response = await fetchWithTimeoutAndRetry(
+    `${apiConfig.localUrl}/dewatermark/estimate`,
+    { method: 'POST', body: formData, signal },
+    { timeoutMs: 120_000, retryCount: 0 },
+  );
+
+  if (!response.ok) {
+    throw new Error(await extractErrorMessage(response, 'Watermark estimation failed'));
+  }
+
+  const payload: unknown = await response.json();
+  if (!isEstimateResult(payload)) {
+    throw new Error('Unexpected response format from dewatermark estimation.');
+  }
+  return payload;
+};
+
+export const applyDewatermark = async (
+  page: { blob: Blob; name: string },
+  templateId: string,
+  settings: DewatermarkApplySettings,
+  outputType: string,
+  outputQuality: number,
+  signal?: AbortSignal,
+): Promise<DewatermarkApplyResponse> => {
+  const apiConfig = getApiConfig();
+  const formData = new FormData();
+  formData.append('file', page.blob, page.name);
+  formData.append(
+    'options',
+    JSON.stringify({
+      templateId,
+      strength: settings.strength,
+      alphaThreshold: settings.alphaThreshold,
+      dehalo: settings.dehalo,
+      autoAlign: settings.autoAlign,
+      searchRadius: settings.searchRadius,
+      offsetX: settings.offsetX,
+      offsetY: settings.offsetY,
+      outputFormat: normalizeOutputFormat(outputType),
+      outputQuality: Math.max(1, Math.min(100, Math.round(outputQuality))),
+    }),
+  );
+
+  const response = await fetchWithTimeoutAndRetry(
+    `${apiConfig.localUrl}/dewatermark/apply`,
+    { method: 'POST', body: formData, signal },
+    { timeoutMs: 60_000, retryCount: 0 },
+  );
+
+  if (!response.ok) {
+    throw new Error(await extractErrorMessage(response, 'Watermark removal failed'));
+  }
+
+  const blob = await response.blob();
+  const offsetX = parseHeaderInt(response.headers.get('X-Dewatermark-Offset-X'), 0);
+  const offsetY = parseHeaderInt(response.headers.get('X-Dewatermark-Offset-Y'), 0);
+  const matchScore = parseHeaderFloat(response.headers.get('X-Dewatermark-Match-Score'), 1);
+  return { blob, offsetX, offsetY, matchScore };
+};
+
+export const deleteDewatermarkTemplate = async (templateId: string): Promise<void> => {
+  const apiConfig = getApiConfig();
+  try {
+    await fetchWithTimeoutAndRetry(
+      `${apiConfig.localUrl}/dewatermark/templates/${encodeURIComponent(templateId)}`,
+      { method: 'DELETE' },
+      { timeoutMs: 10_000, retryCount: 0 },
+    );
+  } catch {
+    return;
+  }
+};
