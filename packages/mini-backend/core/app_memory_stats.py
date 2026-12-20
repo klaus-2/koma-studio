@@ -219,11 +219,13 @@ _REQUEST_CACHE_MANAGERS: Final[tuple[_CacheManager, ...]] = (
 
 def _clear_all_caches() -> int:
     from models.translation.llama_server import shutdown_llama_server
+    from services.dewatermark import clear_dewatermark_cache
 
     for clear in _MODEL_CACHE_CLEARERS:
         clear()
     for manager in _REQUEST_CACHE_MANAGERS:
         manager.clear()
+    clear_dewatermark_cache()
     get_ocr_region_dedup_cache().clear()
     shutdown_llama_server()
     release_onnx_gpu_memory()
