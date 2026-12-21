@@ -127,6 +127,8 @@ class _TemplateCache:
         with self._lock:
             self._evict_expired_locked(now)
             self._pop_key_locked(template.template_id)
+            if template.nbytes > self._max_bytes:
+                return
             self._items[template.template_id] = template
             self._total_bytes += template.nbytes
             self._items.move_to_end(template.template_id)
@@ -608,6 +610,7 @@ def estimate_dewatermark_template(
     template_gx = np.median(np.stack(roi_gxs, axis=0), axis=0).astype(np.float32)
     template_gy = np.median(np.stack(roi_gys, axis=0), axis=0).astype(np.float32)
 
+    raise_if_cancelled()
     template = DewatermarkTemplate(
         template_id=uuid.uuid4().hex,
         bbox=bbox,
@@ -620,6 +623,10 @@ def estimate_dewatermark_template(
         max_alpha_cap=options.maxAlpha,
         created_at=time.monotonic(),
     )
+    if template.nbytes > MAX_CACHE_BYTES:
+        raise DewatermarkError(
+            "Estimated watermark template exceeds the cache memory budget. Select a smaller region."
+        )
     _TEMPLATE_CACHE.put(template)
 
     return DewatermarkEstimateOutcome(
@@ -753,11 +760,17 @@ def encode_dewatermark_image(
 ) -> tuple[bytes, str]:
     pil_img = Image.fromarray(np.asarray(image, dtype=np.uint8), mode="RGB")
     buffer = io.BytesIO()
-    if output_format == "jpeg":
-        pil_img.save(buffer, format="JPEG", quality=output_quality)
-        return buffer.getvalue(), "image/jpeg"
-    if output_format == "webp":
-        pil_img.save(buffer, format="WEBP", quality=output_quality)
-        return buffer.getvalue(), "image/webp"
-    pil_img.save(buffer, format="PNG")
-    return buffer.getvalue(), "image/png"
+    try:
+        if output_format == "jpeg":
+            pil_img.save(buffer, format="JPEG", quality=output_quality)
+            return buffer.getvalue(), "image/jpeg"
+        if output_format == "webp":
+            pil_img.save(buffer, format="WEBP", quality=output_quality)
+            return buffer.getvalue(), "image/webp"
+        pil_img.save(buffer, format="PNG")
+        return buffer.getvalue(), "image/png"
+    except (OSError, ValueError) as exc:
+        raise DewatermarkError(
+            f"Could not encode the restored page as {output_format.upper()}. "
+            "Use PNG for pages that exceed this format's dimension limit."
+        ) from exc

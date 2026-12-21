@@ -29,6 +29,7 @@ from services.dewatermark import (
     _TemplateCache,
     apply_dewatermark_template,
     clear_dewatermark_cache,
+    encode_dewatermark_image,
     estimate_dewatermark_template,
 )
 
@@ -277,6 +278,9 @@ def test_template_cache_evicts_by_lru_byte_budget_and_ttl() -> None:
     cache.put(_dummy("b", 8))
     assert cache.get("a") is None
     assert cache.get("b") is not None
+    cache.put(_dummy("huge", 16))
+    assert cache.get("huge") is None
+    assert cache.get("b") is not None
     time.sleep(0.07)
     assert cache.get("b") is None
 
@@ -291,6 +295,15 @@ def test_template_cache_evicts_by_lru_byte_budget_and_ttl() -> None:
             wm_pages[0],
             DewatermarkApplyOptions(templateId=est.template.template_id),
         )
+
+
+def test_encode_rejects_pages_beyond_webp_dimension_limit() -> None:
+    tall = np.zeros((16400, 8, 3), dtype=np.uint8)
+    with pytest.raises(DewatermarkError, match="WEBP"):
+        encode_dewatermark_image(tall, output_format="webp", output_quality=90)
+    png_bytes, content_type = encode_dewatermark_image(tall, output_format="png", output_quality=90)
+    assert content_type == "image/png"
+    assert png_bytes[:8] == b"\x89PNG\r\n\x1a\n"
 
 
 def test_router_endpoints_contract_error_handling_and_cors_headers() -> None:

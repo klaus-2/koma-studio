@@ -30,6 +30,7 @@ import type {
 } from './dewatermarkTypes';
 
 const MAX_AUTO_SAMPLE_PAGES = 20;
+const MAX_SAMPLE_PAGES = 32;
 
 const pickDefaultSampleIds = (imageIds: readonly string[]): string[] => {
   if (imageIds.length <= MAX_AUTO_SAMPLE_PAGES) {
@@ -141,6 +142,7 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
   const previewAbortRef = useRef<AbortController | null>(null);
   const previewUrlRef = useRef<string | null>(null);
   const previewImageIdRef = useRef<string | null>(null);
+  const previewOwnsErrorRef = useRef(false);
   const resultsRef = useRef<DewatermarkResultEntry[]>([]);
   const templateIdRef = useRef<string | null>(null);
 
@@ -255,9 +257,13 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
         );
         if (controller.signal.aborted || templateIdRef.current !== templateId) return;
         updatePreviewUrl(URL.createObjectURL(applied.blob), targetImage.id);
-        setErrorMessage(null);
+        if (previewOwnsErrorRef.current) {
+          previewOwnsErrorRef.current = false;
+          setErrorMessage(null);
+        }
       } catch (err) {
         if (controller.signal.aborted || templateIdRef.current !== templateId) return;
+        previewOwnsErrorRef.current = true;
         setErrorMessage(err instanceof Error ? err.message : t('dewatermark.error.previewFailed'));
       } finally {
         setPendingPreviews((count) => Math.max(0, count - 1));
@@ -300,7 +306,7 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
 
   const selectAllSamples = useCallback(() => {
     setSampleSignature(imageSignature);
-    setCustomSampleIds(pickDefaultSampleIds(images.map((item) => item.id)));
+    setCustomSampleIds(images.slice(0, MAX_SAMPLE_PAGES).map((item) => item.id));
   }, [imageSignature, images]);
 
   const handleEstimate = useCallback(async () => {
@@ -315,6 +321,7 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
     const controller = new AbortController();
     abortRef.current = controller;
     setEstimating(true);
+    previewOwnsErrorRef.current = false;
     setErrorMessage(null);
     setStatusMessage(t('dewatermark.status.estimating', { count: selectedImages.length }));
 
@@ -395,6 +402,7 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
 
     setProcessing(true);
     setProgress(0);
+    previewOwnsErrorRef.current = false;
     setErrorMessage(null);
 
     const nextEntries: DewatermarkResultEntry[] = [];
@@ -498,7 +506,11 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
   }, [setProcessing, setProgress, setStatusMessage, t]);
 
   const handleResetTemplate = useCallback(() => {
+    abortRef.current?.abort();
     previewAbortRef.current?.abort();
+    setEstimating(false);
+    setProcessing(false);
+    setProgress(0);
     const currentId = templateIdRef.current;
     templateIdRef.current = null;
     if (currentId) {
@@ -508,7 +520,7 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps) {
     setRoi(null);
     updatePreviewUrl(null, null);
     setErrorMessage(null);
-  }, [updatePreviewUrl]);
+  }, [setProcessing, setProgress, updatePreviewUrl]);
 
   const handleDownloadZip = useCallback(async () => {
     if (results.length === 0) return;

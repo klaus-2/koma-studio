@@ -402,4 +402,31 @@ describe('useDewatermarkController', () => {
     });
     expect(result.current.selectedSampleIds).toEqual(['p1']);
   });
+
+  it('selects every page up to the backend sample limit', () => {
+    const pages = Array.from({ length: 21 }, (_, index) =>
+      makeLoadedImage(`p${index + 1}`, `${index + 1}.png`, `blob:orig-${index + 1}`),
+    );
+    const props: DewatermarkWorkspaceProps = {
+      images: pages,
+      outputType: 'png',
+      outputQuality: 90,
+      processing: false,
+      progress: 0,
+      setProcessing: vi.fn(),
+      setProgress: vi.fn(),
+      setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: vi.fn(() => true),
+      registerDownloads: vi.fn(),
+      recordProcessedPages: vi.fn(),
+      triggerBlobDownload: vi.fn(),
+    };
+
+    const { result } = renderHook(() => useDewatermarkController(props), { wrapper });
+    expect(result.current.selectedSampleIds).toHaveLength(20);
+    act(() => {
+      result.current.selectAllSamples();
+    });
+    expect(result.current.selectedSampleIds).toHaveLength(21);
+  });
 });

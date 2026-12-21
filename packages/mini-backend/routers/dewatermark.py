@@ -6,7 +6,7 @@ from typing import Annotated, Final
 from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile, status
 from pydantic import TypeAdapter
 
-from core.cancellation import run_cancellable_request
+from core.cancellation import raise_if_cancelled, run_cancellable_request
 from routers._boundary import parse_json_form_field, read_rgb_upload
 from schemas.dewatermark import (
     DewatermarkApplyOptions,
@@ -127,6 +127,7 @@ async def apply_dewatermark(
             output_format=parsed_options.outputFormat,
             output_quality=parsed_options.outputQuality,
         )
+        raise_if_cancelled()
         return (
             encoded_bytes,
             content_type,

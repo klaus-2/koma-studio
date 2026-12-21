@@ -525,7 +525,7 @@ export const aioMessages: Readonly<Record<string, string>> = {
   "dewatermark.alignment.fixed": "موضع ثابت",
   "dewatermark.alignment.autoShift": "محاذاة الإزاحة تلقائياً",
   "dewatermark.searchRadius": "نطاق البحث",
-  "dewatermark.maxAlpha": "الحد الأقصى للشفافية",
+  "dewatermark.maxAlpha": "الحد الأقصى للعتامة",
   "dewatermark.neutralColor": "علامة مائية أحادية اللون",
   "dewatermark.roi.auto": "اكتشاف منطقة العلامة تلقائياً",
   "dewatermark.roi.selected": "المنطقة: {x},{y} ({w}x{h})",

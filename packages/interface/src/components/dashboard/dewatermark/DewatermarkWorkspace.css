@@ -67,6 +67,7 @@
   max-height: 100%;
   line-height: 0;
   cursor: crosshair;
+  touch-action: none;
 }
 
 .koma-dw-canvas-frame img {

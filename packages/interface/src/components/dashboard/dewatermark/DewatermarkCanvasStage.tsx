@@ -48,11 +48,13 @@ const normalizeRoiFromDrag = (
   if (width < 12 || height < 12) {
     return null;
   }
+  const x = Math.max(0, Math.round(x1 * scaleX));
+  const y = Math.max(0, Math.round(y1 * scaleY));
   return {
-    x: Math.max(0, Math.round(x1 * scaleX)),
-    y: Math.max(0, Math.round(y1 * scaleY)),
-    width: Math.min(naturalWidth, width),
-    height: Math.min(naturalHeight, height),
+    x,
+    y,
+    width: Math.min(width, naturalWidth - x),
+    height: Math.min(height, naturalHeight - y),
   };
 };
 
@@ -142,19 +144,31 @@ export default function DewatermarkCanvasStage({
 
   if (!activeImage || !activeImageUrl) {
     return (
-      <div className="koma-dw-stage">
-        <div
-          className={
-            variant === 'noir'
-              ? 'flex flex-col items-center gap-2 text-center font-mono text-paper/60'
-              : 'koma-wm-empty'
-          }
-        >
-          <ImageIcon size={36} />
-          <strong>{t('watermark.preview.empty.title')}</strong>
-          <span>{t('watermark.preview.empty.desc')}</span>
+      <>
+        <div className="koma-dw-stage">
+          <div
+            className={
+              variant === 'noir'
+                ? 'flex flex-col items-center gap-2 text-center font-mono text-paper/60'
+                : 'koma-wm-empty'
+            }
+          >
+            <ImageIcon size={36} />
+            <strong>{t('watermark.preview.empty.title')}</strong>
+            <span>{t('watermark.preview.empty.desc')}</span>
+          </div>
         </div>
-      </div>
+        {activeImage ? (
+          <DewatermarkThumbStrip
+            images={images}
+            activeImageId={activeImage.id}
+            selectedSampleIdSet={selectedSampleIdSet}
+            onSelectImage={setActiveImageId}
+            onToggleSample={toggleSampleId}
+            variant={variant}
+          />
+        ) : null}
+      </>
     );
   }
 

@@ -81,11 +81,15 @@ export default function WatermarkWorkspace(props: WatermarkWorkspaceProps) {
       </div>
 
       <div className="koma-wm-mode-shell__body">
-        {subMode === 'apply' ? (
-          <WatermarkApplyWorkspace {...props} />
-        ) : (
+        <div hidden={subMode !== 'apply'}>
+          <WatermarkApplyWorkspace
+            {...props}
+            toolboxHostId={subMode === 'apply' ? props.toolboxHostId : undefined}
+          />
+        </div>
+        <div hidden={subMode !== 'remove'}>
           <DewatermarkWorkspace
-            toolboxHostId={props.toolboxHostId}
+            toolboxHostId={subMode === 'remove' ? props.toolboxHostId : undefined}
             images={props.images}
             outputType={props.outputType}
             outputQuality={props.outputQuality}
@@ -99,7 +103,7 @@ export default function WatermarkWorkspace(props: WatermarkWorkspaceProps) {
             recordProcessedPages={props.recordProcessedPages}
             triggerBlobDownload={props.triggerBlobDownload}
           />
-        )}
+        </div>
       </div>
     </div>
   );
