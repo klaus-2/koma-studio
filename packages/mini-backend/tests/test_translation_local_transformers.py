@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
+import pickle
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -203,3 +207,338 @@ def test_nllb_unknown_language_raises_before_inference() -> None:
                 [TranslationInputRegion(id="r", text="x")], "xx", "en"
             )
         )
+
+
+class _CpuTorch:
+    def device(self, name: str) -> str:
+        return name
+
+
+class _RecordingFactory:
+    def __init__(self, product: object) -> None:
+        self.product = product
+        self.calls: list[tuple[str, dict[str, object]]] = []
+
+    def from_pretrained(self, path: str, **kwargs: object) -> object:
+        self.calls.append((path, dict(kwargs)))
+        return self.product
+
+
+def _write_opus_dir(directory: Path, weights: bytes) -> None:
+    for name in local_transformers_module._OPUS_REQUIRED_FILES:
+        target = directory / name
+        if name == "pytorch_model.bin":
+            target.write_bytes(weights)
+        else:
+            target.write_text("{}\n", encoding="utf-8")
+
+
+def _pin_assets(
+    monkeypatch: pytest.MonkeyPatch, assets: dict[str, dict[str, object]]
+) -> None:
+    monkeypatch.setattr(
+        local_transformers_module,
+        "manifest_assets_by_path",
+        lambda _model_key: assets,
+    )
+
+
+def _forbid_checkpoint_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _read(*_args: object, **_kwargs: object) -> dict[str, object]:
+        raise AssertionError("legacy checkpoint was unpickled")
+
+    monkeypatch.setattr(local_transformers_module, "_read_state_dict", _read)
+
+
+def _prepare_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[_RecordingFactory, _RecordingFactory]:
+    tokenizer_factory = _RecordingFactory(_StubTokenizer(["ok"]))
+    model_factory = _RecordingFactory(_StubModel())
+    monkeypatch.setattr(local_transformers_module, "_import_torch", lambda: _CpuTorch())
+    monkeypatch.setattr(
+        local_transformers_module,
+        "_import_transformers_classes",
+        lambda: (tokenizer_factory, model_factory),
+    )
+    return tokenizer_factory, model_factory
+
+
+def test_opus_pickle_protocol_prefix_is_legacy(tmp_path: Path) -> None:
+    path = tmp_path / "pytorch_model.bin"
+    # First bytes of Helsinki-NLP opus-mt-ja-en and opus-mt-zh-en pytorch_model.bin.
+    path.write_bytes(bytes.fromhex("80028a0a6cfc9c46"))
+
+    assert local_transformers_module._is_legacy_torch_checkpoint(path)
+
+
+def test_zip_checkpoint_is_not_unpickled(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    with zipfile.ZipFile(tmp_path / "weights.zip", "w") as archive:
+        archive.writestr("stub", b"zip-weights")
+    _write_opus_dir(tmp_path, (tmp_path / "weights.zip").read_bytes())
+    _forbid_checkpoint_read(monkeypatch)
+    _tokenizer_factory, model_factory = _prepare_runtime(monkeypatch)
+
+    OpusMtTranslator(model_key="opus-mt-ja-en", model_dir=tmp_path)._ensure_runtime()
+
+    assert model_factory.calls == [(str(tmp_path), {})]
+    assert not (tmp_path / "model.safetensors").exists()
+
+
+def test_unpinned_legacy_checkpoint_is_not_unpickled(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _write_opus_dir(tmp_path, b"\x80\x02legacy")
+    _pin_assets(monkeypatch, {})
+    _forbid_checkpoint_read(monkeypatch)
+    _prepare_runtime(monkeypatch)
+
+    with pytest.raises(LocalModelError, match="pinned sha256"):
+        OpusMtTranslator(model_key="opus-mt-ja-en", model_dir=tmp_path)._ensure_runtime()
+
+
+def test_legacy_checkpoint_size_mismatch_is_not_unpickled(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    payload = b"\x80\x02legacy-pickle"
+    _write_opus_dir(tmp_path, payload)
+    _pin_assets(
+        monkeypatch,
+        {
+            "pytorch_model.bin": {
+                "sha256": hashlib.sha256(payload).hexdigest(),
+                "size": len(payload) + 8,
+            }
+        },
+    )
+    _forbid_checkpoint_read(monkeypatch)
+    _prepare_runtime(monkeypatch)
+
+    with pytest.raises(LocalModelError, match="pinned size"):
+        OpusMtTranslator(model_key="opus-mt-ja-en", model_dir=tmp_path)._ensure_runtime()
+
+
+def test_legacy_checkpoint_digest_mismatch_is_not_unpickled(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    payload = b"\x80\x02legacy-pickle"
+    _write_opus_dir(tmp_path, payload)
+    _pin_assets(
+        monkeypatch,
+        {"pytorch_model.bin": {"sha256": "ab" * 32, "size": len(payload)}},
+    )
+    _forbid_checkpoint_read(monkeypatch)
+    _prepare_runtime(monkeypatch)
+
+    with pytest.raises(LocalModelError, match="pinned sha256"):
+        OpusMtTranslator(model_key="opus-mt-ja-en", model_dir=tmp_path)._ensure_runtime()
+
+
+def test_pinned_legacy_checkpoint_loads_through_safetensors(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    payload = b"\x80\x02not-a-zip"
+    _write_opus_dir(tmp_path, payload)
+    _pin_assets(
+        monkeypatch,
+        {
+            "pytorch_model.bin": {
+                "sha256": hashlib.sha256(payload).hexdigest(),
+                "size": len(payload),
+            }
+        },
+    )
+    reads: list[bool] = []
+
+    def _read(_torch: object, path: Path, *, weights_only: bool) -> dict[str, str]:
+        reads.append(weights_only)
+        return {"layer.weight": path.name}
+
+    def _save(path: Path, _tensors: object) -> None:
+        path.write_bytes(b"safetensors")
+
+    monkeypatch.setattr(local_transformers_module, "_read_state_dict", _read)
+    monkeypatch.setattr(local_transformers_module, "_save_tensor_file", _save)
+    _tokenizer_factory, model_factory = _prepare_runtime(monkeypatch)
+
+    OpusMtTranslator(model_key="opus-mt-ja-en", model_dir=tmp_path)._ensure_runtime()
+    OpusMtTranslator(model_key="opus-mt-ja-en", model_dir=tmp_path)._ensure_runtime()
+
+    assert reads == [False]
+    assert [kwargs for _path, kwargs in model_factory.calls] == [
+        {"use_safetensors": True},
+        {"use_safetensors": True},
+    ]
+    assert (tmp_path / "model.safetensors").read_bytes() == b"safetensors"
+    stamp = json.loads((tmp_path / "koma-legacy-weights.json").read_text(encoding="utf-8"))
+    assert stamp["sha256"]["pytorch_model.bin"] == hashlib.sha256(payload).hexdigest()
+
+
+def test_unsafe_shard_name_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "pytorch_model.bin.index.json").write_text(
+        json.dumps({"weight_map": {"w": "../pytorch_model.bin"}}),
+        encoding="utf-8",
+    )
+    _forbid_checkpoint_read(monkeypatch)
+
+    with pytest.raises(LocalModelError, match="Unsafe checkpoint name"):
+        local_transformers_module._materialize_legacy_torch_weights(
+            "nllb-200-3.3b", tmp_path, _CpuTorch()
+        )
+
+
+def test_zip_shards_stay_on_the_torch_loader(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    shard = tmp_path / "pytorch_model-00001-of-00001.bin"
+    with zipfile.ZipFile(shard, "w") as archive:
+        archive.writestr("stub", b"zip")
+    (tmp_path / "pytorch_model.bin.index.json").write_text(
+        json.dumps({"weight_map": {"a": shard.name}}),
+        encoding="utf-8",
+    )
+    _forbid_checkpoint_read(monkeypatch)
+
+    local_transformers_module._materialize_legacy_torch_weights(
+        "nllb-200-3.3b", tmp_path, _CpuTorch()
+    )
+
+    assert not (tmp_path / "model.safetensors.index.json").exists()
+
+
+def test_unpinned_legacy_shard_blocks_unpickle(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    first = tmp_path / "pytorch_model-00001-of-00002.bin"
+    second = tmp_path / "pytorch_model-00002-of-00002.bin"
+    first.write_bytes(b"\x80\x02one")
+    second.write_bytes(b"\x80\x02two")
+    (tmp_path / "pytorch_model.bin.index.json").write_text(
+        json.dumps({"weight_map": {"a": first.name, "b": second.name}}),
+        encoding="utf-8",
+    )
+    _pin_assets(
+        monkeypatch,
+        {
+            first.name: {
+                "sha256": hashlib.sha256(first.read_bytes()).hexdigest(),
+                "size": first.stat().st_size,
+            }
+        },
+    )
+    _forbid_checkpoint_read(monkeypatch)
+
+    with pytest.raises(LocalModelError, match=second.name):
+        local_transformers_module._materialize_legacy_torch_weights(
+            "nllb-200-3.3b", tmp_path, _CpuTorch()
+        )
+
+
+def test_sharded_legacy_checkpoint_rewrites_safetensors_index(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    legacy = tmp_path / "pytorch_model-00001-of-00002.bin"
+    zipped = tmp_path / "pytorch_model-00002-of-00002.bin"
+    legacy.write_bytes(b"\x80\x02legacy")
+    with zipfile.ZipFile(zipped, "w") as archive:
+        archive.writestr("stub", b"zip-weights")
+    (tmp_path / "pytorch_model.bin.index.json").write_text(
+        json.dumps(
+            {
+                "metadata": {"total_size": 4},
+                "weight_map": {"b.weight": zipped.name, "a.weight": legacy.name},
+            }
+        ),
+        encoding="utf-8",
+    )
+    _pin_assets(
+        monkeypatch,
+        {
+            legacy.name: {
+                "sha256": hashlib.sha256(legacy.read_bytes()).hexdigest(),
+                "size": legacy.stat().st_size,
+            }
+        },
+    )
+    reads: list[tuple[str, bool]] = []
+
+    def _read(_torch: object, path: Path, *, weights_only: bool) -> dict[str, str]:
+        reads.append((path.name, weights_only))
+        return {"w": path.name}
+
+    def _save(path: Path, _tensors: object) -> None:
+        path.write_bytes(b"ok")
+
+    monkeypatch.setattr(local_transformers_module, "_read_state_dict", _read)
+    monkeypatch.setattr(local_transformers_module, "_save_tensor_file", _save)
+
+    local_transformers_module._materialize_legacy_torch_weights(
+        "nllb-200-3.3b", tmp_path, _CpuTorch()
+    )
+    local_transformers_module._materialize_legacy_torch_weights(
+        "nllb-200-3.3b", tmp_path, _CpuTorch()
+    )
+
+    assert reads == [
+        ("pytorch_model-00001-of-00002.bin", False),
+        ("pytorch_model-00002-of-00002.bin", True),
+    ]
+    index = json.loads((tmp_path / "model.safetensors.index.json").read_text(encoding="utf-8"))
+    assert index["metadata"] == {"total_size": 4}
+    assert index["weight_map"] == {
+        "a.weight": "model-00001-of-00002.safetensors",
+        "b.weight": "model-00002-of-00002.safetensors",
+    }
+
+
+def test_shared_legacy_pickle_is_rewritten_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    torch = pytest.importorskip("torch")
+    safetensors_torch = pytest.importorskip("safetensors.torch")
+    weight = torch.arange(12, dtype=torch.float32).reshape(3, 4)
+    bin_path = tmp_path / "pytorch_model.bin"
+    torch.save(
+        {"model.shared.weight": weight, "lm_head.weight": weight},
+        bin_path,
+        _use_new_zipfile_serialization=False,
+    )
+    for name in local_transformers_module._OPUS_REQUIRED_FILES:
+        if name == "pytorch_model.bin":
+            continue
+        (tmp_path / name).write_text("{}\n", encoding="utf-8")
+    assert local_transformers_module._is_legacy_torch_checkpoint(bin_path)
+    with pytest.raises(pickle.UnpicklingError):
+        torch.load(bin_path, map_location="cpu", weights_only=True)
+    _pin_assets(
+        monkeypatch,
+        {
+            "pytorch_model.bin": {
+                "sha256": hashlib.sha256(bin_path.read_bytes()).hexdigest(),
+                "size": bin_path.stat().st_size,
+            }
+        },
+    )
+    loads: list[object] = []
+    real_load = torch.load
+
+    def _spy(path: object, *args: object, **kwargs: object) -> object:
+        loads.append(kwargs.get("weights_only"))
+        return real_load(path, *args, **kwargs)
+
+    monkeypatch.setattr(torch, "load", _spy)
+    _tokenizer_factory, model_factory = _prepare_runtime(monkeypatch)
+    monkeypatch.setattr(local_transformers_module, "_import_torch", lambda: torch)
+
+    OpusMtTranslator(model_key="opus-mt-ja-en", model_dir=tmp_path)._ensure_runtime()
+    loaded = safetensors_torch.load_file(tmp_path / "model.safetensors")
+    OpusMtTranslator(model_key="opus-mt-ja-en", model_dir=tmp_path)._ensure_runtime()
+
+    assert torch.equal(loaded["model.shared.weight"], weight)
+    assert torch.equal(loaded["lm_head.weight"], weight)
+    assert loads == [False]
+    assert model_factory.calls[0][1] == {"use_safetensors": True}

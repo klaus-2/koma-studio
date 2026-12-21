@@ -132,6 +132,9 @@ _LOCAL_TRANSLATION_MODELS: dict[str, dict[str, Any]] = {
     },
     # The transformers runtime loads every file from the model directory, so
     # the SentencePiece vocabs and both spm files are required, not optional.
+    # Helsinki-NLP publishes these weights as a pre-1.6 pickle, not safetensors.
+    # The loader checks the pinned sha256 and rewrites model.safetensors; the
+    # download set stays pytorch_model.bin so that pin still applies.
     "opus-mt-ja-en": {
         "repo": "Helsinki-NLP/opus-mt-ja-en",
         "files": [
