@@ -197,13 +197,10 @@ const WatermarkWorkspaceClassic = ({
   const setCompareMode = useWatermarkStore((s) => s.setCompareMode);
   const setCompareValue = useWatermarkStore((s) => s.setCompareValue);
   const setTextZoneCache = useWatermarkStore((s) => s.setTextZoneCache);
-  // Shell/status actions come from their stores (the parent still passes the
-  // props, but the component no longer needs them).
   const setProcessing = useUiShellStore((s) => s.setProcessing);
   const setProgress = useUiShellStore((s) => s.setProgress);
   const setStatusMessage = useStatusStore((s) => s.setStatusMessage);
 
-  /* ── Transient preview/UI state (not part of the workspace snapshot) ── */
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewAnchor, setPreviewAnchor] =
     useState<WatermarkAnchor>('bottom-right');
@@ -259,7 +256,6 @@ const WatermarkWorkspaceClassic = ({
     [activeImage, textZoneCache],
   );
 
-  // ── Effects ──
   useEffect(() => {
     if (!activeImageId && images[0]) {
       setActiveImageId(images[0].id);
@@ -291,7 +287,6 @@ const WatermarkWorkspaceClassic = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Restore from workspace state only on explicit restoreToken change
   useEffect(() => {
     if (!workspaceState) return;
     if (lastRestoreTokenRef.current === restoreToken) return;
@@ -322,9 +317,12 @@ const WatermarkWorkspaceClassic = ({
   }, []);
 
   useEffect(() => {
-    if (!toolboxHostId || typeof document === 'undefined') return;
+    if (!toolboxHostId || typeof document === 'undefined') {
+      setToolboxHost(null);
+      return;
+    }
     setToolboxHost(document.getElementById(toolboxHostId));
-  }, []);
+  }, [toolboxHostId]);
 
   useEffect(() => {
     const nextUrl = watermarkImageFile
@@ -346,7 +344,6 @@ const WatermarkWorkspaceClassic = ({
     };
   }, []);
 
-  // Debounced workspace state sync to parent
   useEffect(() => {
     if (!onWorkspaceStateChangeRef.current) return;
     if (wsChangeTimerRef.current) clearTimeout(wsChangeTimerRef.current);
@@ -380,7 +377,6 @@ const WatermarkWorkspaceClassic = ({
     textZoneCache,
   ]);
 
-  // ── Zoom (Ctrl+Wheel) ──
   const flushWheelZoom = useCallback((deltas: readonly number[]) => {
     for (const deltaY of deltas) {
       setZoom((prev) => {
@@ -403,7 +399,6 @@ const WatermarkWorkspaceClassic = ({
     }
   }, [activeImageId, thumbsStripRef]);
 
-  // ── Render helpers ──
   const runRender = useCallback(async (asset: WatermarkRenderAsset) => {
     const worker = workerRef.current;
     if (!worker) return renderWatermarkAsset(asset);
@@ -471,7 +466,6 @@ const WatermarkWorkspaceClassic = ({
     [],
   );
 
-  // ── Text zone detection ──
   const detectTextZones = useCallback(async (img: WatermarkLoadedImage) => {
     const apiConfig = getApiConfig();
     const formData = new FormData();
@@ -549,13 +543,11 @@ const WatermarkWorkspaceClassic = ({
     }
   }, [images, setTextZoneCache, setStatusMessage, t]);
 
-  // Lightweight trigger key — changes whenever the preview should re-render
   const previewTrigger = useMemo(
     () => JSON.stringify([draft, outputType, outputQuality, watermarkImageFile?.name ?? null, textZoneCache]),
     [draft, outputType, outputQuality, watermarkImageFile, textZoneCache],
   );
 
-  // ── Preview effect ──
   useEffect(() => {
     if (previewTimeoutRef.current !== null)
       window.clearTimeout(previewTimeoutRef.current);
@@ -601,7 +593,6 @@ const WatermarkWorkspaceClassic = ({
     setStatusMessage,
   ]);
 
-  // ── Preset handlers ──
   const applyPreset = useCallback(
     (p: WatermarkPresetV1) => {
       setSelectedPresetId(p.id);
@@ -699,7 +690,6 @@ const WatermarkWorkspaceClassic = ({
       }));
       setAutoSuggestion(s.reason);
       setStatusMessage(s.reason);
-      // Auto-detect text zones for the active image if not cached
       if (!useWatermarkStore.getState().textZoneCache[activeImage.id]) {
         void detectTextZones(activeImage);
       }

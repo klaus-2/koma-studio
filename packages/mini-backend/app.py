@@ -59,6 +59,7 @@ from routers.cache import router as cache_router  # noqa: E402
 from routers.calibration import router as calibration_router  # noqa: E402
 from routers.cloud_tools import router as cloud_tools_router  # noqa: E402
 from routers.colorization import router as colorization_router  # noqa: E402
+from routers.dewatermark import router as dewatermark_router  # noqa: E402
 from routers.diagnostics import router as diagnostics_router  # noqa: E402
 from routers.detection import router as detection_router  # noqa: E402
 from routers.enhance import router as enhance_router  # noqa: E402
@@ -160,9 +161,6 @@ logger = logging.getLogger("mini-backend")
 LOCAL_API_SESSION_HEADER: Final = "x-koma-local-session"
 REQUEST_ID_HEADER: Final = "X-Koma-Request-Id"
 REQUEST_ID_STATE_KEY: Final = "request_id"
-# Keep this literal in app.py: the Tauri sidecar test
-# `sidecar_fallback_markers_match_backend_log_strings` reads this file directly
-# to verify FALLBACK_LOG_MARKERS still matches the backend's downgrade log.
 CPU_FALLBACK_LOG_MARKER: Final = "runtime.falling_back_to_cpu"
 
 
@@ -240,7 +238,12 @@ def create_app(settings: LocalApiSettings) -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["X-Koma-Batch-Id"],
+        expose_headers=[
+            "X-Koma-Batch-Id",
+            "X-Dewatermark-Offset-X",
+            "X-Dewatermark-Offset-Y",
+            "X-Dewatermark-Match-Score",
+        ],
     )
     app.add_middleware(IpcGzipMiddleware)
 
@@ -449,6 +452,7 @@ def create_app(settings: LocalApiSettings) -> FastAPI:
         warmup_router,
         mcp_router,
         colorization_router,
+        dewatermark_router,
     )
     for router in routers:
         app.include_router(router)  # type: ignore[arg-type]

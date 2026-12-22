@@ -675,8 +675,17 @@ class PipelineBatchRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers.get("x-koma-batch-id"), "cors-batch")
         self.assertEqual(
-            response.headers.get("access-control-expose-headers"),
-            "X-Koma-Batch-Id",
+            [
+                header.strip()
+                for header in (response.headers.get("access-control-expose-headers") or "").split(",")
+                if header.strip()
+            ],
+            [
+                "X-Koma-Batch-Id",
+                "X-Dewatermark-Offset-X",
+                "X-Dewatermark-Offset-Y",
+                "X-Dewatermark-Match-Score",
+            ],
         )
 
     # ------------------------------------------------------ 3.3 concurrency
