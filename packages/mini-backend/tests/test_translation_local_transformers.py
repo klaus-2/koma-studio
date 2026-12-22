@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import json
 import pickle
 import sys
@@ -352,8 +353,15 @@ def test_pinned_legacy_checkpoint_loads_through_safetensors(
     )
     reads: list[bool] = []
 
-    def _read(_torch: object, path: Path, *, weights_only: bool) -> dict[str, str]:
+    def _read(
+        _torch: object,
+        path: Path,
+        *,
+        weights_only: bool,
+        data: bytes | None = None,
+    ) -> dict[str, str]:
         reads.append(weights_only)
+        assert data is not None
         return {"layer.weight": path.name}
 
     def _save(path: Path, _tensors: object) -> None:
@@ -466,8 +474,16 @@ def test_sharded_legacy_checkpoint_rewrites_safetensors_index(
     )
     reads: list[tuple[str, bool]] = []
 
-    def _read(_torch: object, path: Path, *, weights_only: bool) -> dict[str, str]:
+    def _read(
+        _torch: object,
+        path: Path,
+        *,
+        weights_only: bool,
+        data: bytes | None = None,
+    ) -> dict[str, str]:
         reads.append((path.name, weights_only))
+        if not weights_only:
+            assert data == path.read_bytes()
         return {"w": path.name}
 
     def _save(path: Path, _tensors: object) -> None:
@@ -495,6 +511,113 @@ def test_sharded_legacy_checkpoint_rewrites_safetensors_index(
     }
 
 
+def test_zip_replacement_drops_generated_safetensors(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    payload = b"\x80\x02not-a-zip"
+    _write_opus_dir(tmp_path, payload)
+    _pin_assets(
+        monkeypatch,
+        {
+            "pytorch_model.bin": {
+                "sha256": hashlib.sha256(payload).hexdigest(),
+                "size": len(payload),
+            }
+        },
+    )
+
+    def _read(
+        _torch: object,
+        path: Path,
+        *,
+        weights_only: bool,
+        data: bytes | None = None,
+    ) -> dict[str, str]:
+        assert data == payload
+        return {"layer.weight": path.name}
+
+    def _save(path: Path, _tensors: object) -> None:
+        path.write_bytes(b"safetensors")
+
+    monkeypatch.setattr(local_transformers_module, "_read_state_dict", _read)
+    monkeypatch.setattr(local_transformers_module, "_save_tensor_file", _save)
+    assert (
+        local_transformers_module._materialize_legacy_torch_weights(
+            "opus-mt-ja-en", tmp_path, _CpuTorch()
+        )
+        is True
+    )
+    with zipfile.ZipFile(tmp_path / "replacement.zip", "w") as archive:
+        archive.writestr("stub", b"now-a-zip")
+    (tmp_path / "pytorch_model.bin").write_bytes((tmp_path / "replacement.zip").read_bytes())
+
+    def _unexpected(*_args: object, **_kwargs: object) -> dict[str, object]:
+        raise AssertionError("zip checkpoint was unpickled")
+
+    monkeypatch.setattr(local_transformers_module, "_read_state_dict", _unexpected)
+
+    assert (
+        local_transformers_module._materialize_legacy_torch_weights(
+            "opus-mt-ja-en", tmp_path, _CpuTorch()
+        )
+        is False
+    )
+    assert not (tmp_path / "model.safetensors").exists()
+    assert not (tmp_path / "koma-legacy-weights.json").exists()
+
+
+def test_changed_zip_shard_invalidates_the_rewrite(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    legacy = tmp_path / "pytorch_model-00001-of-00002.bin"
+    zipped = tmp_path / "pytorch_model-00002-of-00002.bin"
+    legacy.write_bytes(b"\x80\x02legacy")
+    with zipfile.ZipFile(zipped, "w") as archive:
+        archive.writestr("stub", b"zip")
+    (tmp_path / "pytorch_model.bin.index.json").write_text(
+        json.dumps({"weight_map": {"a": legacy.name, "b": zipped.name}}),
+        encoding="utf-8",
+    )
+    _pin_assets(
+        monkeypatch,
+        {
+            legacy.name: {
+                "sha256": hashlib.sha256(legacy.read_bytes()).hexdigest(),
+                "size": legacy.stat().st_size,
+            }
+        },
+    )
+    reads: list[str] = []
+
+    def _read(
+        _torch: object,
+        path: Path,
+        *,
+        weights_only: bool,
+        data: bytes | None = None,
+    ) -> dict[str, str]:
+        reads.append(path.name)
+        return {"w": path.name}
+
+    def _save(path: Path, _tensors: object) -> None:
+        path.write_bytes(b"ok")
+
+    monkeypatch.setattr(local_transformers_module, "_read_state_dict", _read)
+    monkeypatch.setattr(local_transformers_module, "_save_tensor_file", _save)
+    local_transformers_module._materialize_legacy_torch_weights(
+        "nllb-200-3.3b", tmp_path, _CpuTorch()
+    )
+    reads.clear()
+    with zipfile.ZipFile(zipped, "w") as archive:
+        archive.writestr("stub", b"zip-replaced-with-different-bytes")
+
+    local_transformers_module._materialize_legacy_torch_weights(
+        "nllb-200-3.3b", tmp_path, _CpuTorch()
+    )
+
+    assert reads == [legacy.name, zipped.name]
+
+
 def test_shared_legacy_pickle_is_rewritten_once(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -512,8 +635,10 @@ def test_shared_legacy_pickle_is_rewritten_once(
             continue
         (tmp_path / name).write_text("{}\n", encoding="utf-8")
     assert local_transformers_module._is_legacy_torch_checkpoint(bin_path)
-    with pytest.raises(pickle.UnpicklingError):
-        torch.load(bin_path, map_location="cpu", weights_only=True)
+    torch_version = tuple(int(part) for part in torch.__version__.split("+")[0].split(".")[:2])
+    if torch_version >= (2, 16):
+        with pytest.raises(pickle.UnpicklingError):
+            torch.load(bin_path, map_location="cpu", weights_only=True)
     _pin_assets(
         monkeypatch,
         {
@@ -524,10 +649,12 @@ def test_shared_legacy_pickle_is_rewritten_once(
         },
     )
     loads: list[object] = []
+    sources: list[object] = []
     real_load = torch.load
 
     def _spy(path: object, *args: object, **kwargs: object) -> object:
         loads.append(kwargs.get("weights_only"))
+        sources.append(path)
         return real_load(path, *args, **kwargs)
 
     monkeypatch.setattr(torch, "load", _spy)
@@ -541,4 +668,6 @@ def test_shared_legacy_pickle_is_rewritten_once(
     assert torch.equal(loaded["model.shared.weight"], weight)
     assert torch.equal(loaded["lm_head.weight"], weight)
     assert loads == [False]
+    assert isinstance(sources[0], io.BytesIO)
+    assert sources[0].getvalue() == bin_path.read_bytes()
     assert model_factory.calls[0][1] == {"use_safetensors": True}

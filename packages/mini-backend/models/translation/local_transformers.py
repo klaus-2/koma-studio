@@ -7,10 +7,12 @@ the default test suite and in installations without the heavy runtime.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import logging
+import os
+import tempfile
 import zipfile
-from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol, cast
 
@@ -179,11 +181,16 @@ def _pinned_asset(model_key: str, relative_path: str) -> dict[str, object] | Non
     return asset
 
 
-def _trusted_legacy_digests(
+def _trusted_legacy_bytes(
     model_key: str, paths: list[Path], model_dir: Path
-) -> dict[str, str]:
-    """Size is checked before hashing so a swapped huge file is not read."""
-    digests: dict[str, str] = {}
+) -> dict[Path, bytes]:
+    """Read each legacy file once, bounded by the pinned size.
+
+    The returned buffer is the only input passed to ``torch.load``. Hashing a
+    path and then opening it again would let a writer swap the pickle after the
+    check.
+    """
+    verified: dict[Path, bytes] = {}
     for path in paths:
         relative = path.relative_to(model_dir).as_posix()
         asset = _pinned_asset(model_key, relative)
@@ -193,34 +200,67 @@ def _trusted_legacy_digests(
                 "(saved before PyTorch 1.6, not a zip archive). Refusing to unpickle "
                 "it without a pinned sha256 in the model asset manifest."
             )
-        if path.stat().st_size != int(asset["size"]):
+        expected_size = int(asset["size"])
+        with path.open("rb") as handle:
+            data = handle.read(expected_size + 1)
+        if len(data) != expected_size:
             raise LocalModelError(
                 f"{model_key} checkpoint {relative} does not match the pinned size. "
                 "Refusing to unpickle a legacy weight file."
             )
-        digest = _sha256_file(path)
+        digest = hashlib.sha256(data).hexdigest()
         if digest != str(asset["sha256"]).lower():
             raise LocalModelError(
                 f"{model_key} checkpoint {relative} does not match the pinned "
                 "sha256. Refusing to unpickle a legacy weight file."
             )
-        digests[relative] = digest
-    return digests
+        verified[path] = data
+    return verified
 
 
 def _stamp_path(model_dir: Path) -> Path:
     return model_dir / _LEGACY_SOURCE_STAMP
 
 
-def _stamp_matches(model_dir: Path, digests: dict[str, str]) -> bool:
+def _load_stamp(model_dir: Path) -> dict[str, object] | None:
     try:
         payload: object = json.loads(_stamp_path(model_dir).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _source_stamp(
+    model_dir: Path,
+    bins: list[Path],
+    legacy: list[Path],
+    verified: dict[Path, bytes],
+    *,
+    sharded: bool,
+) -> dict[str, object]:
+    legacy_paths = set(legacy)
+    digests = {
+        path.relative_to(model_dir).as_posix(): hashlib.sha256(verified[path]).hexdigest()
+        for path in legacy
+    }
+    zip_sizes = {
+        path.relative_to(model_dir).as_posix(): path.stat().st_size
+        for path in bins
+        if path not in legacy_paths
+    }
+    index_sha = _sha256_file(model_dir / _BIN_INDEX_NAME) if sharded else ""
+    return {"sha256": digests, "zip_sizes": zip_sizes, "index_sha256": index_sha}
+
+
+def _stamp_matches(model_dir: Path, expected: dict[str, object]) -> bool:
+    saved = _load_stamp(model_dir)
+    if saved is None:
         return False
-    if not isinstance(payload, dict):
-        return False
-    saved = payload.get("sha256")
-    return isinstance(saved, dict) and saved == digests
+    return (
+        saved.get("sha256") == expected["sha256"]
+        and saved.get("zip_sizes") == expected["zip_sizes"]
+        and saved.get("index_sha256") == expected["index_sha256"]
+    )
 
 
 def _artifacts_ready(model_dir: Path, bins: list[Path], sharded: bool) -> bool:
@@ -231,27 +271,56 @@ def _artifacts_ready(model_dir: Path, bins: list[Path], sharded: bool) -> bool:
     return all((model_dir / _safetensors_name(path.name)).is_file() for path in bins)
 
 
-def _write_bytes_atomically(path: Path, write_to: Callable[[Path], None]) -> None:
-    """``write_to`` receives a temporary path and must leave a complete file there."""
-    temporary = path.with_name(path.name + ".partial")
+def _write_bytes_atomically(path: Path, payload: bytes) -> None:
+    """Write through a private descriptor, then replace the destination.
+
+    A predictable ``*.partial`` name can be planted as a symlink, and two
+    conversions of the same model would share it. ``mkstemp`` creates an
+    exclusive file; the bytes are written to that descriptor.
+    """
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".partial", dir=path.parent)
+    tmp_path = Path(tmp_name)
     try:
-        write_to(temporary)
-        temporary.replace(path)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(payload)
+        os.replace(tmp_path, path)
     except Exception:
-        temporary.unlink(missing_ok=True)
+        tmp_path.unlink(missing_ok=True)
         raise
 
 
 def _write_text_atomically(path: Path, text: str) -> None:
-    def _write(target: Path) -> None:
-        target.write_text(text, encoding="utf-8")
-
     try:
-        _write_bytes_atomically(path, _write)
+        _write_bytes_atomically(path, text.encode("utf-8"))
     except LocalModelError:
         raise
     except Exception as exc:
         raise LocalModelError(f"Could not write {path.name}: {exc}") from exc
+
+
+def _remove_generated_artifacts(model_dir: Path) -> None:
+    """Drop a safetensors rewrite this loader created. Leave other files alone."""
+    if not _stamp_path(model_dir).is_file():
+        return
+    index = model_dir / _SAFE_WEIGHTS_INDEX_NAME
+    if index.is_file():
+        try:
+            payload: object = json.loads(index.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            payload = None
+        weight_map = payload.get("weight_map") if isinstance(payload, dict) else None
+        if isinstance(weight_map, dict):
+            for name in weight_map.values():
+                if not isinstance(name, str):
+                    continue
+                try:
+                    filename = _checkpoint_filename(name)
+                except LocalModelError:
+                    continue
+                (model_dir / filename).unlink(missing_ok=True)
+        index.unlink(missing_ok=True)
+    (model_dir / _SAFE_WEIGHTS_NAME).unlink(missing_ok=True)
+    _stamp_path(model_dir).unlink(missing_ok=True)
 
 
 def _storage_nbytes(storage: object) -> int:
@@ -285,10 +354,15 @@ def _tensors_for_safetensors(
 
 
 def _read_state_dict(
-    torch_mod: _TorchRuntime, path: Path, *, weights_only: bool
+    torch_mod: _TorchRuntime,
+    path: Path,
+    *,
+    weights_only: bool,
+    data: bytes | None = None,
 ) -> dict[str, _CpuTensor]:
+    source: object = io.BytesIO(data) if data is not None else str(path)
     try:
-        payload = torch_mod.load(str(path), map_location="cpu", weights_only=weights_only)
+        payload = torch_mod.load(source, map_location="cpu", weights_only=weights_only)
     except Exception as exc:
         raise LocalModelError(f"Could not read checkpoint {path.name}: {exc}") from exc
     tensors = _tensors_for_safetensors(torch_mod, payload, path.name)
@@ -299,17 +373,17 @@ def _read_state_dict(
 
 def _save_tensor_file(path: Path, tensors: dict[str, _CpuTensor]) -> None:
     try:
-        from safetensors.torch import save_file  # pyright: ignore[reportMissingImports]
+        from safetensors.torch import save  # pyright: ignore[reportMissingImports]
     except ImportError as exc:
         raise LocalModelError(
             "Local translation dependency 'safetensors' is not installed."
         ) from exc
-
-    def _write(target: Path) -> None:
-        save_file(tensors, str(target))  # type: ignore[arg-type]
-
     try:
-        _write_bytes_atomically(path, _write)
+        payload = save(tensors)  # type: ignore[arg-type]
+    except Exception as exc:
+        raise LocalModelError(f"Could not encode {path.name}: {exc}") from exc
+    try:
+        _write_bytes_atomically(path, payload)
     except LocalModelError:
         raise
     except Exception as exc:
@@ -318,19 +392,20 @@ def _save_tensor_file(path: Path, tensors: dict[str, _CpuTensor]) -> None:
 
 def _materialize_legacy_torch_weights(
     model_key: str, model_dir: Path, torch_mod: _TorchRuntime
-) -> None:
+) -> bool:
     """Rewrite pre-1.6 pickle checkpoints to safetensors before transformers loads them.
 
-    PyTorch 2.6 defaults ``weights_only=True``, and PyTorch 2.16 rejects that mode
-    for checkpoints that are not zip archives. Helsinki-NLP OPUS-MT publishes only
-    pickle-protocol-2 ``pytorch_model.bin`` files (no ``model.safetensors``).
-    ``weights_only=False`` can run pickle opcodes, so it is used only after the
-    file size and sha256 match the model asset manifest. Zip checkpoints such as
-    NLLB are left on the ``weights_only=True`` path.
+    Returns whether the caller should load ``model.safetensors``. PyTorch 2.6
+    defaults ``weights_only=True``, and PyTorch 2.16 rejects that mode for
+    checkpoints that are not zip archives. Helsinki-NLP OPUS-MT publishes only
+    pickle-protocol-2 ``pytorch_model.bin`` files. ``weights_only=False`` can run
+    pickle opcodes, so it is used only on the byte buffer whose size and sha256
+    match the model asset manifest. Zip checkpoints such as NLLB stay on the
+    safe loader. A previous rewrite is deleted when those inputs change.
     """
     bins, index_payload = _indexed_checkpoints(model_dir)
     if not bins:
-        return
+        return False
     missing = [path.name for path in bins if not path.is_file()]
     if missing:
         raise LocalModelError(
@@ -338,15 +413,18 @@ def _materialize_legacy_torch_weights(
         )
     legacy = [path for path in bins if _is_legacy_torch_checkpoint(path)]
     if not legacy:
-        return
+        _remove_generated_artifacts(model_dir)
+        return False
     sharded = index_payload is not None
-    digests = _trusted_legacy_digests(model_key, legacy, model_dir)
-    if _artifacts_ready(model_dir, bins, sharded) and _stamp_matches(model_dir, digests):
-        return
+    verified = _trusted_legacy_bytes(model_key, legacy, model_dir)
+    stamp = _source_stamp(model_dir, bins, legacy, verified, sharded=sharded)
+    if _artifacts_ready(model_dir, bins, sharded) and _stamp_matches(model_dir, stamp):
+        return True
+    _remove_generated_artifacts(model_dir)
     if not sharded:
         _save_tensor_file(
             model_dir / _SAFE_WEIGHTS_NAME,
-            _read_state_dict(torch_mod, bins[0], weights_only=False),
+            _read_state_dict(torch_mod, bins[0], weights_only=False, data=verified[bins[0]]),
         )
     else:
         assert index_payload is not None
@@ -359,10 +437,15 @@ def _materialize_legacy_torch_weights(
                 raise LocalModelError(f"{_BIN_INDEX_NAME} weight_map is malformed.")
             safe_map[key] = _safetensors_name(_checkpoint_filename(name))
         for bin_path in bins:
-            weights_only = not _is_legacy_torch_checkpoint(bin_path)
+            payload = verified.get(bin_path)
             _save_tensor_file(
                 model_dir / _safetensors_name(bin_path.name),
-                _read_state_dict(torch_mod, bin_path, weights_only=weights_only),
+                _read_state_dict(
+                    torch_mod,
+                    bin_path,
+                    weights_only=payload is None,
+                    data=payload,
+                ),
             )
         metadata = index_payload.get("metadata")
         body: dict[str, object] = {"weight_map": safe_map}
@@ -372,14 +455,12 @@ def _materialize_legacy_torch_weights(
             model_dir / _SAFE_WEIGHTS_INDEX_NAME,
             json.dumps(body) + "\n",
         )
-    _write_text_atomically(
-        _stamp_path(model_dir),
-        json.dumps({"sha256": digests}) + "\n",
-    )
+    _write_text_atomically(_stamp_path(model_dir), json.dumps(stamp) + "\n")
     logger.info(
         "Rewrote legacy PyTorch checkpoint for %s to safetensors after the pinned sha256 check",
         model_key,
     )
+    return True
 
 
 class LocalTransformersTranslator(LocalTranslatorBase):
@@ -412,12 +493,9 @@ class LocalTransformersTranslator(LocalTranslatorBase):
                 f"missing {', '.join(missing)}"
             )
 
-        _materialize_legacy_torch_weights(self.key, self.model_dir, torch)
         load_kwargs: dict[str, object] = {}
-        if (self.model_dir / _SAFE_WEIGHTS_NAME).is_file() or (
-            self.model_dir / _SAFE_WEIGHTS_INDEX_NAME
-        ).is_file():
-            # Never fall back to a legacy pickle once a safetensors rewrite exists.
+        if _materialize_legacy_torch_weights(self.key, self.model_dir, torch):
+            # The rewrite matches the current checkpoint. Do not fall back to the pickle.
             load_kwargs["use_safetensors"] = True
 
         tokenizer = cast(
