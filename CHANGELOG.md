@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.2-beta.1] - 2026-12-28
+
+This experimental desktop build adds optional watermark removal before AIO. Test on copies of your pages and review the artwork before exporting. Faint marks can remain, and generative repair can redraw details inside a selection.
+
+### Added
+
+- **Remove repeated watermarks before detection and OCR.** Enable automatic cleanup for one AIO run, or open Watermark → Remove to select areas, compare results and send the cleaned pages back to your workspace. You can also export a ZIP. ([#70](https://github.com/klaus-2/koma-studio/pull/70))
+- **Repair individual selections.** Use Cleaner, import a same-size edit or try Qwen-Image 2.1 Turbo for research and evaluation. Qwen requires the four model files and a separate `sd-cli` executable. It is optional and can take several minutes per image on CPU. ([`44d5f906`](https://github.com/klaus-2/koma-studio/commit/44d5f906))
+- **Link consecutive pages in AIO** and split them again on export. ([#73](https://github.com/klaus-2/koma-studio/pull/73))
+
+### Fixed
+
+- Legacy OPUS-MT translation checkpoints load under PyTorch 2.16. ([#71](https://github.com/klaus-2/koma-studio/pull/71))
+
 ## [1.9.1] - 2026-12-20
 
 This native release ports the Hibi OCR path into KŌMA, expands source and target languages, and rebuilds the model vault around the measured benchmark. Older desktop binaries need the new installer because the native model catalog now recognizes Index-Translate 9B.
