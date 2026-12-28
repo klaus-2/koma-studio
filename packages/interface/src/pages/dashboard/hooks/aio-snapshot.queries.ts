@@ -29,13 +29,15 @@ export function resolveImageSnapshotIndex(
   pipeline: PipelineState,
   shell: Pick<ShellState, 'mode' | 'subMode'>,
 ): number {
-  const manual = isManualAioMode(shell)
-    ? pipeline.aioManualProgressByImage[imageId]
-    : undefined;
+  const progress = pipeline.aioManualProgressByImage[imageId];
+  const manual = isManualAioMode(shell);
+  if (!manual && !pipeline.aioAutoProcessedImageById[imageId] && progress?.statusByStage.detectText === 'pending') {
+    return -1;
+  }
 
   const explicit = pipeline.aioImageSnapshotIndexById[imageId];
   const index =
-    manual?.currentIndex ??
+    (manual ? progress?.currentIndex : undefined) ??
     explicit ??
     (pipeline.aioPipelineSnapshotIndex >= 0
       ? pipeline.aioPipelineSnapshotIndex

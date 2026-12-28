@@ -45,6 +45,15 @@ function getAioImageSnapshotMeta(imageId: string): AioImageSnapshotMeta {
   );
 }
 
+export function useAioImageHistoryControls(imageId: string | null) {
+  const subMode = useUiShellStore((state) => state.subMode);
+  return useAioPipelineStore(useShallow((pipeline) => {
+    if (!imageId) return { canRewind: false, canForward: false };
+    const { canRewind, canForward } = resolveImageSnapshotMeta(imageId, pipeline, { mode: 'aio', subMode });
+    return { canRewind, canForward };
+  }));
+}
+
 function getAioFallbackStageKey(): AioPipelineSnapshotKey {
   return resolveFallbackStageKey(useAioPipelineStore.getState().aioSteps);
 }

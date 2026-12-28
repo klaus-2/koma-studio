@@ -55,6 +55,28 @@ beforeEach(() => {
 });
 
 describe('useDashboardDownloadActions shell-bundle branch', () => {
+  it('guards the whole AIO package operation and releases the guard on failure', async () => {
+    const prepare = vi.fn(prepareDownloadEntries);
+    const build = vi.fn(async () => {
+      expect(useExportStore.getState().aioExporting).toBe(true);
+      throw new Error('Encoding failed');
+    });
+    const { result } = renderHook(() => useDashboardDownloadActions({
+      prepareDownloadEntries: prepare,
+      buildDownloadBundleBlob: build,
+      triggerBlobDownload: vi.fn(),
+      setDownloadMenuOpen: vi.fn(),
+    }), { wrapper });
+    const first = result.current.handleDownload('aio');
+    expect(useExportStore.getState().aioExporting).toBe(true);
+    await result.current.handleDownload('aio');
+    await first;
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(useStatusStore.getState().statusMessage).toBe('Encoding failed');
+    expect(useExportStore.getState().aioExporting).toBe(false);
+  });
+
   it('skips the blob download and reports success when the shell wrote the file', async () => {
     const triggerBlobDownload = vi.fn();
     const setDownloadMenuOpen = vi.fn();

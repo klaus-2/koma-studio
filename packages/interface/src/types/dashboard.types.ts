@@ -125,9 +125,19 @@ export interface DashboardProcessingStatsSummary {
   monthly: DashboardProcessingStatItem;
 }
 
+export interface AioLinkedPage {
+  id: string;
+  file: File;
+  width: number;
+  height: number;
+  rotation: number;
+  filters: ImageFilters;
+}
+
 export interface LoadedImage {
   id: string;
   file: PageFile;
+  linkedPages?: readonly AioLinkedPage[];
   url: string;
   thumbnailUrl?: string;
   previewUrl?: string;
@@ -490,6 +500,7 @@ export interface PreparedDownloadEntry {
   fileName: string;
   blob: Blob;
   sourceImageId: string;
+  linkedPage?: { name: string; regions: AioTextRegion[]; inpainted?: Blob };
 }
 
 export interface PsdTextLayerEntry {

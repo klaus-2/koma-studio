@@ -8,6 +8,8 @@ import {
 import { useI18n, type TranslateFn } from '../../../i18n';
 import VersionBadge from '../../VersionBadge';
 import { PanelBoundary } from '../PanelBoundary';
+import { AioPageLinkControls, usePageLinks } from '../AioPageLinkControls';
+import { useAioImageHistoryControls } from '@/pages/dashboard/hooks/aio-snapshot-state';
 import SidebarChapterHeader from '../SidebarChapterHeader';
 import VirtualizedSidebarList, { buildVirtualizedSidebarRows, VIRTUALIZED_SIDEBAR_MIN_IMAGES, type SidebarVirtualRow, type VirtualizedSidebarRowDomProps } from '../virtualized-sidebar/VirtualizedSidebarList';
 import SidebarChapterSelectionBar from '../SidebarChapterSelectionBar';
@@ -23,10 +25,7 @@ import { EMPTY_REGION_LIST } from '../../../utils/regionMapGating';
 import { deriveOverflowCount } from '../../../utils/overflowCounts';
 import type { RegionTextMeasure } from '../../../utils/region-review';
 import type { SidebarChapterSelection } from '../../../pages/dashboard/hooks/use-sidebar-chapter-selection';
-import {
-  DIRECT_IMAGES_CHAPTER_ID,
-  groupImagesIntoAioChapters,
-} from '../../../pages/dashboard/lib/aio-chapters';
+import { DIRECT_IMAGES_CHAPTER_ID } from '../../../pages/dashboard/lib/aio-chapters';
 import { useExportStore } from '../../../pages/dashboard/stores/export-store';
 import { useRegionEditorStore } from '../../../pages/dashboard/stores/region-editor-store';
 import { useCleanerStore } from '../../../pages/dashboard/stores/cleaner-store';
@@ -37,7 +36,6 @@ import type {
   DashboardProcessingStatsSummary,
   LoadedImage,
 } from '../../../types/dashboard.types';
-import type { AioImageHistoryMeta } from '../DashboardLeftSidebarClassic';
 
 interface DashboardLeftSidebarProps {
   mobileSidebarOpen: boolean;
@@ -65,7 +63,6 @@ interface DashboardLeftSidebarProps {
   resizeLeftSidebarBy: (delta: number) => void;
   sidebarResizeStep: number;
   getRotatedDims: (image: LoadedImage) => { width: number; height: number };
-  getAioImageSnapshotMeta: (imageId: string) => AioImageHistoryMeta;
   rewindAioPipelineForImage: (imageId: string) => void;
   forwardAioPipelineForImage: (imageId: string) => void;
   rotateImage: (imageId: string) => void;
@@ -76,11 +73,11 @@ interface DashboardLeftSidebarProps {
 
 interface SidebarImageItemProps {
   img: LoadedImage;
+  nextId?: string;
+  onLink: (startId: string, endId?: string) => void;
   idx: number;
   count: number;
   isActive: boolean;
-  canRewind: boolean;
-  canForward: boolean;
   processing: boolean;
   isAioMode: boolean;
   selectionMode: boolean;
@@ -93,11 +90,8 @@ interface SidebarImageItemProps {
   removeImage: (imageId: string) => void;
   rewindAioPipelineForImage: (imageId: string) => void;
   forwardAioPipelineForImage: (imageId: string) => void;
-  /** Shared measure for this image's per-page overflow count (I11). */
   measure: RegionTextMeasure;
-  /** Insertion guide line is shown on this item's top edge during drag-over. */
   showDropGuide: boolean;
-  /** HTML5 drag-reorder handlers; `draggable: false` when the gate is active. */
   dragHandlers: SidebarPageDragHandlers;
   t: TranslateFn;
   rowDomProps?: VirtualizedSidebarRowDomProps;
@@ -105,11 +99,11 @@ interface SidebarImageItemProps {
 
 const SidebarImageItem = React.memo(function SidebarImageItem({
   img,
+  nextId,
+  onLink,
   idx,
   count,
   isActive,
-  canRewind,
-  canForward,
   processing,
   isAioMode,
   selectionMode,
@@ -129,8 +123,7 @@ const SidebarImageItem = React.memo(function SidebarImageItem({
   rowDomProps,
 }: SidebarImageItemProps) {
   const rotated = getRotatedDims(img);
-  // Per-image subscription (I11): only this page's regions trigger a re-render
-  // of this row; the count is cached by array identity.
+  const { canRewind, canForward } = useAioImageHistoryControls(isAioMode ? img.id : null);
   const regions = useRegionEditorStore(
     (s) => s.aioDetectionsByImage[img.id] ?? EMPTY_REGION_LIST,
   );
@@ -138,8 +131,6 @@ const SidebarImageItem = React.memo(function SidebarImageItem({
   const itemBody = (
     <>
       {showDropGuide && <DashboardLeftSidebarPageDragGuide />}
-      {/* framer-motion's m.li owns onDragStart/onDragEnd gesture props, so the
-          HTML5 drag-reorder handlers live on this plain inner row element. */}
       <div {...dragHandlers} className="flex w-full items-center gap-2">
       {selectionMode && (
         <span
@@ -155,8 +146,9 @@ const SidebarImageItem = React.memo(function SidebarImageItem({
         </span>
       )}
       <div className="panel-cut-sm relative h-11 w-11 shrink-0 overflow-hidden bg-ink">
-        <img src={img.thumbnailUrl ?? img.url} alt="thumb" loading="lazy" decoding="async" style={{ contain: 'content' }} className="h-full w-full object-cover" />
+        <img src={img.thumbnailUrl || img.url || undefined} alt="thumb" loading="lazy" decoding="async" style={{ contain: 'content' }} className="h-full w-full object-cover" />
         {isActive && <span className="absolute left-1 top-1 h-1.5 w-1.5 bg-crimson blink-noir" aria-hidden="true" />}
+        {img.linkedPages && <span className="absolute bottom-0 left-0 bg-gold px-1 font-mono text-[10px] text-ink">×{img.linkedPages.length}</span>}
         {overflowCount > 0 && (
           <span
             className="panel-cut-sm absolute bottom-0.5 right-0.5 bg-crimson px-1 font-mono text-[9px] font-bold leading-4 text-ink"
@@ -168,16 +160,18 @@ const SidebarImageItem = React.memo(function SidebarImageItem({
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
         <p className="truncate font-mono text-[11px] font-medium text-paper" title={img.file.name}>{img.file.name}</p>
-        <p className="font-mono text-[9px] text-paper-dim">{formatImageDimensions(rotated.width, rotated.height)}</p>
+        <p className="truncate font-mono text-[9px] text-paper-dim">{formatImageDimensions(rotated.width, rotated.height)}</p>
       </div>
       <div
         className={cn(
-          'flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100',
-          selectionMode && 'hidden',
+          'shrink-0 items-center gap-x-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100',
+          selectionMode ? 'hidden' : isAioMode ? 'grid grid-flow-col grid-rows-2 [&>div]:row-span-2 [&>div:last-of-type]:order-last' : 'flex',
         )}
       >
         {isAioMode && (
           <>
+            <AioPageLinkControls image={img} nextId={nextId} onLink={onLink} disabled={processing}
+              className="panel-cut-sm grid h-6 w-6 place-items-center text-paper-dim transition-colors hover:bg-ink-2 hover:text-paper disabled:opacity-25" />
             <MiniBtn title={t('dashboard.sidebar.rewindImage')} disabled={processing || !canRewind} onClick={(e) => { e.stopPropagation(); rewindAioPipelineForImage(img.id); }}>
               <SkipBack size={11} />
             </MiniBtn>
@@ -186,7 +180,7 @@ const SidebarImageItem = React.memo(function SidebarImageItem({
             </MiniBtn>
           </>
         )}
-        <MiniBtn title={t('dashboard.sidebar.rotate90')} disabled={processing} onClick={(e) => { e.stopPropagation(); rotateImage(img.id); }}>
+        <MiniBtn title={t('dashboard.sidebar.rotate90')} disabled={processing || Boolean(img.linkedPages)} onClick={(e) => { e.stopPropagation(); rotateImage(img.id); }}>
           <RotateCw size={12} />
         </MiniBtn>
         <div className="flex flex-col">
@@ -207,7 +201,7 @@ const SidebarImageItem = React.memo(function SidebarImageItem({
   const liClassName = cn(
     'panel-cut-sm group relative flex cursor-pointer items-center gap-2 p-1.5 transition-all',
     isActive
-      ? 'bg-crimson/15 shadow-hard-crimson ring-1 ring-crimson/40'
+      ? 'bg-crimson/15 ring-1 ring-crimson/40'
       : 'bg-ink-3/60 hover:-translate-x-0.5 hover:bg-ink-3 hover:shadow-hard-paper',
     selectionMode && isSelected && 'bg-crimson/10 ring-1 ring-crimson/70',
   );
@@ -218,6 +212,7 @@ const SidebarImageItem = React.memo(function SidebarImageItem({
       {rowDomPropsPresent ? (
         <li
           {...rowDomProps}
+          data-aio-page-id={isAioMode && !selectionMode ? img.id : undefined}
           onDragOver={dragHandlers.onDragOver}
           onDrop={dragHandlers.onDrop}
           onClick={() =>
@@ -230,6 +225,7 @@ const SidebarImageItem = React.memo(function SidebarImageItem({
       ) : (
         <m.li
           {...legacyDomProps}
+          data-aio-page-id={isAioMode && !selectionMode ? img.id : undefined}
           layout
           initial={{ opacity: 0, x: -12 }}
           animate={{ opacity: 1, x: 0 }}
@@ -276,7 +272,6 @@ export default function DashboardLeftSidebarNoir({
   resizeLeftSidebarBy,
   sidebarResizeStep,
   getRotatedDims,
-  getAioImageSnapshotMeta,
   rewindAioPipelineForImage,
   forwardAioPipelineForImage,
   rotateImage,
@@ -285,20 +280,9 @@ export default function DashboardLeftSidebarNoir({
   chapterSelection,
 }: DashboardLeftSidebarProps) {
   const { t } = useI18n();
-  const chapterGroups = React.useMemo(
-    () => groupImagesIntoAioChapters(images),
-    [images],
+  const { onLink, dialog, imageIndexById, nextIdByImage, chapterGroups, hasChapters } = usePageLinks(
+    images, mode === 'aio' && !processing && !isExtractingUploads && !chapterSelection.active,
   );
-  const hasChapters = chapterGroups.some(
-    (group) => group.id !== DIRECT_IMAGES_CHAPTER_ID,
-  );
-  const imageIndexById = React.useMemo(
-    () => new Map(images.map((image, index) => [image.id, index])),
-    [images],
-  );
-  // Per-page overflowing-balloon counts: each row subscribes to its own page's
-  // regions (I11) and the derivation is cached by array identity — editing one
-  // page never re-derives another's counts.
   const renderDefaultStyle = useRegionEditorStore(
     (s) => s.renderDefaultStyle,
   );
@@ -306,15 +290,12 @@ export default function DashboardLeftSidebarNoir({
     () => createRegionTextMeasurer(renderDefaultStyle),
     [renderDefaultStyle],
   );
-  // HTML5 drag-reorder: the shared controller owns the dragged group and
-  // the insertion guide; drop is one moveImagesTo mutation = one undo.
   const drag = usePageDragReorder({
     imageIndexById,
     chapterSelection,
     dragEnabled: !processing && !isExtractingUploads,
   });
   const renderImageItem = (img: LoadedImage, rowDomProps?: VirtualizedSidebarRowDomProps, globalIndex?: number) => {
-    const meta = getAioImageSnapshotMeta(img.id);
     const idx = globalIndex ?? imageIndexById.get(img.id) ?? 0;
 
     return (
@@ -323,10 +304,10 @@ export default function DashboardLeftSidebarNoir({
         rowDomProps={rowDomProps}
         img={img}
         idx={idx}
+        nextId={nextIdByImage.get(img.id)}
+        onLink={onLink}
         count={images.length}
         isActive={activeId === img.id}
-        canRewind={meta.canRewind}
-        canForward={meta.canForward}
         processing={processing}
         isAioMode={mode === 'aio'}
         selectionMode={chapterSelection.active}
@@ -389,6 +370,7 @@ export default function DashboardLeftSidebarNoir({
       aria-hidden={!isCompactViewport && desktopSidebarCollapsed}
       style={!isCompactViewport && !desktopSidebarCollapsed ? { width: leftSidebarWidth } : undefined}
     >
+      {dialog}
       <div className="halftone pointer-events-none absolute inset-0 opacity-40" aria-hidden="true" />
       <span className="v-text pointer-events-none absolute -right-1 bottom-32 font-display text-5xl font-black text-outline opacity-25" aria-hidden="true">ファイル</span>
 
@@ -421,7 +403,6 @@ export default function DashboardLeftSidebarNoir({
           )}
         </div>
 
-        {/* Usage card */}
         <div className="glass panel-cut mt-3 p-2.5">
           <div className="mb-2 flex items-center justify-between">
             <span className="kicker !text-[10px]">

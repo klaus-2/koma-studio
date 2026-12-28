@@ -536,7 +536,6 @@ export default memo(function DashboardMainLayout({
         startSidebarResize={startSidebarResize}
         resetLeftSidebarWidth={resetLeftSidebarWidth}
         resizeLeftSidebarBy={resizeLeftSidebarBy}
-        getAioImageSnapshotMeta={getAioImageSnapshotMeta}
         rewindAioPipelineForImage={rewindAioPipelineForImage}
         forwardAioPipelineForImage={forwardAioPipelineForImage}
         removeImage={removeImage}
@@ -557,7 +556,7 @@ export default memo(function DashboardMainLayout({
           viewMode={viewMode}
           onViewModeChange={setViewMode}
           processing={processing}
-          activeId={activeImage?.id ?? null}
+          activeId={activeImage?.linkedPages ? null : activeImage?.id ?? null}
           onRotateImage={rotateImage}
           canUndoWorkspace={workspaceHistory.canUndo}
           canRedoWorkspace={workspaceHistory.canRedo}

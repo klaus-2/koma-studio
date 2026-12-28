@@ -38,6 +38,7 @@ import type {
   SheetWorkerResponse,
 } from './exportSheetWorker';
 import { encodeCanvasToBlob } from './export-download.encode';
+import { splitLinkedEntry } from './export-linked-pages';
 import { streamBundleViaShell } from './export-download.bundle-bridge';
 import { createExportWorkerPool, type ExportWorkerPool } from './exportWorkerPool';
 import { ensureDirectPageUrl } from './image-collection';
@@ -72,7 +73,7 @@ export const buildEntryNamingContext = (
     .getState()
     .images.find((item) => item.id === entry.sourceImageId);
   return buildPageNamingContext({
-    fileName: imageRef?.file.name ?? `page-${pageIndex + 1}`,
+    fileName: entry.linkedPage?.name ?? imageRef?.file.name ?? `page-${pageIndex + 1}`,
     chapterLabel: imageRef?.chapterLabel ?? null,
     works: useWorksStore.getState().works,
     targetLanguage: useAioPipelineStore.getState().aioTgtLang,
@@ -223,7 +224,7 @@ function anchorBlobDownload(blob: Blob, fileName: string) {
 
 interface UseDashboardDownloadBundleArgs {
   getTypographerSessionsByImage: () => Record<string, unknown>;
-  renderAioImageToBlob: (img: LoadedImage, regions: AioTextRegion[]) => Promise<Blob>;
+  renderAioImageToBlob: (img: LoadedImage, regions: AioTextRegion[], format?: string) => Promise<Blob>;
   composeCleanerEditableCanvas: (img: LoadedImage, fallbackBaseSource?: string) => Promise<HTMLCanvasElement>;
   composeAioEditableCanvas: (img: LoadedImage, fallbackBaseSource?: string) => Promise<HTMLCanvasElement>;
   hasCleanerManualImageEdits: (imageId: string) => boolean;
@@ -319,7 +320,8 @@ export function useDashboardDownloadBundle({
     if (scope === 'aio') {
       const extension = getImageExtensionFromMime(outFormat);
       const outputs: PreparedDownloadEntry[] = [];
-      for (const imgData of getImages()) {
+      const images = getImages();
+      for (const imgData of images) {
         if (aioTextOnly) {
           outputs.push({
             fileName: `${removeFileExtension(imgData.file.name) || 'image'}.txt`,
@@ -334,7 +336,9 @@ export function useDashboardDownloadBundle({
         );
         if (stageKey === 'render' && !isAioAiBaked) {
           const regions = useRegionEditorStore.getState().aioDetectionsByImage[imgData.id] ?? [];
-          const blob = await renderAioImageToBlob(imgData, regions);
+          const blob = imgData.linkedPages
+            ? await renderAioImageToBlob(imgData, regions, 'image/png')
+            : await renderAioImageToBlob(imgData, regions);
           outputs.push({
             fileName: `koma-studio-aio-render-${imgData.file.name.replace(/\s+/g, '-')}.${extension}`,
             blob,
@@ -349,7 +353,7 @@ export function useDashboardDownloadBundle({
             imgData,
             baseItem?.previewUrl || ensureDirectPageUrl(imgData),
           );
-          const blob = await encodeCanvasToBlob(composed, outFormat, outQuality);
+          const blob = await encodeCanvasToBlob(composed, imgData.linkedPages ? 'image/png' : outFormat, outQuality);
           const fallbackName = `koma-studio-aio-${AIO_STAGE_BADGE_LABELS[stageKey].toLowerCase()}-${imgData.file.name.replace(/\s+/g, '-')}.${extension}`;
           outputs.push({
             fileName: baseItem?.name ?? fallbackName,
@@ -377,7 +381,33 @@ export function useDashboardDownloadBundle({
           sourceImageId: imgData.id,
         });
       }
-      return outputs;
+      if (!images.some((image) => image.linkedPages)) return outputs;
+      const expanded: PreparedDownloadEntry[] = [];
+      for (const [index, entry] of outputs.entries()) {
+        const image = images[index];
+        if (!image?.linkedPages) {
+          expanded.push(entry);
+          continue;
+        }
+        const base = getAioDownloadItemForImage(image.id);
+        let inpainted: Blob | undefined;
+        if (downloadIncludeInpaintedImage && !aioTextOnly && downloadBundleFormat !== 'pdf') {
+          if (hasAioManualImageEdits(image.id)) {
+            const canvas = await composeAioEditableCanvas(image, base?.previewUrl || ensureDirectPageUrl(image));
+            inpainted = await encodeCanvasToBlob(canvas, 'image/png', 1);
+          } else {
+            inpainted = base?.blob;
+          }
+        }
+        expanded.push(...await splitLinkedEntry(image, entry, {
+          format: outFormat,
+          quality: outQuality,
+          textOnly: aioTextOnly,
+          regions: useRegionEditorStore.getState().aioDetectionsByImage[image.id] ?? [],
+          inpainted,
+        }));
+      }
+      return expanded;
     }
 
     const scopedEntries: PreparedDownloadEntry[] = [];
@@ -395,6 +425,8 @@ export function useDashboardDownloadBundle({
     aioTextOnly,
     composeAioEditableCanvas,
     composeCleanerEditableCanvas,
+    downloadBundleFormat,
+    downloadIncludeInpaintedImage,
     getAioDownloadItemForImage,
     hasAioManualImageEdits,
     hasCleanerManualImageEdits,
@@ -481,7 +513,8 @@ export function useDashboardDownloadBundle({
       const imageRef = getImages().find((item) => item.id === entry.sourceImageId);
       const imageExt = getImageExtensionFromMime(entry.blob.type || outFormat);
       const patternedStem = buildExportName(namingPattern, buildEntryNamingContext(entry, index, imageExt));
-      const baseName = patternedStem ?? sanitizeArchivePathToken(removeFileExtension(imageRef?.file.name ?? `page-${index + 1}`));
+      const pageLabel = entry.linkedPage?.name ?? imageRef?.file.name ?? `page-${index + 1}`;
+      const baseName = patternedStem ?? sanitizeArchivePathToken(removeFileExtension(pageLabel));
       const orderedIndex = String(index + 1).padStart(3, '0');
       const imagePath = patternedStem === null
         ? `images/${orderedIndex}-${baseName}.${imageExt}`
@@ -495,8 +528,7 @@ export function useDashboardDownloadBundle({
       const regionsByImage = translatorScope
         ? useTranslatorStore.getState().translatorDetectionsByImage
         : useRegionEditorStore.getState().aioDetectionsByImage;
-      const regions = regionsByImage[entry.sourceImageId] ?? [];
-      const pageLabel = imageRef?.file.name ?? `page-${index + 1}`;
+      const regions = entry.linkedPage?.regions ?? regionsByImage[entry.sourceImageId] ?? [];
       if ((scope === 'aio' && aioIncludeRawText) || translatorScope) {
         const rawDump = buildRegionTextDump(regions, 'recognized');
         if (downloadCombineTextFiles) {
@@ -531,6 +563,13 @@ export function useDashboardDownloadBundle({
         zipFiles[sessionPath] = strToU8(JSON.stringify(typographySession, null, 2));
       }
       if (scope === 'aio' && !textOnlyEntry && downloadIncludeInpaintedImage) {
+        if (entry.linkedPage) {
+          const clean = entry.linkedPage.inpainted;
+          if (clean) {
+            zipFiles[`inpainted/${orderedIndex}-${baseName}.png`] = new Uint8Array(await clean.arrayBuffer());
+          }
+          return;
+        }
         const inpainted = inpaintedByImageId.get(entry.sourceImageId);
         const imageState = getImages().find((item) => item.id === entry.sourceImageId);
         if (imageState && hasAioManualImageEdits(entry.sourceImageId)) {

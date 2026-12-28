@@ -35,7 +35,7 @@ export interface WorkspaceImageFiltersDocument {
   inverted: boolean;
 }
 
-export interface WorkspaceLoadedImageDocument {
+export interface WorkspacePageSource {
   id: string;
   fileName: string;
   mimeType: string;
@@ -44,6 +44,10 @@ export interface WorkspaceLoadedImageDocument {
   rotation: number;
   filters: WorkspaceImageFiltersDocument;
   source: WorkspaceAssetRef;
+}
+
+export interface WorkspaceLoadedImageDocument extends WorkspacePageSource {
+  linkedPages?: WorkspacePageSource[];
   chapterId?: string;
   chapterLabel?: string;
 }
@@ -167,7 +171,6 @@ export interface WorkspaceTranslatorStateDocument {
   translatorSelectedRegionByImage: Record<string, string | null>;
   translatorRunMetaByImage: Record<string, unknown>;
   translatorProcessedBaseAssetByImage?: Record<string, WorkspaceAssetRef>;
-  /** Legacy v1 field retained for backwards-compatible workspace restore. */
   translatorProcessedBaseByImage?: Record<string, string>;
 }
 
@@ -203,9 +206,6 @@ export interface WorkspaceAioStateDocument {
   imageSnapshotIndexById: Record<string, number>;
   autoHistoryAvailable: boolean;
   autoProcessedImageById: Record<string, boolean>;
-  // v1 union: v1 charges manual quota per image in the AIO pipeline (v2 does
-  // not use it — required to keep the v1 contract; v2 builds with {} when the
-  // typecheck asks for it).
   manualQuotaChargedByImage: Record<string, boolean>;
   manualProgressByImage: Record<string, unknown>;
   manualImageEditsByImage: Record<string, WorkspaceManualImageEditDocument>;
@@ -340,10 +340,35 @@ const requireArrayField = (
   return field;
 };
 
-/**
- * Validates the structural boundary of a persisted `WorkspaceDocumentV1`
- * before restore logic accesses nested arrays or maps.
- */
+function validatePageLinks(images: unknown[]): void {
+  const ids = new Set(images.flatMap((item) => isRecord(item) && typeof item.id === 'string' ? [item.id] : []));
+  for (const image of images) {
+    if (!isRecord(image) || image.linkedPages === undefined) continue;
+    const pages = requireArrayField(image, "linkedPages", "document.images[]");
+    let width = 0;
+    let height = 0;
+    for (const page of pages) {
+      if (!isRecord(page) || typeof page.id !== "string" || !page.id || ids.has(page.id) ||
+          typeof page.fileName !== "string" || !page.fileName || typeof page.mimeType !== "string" ||
+          typeof page.width !== "number" || !Number.isSafeInteger(page.width) || page.width <= 0 ||
+          typeof page.height !== "number" || !Number.isSafeInteger(page.height) || page.height <= 0 ||
+          typeof page.rotation !== "number" || ![0, 90, 180, 270].includes(page.rotation) ||
+          !isRecord(page.source) || typeof page.source.assetId !== "string" ||
+          !isRecord(page.filters) || !isRecord(page.filters.levels)) {
+        throw new WorkspaceDocumentValidationError("Invalid linked page source.");
+      }
+      ids.add(page.id);
+      const sideways = page.rotation % 180 !== 0;
+      width = Math.max(width, sideways ? page.height : page.width);
+      height += sideways ? page.width : page.height;
+    }
+    if (pages.length < 2 || image.width !== width || image.height !== height ||
+        image.rotation !== 0 || width * height > 32_000_000) {
+      throw new WorkspaceDocumentValidationError("Invalid linked page dimensions.");
+    }
+  }
+}
+
 const isWorkspaceDocumentV1Shape = (value: unknown): value is WorkspaceDocumentV1 =>
   isRecord(value) && value.version === WORKSPACE_DOCUMENT_VERSION && typeof value.savedAt === "string";
 
@@ -360,7 +385,7 @@ export const parseWorkspaceDocument = (value: unknown): WorkspaceDocumentV1 => {
   }
   requireRecordField(value, "view", "document");
   requireRecordField(value, "footer", "document");
-  requireArrayField(value, "images", "document");
+  validatePageLinks(requireArrayField(value, "images", "document"));
   requireArrayField(value, "downloadItems", "document");
 
   const aio = requireRecordField(value, "aio", "document");
