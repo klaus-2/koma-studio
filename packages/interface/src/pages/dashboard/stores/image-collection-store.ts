@@ -4,13 +4,10 @@ import { devtools } from 'zustand/middleware';
 import type { LoadedImage } from '../../../types/dashboard.types';
 
 interface ImageCollectionStore {
-  /* ── Loaded pages ── */
   images: LoadedImage[];
 
-  /* ── Active image ── */
   activeId: string | null;
 
-  /* ── Upload spinner ── */
   isExtractingUploads: boolean;
 
   setImages: (images: LoadedImage[]) => void;
@@ -25,11 +22,6 @@ interface ImageCollectionStore {
   renameChapter: (chapterId: string, label: string) => void;
   clearChapter: (chapterId: string) => void;
   moveImage: (index: number, direction: 'up' | 'down') => void;
-  /**
-   * Moves the pages at `fromIndices` (deduped, order preserved) to the
-   * insertion point `toIndex` of the ORIGINAL ordering. One store mutation =
-   * one undo snapshot; a no-op keeps the same state (no snapshot).
-   */
   moveImagesTo: (fromIndices: readonly number[], toIndex: number) => void;
   rotateImage: (id: string) => void;
   updateImageDimensions: (
@@ -121,8 +113,6 @@ export const useImageCollectionStore = create<ImageCollectionStore>()(
 
           return changed ? { images } : state;
         }),
-      // Same guards as the original hook callback: returns the state untouched
-      // (no new array, no notification) when the swap is out of bounds.
       moveImage: (index, direction) =>
         set((state) => {
           if (direction === 'up' && index === 0) {
@@ -151,7 +141,6 @@ export const useImageCollectionStore = create<ImageCollectionStore>()(
           if (group.length === 0 || target === null) return state;
           const movedIds = new Set(group);
           const rest = state.images.filter((_, index) => !movedIds.has(index));
-          // Insertion point in the ORIGINAL ordering, over the pages that stay.
           let insertAt = 0;
           for (let index = 0; index < target; index += 1) {
             if (!movedIds.has(index)) insertAt += 1;
@@ -162,8 +151,6 @@ export const useImageCollectionStore = create<ImageCollectionStore>()(
             if (image !== undefined) moved.push(image);
           }
           const next = [...rest.slice(0, insertAt), ...moved, ...rest.slice(insertAt)];
-          // Same sequence (self-drop / whole list) → no-op keeps the state
-          // identity, so history takes no snapshot.
           for (let index = 0; index < next.length; index += 1) {
             if (next[index] !== state.images[index]) return { images: next };
           }
@@ -172,7 +159,7 @@ export const useImageCollectionStore = create<ImageCollectionStore>()(
       rotateImage: (id) =>
         set((state) => ({
           images: state.images.map((img) =>
-            img.id === id
+            img.id === id && !img.linkedPages
               ? { ...img, rotation: (img.rotation + 90) % 360 }
               : img,
           ),
@@ -248,9 +235,6 @@ export const useImageCollectionStore = create<ImageCollectionStore>()(
           });
           return changed ? { images } : state;
         }),
-      // Eviction must drop a thumbnail that aliases the revoked URL in the
-      // same pass: leaving it pointing at a dead blob breaks every preview
-      // that prefers thumbnailUrl.
       evictPageUrl: (imageId) =>
         set((state) => {
           const target = state.images.find((img) => img.id === imageId);

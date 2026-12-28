@@ -166,6 +166,14 @@ Open Settings -> Integrations for Discord Rich Presence, webhooks, and publishin
 - **Keywords:** left sidebar, sidebar esquerda, upload, import, importar, adicionar imagens, dropzone, watch folder, monitorar pasta, pages, paginas, chapters, capitulos, reorder
 - **Related source:** `packages/interface/src/components/dashboard/noir/DashboardLeftSidebarNoir.tsx`
 
+### Link pages in the AIO sidebar (`aio-link-pages`)
+
+- **Category:** `aio`
+- **File:** `apps/discord-support-bot/ui-atlas/images/aio-link-pages.png` (353x225)
+- **Description:** Click the link to join the next page, or drag it to the last page in the group. AIO processes the strip and splits it back into pages on export.
+- **Keywords:** link pages, link page, merge pages, join pages, page link, page group, linked pages, unlink pages, aio page linking, same chapter, contiguous pages, vertical strip, vincular paginas, vincular pagina, unir paginas, juntar paginas, agrupar paginas, grupo de paginas, desvincular paginas, paginas vinculadas
+- **Related source:** `packages/interface/src/components/dashboard/noir/DashboardLeftSidebarNoir.tsx`, `packages/interface/src/components/dashboard/DashboardLeftSidebarClassic.tsx`, `packages/interface/src/pages/dashboard/lib/aio-page-links.ts`
+
 ### AIO Right Sidebar — Languages, Presets & Pipeline Stages (`aio-panel-overview`)
 
 - **Category:** `aio`

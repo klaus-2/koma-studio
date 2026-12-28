@@ -73,7 +73,6 @@ export function readActiveAioSelectedRegion(
   );
 }
 
-/** Mode-aware selection id (keyboard shortcut gate + delete-region action). */
 export function readActiveSelectedRegionIdForMode(
   mode: string,
   imageId: string | null,
@@ -93,7 +92,6 @@ export function readActiveSelectedRegionIdForMode(
   return readActiveAioSelectedRegionId(imageId);
 }
 
-/** Session-preset first, else the mode preset of the active selected region. */
 export function readActiveTypographerPreset(
   imageId: string | null,
 ): TypographyStylePreset | null {
@@ -145,10 +143,7 @@ const documentFontStrategy: RenderFontStrategy = {
   ensureLoaded: (style, ranges) => ensureCanvasFontLoaded(style, ranges),
 };
 
-/* ── Export rendering: composites the edited canvas and draws the regions ── */
-
 interface UseAioRegionRenderToBlobArgs {
-  /* Page callbacks / export-download state (T10) */
   composeAioEditableCanvas: AioManualImageEditComposer;
   fontStrategy?: RenderFontStrategy;
   outFormat: string;
@@ -168,19 +163,14 @@ export function useAioRegionRenderToBlob({
   const aioTgtLang = useAioPipelineStore((s) => s.aioTgtLang);
 
   const renderAioImageToBlob = useCallback(
-    async (imgData: LoadedImage, regions: AioTextRegion[]): Promise<Blob> => {
-      // Download items are event-time reads (download rendering): read the
-      // export store at call time instead of subscribing the page to the list.
+    async (imgData: LoadedImage, regions: AioTextRegion[], format = outFormat): Promise<Blob> => {
       const baseItem = useExportStore
         .getState()
         .downloadItems.find(
           (item) => item.scope === 'aio' && item.sourceImageId === imgData.id,
         );
-      // Note-overlay toggle is an event-time read, like the download item above.
       const translationNotesEnabled =
         useLlmProvidersStore.getState().llmSettings.translation_notes_enabled;
-      // Compose mode is an event-time read, like the reads above: the A/B
-      // override flips it between export runs without touching the store.
       const webglComposeEnabled = isWebGLComposeEnabled();
       const canvas = await composeAioEditableCanvas(
         imgData,
@@ -191,8 +181,6 @@ export function useAioRegionRenderToBlob({
       const renderHeight = canvas.height;
       const baseCtx = canvas.getContext('2d');
       if (!baseCtx) throw new Error(t('dashboard.status.renderCanvasInitFailed'));
-      // The GPU path keeps paint and text as separate layers for the WebGL
-      // composer; the 2D path draws text straight onto the composed canvas.
       let paintLayer: HTMLImageElement | null = null;
       let textCtx: CanvasRenderingContext2D | null = null;
       if (webglComposeEnabled) {
@@ -295,7 +283,7 @@ export function useAioRegionRenderToBlob({
       }
 
       if (!webglComposeEnabled || !textCtx) {
-        return canvasToBlob(canvas, outFormat, outQuality);
+        return canvasToBlob(canvas, format, outQuality);
       }
       const composited = tryComposeLayersWebGL(
         canvas,
@@ -305,13 +293,13 @@ export function useAioRegionRenderToBlob({
         renderHeight,
       );
       if (composited) {
-        return canvasToBlob(composited, outFormat, outQuality);
+        return canvasToBlob(composited, format, outQuality);
       }
       if (paintLayer) {
         baseCtx.drawImage(paintLayer, 0, 0, renderWidth, renderHeight);
       }
       baseCtx.drawImage(ctx.canvas, 0, 0, renderWidth, renderHeight);
-      return canvasToBlob(canvas, outFormat, outQuality);
+      return canvasToBlob(canvas, format, outQuality);
     },
     [
       aioTgtLang,
@@ -320,14 +308,12 @@ export function useAioRegionRenderToBlob({
       outFormat,
       outQuality,
       renderDefaultStyle,
+      t,
     ],
   );
 
   return { renderAioImageToBlob };
 }
-
-/* ── Active region state: memos derived from the region-editor stores for the
-   active image (page consumers: region editing hooks + stage/layout views) ── */
 
 export function useActiveAioRegionState({ resolvedActiveId }: { resolvedActiveId: string | null }) {
   const activeImageDetectionsEntry = useRegionEditorStore((s) =>

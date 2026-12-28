@@ -7,6 +7,7 @@ import type {
   WorkspaceDocumentV1,
   WorkspaceExportPayload,
   WorkspaceLoadedImageDocument,
+  WorkspacePageSource,
   WorkspaceManualImageEditDocument,
   WorkspacePackageManifestV1,
   WorkspacePackagePayload,
@@ -48,7 +49,6 @@ interface WorkspaceAssetSourceLike {
   toBuffer: () => Promise<ArrayBuffer>;
 }
 
-/** Binary form of a `data:` URL. The worker writes `bytes` without re-encoding. */
 export interface WorkspaceDataUrlBytes {
   readonly kind: "bytes";
   readonly mimeType: string;
@@ -281,9 +281,16 @@ const toLoadedImageDocument = async (
       });
     }
   })();
+  const linkedPages: WorkspacePageSource[] = [];
+  for (const page of image.linkedPages ?? []) {
+    const { file, ...geometry } = page;
+    const pageSource = await collector.addFile("images", file);
+    linkedPages.push({ ...geometry, fileName: file.name, mimeType: file.type, source: pageSource });
+  }
   return {
     id: image.id,
     fileName: image.file.name,
+    ...(linkedPages.length ? { linkedPages } : {}),
     mimeType: image.file.type || "application/octet-stream",
     width: image.width,
     height: image.height,
@@ -624,10 +631,11 @@ const resolveAssetBlobPart = (
 const toFileFromAsset = (
   assetMap: Map<string, WorkspaceBinaryAssetPayload>,
   assetId: string,
+  originalName?: string,
 ): File => {
   const asset = requireAsset(assetMap, assetId);
   const buffer = resolveAssetBlobPart(asset);
-  return new File([buffer], asset.fileName, {
+  return new File([buffer], originalName ?? asset.fileName, {
     type: asset.mimeType,
     lastModified: Date.now(),
   });
@@ -653,11 +661,20 @@ const restoreLoadedImage = (
 ): LoadedImage => {
   const file = toFileFromAsset(assetMap, item.source.assetId);
   const pageFile = createDirectPageFile(file);
+  const linkedPages = item.linkedPages?.map((page) => ({
+    id: page.id,
+    file: toFileFromAsset(assetMap, page.source.assetId, page.fileName),
+    width: page.width,
+    height: page.height,
+    rotation: page.rotation,
+    filters: page.filters,
+  }));
   const url = URL.createObjectURL(file);
   const cachedThumbnail = getCachedThumbnailUrl(url);
   const image: LoadedImage = {
     id: item.id,
     file: pageFile,
+    ...(linkedPages ? { linkedPages } : {}),
     url,
     width: item.width,
     height: item.height,

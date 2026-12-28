@@ -1,24 +1,5 @@
-/**
- * Declarative registry of KŌMA Studio UI screenshots and step-by-step visual
- * guides for the Discord Support Bot.
- *
- * HOW TO UPDATE OR ADD NEW INTERFACE PARTS:
- * 1. Add (or edit) an entry in `UI_SHOTS` below with a clear `id`, `title`,
- *    `description`, bilingual `keywords`, `setup(ctx)`, and `crop` target.
- * 2. Optionally add the new shot `id` to an ordered tutorial in `UI_GUIDES`.
- * 3. Run: `bun run ui-atlas:capture` (or `-- --only=<shot-id>` for fast updates).
- *
- * The script writes `apps/discord-support-bot/ui-atlas/manifest.json`,
- * `UI_ATLAS.md`, and cropped PNGs under `images/`. The Rust bot picks up
- * updates automatically on next reload or `/reindex`.
- */
-
 /** @typedef {import("./capture-ui-atlas.mjs").CaptureContext} CaptureContext */
 
-/**
- * Ordered step-by-step visual journeys that the Discord bot can attach in
- * sequence when answering "how do I / where is ..." questions.
- */
 export const UI_GUIDES = [
   {
     id: "download-models",
@@ -346,7 +327,6 @@ export const UI_GUIDES = [
 ];
 
 /**
- * Helper to ensure we are cleanly on the dashboard route with no stray modal.
  * @param {CaptureContext} ctx
  */
 async function ensureDashboard(ctx) {
@@ -366,7 +346,6 @@ async function ensureDashboard(ctx) {
 }
 
 /**
- * Helper to switch to a topbar primary tab (aio, cleaner, typesetter, translator).
  * @param {CaptureContext} ctx
  * @param {string} mode
  */
@@ -378,7 +357,6 @@ async function switchMainMode(ctx, mode) {
 }
 
 /**
- * Helper to select a utility mode from the topbar Utilities dropdown.
  * @param {CaptureContext} ctx
  * @param {string} labelRegex
  */
@@ -398,7 +376,6 @@ async function switchUtilityMode(ctx, labelRegex) {
 }
 
 /**
- * Helper to open Settings and switch to a specific tab (0..5).
  * @param {CaptureContext} ctx
  * @param {number} tabIndex
  */
@@ -418,9 +395,6 @@ async function openSettingsTab(ctx, tabIndex) {
 }
 
 /**
- * Scrolls the AIO right sidebar down so MODELS & CONFIG sits clearly above
- * the sticky RUN AIO footer bar, optionally selecting a stage tab (0=Detect,
- * 1=OCR, 2=Translate, 3=Segment, 4=Clean).
  * @param {CaptureContext} ctx
  * @param {number} stageTabIndex
  */
@@ -433,7 +407,6 @@ async function revealAioModelsSection(ctx, stageTabIndex = 0) {
   });
   await ctx.page.waitForTimeout(300);
 
-  // Select the requested stage tab inside MODELS & CONFIG if present.
   const stageTabs = rightPanel.locator(".koma-aio-stage-tabs__bar .koma-aio-stage-tab");
   if ((await stageTabs.count()) > stageTabIndex) {
     await stageTabs.nth(stageTabIndex).click();
@@ -446,7 +419,6 @@ async function revealAioModelsSection(ctx, stageTabIndex = 0) {
 }
 
 /**
- * Helper to open a Model Manager modal from the AIO right sidebar.
  * @param {CaptureContext} ctx
  * @param {"detect" | "ocr" | "translation" | "segment" | "clean"} stage
  */
@@ -470,11 +442,7 @@ async function openAioModelManager(ctx, stage = "translation") {
   await ctx.page.waitForTimeout(450);
 }
 
-/**
- * Full catalog of KŌMA Studio UI screenshots to capture & crop.
- */
 export const UI_SHOTS = [
-  // ── 1. OVERVIEW & NAVIGATION ──────────────────────────────────────────────
   {
     id: "dashboard-overview",
     title: "KŌMA Studio Main Workspace Overview",
@@ -668,7 +636,6 @@ export const UI_SHOTS = [
     },
   },
 
-  // ── 2. LEFT SIDEBAR & WORKSPACE ───────────────────────────────────────────
   {
     id: "left-sidebar-import",
     title: "Left Sidebar — Page List, Upload Dropzone & Watch Folder",
@@ -705,7 +672,60 @@ export const UI_SHOTS = [
     },
   },
 
-  // ── 3. AIO PIPELINE & MODEL MANAGER (STEP-BY-STEP MODEL GUIDE) ────────────
+  {
+    id: "aio-link-pages",
+    title: "Link pages in the AIO sidebar",
+    category: "aio",
+    description:
+      "Click the link to join the next page, or drag it to the last page in the group. AIO processes the strip and splits it back into pages on export.",
+    keywords: [
+      "link pages",
+      "link page",
+      "merge pages",
+      "join pages",
+      "page link",
+      "page group",
+      "linked pages",
+      "unlink pages",
+      "aio page linking",
+      "same chapter",
+      "contiguous pages",
+      "vertical strip",
+      "vincular paginas",
+      "vincular pagina",
+      "unir paginas",
+      "juntar paginas",
+      "agrupar paginas",
+      "grupo de paginas",
+      "desvincular paginas",
+      "paginas vinculadas",
+    ],
+    relatedFiles: [
+      "packages/interface/src/components/dashboard/noir/DashboardLeftSidebarNoir.tsx",
+      "packages/interface/src/components/dashboard/DashboardLeftSidebarClassic.tsx",
+      "packages/interface/src/pages/dashboard/lib/aio-page-links.ts",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchMainMode(ctx, "aio");
+      const sidebar = ctx.page.locator('[data-tour="dashboard-sidebar"]');
+      await sidebar
+        .locator('li img[alt="thumb"]')
+        .nth(1)
+        .waitFor({ state: "visible", timeout: 8_000 });
+      const linkRow = sidebar.locator("li:has(button[data-aio-link])").first();
+      await linkRow.waitFor({ state: "visible", timeout: 8_000 });
+      await linkRow.scrollIntoViewIfNeeded();
+      await linkRow.hover();
+      await ctx.page.waitForTimeout(300);
+    },
+    crop: {
+      selector: '[data-tour="dashboard-sidebar"] li:has(button[data-aio-link])',
+      padding: { top: 42, right: 14, bottom: 78, left: 14 },
+      highlight: '[data-tour="dashboard-sidebar"] li button[data-aio-link]',
+      highlightFirst: true,
+    },
+  },
   {
     id: "aio-panel-overview",
     title: "AIO Right Sidebar — Languages, Presets & Pipeline Stages",
@@ -949,7 +969,6 @@ export const UI_SHOTS = [
     needsSamplePages: true,
     setup: async (ctx) => {
       await openAioModelManager(ctx, "translation");
-      // Click the Cloud filter tab if available so Cloud Providers are right at the top.
       const cloudBtn = ctx.page
         .locator('[role="dialog"] button')
         .filter({ hasText: /^Cloud$/i })
@@ -967,7 +986,6 @@ export const UI_SHOTS = [
     },
   },
 
-  // ── 4. PRODUCTION MODES (CLEANER, TYPESETTER, TRANSLATOR) ─────────────────
   {
     id: "mode-cleaner-panel",
     title: "Cleaner Mode — AI Inpainting & Manual Brush / Mask Tools",
@@ -1063,7 +1081,6 @@ export const UI_SHOTS = [
     },
   },
 
-  // ── 5. EXPORT & DOWNLOAD ──────────────────────────────────────────────────
   {
     id: "topbar-export-button",
     title: "Step 1: Topbar Export / Download Button",
@@ -1178,7 +1195,6 @@ export const UI_SHOTS = [
     },
   },
 
-  // ── 6. UTILITIES MODES ────────────────────────────────────────────────────
   {
     id: "mode-stitch-panel",
     title: "Stitch Utility — Long-Strip / Webtoon Image Stitcher",
@@ -1315,7 +1331,6 @@ export const UI_SHOTS = [
     },
   },
 
-  // ── 7. SETTINGS (ALL 6 TABS) ──────────────────────────────────────────────
   {
     id: "settings-nav-tabs",
     title: "Settings Navigation Sidebar (General, Presets, Typographer, Integrations, Runtime, Performance)",
@@ -1517,7 +1532,6 @@ export const UI_SHOTS = [
     crop: { mode: "viewport" },
   },
 
-  // ── 8. MODALS, SHORTCUTS & RANKINGS ───────────────────────────────────────
   {
     id: "shortcut-center-modal",
     title: "Keyboard Shortcuts Center Modal",

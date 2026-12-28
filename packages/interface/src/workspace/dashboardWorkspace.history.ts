@@ -1,4 +1,5 @@
 import { releaseManagedBlobUrl, retainManagedBlobUrl } from '../utils/managedBlobUrl';
+import { jsonSafeClone as toJsonClone } from './jsonSafeClone';
 import type {
   AioDownloadEntry,
   AioManualImageProgress,
@@ -336,7 +337,6 @@ const cloneAioStateForHistory = (
     imageSnapshotIndexById: { ...runtimeValue.imageSnapshotIndexById },
     autoHistoryAvailable: runtimeValue.autoHistoryAvailable,
     autoProcessedImageById: { ...runtimeValue.autoProcessedImageById },
-    // v2 does not charge manual quota (unified-contract field used by v1)
     manualQuotaChargedByImage: {},
     manualProgressByImage: cloneAioManualProgressMapForHistory(
       runtimeValue.manualProgressByImage,
@@ -392,26 +392,6 @@ const cloneTranslatorStateForHistory = (
   } as DashboardWorkspaceHistorySnapshot["translator"];
 };
 
-const toJsonClone = <T>(value: T): T => {
-  if (typeof structuredClone === "function") {
-    try {
-      return structuredClone(value);
-    } catch {
-      // Fall through to the JSON-safe clone path below.
-    }
-  }
-
-  return JSON.parse(JSON.stringify(value, (_key, entry) => {
-    if (typeof entry === "function") {
-      return undefined;
-    }
-    if (typeof window !== "undefined" && entry === window) {
-      return undefined;
-    }
-    return entry;
-  })) as T;
-};
-
 export const captureWorkspaceHistorySnapshot = (
   state: DashboardWorkspaceCaptureState,
 ): DashboardWorkspaceHistorySnapshot => ({
@@ -426,6 +406,7 @@ export const captureWorkspaceHistorySnapshot = (
   images: state.images.map((item) => ({
     id: item.id,
     file: item.file,
+    ...(item.linkedPages ? { linkedPages: item.linkedPages } : {}),
     width: item.width,
     height: item.height,
     rotation: item.rotation,
@@ -484,21 +465,15 @@ export const captureWorkspaceHistorySnapshot = (
 export const restoreWorkspaceHistorySnapshot = async (
   snapshot: DashboardWorkspaceHistorySnapshot,
 ): Promise<DashboardWorkspaceRestoreState> => {
-  // Restored object URLs are owned by the live collections they are restored
-  // into and are revoked when the corresponding entry is replaced or removed
-  // (revokeLoadedImageUrls / registerDownloads / watermark revokeEntries).
   const restoredImages: DashboardWorkspaceRestoreState["images"] = [];
   for (const item of snapshot.images) {
-    // History keeps the PageFile by reference, so the page stays materializable.
-    // A direct page still has its bytes; an archive-backed page re-extracts on
-    // demand. The URL is materialized for direct pages; an archive-backed page
-    // resolves one when it is displayed.
     const url = item.file.kind === 'direct'
       ? URL.createObjectURL(item.file.resident)
       : '';
     restoredImages.push({
       id: item.id,
       file: item.file,
+      ...(item.linkedPages ? { linkedPages: item.linkedPages } : {}),
       url,
       width: item.width,
       height: item.height,
