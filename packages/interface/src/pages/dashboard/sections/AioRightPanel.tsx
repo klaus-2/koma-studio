@@ -76,6 +76,7 @@ import type { useRenderFontCatalog } from '../../../hooks/useRenderFontCatalog';
 import type { ApplyStyleOptions } from '../utils/render-style-projection';
 import AioStageConfigBody from './AioStageConfigBody';
 import AioBatchModePanel from '../../../components/dashboard/AioBatchModePanel';
+import DewatermarkEntryButton from './DewatermarkEntryButton';
 
 type ModelManagerApi = ReturnType<typeof useModelManager>;
 type ModelManagerPanelApi = ReturnType<typeof useDashboardModelManager>;
@@ -362,6 +363,7 @@ export default memo(function AioRightPanel({
 
   return (
     <div className="koma-aio-tools">
+      <DewatermarkEntryButton />
       <AioSection
         icon={Zap}
         title={t('dashboard.sections.pipeline')}

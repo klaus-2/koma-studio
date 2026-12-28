@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ArrowUpRight, Download, Eraser, Eye } from 'lucide-react';
+import { Archive, ArrowUpRight, Eraser, Eye } from 'lucide-react';
 
 import { useI18n } from '../../../i18n';
 import '../dewatermark/DewatermarkWorkspace.css';
 import { Segmented, ToolBtn, WsHead, WsPanel } from '../../noir-panels/NoirPrimitives';
 import DewatermarkCanvasStage from '../dewatermark/DewatermarkCanvasStage';
+import DewatermarkResultsList from '../dewatermark/DewatermarkResultsList';
 import { useDewatermarkController } from '../dewatermark/useDewatermarkController';
 import type { DewatermarkCompareMode, DewatermarkWorkspaceProps } from '../dewatermark/dewatermarkTypes';
 import DewatermarkToolboxNoir from './DewatermarkToolboxNoir';
@@ -81,7 +82,12 @@ export default function DewatermarkWorkspaceNoir(props: DewatermarkWorkspaceProp
                 <ToolBtn onClick={() => void controller.handleDownloadZip()}>
                   <Archive size={11} /> {t('watermark.action.zip')}
                 </ToolBtn>
-                <ToolBtn onClick={controller.handleSendToWorkspace} active tone="mint">
+                <ToolBtn
+                  onClick={controller.handleSendToWorkspace}
+                  disabled={processing || controller.estimating || controller.cleanedCount === 0}
+                  active
+                  tone="mint"
+                >
                   <ArrowUpRight size={11} /> {t('dewatermark.action.sendToWorkspace')}
                 </ToolBtn>
               </div>
@@ -95,32 +101,12 @@ export default function DewatermarkWorkspaceNoir(props: DewatermarkWorkspaceProp
             <span>{t('dewatermark.output.emptyDesc')}</span>
           </div>
         ) : (
-          <div className="koma-noir-scrollbar flex flex-1 flex-col gap-2 overflow-y-auto p-3">
-            {controller.results.map((entry) => (
-              <div
-                key={entry.sourceImageId}
-                className="panel-cut-sm flex items-center gap-2.5 border border-paper/12 bg-ink/70 p-2"
-              >
-                <img
-                  src={entry.previewUrl}
-                  alt={entry.name}
-                  className="h-12 w-10 shrink-0 rounded object-cover"
-                />
-                <div className="min-w-0 flex-1 font-mono">
-                  <div className="truncate text-[11px] font-semibold text-paper">{entry.name}</div>
-                  <div className="text-[10px] text-paper/50">
-                    dx {entry.offsetX}, dy {entry.offsetY}
-                  </div>
-                </div>
-                <ToolBtn
-                  onClick={() => triggerBlobDownload(entry.blob, entry.name)}
-                  ariaLabel={t('watermark.action.download')}
-                >
-                  <Download size={12} />
-                </ToolBtn>
-              </div>
-            ))}
-          </div>
+          <DewatermarkResultsList
+            variant="noir"
+            results={controller.results}
+            needsReviewCount={controller.needsReviewCount}
+            onDownload={triggerBlobDownload}
+          />
         )}
       </WsPanel>
 

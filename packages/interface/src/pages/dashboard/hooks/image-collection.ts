@@ -57,7 +57,6 @@ interface UploadChapter {
 }
 
 interface ExtractedUpload {
-  /** The page's lazy file. */
   file: PageFile;
   chapter: UploadChapter | null;
 }
@@ -66,7 +65,6 @@ interface UseDashboardUploadsArgs {
   localApiUrl: string;
   setStatusMessage: (message: string) => void;
   invalidateAioPipelineHistory: () => void;
-  /** Fire-and-forget POST /warmup payload; null skips the request entirely. */
   warmupPayload: { language: string; ocrModelKey: string } | null;
 }
 
@@ -95,10 +93,6 @@ export function useDashboardUploads({
   const loadImageDetails = useCallback(
     (file: PageFile, chapter?: UploadChapter): Promise<LoadedImage> =>
       new Promise((resolve, reject) => {
-        // The URL is owned by the created LoadedImage and revoked when the
-        // image is removed from the collection (revokeLoadedImageUrls).
-        // For an archive-backed page there is no URL yet: the page's bytes are
-        // materialized on demand, so the preview resolves one when it is shown.
         const url = file.kind === 'direct'
           ? (file.sourcePath !== undefined && hasKomaImageProtocolBridge()
             ? buildKomaImagePageUrl(file.sourcePath)
@@ -127,9 +121,6 @@ export function useDashboardUploads({
         };
 
         if (file.kind === 'archive') {
-          // Nothing is decoded at import time: the dimensions are resolved the
-          // first time the page is materialized, and the sidebar shows `?x?`
-          // until then.
           resolveWith(0, 0);
           return;
         }
@@ -140,13 +131,11 @@ export function useDashboardUploads({
             const height = img.height;
             img.src = '';
 
-            // Generate thumbnail for list/grid display to reduce memory
             getOrCreateThumbnailForPage(file, url)
               .then((thumbUrl) => {
                 resolveWith(width, height, thumbUrl ?? undefined);
               })
               .catch(() => {
-                // Thumbnail generation failed, still resolve without it
                 resolveWith(width, height);
               });
           })
@@ -158,13 +147,6 @@ export function useDashboardUploads({
     [],
   );
 
-  /**
-   * Read a `.cbz`/`.zip` chapter in the browser.
-   *
-   * Only the central directory is parsed here, so a 100-page chapter opens
-   * without decoding a single page. Each page's bytes are produced later, on
-   * demand, and released as soon as its consumer is done with them.
-   */
   const extractImagesFromChapterArchives = useCallback(async (
     files: File[],
   ): Promise<{ extractedFiles: ExtractedUpload[]; warnings: string[] }> => {
@@ -217,9 +199,6 @@ export function useDashboardUploads({
       throw new Error(`Failed to extract composite files: ${message}`);
     }
 
-    // Once per import: warm the OCR engine + font-style detector so the
-    // first page pipeline starts warm. Fire-and-forget — errors only reach
-    // the debug log, never the UI.
     if (warmupPayload) {
       void fetchWithTimeoutAndRetry(
         `${localApiUrl}/warmup`,
@@ -305,8 +284,6 @@ export function useDashboardUploads({
     };
     const directImageFiles = files.filter(isDirectImageUploadFile);
     const containerFiles = files.filter(isContainerUploadFile);
-    // `.cbz`/`.zip` are read in the browser; every other container type
-    // (`.cb7`, `.pdf`, `.psd`) still goes through the backend's ingest route.
     const chapterArchiveFiles = containerFiles.filter(isChapterArchiveUploadFile);
     const backendContainerFiles = containerFiles.filter(
       (file) => !isChapterArchiveUploadFile(file),
@@ -357,9 +334,6 @@ export function useDashboardUploads({
       return;
     }
 
-    // Composes the same status text for the direct path and the two-phase
-    // duplicate-review resume (warnings + container-extraction info stashed
-    // with the pending batch through this closure).
     const composeImportStatusMessage = (addedCount: number): string => {
       let message = `${addedCount} image(s) added.`;
       if (containerFiles.length > 0 && extractedContainerFiles.length > 0) {
@@ -385,8 +359,6 @@ export function useDashboardUploads({
         useImageCollectionStore.getState().images,
       );
       if (duplicateMatches.length > 0) {
-        // Two-phase import: hold the batch in the duplicates store until the
-        // user confirms which copies to keep.
         openPendingDuplicates({
           images: newImgs,
           matches: duplicateMatches,
@@ -429,7 +401,6 @@ export function useDashboardUploads({
     disabled: isExtractingUploads,
   });
 
-  // Ctrl+V on the dashboard imports pages through the same drop pipeline.
   useDashboardPasteImport({ onDrop });
 
   return {
@@ -458,16 +429,6 @@ interface UseDashboardImageCollectionArgs {
   setTranslatorProcessedBaseByImage: React.Dispatch<React.SetStateAction<Record<string, string>>>;
 }
 
-/**
- * Synchronous re-create-on-demand for evicted direct-page URLs.
- *
- * Invariant: a direct page's resident File is retained for the image's whole
- * life (page-source `release()` is a no-op for direct pages), so a revoked
- * URL is always re-creatable. An evicted page (`url === ''`) reaching a
- * render path is filled here — an idempotent cache fill — and the store is
- * patched so ownership (revoke-on-remove) stays with the collection. Archive
- * pages keep `url === ''` by design; their previews resolve their own URLs.
- */
 const pendingDirectPageUrls = new Map<
   string,
   { readonly resident: File; readonly url: string }
@@ -527,11 +488,6 @@ export const ensureDirectPageUrl = (img: LoadedImage): string => {
   return url;
 };
 
-/**
- * Pure preview-src resolution shared by the dashboard's `getPreviewSrc`
- * callback and the compare-review overlay (which renders the exact same
- * base image as the render stage without a hook-bound callback).
- */
 export const resolveImagePreviewSrc = (
   img: LoadedImage,
   mode: ToolMode,
@@ -653,12 +609,17 @@ export function useDashboardImageCollection({
     setTranslatorSelectedRegionByImage,
   ]);
 
-  const registerDownloads = useCallback((items: Array<{ fileName: string; blob: Blob; sourceImageId: string }>, scope: ProcessableMode) => {
+  const registerDownloads = useCallback((
+    items: Array<{ fileName: string; blob: Blob; sourceImageId: string }>,
+    scope: ProcessableMode,
+    replace: 'all' | 'scope' = 'all',
+  ) => {
     setDownloadItems((prev) => {
-      prev.forEach((item) => {
-        if (item.previewUrl.startsWith('blob:')) URL.revokeObjectURL(item.previewUrl);
-      });
       const next: DownloadItem[] = [];
+      for (const item of prev) {
+        if (replace === 'scope' && item.scope !== scope) next.push(item);
+        else if (item.previewUrl.startsWith('blob:')) URL.revokeObjectURL(item.previewUrl);
+      }
       for (const item of items) {
         const previewUrl = URL.createObjectURL(item.blob);
         next.push({
@@ -679,7 +640,6 @@ export function useDashboardImageCollection({
     [mode],
   );
 
-  // List/grid preview uses thumbnailUrl when available for lower memory usage
   const getListPreviewSrc = useCallback((img: LoadedImage) => {
     return img.thumbnailUrl ?? img.url;
   }, []);

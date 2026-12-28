@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ChangeEvent,
 } from 'react';
 import { useRafWheelZoom } from '../../../hooks/useRafWheelZoom';
@@ -118,6 +119,8 @@ const defaultAnalyzeSmartSuggestion = async (
   };
 };
 
+const subscribeToolboxNoop = () => () => {};
+
 const WatermarkWorkspaceClassic = ({
   images,
   outputType,
@@ -208,7 +211,11 @@ const WatermarkWorkspaceClassic = ({
   const [watermarkImagePreview, setWatermarkImagePreview] = useState<
     string | null
   >(null);
-  const [toolboxHost, setToolboxHost] = useState<HTMLElement | null>(null);
+  const toolboxHost = useSyncExternalStore(
+    subscribeToolboxNoop,
+    () => (toolboxHostId && typeof document !== 'undefined' ? document.getElementById(toolboxHostId) : null),
+    () => null,
+  );
   const [zoom, setZoom] = useState(ZOOM_DEFAULT);
   const [detectingTextZones, setDetectingTextZones] = useState(false);
   const [showTextZoneOverlay, setShowTextZoneOverlay] = useState(false);
@@ -315,14 +322,6 @@ const WatermarkWorkspaceClassic = ({
       revokeEntries(useWatermarkStore.getState().results);
     };
   }, []);
-
-  useEffect(() => {
-    if (!toolboxHostId || typeof document === 'undefined') {
-      setToolboxHost(null);
-      return;
-    }
-    setToolboxHost(document.getElementById(toolboxHostId));
-  }, [toolboxHostId]);
 
   useEffect(() => {
     const nextUrl = watermarkImageFile

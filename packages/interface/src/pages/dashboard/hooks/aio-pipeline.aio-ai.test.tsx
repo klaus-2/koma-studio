@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import * as dewatermark from '@/components/dashboard/dewatermark/dewatermarkApi';
 import { I18nProvider } from '@/i18n';
 import { setDesktopBridgeProvider } from '@/lib/desktop-bridge';
 import { ensureStageModelReadiness } from '@/aio-stages';
@@ -12,6 +13,7 @@ import { useImageCollectionStore } from '@/pages/dashboard/stores/image-collecti
 import { useStatusStore } from '@/pages/dashboard/stores/status-store';
 import { useUiShellStore } from '@/pages/dashboard/stores/ui-shell-store';
 import type { LoadedImage } from '@/types/dashboard.types';
+import { readBlobBytes } from '@/utils/blob-bytes';
 import { DEFAULT_AIO_AI_OPTIONS } from '@/utils/imageEditModelConfig';
 import { createDirectPageFile } from '@/utils/page-source';
 
@@ -114,7 +116,7 @@ describe('useAioAiPipelineExecution', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    useUiShellStore.setState({ processing: false, progress: 0 });
+    useUiShellStore.setState({ processing: false, progress: 0, dewatermarkBeforeAio: false });
     useStatusStore.setState({
       statusMessage: '',
       statusMessageTone: 'info',
@@ -130,6 +132,57 @@ describe('useAioAiPipelineExecution', () => {
       aioAutoHistoryAvailable: false,
     });
     useImageCollectionStore.setState({ images: [makeImage(1)] });
+  });
+
+  it('does not send a lone page to AIO AI or discard history when automatic removal needs review', async () => {
+    useUiShellStore.setState({ dewatermarkBeforeAio: true });
+    useAioPipelineStore.setState({ aioAutoHistoryAvailable: true });
+    const { result } = renderHook(() => useAioAiPipelineExecution(createArgs()), { wrapper: I18nProvider });
+    await act(async () => { await result.current.processAioAi(); });
+    expect(useStatusStore.getState().statusMessage).toContain('Select areas manually');
+    expect(mockProcessSingleAioAiImage).not.toHaveBeenCalled();
+    expect(useAioPipelineStore.getState().aioAutoHistoryAvailable).toBe(true);
+    expect(useAioPipelineStore.getState().aioAbortController).toBeNull();
+  });
+
+  it('hands the restored files to AIO AI in order before the first image is processed', async () => {
+    useImageCollectionStore.setState({ images: [makeImage(1), makeImage(2)] });
+    useUiShellStore.setState({ dewatermarkBeforeAio: true });
+    const received: string[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:' + crypto.randomUUID());
+    vi.spyOn(URL, 'revokeObjectURL').mockReturnValue(undefined);
+    vi.spyOn(dewatermark, 'estimateDewatermark').mockResolvedValue({
+      templateId: 'logo', bbox: { x: 2, y: 3, width: 10, height: 8 }, sampleCount: 2,
+      referenceWidth: 40, referenceHeight: 30, coverageRatio: 0.3, meanAlpha: 0.3,
+      maxAlpha: 0.5, confidence: 0.6, alphaPreviewDataUrl: '', colorPreviewDataUrl: '',
+      offsets: [], skippedPages: [], warnings: [],
+    });
+    vi.spyOn(dewatermark, 'deleteDewatermarkTemplate').mockResolvedValue();
+    vi.spyOn(dewatermark, 'applyDewatermark').mockImplementation(async ({ name }) => ({
+      blob: new Blob(['restored-' + name], { type: 'image/png' }),
+      status: 'cleaned', matches: 1, offsetX: 0, offsetY: 0, matchScore: 0.9,
+    }));
+    const processPage = async (page: LoadedImage, index: number) => {
+      expect(dewatermark.applyDewatermark).toHaveBeenCalledTimes(2);
+      expect(page).toBe(useImageCollectionStore.getState().images[index]);
+      const blob = await page.file.toBlob();
+      received.push(new TextDecoder().decode(await readBlobBytes(blob)));
+      return {
+        imageId: page.id, download: { sourceImageId: page.id, fileName: page.file.name, blob },
+        modelUsed: 'local_image_edit:flux2_klein_4b_gguf_q2', segments: 1, skipped: false,
+        nextPageContext: '', executionNotices: [],
+      };
+    };
+    mockProcessSingleAioAiImage.mockImplementationOnce(processPage).mockImplementationOnce(processPage);
+    try {
+      const { result } = renderHook(() => useAioAiPipelineExecution(createArgs()), { wrapper: I18nProvider });
+      await act(async () => { await result.current.processAioAi(); });
+      expect(received).toEqual(['restored-page-1.png', 'restored-page-2.png']);
+      expect(useUiShellStore.getState().dewatermarkBeforeAio).toBe(false);
+      expect(dewatermark.deleteDewatermarkTemplate).toHaveBeenCalledWith('logo');
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('surfaces the failure reason with error tone when all pages fail and sets local provider kind', async () => {

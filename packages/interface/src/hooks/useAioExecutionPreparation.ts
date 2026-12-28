@@ -93,7 +93,7 @@ export function useAioExecutionPreparation({
 }: UseAioExecutionPreparationArgs) {
   const { t } = useI18n();
 
-  return useCallback(async () => {
+  return useCallback(async (beforeStart?: () => Promise<boolean>) => {
     if (imagesCount === 0) return null;
     if (!aioSteps.detectText) {
       setStatusMessage('Enable the "Detect Text" stage to run the AIO pipeline.');
@@ -258,6 +258,8 @@ export function useAioExecutionPreparation({
         ? t('aio.status.chunkContextNote', { chunkSize: LOCAL_AIO_BATCH_CHUNK_SIZE })
         : '';
 
+    if (beforeStart && !(await beforeStart())) return null;
+    checkAborted();
     invalidateAioPipelineHistory();
     setAioManualImageEditsByImage({});
     setAioManualHealingBusyByImage({});

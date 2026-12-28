@@ -1,12 +1,13 @@
 import { useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ArrowUpRight, Download, Eraser, Eye } from 'lucide-react';
+import { Archive, ArrowUpRight, Eraser, Eye } from 'lucide-react';
 
 import { useI18n } from '../../../i18n';
 import '../watermark/WatermarkWorkspace.css';
 import '../../../pages/WatermarkToolbox.css';
 import './DewatermarkWorkspace.css';
 import DewatermarkCanvasStage from './DewatermarkCanvasStage';
+import DewatermarkResultsList from './DewatermarkResultsList';
 import DewatermarkToolboxClassic from './DewatermarkToolboxClassic';
 import { useDewatermarkController } from './useDewatermarkController';
 import type { DewatermarkCompareMode, DewatermarkWorkspaceProps } from './dewatermarkTypes';
@@ -94,6 +95,7 @@ export default function DewatermarkWorkspaceClassic(props: DewatermarkWorkspaceP
               <button
                 type="button"
                 className="koma-btn koma-btn--primary koma-btn--sm"
+                disabled={processing || controller.estimating || controller.cleanedCount === 0}
                 onClick={controller.handleSendToWorkspace}
               >
                 <ArrowUpRight size={12} /> {t('dewatermark.action.sendToWorkspace')}
@@ -108,27 +110,12 @@ export default function DewatermarkWorkspaceClassic(props: DewatermarkWorkspaceP
             <span>{t('dewatermark.output.emptyDesc')}</span>
           </div>
         ) : (
-          <div className="koma-wm-output__list">
-            {controller.results.map((entry) => (
-              <div key={entry.sourceImageId} className="koma-wm-output__item">
-                <img src={entry.previewUrl} alt={entry.name} className="koma-wm-output__thumb" />
-                <div className="koma-wm-output__meta">
-                  <span className="truncate text-xs font-medium">{entry.name}</span>
-                  <span className="text-[10px] opacity-65">
-                    dx {entry.offsetX}, dy {entry.offsetY}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className="koma-btn koma-btn--sm"
-                  onClick={() => triggerBlobDownload(entry.blob, entry.name)}
-                  aria-label={t('watermark.action.download')}
-                >
-                  <Download size={12} />
-                </button>
-              </div>
-            ))}
-          </div>
+          <DewatermarkResultsList
+            variant="classic"
+            results={controller.results}
+            needsReviewCount={controller.needsReviewCount}
+            onDownload={triggerBlobDownload}
+          />
         )}
       </div>
 

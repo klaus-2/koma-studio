@@ -16,30 +16,29 @@ import type {
   ViewMode,
 } from '../../../types/dashboard.types';
 
+export type WatermarkSubMode = 'apply' | 'remove';
+
 interface UiShellStore {
-  /* ── Tool mode ── */
   mode: ToolMode;
   subMode: SubMode;
 
-  /* ── Global processing ── */
+  watermarkSubMode: WatermarkSubMode;
+  dewatermarkReturnMode: ToolMode | null;
+  dewatermarkBeforeAio: boolean;
+
   processing: boolean;
   progress: number;
 
-  /* ── Stage view ── */
   zoom: number;
   viewMode: ViewMode;
   activeStageTab: StageTabKey;
 
-  /* ── Tour / mobile ── */
   forcedTourDropdown: DashboardTourForcedDropdown;
 
-  /* ── Keyboard shortcuts ── */
   keyboardShortcutConfig: KeyboardShortcutConfigV2;
 
-  /* ── Command palette ── */
   commandPaletteOpen: boolean;
 
-  /* ── Compare review overlay (render stage) ── */
   compareReviewOpen: boolean;
   compareReviewView: CompareReviewView;
   comparePanOffset: ComparePanOffset;
@@ -47,7 +46,6 @@ interface UiShellStore {
   ergonomicMode: ErgonomicWorkflowMode;
   hideRegionBoxesActive: boolean;
 
-  /* ── Misc shell state ── */
   emptyPreviewTipIndex: number;
   inlineEditorShortcutRequestKey: string | null;
 
@@ -55,6 +53,9 @@ interface UiShellStore {
 
   setMode: (mode: ToolMode) => void;
   setSubMode: (subMode: SubMode) => void;
+  setWatermarkSubMode: (watermarkSubMode: WatermarkSubMode) => void;
+  setDewatermarkReturnMode: (dewatermarkReturnMode: ToolMode | null) => void;
+  setDewatermarkBeforeAio: (enabled: boolean) => void;
   setProcessing: (
     processing: boolean | ((prev: boolean) => boolean),
   ) => void;
@@ -87,6 +88,9 @@ export const useUiShellStore = create<UiShellStore>()(
     (set) => ({
       mode: 'aio',
       subMode: 'auto',
+      watermarkSubMode: 'apply',
+      dewatermarkReturnMode: null,
+      dewatermarkBeforeAio: false,
       processing: false,
       progress: 0,
       zoom: 1,
@@ -105,8 +109,16 @@ export const useUiShellStore = create<UiShellStore>()(
       inlineEditorShortcutRequestKey: null,
       holdOriginalActive: false,
 
-      setMode: (mode) => set({ mode }),
+      setMode: (mode) => set((state) =>
+        state.mode === 'watermark' && mode !== 'watermark'
+          ? { mode, dewatermarkReturnMode: null }
+          : { mode },
+      ),
       setSubMode: (subMode) => set({ subMode }),
+      setWatermarkSubMode: (watermarkSubMode) => set({ watermarkSubMode }),
+      setDewatermarkReturnMode: (dewatermarkReturnMode) =>
+        set({ dewatermarkReturnMode }),
+      setDewatermarkBeforeAio: (dewatermarkBeforeAio) => set({ dewatermarkBeforeAio }),
       setProcessing: (processing) =>
         set((state) => ({
           processing:

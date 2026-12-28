@@ -5,8 +5,8 @@ import type { TranslationKey } from '../../../i18n/messages';
 import type { StageTabKey } from '../../AioStageTabBar.types';
 import type { ToolMode } from '../../../types/dashboard.types';
 import { useUiShellStore } from '../stores/ui-shell-store';
+import { useOpenDewatermarkStage } from './useOpenDewatermarkStage';
 
-/** Static palette wiring: stage navigation (same store setter the stage tab bar uses). */
 const STAGE_PALETTE_ACTIONS: ReadonlyArray<{
   id: string;
   titleKey: TranslationKey;
@@ -20,7 +20,6 @@ const STAGE_PALETTE_ACTIONS: ReadonlyArray<{
   { id: 'stage.render', titleKey: 'aio.stage.render', tab: 'render' },
 ];
 
-/** Tool switches backed by the keyboard dispatch's setMode* handlers (handleModeChange). */
 const TOOL_MODE_PALETTE_ACTIONS: ReadonlyArray<{
   id: string;
   titleKey: TranslationKey;
@@ -46,10 +45,6 @@ export interface UseCommandPaletteRegistrationArgs {
   openShortcutCenter: () => void;
 }
 
-/**
- * Registers the static command palette actions (stages, tools, pages) with the
- * same handlers the keyboard dispatch uses; idempotent upsert on handler change.
- */
 export function useCommandPaletteRegistration({
   handleModeChange,
   handleToolsToggle,
@@ -60,8 +55,26 @@ export function useCommandPaletteRegistration({
   const setCompareReviewOpen = useUiShellStore(
     (s) => s.setCompareReviewOpen,
   );
+  const openDewatermarkStage = useOpenDewatermarkStage(handleModeChange);
 
   useEffect(() => {
+    const toolModeActions = TOOL_MODE_PALETTE_ACTIONS.map(
+      (entry): PaletteAction => ({
+        id: entry.id,
+        titleKey: entry.titleKey,
+        category: 'tools',
+        run: () => handleModeChange(entry.mode),
+      }),
+    );
+    const watermarkIndex = toolModeActions.findIndex(
+      (action) => action.id === 'mode.watermark',
+    );
+    toolModeActions.splice(watermarkIndex + 1, 0, {
+      id: 'dewatermark.removeFirst',
+      titleKey: 'dewatermark.entry.removeFirst',
+      category: 'tools',
+      run: openDewatermarkStage,
+    });
     const actions: PaletteAction[] = [
       ...STAGE_PALETTE_ACTIONS.map(
         (entry): PaletteAction => ({
@@ -71,14 +84,7 @@ export function useCommandPaletteRegistration({
           run: () => setActiveStageTab(entry.tab),
         }),
       ),
-      ...TOOL_MODE_PALETTE_ACTIONS.map(
-        (entry): PaletteAction => ({
-          id: entry.id,
-          titleKey: entry.titleKey,
-          category: 'tools',
-          run: () => handleModeChange(entry.mode),
-        }),
-      ),
+      ...toolModeActions,
       {
         id: 'openShortcutCenter',
         titleKey: 'shortcuts.openShortcutModal.label',
@@ -114,6 +120,7 @@ export function useCommandPaletteRegistration({
   }, [
     handleModeChange,
     handleToolsToggle,
+    openDewatermarkStage,
     openShortcutCenter,
     setActiveStageTab,
     setViewMode,

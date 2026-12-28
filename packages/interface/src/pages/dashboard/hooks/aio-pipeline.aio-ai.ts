@@ -33,6 +33,7 @@ import {
   releaseBackendExecutionResources,
   type BackendCleanupReason,
 } from '@/utils/backendExecutionGuard';
+import { prepareAioDewatermark } from '@/pages/dashboard/lib/aio-dewatermark';
 import { createBatchPauseGate } from '@/pages/dashboard/lib/batch-pause-gate';
 import { runBatchPauseBoundary } from '@/pages/dashboard/lib/batch-pause-boundary';
 import {
@@ -319,9 +320,6 @@ export function useAioAiPipelineExecution(
     let itemTimedOut = false;
 
     try {
-      pipeline.invalidateAioPipelineHistory();
-      args.setAioManualImageEditsByImage({});
-      args.setAioManualHealingBusyByImage({});
       useUiShellStore.getState().setProcessing(true);
       useUiShellStore.getState().setProgress(0);
       useStatusStore.getState().setRuntimeExecutionNotice(null);
@@ -350,6 +348,14 @@ export function useAioAiPipelineExecution(
         }
       });
 
+      if (useUiShellStore.getState().dewatermarkBeforeAio) {
+        if (!(await prepareAioDewatermark(executionImages, executionController.signal, t))) return;
+        throwIfAioAborted(executionController.signal);
+        useStatusStore.getState().setStatusMessage(t('dashboard.aio.ai.status.starting'));
+      }
+      pipeline.invalidateAioPipelineHistory();
+      args.setAioManualImageEditsByImage({});
+      args.setAioManualHealingBusyByImage({});
       useAioStageTimingStore
         .getState()
         .setProviderLine(profileModel || null, localSpec ? 'local' : 'cloud');

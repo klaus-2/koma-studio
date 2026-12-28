@@ -1,5 +1,8 @@
 import { act, renderHook } from '@testing-library/react';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import * as dewatermark from '@/components/dashboard/dewatermark/dewatermarkApi';
+import { readBlobBytes } from '@/utils/blob-bytes';
 
 import { MIN_REGION_SIZE } from '@/constants/dashboard.constants';
 import { useAioExecutionPreparation } from '@/hooks/useAioExecutionPreparation';
@@ -259,11 +262,115 @@ beforeEach(() => {
     batchChapterPresetByChapterId: {},
     aioBatchProgress: null,
   });
-  useUiShellStore.setState({ processing: false, progress: 0 });
+  useUiShellStore.setState({ processing: false, progress: 0, dewatermarkBeforeAio: false });
   useLlmProvidersStore.setState({
     llmSettings: DEFAULT_LLM_REQUEST_SETTINGS,
   });
   useWorksStore.setState({ works: [] });
+});
+
+describe('watermark removal before AIO', () => {
+  const estimate = {
+    templateId: 'repeated', bbox: { x: 2, y: 3, width: 10, height: 8 }, sampleCount: 2,
+    referenceWidth: 40, referenceHeight: 30, coverageRatio: 0.3, meanAlpha: 0.3,
+    maxAlpha: 0.5, confidence: 0.6, alphaPreviewDataUrl: '', colorPreviewDataUrl: '',
+    offsets: [], skippedPages: [], warnings: [],
+  };
+  const applied = {
+    status: 'cleaned' as const, matches: 1, offsetX: 0, offsetY: 0, matchScore: 0.8,
+    blob: new Blob(['restored'], { type: 'image/png' }),
+  };
+  beforeEach(() => {
+    useUiShellStore.setState({ dewatermarkBeforeAio: true });
+    vi.spyOn(dewatermark, 'estimateDewatermark').mockResolvedValue(estimate);
+    vi.spyOn(dewatermark, 'applyDewatermark').mockResolvedValue(applied);
+    vi.spyOn(dewatermark, 'deleteDewatermarkTemplate').mockResolvedValue();
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:' + crypto.randomUUID());
+    vi.spyOn(URL, 'revokeObjectURL').mockReturnValue(undefined);
+    mockedChunks.mockImplementation(async (input) => ({
+      batchIds: ['restored-batch'], results: input.images.map((image) => makeBatchResult(image.id)),
+    }));
+    mockedPreparation.mockReturnValue(async (beforeStart) => {
+      if (beforeStart && !(await beforeStart())) return null;
+      return makePrepared(true);
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('submits lossless results in the first local chunk and preserves unmatched files', async () => {
+    vi.mocked(dewatermark.applyDewatermark).mockResolvedValueOnce({ ...applied, status: 'no_match', matches: 0 });
+    await runProcess();
+    expect(vi.mocked(dewatermark.estimateDewatermark).mock.calls[0]?.[1]).toMatchObject({
+      alignment: 'auto', boxes: [],
+    });
+    const firstChunk = mockedChunks.mock.calls[0]?.[0].images;
+    expect(firstChunk?.[0]).toBe(images[0]);
+    expect(firstChunk?.[1]).toBe(useImageCollectionStore.getState().images[1]);
+    const file = firstChunk?.[1]?.file;
+    if (!file) throw new Error('Missing page in first AIO chunk');
+    expect(file.name).toBe('page-1-clean.png');
+    expect(new TextDecoder().decode(await readBlobBytes(await file.toBlob()))).toBe('restored');
+    expect(useUiShellStore.getState().dewatermarkBeforeAio).toBe(false);
+    expect(dewatermark.deleteDewatermarkTemplate).toHaveBeenCalledWith('repeated');
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses separate templates per chapter and processes interleaved pages in their original order', async () => {
+    const pages = [0, 1, 2, 3].map((index) => ({ ...makeImage(index), chapterId: String(index % 2) }));
+    useImageCollectionStore.setState({ images: pages });
+    mockedPreparation.mockReturnValue(async (beforeStart) => {
+      if (beforeStart && !(await beforeStart())) return null;
+      return makePrepared(false);
+    });
+    await runProcess();
+    expect(vi.mocked(dewatermark.estimateDewatermark).mock.calls.map(([samples]) =>
+      samples.map((sample) => sample.name))).toEqual([
+      ['page-0.png', 'page-2.png'], ['page-1.png', 'page-3.png'],
+    ]);
+    expect(processImage.mock.calls.map(([page]) => page.file.name)).toEqual(
+      pages.map((page) => page.file.name.replace('.png', '-clean.png')),
+    );
+    expect(dewatermark.deleteDewatermarkTemplate).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not start detection or publish partial results when a page fails', async () => {
+    vi.mocked(dewatermark.applyDewatermark).mockResolvedValueOnce(applied).mockRejectedValueOnce(new Error('offline'));
+    await runProcess();
+    expect(useImageCollectionStore.getState().images).toBe(images);
+    expect(useStatusStore.getState().statusMessageTone).toBe('error');
+    expect(mockedChunks).not.toHaveBeenCalled();
+    expect(processImage).not.toHaveBeenCalled();
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(3);
+    expect(useUiShellStore.getState().processing).toBe(false);
+  });
+
+  it('asks for review when the estimate is unreliable', async () => {
+    vi.mocked(dewatermark.estimateDewatermark).mockResolvedValueOnce({ ...estimate, confidence: 0.1 });
+    await runProcess();
+    expect(useStatusStore.getState().statusMessage).toContain('Select areas manually');
+    expect(mockedChunks).not.toHaveBeenCalled();
+    expect(dewatermark.applyDewatermark).not.toHaveBeenCalled();
+    expect(dewatermark.deleteDewatermarkTemplate).toHaveBeenCalledTimes(1);
+    expect(useImageCollectionStore.getState().images).toBe(images);
+  });
+
+  it('aborts in-flight removal when a page is replaced under the same id', async () => {
+    const other = images.map((page, index) => index === 0 ? makeImage(index) : page);
+    vi.mocked(dewatermark.applyDewatermark).mockResolvedValueOnce(applied).mockImplementationOnce(async () => {
+      useImageCollectionStore.getState().setImages(other);
+      return applied;
+    });
+    await runProcess();
+    expect(useImageCollectionStore.getState().images).toBe(other);
+    expect(mockedChunks).not.toHaveBeenCalled();
+    expect(dewatermark.applyDewatermark).toHaveBeenCalledTimes(2);
+    expect(dewatermark.deleteDewatermarkTemplate).toHaveBeenCalledTimes(1);
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+    expect(useUiShellStore.getState().processing).toBe(false);
+  });
 });
 
 describe('useAioPipelineExecution local batch branch', () => {
