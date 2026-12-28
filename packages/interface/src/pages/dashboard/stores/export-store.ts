@@ -11,12 +11,9 @@ import type {
   PsdCompression,
 } from '../../../types/dashboard.types';
 
-/** Storage key of the export-naming persistence boundary. */
 const EXPORT_NAMING_STORAGE_KEY = 'koma-studio.export-naming.v1';
 const MAX_RECENT_NAMING_PATTERNS = 5;
 
-/* Untrusted localStorage JSON is narrowed through isRecord before any field is
-   read (works-store boundary); quota-blocked writes keep memory authoritative. */
 const loadPersistedNaming = (): {
   namingPattern: string;
   recentNamingPatterns: string[];
@@ -48,21 +45,13 @@ const loadPersistedNaming = (): {
   };
 };
 
-/**
- * Export-download domain: the blob registry shared with the AIO/cleaner
- * domains, the last-action scope fallback and the download settings
- * (bundle/PSD options) consumed by the topbar download menus.
- */
 interface ExportStore {
-  /** Download blob registry (aio/cleaner/translator scopes). */
   downloadItems: DownloadItem[];
-  /** Fallback download scope for the topbar gating. */
   lastActionScope: ProcessableMode | null;
-  /** Export mime. */
   outFormat: string;
-  /** Export quality. */
   outQuality: number;
   downloadBundleFormat: DownloadBundleFormat;
+  aioExporting: boolean;
   downloadIncludeRawText: boolean;
   downloadIncludeTranslatedText: boolean;
   downloadIncludeInpaintedImage: boolean;
@@ -76,19 +65,12 @@ interface ExportStore {
   downloadPsdIncludeTranslatedTextLayer: boolean;
   downloadPsdUsePhotoshopTextLayers: boolean;
   downloadPsdIncludeMetadataJson: boolean;
-  /** True while the PSD export request is running. */
   downloadPsdLoading: boolean;
   lastExportedFilePath: string | null;
 
-  /** User file-name pattern; '' keeps the legacy names. */
   namingPattern: string;
-  /** Most-recent-first non-empty patterns actually used, capped at 5. */
   recentNamingPatterns: string[];
-  /** Value-or-updater: the image-collection hook, the cleaner healing hook
-   *  and the restore all use functional updaters (same-name args). */
   setDownloadItems: (value: SetStateAction<DownloadItem[]>) => void;
-  /** Value-or-updater: the image-collection/translator hooks receive a
-   *  Dispatch<SetStateAction<ProcessableMode | null>> same-name arg. */
   setLastActionScope: (value: SetStateAction<ProcessableMode | null>) => void;
   setOutFormat: (value: string) => void;
   setOutQuality: (value: number) => void;
@@ -109,24 +91,21 @@ interface ExportStore {
   setDownloadPsdLoading: (value: boolean) => void;
   setLastExportedFilePath: (value: string | null) => void;
   setNamingPattern: (value: string) => void;
-  /** Records a pattern as recently used (dedup, most-recent-first, cap 5). */
   addRecentNamingPattern: (pattern: string) => void;
 
-  /** Replaces every aio-scope item (composed action, page callback 1:1). */
   setAioDownloadItems: (entries: AioDownloadEntry[]) => void;
-  /** Sets/clears the aio-scope item of one image (composed action, 1:1). */
   setAioDownloadItemForImage: (imageId: string, entry: AioDownloadEntry | null) => void;
 }
 
 export const useExportStore = create<ExportStore>()(
   devtools(
     (set, get) => ({
-      // Same initial values the page's useState had.
       downloadItems: [],
       lastActionScope: null,
       outFormat: 'image/png',
       outQuality: 0.9,
       downloadBundleFormat: 'zip',
+      aioExporting: false,
       downloadIncludeRawText: true,
       downloadIncludeTranslatedText: true,
       downloadIncludeInpaintedImage: true,
@@ -145,8 +124,6 @@ export const useExportStore = create<ExportStore>()(
       namingPattern: loadPersistedNaming().namingPattern,
       recentNamingPatterns: loadPersistedNaming().recentNamingPatterns,
 
-      // Value-or-updater: keeps the Dispatch<SetStateAction<T>> same-name
-      // args of the image-collection/cleaner hooks assignable.
       setDownloadItems: (value) =>
         set((state) => ({
           downloadItems:
@@ -205,7 +182,6 @@ export const useExportStore = create<ExportStore>()(
           return { recentNamingPatterns: next };
         }),
 
-      // Composed actions, ported 1:1 from the page's useCallback bodies.
       setAioDownloadItems: (entries) => {
         get().setDownloadItems((prev) => {
           const keep: DownloadItem[] = [];
@@ -311,8 +287,6 @@ export const useExportStore = create<ExportStore>()(
   ),
 );
 
-/* SYNC-EXTERNAL: mirrors the naming pattern + recents to localStorage on
-   change (explicit sync stays the source of truth, works-store pattern). */
 if (typeof window !== 'undefined') {
   let lastPersistedNaming: string | null = null;
   useExportStore.subscribe((state) => {
@@ -325,7 +299,6 @@ if (typeof window !== 'undefined') {
     try {
       window.localStorage.setItem(EXPORT_NAMING_STORAGE_KEY, payload);
     } catch (error) {
-      // Quota-blocked localStorage must not take the store down.
       console.warn('Failed to persist the export naming.', error);
     }
   });

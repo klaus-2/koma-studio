@@ -156,6 +156,7 @@ export interface DashboardWorkspaceHistorySnapshot {
   images: Array<{
     id: string;
     file: PageFile;
+    linkedPages?: LoadedImage["linkedPages"];
     width: number;
     height: number;
     rotation: number;

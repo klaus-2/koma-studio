@@ -149,7 +149,6 @@ const renderSidebar = (variant: 'classic' | 'noir', count: number) => {
     resizeLeftSidebarBy: noop,
     sidebarResizeStep: 12,
     getRotatedDims: (image) => ({ width: image.width, height: image.height }),
-    getAioImageSnapshotMeta: () => ({ key: null, label: null, index: 0, canRewind: false, canForward: false }),
     rewindAioPipelineForImage: noop,
     forwardAioPipelineForImage: noop,
     rotateImage: noop,

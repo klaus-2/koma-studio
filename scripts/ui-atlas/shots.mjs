@@ -681,6 +681,60 @@ export const UI_SHOTS = [
   },
 
   {
+    id: "aio-link-pages",
+    title: "Link pages in the AIO sidebar",
+    category: "aio",
+    description:
+      "Click the link to join the next page, or drag it to the last page in the group. AIO processes the strip and splits it back into pages on export.",
+    keywords: [
+      "link pages",
+      "link page",
+      "merge pages",
+      "join pages",
+      "page link",
+      "page group",
+      "linked pages",
+      "unlink pages",
+      "aio page linking",
+      "same chapter",
+      "contiguous pages",
+      "vertical strip",
+      "vincular paginas",
+      "vincular pagina",
+      "unir paginas",
+      "juntar paginas",
+      "agrupar paginas",
+      "grupo de paginas",
+      "desvincular paginas",
+      "paginas vinculadas",
+    ],
+    relatedFiles: [
+      "packages/interface/src/components/dashboard/noir/DashboardLeftSidebarNoir.tsx",
+      "packages/interface/src/components/dashboard/DashboardLeftSidebarClassic.tsx",
+      "packages/interface/src/pages/dashboard/lib/aio-page-links.ts",
+    ],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchMainMode(ctx, "aio");
+      const sidebar = ctx.page.locator('[data-tour="dashboard-sidebar"]');
+      await sidebar
+        .locator('li img[alt="thumb"]')
+        .nth(1)
+        .waitFor({ state: "visible", timeout: 8_000 });
+      const linkRow = sidebar.locator("li:has(button[data-aio-link])").first();
+      await linkRow.waitFor({ state: "visible", timeout: 8_000 });
+      await linkRow.scrollIntoViewIfNeeded();
+      await linkRow.hover();
+      await ctx.page.waitForTimeout(300);
+    },
+    crop: {
+      selector: '[data-tour="dashboard-sidebar"] li:has(button[data-aio-link])',
+      padding: { top: 42, right: 14, bottom: 78, left: 14 },
+      highlight: '[data-tour="dashboard-sidebar"] li button[data-aio-link]',
+      highlightFirst: true,
+    },
+  },
+  {
     id: "aio-panel-overview",
     title: "AIO Right Sidebar — Languages, Presets & Pipeline Stages",
     category: "aio",

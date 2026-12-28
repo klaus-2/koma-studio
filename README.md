@@ -62,6 +62,24 @@ page, then continue. Below the pipeline sit the individual studio tools:
   data.
 - **MIT licensed.** Bring your own models, CUDA/CPU/TensorRT/OpenVINO aware.
 
+## Link pages in AIO
+
+Use page linking when a chapter is split across separate image files and should
+run through AIO as one vertical strip.
+
+1. In **AIO**, load at least two pages from the same chapter in the left sidebar.
+2. Hover a page row to reveal its rotation controls, then click the link button
+   to join that page with the next page. To join a longer range, drag the link
+   button onto another page in the same chapter. The group includes the
+   contiguous range in sidebar order.
+3. The linked pages appear as one editable group image with a page-count badge.
+   To return to the original pages before processing, click the unlink button on
+   the group.
+4. Run **AIO** on the linked group. Detect, OCR, Translate, Clean, and Render run
+   once on the combined strip.
+5. Download the **AIO package**. The export splits the rendered strip
+   automatically at the original page boundaries.
+
 ## Model Choice & Visual Benchmarks
 
 Pick the workflow that matches your hardware, page complexity, and level of manual control — the complete visual analysis across colored manhwa, manga screentones, webtoon strips, CPU timings, and generative img-to-img localization lives in [`docs/MODEL-GUIDE.md`](./docs/MODEL-GUIDE.md).

@@ -100,6 +100,7 @@ export function useAioSnapshotNavigation(
       const shell = useUiShellStore.getState();
       if (
         shell.processing ||
+        useExportStore.getState().aioExporting ||
         useAioBatchPauseStore.getState().pausePhase !== 'idle' ||
         nextMode === shell.subMode
       )
@@ -175,6 +176,7 @@ export function useAioSnapshotNavigation(
       const shell = useUiShellStore.getState();
       if (
         shell.processing ||
+        useExportStore.getState().aioExporting ||
         useAioBatchPauseStore.getState().pausePhase !== 'idle' ||
         isManualAioMode(shell)
       )
@@ -197,10 +199,13 @@ export function useAioSnapshotNavigation(
       if (!snapshot) return;
 
       applyAioPipelineSnapshot(snapshot);
+      const indices = buildAioImageSnapshotIndexMap(nextIndex);
+      for (const id of Object.keys(indices)) {
+        if (resolveImageSnapshotIndex(id, pipeline, shell) < 0) indices[id] = -1;
+      }
       useAioPipelineStore.setState({
         aioPipelineSnapshotIndex: nextIndex,
-        aioImageSnapshotIndexById:
-          buildAioImageSnapshotIndexMap(nextIndex),
+        aioImageSnapshotIndexById: indices,
       });
       useStatusStore.getState().setStatusMessage(
         t(
@@ -223,6 +228,7 @@ export function useAioSnapshotNavigation(
       const shell = useUiShellStore.getState();
       if (
         shell.processing ||
+        useExportStore.getState().aioExporting ||
         useAioBatchPauseStore.getState().pausePhase !== 'idle'
       )
         return;

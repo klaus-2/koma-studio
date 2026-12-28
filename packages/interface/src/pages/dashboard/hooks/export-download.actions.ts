@@ -86,6 +86,10 @@ export function useDashboardDownloadActions({
   }, [translatorTranslatedText]);
 
   const handleDownload = useCallback(async (scope: ProcessableMode | null = lastActionScope) => {
+    if (scope === 'aio') {
+      if (useExportStore.getState().aioExporting || useUiShellStore.getState().processing) return;
+      useExportStore.setState({ aioExporting: true });
+    }
     try {
       if (!scope) {
         setStatusMessage('No results to download.');
@@ -138,6 +142,8 @@ export function useDashboardDownloadActions({
       setStatusMessage(`Package ${bundle.fileName} generated successfully.`);
     } catch (error) {
       setStatusMessage(error instanceof Error ? error.message : 'Failed to generate the download package.');
+    } finally {
+      if (scope === 'aio') useExportStore.setState({ aioExporting: false });
     }
   }, [
     buildDownloadBundleBlob,
@@ -386,8 +392,6 @@ export function useDashboardPsdDownload({
     target: RenderTextOverlayTarget,
     targetLanguage: string,
   ): Promise<PsdTextLayerEntry[]> => {
-    // An archive-backed page has no resident URL, so the page is materialized
-    // into a temporary object URL for the PSD text-layer render.
     const preview = await resolvePagePreview(imgData);
     try {
       return await renderTextLayersFromSource(
@@ -544,8 +548,8 @@ export function useDashboardPsdDownload({
               setStatusMessage(`PSD ${fileName} exportado (${layerCount} camadas, ${groupCount} grupos).`);
               return;
             }
-          } catch {
-            /* optional header */
+          } catch (error) {
+            console.warn('Invalid PSD export metadata', error);
           }
         }
       }

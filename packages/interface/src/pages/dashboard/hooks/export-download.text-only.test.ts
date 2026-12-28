@@ -3,7 +3,9 @@
 import { renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { DEFAULT_FILTERS } from '../../../constants/dashboard.constants';
 import type { AioTextRegion, LoadedImage } from '../../../types/dashboard.types';
+import { createDirectPageFile } from '../../../utils/page-source';
 import type { ExportPoolJob, ExportWorkerPool } from './exportWorkerPool';
 import { useDashboardDownloadBundle } from './export-download';
 import { useExportStore } from '../stores/export-store';
@@ -44,9 +46,10 @@ vi.mock('./export-download.bundle-bridge', () => ({
   streamBundleViaShell: () => Promise.resolve(null),
 }));
 
-vi.mock('../../../utils/page-source', () => ({
-  materializePageFile: materializeMock,
-}));
+vi.mock('../../../utils/page-source', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../utils/page-source')>();
+  return { ...actual, materializePageFile: materializeMock };
+});
 
 const page = {
   id: 'img-1',
@@ -334,5 +337,87 @@ describe('translator visual bundle', () => {
     expect(job.flags.includeRawText).toBe(true);
     expect(job.flags.includeTranslatedText).toBe(true);
     expect(job.flags.includeInpaintedImage).toBe(false);
+  });
+});
+
+describe('linked AIO region snapshot consistency', () => {
+  it('reuses the region snapshot captured before render when splitting linked pages', async () => {
+    const initialRegion: AioTextRegion = {
+      id: 'initial',
+      bbox: [10, 100, 100, 200],
+      source: 'model',
+      score: 1,
+      modelKey: 'test',
+      recognizedText: 'before',
+      translatedText: 'before',
+    };
+    const editedRegion: AioTextRegion = {
+      id: 'edited',
+      bbox: [10, 100, 100, 200],
+      source: 'model',
+      score: 1,
+      modelKey: 'test',
+      recognizedText: 'after',
+      translatedText: 'after',
+    };
+    const linkedImage: LoadedImage = {
+      id: 'linked-1',
+      file: createDirectPageFile(new File(['strip'], 'p1 (+1).png', { type: 'image/png' })),
+      url: 'blob:linked-1',
+      width: 100,
+      height: 400,
+      rotation: 0,
+      filters: DEFAULT_FILTERS,
+      linkedPages: [
+        { id: 'p1', file: new File(['1'], 'p1.png', { type: 'image/png' }), width: 100, height: 200, rotation: 0, filters: DEFAULT_FILTERS },
+        { id: 'p2', file: new File(['2'], 'p2.png', { type: 'image/png' }), width: 100, height: 200, rotation: 0, filters: DEFAULT_FILTERS },
+      ],
+    };
+    useImageCollectionStore.setState({ images: [linkedImage] });
+    useRegionEditorStore.setState({ aioDetectionsByImage: { 'linked-1': [initialRegion] } });
+    useExportStore.setState({ downloadTextOnly: false, downloadIncludeInpaintedImage: false });
+
+    const drawImage = vi.fn();
+    const close = vi.fn();
+    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue({ width: 100, height: 400, close }));
+    const origCreateElement = document.createElement.bind(document);
+    const createSpy = vi.spyOn(document, 'createElement').mockImplementation(((tag: string) => {
+      const element = origCreateElement(tag);
+      if (tag === 'canvas' && element instanceof HTMLCanvasElement) {
+        Object.defineProperty(element, 'getContext', { value: () => ({ drawImage }) });
+        Object.defineProperty(element, 'toBlob', {
+          value: (cb: BlobCallback) => cb(new Blob(['crop'], { type: 'image/png' })),
+        });
+      }
+      return element;
+    }) as typeof document.createElement);
+
+    try {
+      renderMock.mockImplementationOnce(async () => {
+        useRegionEditorStore.setState({ aioDetectionsByImage: { 'linked-1': [editedRegion] } });
+        return new Blob(['rendered'], { type: 'image/png' });
+      });
+
+      const bundle = renderHook(() =>
+        useDashboardDownloadBundle({
+          getTypographerSessionsByImage: () => ({}),
+          renderAioImageToBlob: renderMock,
+          composeCleanerEditableCanvas: vi.fn(),
+          composeAioEditableCanvas: vi.fn(),
+          hasCleanerManualImageEdits: () => false,
+          hasAioManualImageEdits: () => false,
+          getAioDownloadItemForImage: () => null,
+          resolveAioStageKeyForImage: () => 'render',
+        }),
+      ).result.current;
+
+      const entries = await bundle.prepareDownloadEntries('aio');
+      expect(entries).toHaveLength(2);
+      expect(entries[0]?.linkedPage?.regions).toEqual([initialRegion]);
+      expect(entries[1]?.linkedPage?.regions).toEqual([]);
+    } finally {
+      createSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -40,7 +40,7 @@ export function useAioManualProgressControls({
   }, []);
 
   const setManualStageForActiveImage = useCallback((targetIndex: number) => {
-    if (!activeId) return;
+    if (!activeId || useExportStore.getState().aioExporting) return;
     const progress =
       useAioPipelineStore.getState().aioManualProgressByImage[activeId];
     if (!progress) return;
@@ -122,8 +122,6 @@ export function useAioManualProgressControls({
       return;
     }
 
-    // First-time execution (or Skip): sync preview into next stage whenever it
-    // has not been completed yet (locked OR pending), or always for cleanImage.
     const currentStageAlwaysPropagate = currentStageKey === 'cleanImage';
     const shouldSyncNextPreview =
       nextIndex !== boundedCurrent &&

@@ -377,7 +377,6 @@ const roundTrip = async (): Promise<{
   return { payload, restored };
 };
 
-
 const expectedDataUrlBytes = (dataUrl: string): number[] =>
   Array.from(atob(dataUrl.slice(dataUrl.indexOf(',') + 1)), (char) => char.charCodeAt(0));
 
@@ -389,6 +388,50 @@ const expectUrlBytes = async (url: string | null | undefined, expectedDataUrl: s
 };
 
 describe('workspace document round trip', () => {
+  it('restores the sources and cuts of a linked AIO page', async () => {
+    const state = buildCaptureState();
+    const image = requireValue(state.images[0], 'linked image');
+    image.rotation = 0;
+    image.linkedPages = ['7', '8 화'].map((id) => ({
+      id, file: makeWorkspaceFile(id + '.png'), width: 640, height: 240, rotation: 0, filters: makeFilters(),
+    }));
+    const payload = await captureWorkspaceDocument(state);
+    const restored = await restoreWorkspaceDocument(payload);
+    const pages = requireValue(restored.images[0]?.linkedPages, 'linked pages');
+    expect(pages.map((page) => [page.file.name, page.height])).toEqual([['7.png', 240], ['8 화.png', 240]]);
+    expect(await readBlobBytes(requireValue(pages[1], 'second page').file)).toEqual(IMAGE_BYTES);
+    const second = requireValue(payload.manifest.document.images[0]?.linkedPages?.[1], 'stored page');
+    second.height += 1;
+    await expect(restoreWorkspaceDocument(payload)).rejects.toThrow(WorkspaceDocumentValidationError);
+    second.height -= 1;
+    second.id = '7';
+    await expect(restoreWorkspaceDocument(payload)).rejects.toThrow(WorkspaceDocumentValidationError);
+
+    const overAxis = await captureWorkspaceDocument(state);
+    const overAxisImage = requireValue(overAxis.manifest.document.images[0], 'over-axis image');
+    const overAxisPages = requireValue(overAxisImage.linkedPages, 'over-axis pages');
+    const overAxisFirst = requireValue(overAxisPages[0], 'over-axis first page');
+    const overAxisSecond = requireValue(overAxisPages[1], 'over-axis second page');
+    overAxisFirst.width = 500;
+    overAxisFirst.height = 9000;
+    overAxisSecond.width = 500;
+    overAxisSecond.height = 9000;
+    overAxisImage.width = 500;
+    overAxisImage.height = 18000;
+    await expect(restoreWorkspaceDocument(overAxis)).rejects.toThrow(WorkspaceDocumentValidationError);
+
+    const badFilters = await captureWorkspaceDocument(state);
+    const badFilterPage = requireValue(badFilters.manifest.document.images[0]?.linkedPages?.[0], 'bad-filter page');
+    Reflect.set(badFilterPage.filters, 'brightness', 'bright');
+    await expect(restoreWorkspaceDocument(badFilters)).rejects.toThrow(WorkspaceDocumentValidationError);
+    badFilterPage.filters.brightness = 0;
+    badFilterPage.filters.levels.gamma = 0;
+    await expect(restoreWorkspaceDocument(badFilters)).rejects.toThrow(WorkspaceDocumentValidationError);
+    badFilterPage.filters.levels.gamma = 1;
+    badFilterPage.source.assetId = '';
+    await expect(restoreWorkspaceDocument(badFilters)).rejects.toThrow(WorkspaceDocumentValidationError);
+  });
+
   it('captures all 10 asset-bearing fields into distinct collected assets', async () => {
     const { payload } = await roundTrip();
 

@@ -35,7 +35,7 @@ export interface WorkspaceImageFiltersDocument {
   inverted: boolean;
 }
 
-export interface WorkspaceLoadedImageDocument {
+export interface WorkspacePageSource {
   id: string;
   fileName: string;
   mimeType: string;
@@ -44,6 +44,10 @@ export interface WorkspaceLoadedImageDocument {
   rotation: number;
   filters: WorkspaceImageFiltersDocument;
   source: WorkspaceAssetRef;
+}
+
+export interface WorkspaceLoadedImageDocument extends WorkspacePageSource {
+  linkedPages?: WorkspacePageSource[];
   chapterId?: string;
   chapterLabel?: string;
 }
@@ -167,7 +171,6 @@ export interface WorkspaceTranslatorStateDocument {
   translatorSelectedRegionByImage: Record<string, string | null>;
   translatorRunMetaByImage: Record<string, unknown>;
   translatorProcessedBaseAssetByImage?: Record<string, WorkspaceAssetRef>;
-  /** Legacy v1 field retained for backwards-compatible workspace restore. */
   translatorProcessedBaseByImage?: Record<string, string>;
 }
 
@@ -203,9 +206,6 @@ export interface WorkspaceAioStateDocument {
   imageSnapshotIndexById: Record<string, number>;
   autoHistoryAvailable: boolean;
   autoProcessedImageById: Record<string, boolean>;
-  // v1 union: v1 charges manual quota per image in the AIO pipeline (v2 does
-  // not use it — required to keep the v1 contract; v2 builds with {} when the
-  // typecheck asks for it).
   manualQuotaChargedByImage: Record<string, boolean>;
   manualProgressByImage: Record<string, unknown>;
   manualImageEditsByImage: Record<string, WorkspaceManualImageEditDocument>;
@@ -340,10 +340,58 @@ const requireArrayField = (
   return field;
 };
 
-/**
- * Validates the structural boundary of a persisted `WorkspaceDocumentV1`
- * before restore logic accesses nested arrays or maps.
- */
+const MAX_LINKED_AXIS = 16_384;
+const MAX_LINKED_PIXELS = 32_000_000;
+
+const isFiniteNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+const isValidImageFilters = (value: unknown): boolean => {
+  if (!isRecord(value) || !isRecord(value.levels)) return false;
+  return (
+    isFiniteNumber(value.brightness) &&
+    isFiniteNumber(value.contrast) &&
+    isFiniteNumber(value.saturation) &&
+    isFiniteNumber(value.sharpen) &&
+    typeof value.grayscale === "boolean" &&
+    typeof value.inverted === "boolean" &&
+    isFiniteNumber(value.levels.black) &&
+    isFiniteNumber(value.levels.white) &&
+    isFiniteNumber(value.levels.gamma) &&
+    value.levels.gamma > 0
+  );
+};
+
+function validatePageLinks(images: unknown[]): void {
+  const ids = new Set(images.flatMap((item) => isRecord(item) && typeof item.id === 'string' ? [item.id] : []));
+  for (const image of images) {
+    if (!isRecord(image) || image.linkedPages === undefined) continue;
+    const pages = requireArrayField(image, "linkedPages", "document.images[]");
+    let width = 0;
+    let height = 0;
+    for (const page of pages) {
+      if (!isRecord(page) || typeof page.id !== "string" || !page.id || ids.has(page.id) ||
+          typeof page.fileName !== "string" || !page.fileName || typeof page.mimeType !== "string" ||
+          typeof page.width !== "number" || !Number.isSafeInteger(page.width) || page.width <= 0 || page.width > MAX_LINKED_AXIS ||
+          typeof page.height !== "number" || !Number.isSafeInteger(page.height) || page.height <= 0 || page.height > MAX_LINKED_AXIS ||
+          typeof page.rotation !== "number" || ![0, 90, 180, 270].includes(page.rotation) ||
+          !isRecord(page.source) || typeof page.source.assetId !== "string" || !page.source.assetId ||
+          !isValidImageFilters(page.filters)) {
+        throw new WorkspaceDocumentValidationError("Invalid linked page source.");
+      }
+      ids.add(page.id);
+      const sideways = page.rotation % 180 !== 0;
+      width = Math.max(width, sideways ? page.height : page.width);
+      height += sideways ? page.width : page.height;
+    }
+    if (pages.length < 2 || image.width !== width || image.height !== height ||
+        image.rotation !== 0 || width > MAX_LINKED_AXIS || height > MAX_LINKED_AXIS ||
+        width * height > MAX_LINKED_PIXELS) {
+      throw new WorkspaceDocumentValidationError("Invalid linked page dimensions.");
+    }
+  }
+}
+
 const isWorkspaceDocumentV1Shape = (value: unknown): value is WorkspaceDocumentV1 =>
   isRecord(value) && value.version === WORKSPACE_DOCUMENT_VERSION && typeof value.savedAt === "string";
 
@@ -360,7 +408,7 @@ export const parseWorkspaceDocument = (value: unknown): WorkspaceDocumentV1 => {
   }
   requireRecordField(value, "view", "document");
   requireRecordField(value, "footer", "document");
-  requireArrayField(value, "images", "document");
+  validatePageLinks(requireArrayField(value, "images", "document"));
   requireArrayField(value, "downloadItems", "document");
 
   const aio = requireRecordField(value, "aio", "document");

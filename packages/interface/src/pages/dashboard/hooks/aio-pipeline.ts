@@ -86,6 +86,7 @@ import {
   useAioStageTimingStore,
 } from '@/pages/dashboard/stores/aio-stage-timing-store';
 import { useEconomicUiStore } from '@/pages/dashboard/stores/economic-ui-store';
+import { useExportStore } from '@/pages/dashboard/stores/export-store';
 import { useImageCollectionStore } from '@/pages/dashboard/stores/image-collection-store';
 import { useLlmProvidersStore } from '@/pages/dashboard/stores/llm-providers-store';
 import { useStatusStore } from '@/pages/dashboard/stores/status-store';
@@ -302,7 +303,7 @@ export function useAioPipelineExecution(
     if (
       pipeline.aioAbortController ||
       pipeline.aioBackendRestarting ||
-      useUiShellStore.getState().processing ||
+      useUiShellStore.getState().processing || useExportStore.getState().aioExporting ||
       images.length === 0
     ) {
       return;

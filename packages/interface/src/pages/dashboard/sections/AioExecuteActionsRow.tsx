@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 
 import { useI18n } from '../../../i18n';
 import type { SubMode } from '../../../types/dashboard.types';
+import { useAioPipelineStore } from '../stores/aio-pipeline-store';
 import AioBatchPauseButton from './AioBatchPauseButton';
 
 interface AioExecuteActionsRowProps {
@@ -17,10 +18,11 @@ export default memo(function AioExecuteActionsRow({
   onStop,
 }: AioExecuteActionsRowProps) {
   const { t } = useI18n();
+  const executing = useAioPipelineStore((state) => state.aioAbortController !== null);
   return (
     <div className="koma-aio-execute__row">
-      <AioBatchPauseButton subMode={subMode} />
-      {runActive && (
+      {executing && <AioBatchPauseButton subMode={subMode} />}
+      {executing && runActive && (
         <button
           type="button"
           className="koma-aio-execute__btn koma-aio-execute__btn--stop"
