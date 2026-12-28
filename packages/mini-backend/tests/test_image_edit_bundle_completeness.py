@@ -31,7 +31,7 @@ _REQUIRED_COMPONENT_DIRS = {
     "firered_image_edit_1_1_gguf_q3": {"processor", "scheduler", "text_encoder", "tokenizer", "transformer", "vae", "gguf"},
     "rorem_sdcpp": {"gguf"},
     "flux3_klein_sdcpp": {"gguf"},
-    "qwen_image_2_1_sdcpp": {"gguf"},
+    "qwen_image_2_1_sdcpp": {"gguf", "vae"},
     "qwen_controlnet_inpaint": set(),
 }
 
@@ -59,7 +59,6 @@ class ImageEditBundleCompletenessTests(unittest.TestCase):
                 )
 
     def test_instruct_pix2pix_installs_the_feature_extractor(self) -> None:
-        """The CLIPImageProcessor is built from feature_extractor/."""
         spec = image_edit_registry.LOCAL_IMAGE_EDIT_SPECS["instruct_pix2pix"]
         required = spec.required_local_paths()
         self.assertIn(
@@ -70,7 +69,6 @@ class ImageEditBundleCompletenessTests(unittest.TestCase):
         )
 
     def test_model_index_declares_the_feature_extractor(self) -> None:
-        """The pinned index of InstructPix2Pix must declare a feature extractor."""
         if "instruct_pix2pix" not in _INDEX_PAYLOADS:
             self.skipTest("Offline or HuggingFace unreachable during test run.")
         entry = manifests.model_entry("instruct_pix2pix")
@@ -83,7 +81,6 @@ class ImageEditBundleCompletenessTests(unittest.TestCase):
         self.assertIn("feature_extractor", index)
 
     def test_installer_reports_file_counts_not_byte_sizes(self) -> None:
-        """report_file must receive file indices and total count, never byte sizes."""
         import tempfile
         from unittest.mock import patch
         from core.hf_download import progress_bridge_var
@@ -156,7 +153,6 @@ def setUpModule() -> None:
 
 
 def _load_index_payloads() -> None:
-    """Load the pinned model_index.json payload of every bundle."""
     import hashlib
     import urllib.request
 

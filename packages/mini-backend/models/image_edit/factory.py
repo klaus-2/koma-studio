@@ -18,6 +18,7 @@ from models.image_edit.engine import (
 )
 from models.image_edit.registry import (
     LOCAL_IMAGE_EDIT_SPECS,
+    QWEN_TURBO_ID,
     LocalImageEditCompatibility,
     extract_local_image_edit_model_id,
     get_local_image_edit_spec,
@@ -84,6 +85,7 @@ def get_local_image_edit_engine(
 
 
 def list_local_image_edit_models(*, has_gpu: bool) -> list[LocalImageEditOption]:
+    from models.image_edit.qwen_turbo import find_sd_cli
     from models.image_edit.sdcpp_server import find_sd_server_binary  # noqa: PLC0415
 
     device = "cuda" if has_gpu else "cpu"
@@ -91,7 +93,9 @@ def list_local_image_edit_models(*, has_gpu: bool) -> list[LocalImageEditOption]
     items: list[LocalImageEditOption] = []
     for spec in LOCAL_IMAGE_EDIT_SPECS.values():
         available = model_is_installed(spec.key) and local_image_edit_runtime_ready(spec.key)
-        if available and spec.backend == "sdcpp":
+        if available and spec.key == QWEN_TURBO_ID:
+            available = find_sd_cli() is not None
+        elif available and spec.backend == "sdcpp":
             if sd_server_available is None:
                 sd_server_available = find_sd_server_binary() is not None
             available = sd_server_available

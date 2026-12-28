@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Final, Literal
 
 LOCAL_IMAGE_EDIT_MODEL_PREFIX: Final = "local_image_edit:"
+QWEN_TURBO_ID: Final = "qwen_image_2_1_sdcpp"
 
 LocalImageEditPipelineKind = Literal[
     "sd15_instruct_pix2pix",
@@ -631,8 +632,8 @@ LOCAL_IMAGE_EDIT_SPECS: Final[dict[str, LocalImageEditModelSpec]] = {
             ),
         ),
     ),
-    "qwen_image_2_1_sdcpp": LocalImageEditModelSpec(
-        key="qwen_image_2_1_sdcpp",
+    QWEN_TURBO_ID: LocalImageEditModelSpec(
+        key=QWEN_TURBO_ID,
         name="Qwen-Image 2.1 Turbo Q4_K_M (sd.cpp)",
         pipeline_kind="sdcpp_gguf",
         compatibility="clean_and_aio_ai",
@@ -640,13 +641,13 @@ LOCAL_IMAGE_EDIT_SPECS: Final[dict[str, LocalImageEditModelSpec]] = {
         gguf_repo="unsloth/Qwen-Image-2.1-Turbo-GGUF",
         gguf_filename="qwen-image-2.1-turbo-Q4_K_M.gguf",
         license="Qwen Research",
-        min_vram_gb=6,
+        min_vram_gb=0,
         recommended_ram_gb=16,
         default_steps=8,
-        default_guidance_scale=2.5,
+        default_guidance_scale=1.0,
         default_image_guidance_scale=None,
         max_edge_px=1024,
-        use_case="Qwen-Image 2.1 Turbo GGUF via stable-diffusion.cpp for fast local editing",
+        use_case="Qwen-Image 2.1 Turbo GGUF via stable-diffusion.cpp for local editing",
         assets=(
             HfAssetGroup(
                 hf_repo="unsloth/Qwen-Image-2.1-Turbo-GGUF",
@@ -654,6 +655,18 @@ LOCAL_IMAGE_EDIT_SPECS: Final[dict[str, LocalImageEditModelSpec]] = {
                 targets=(
                     ("qwen-image-2.1-turbo-Q4_K_M.gguf", "gguf/qwen-image-2.1-turbo-Q4_K_M.gguf"),
                 ),
+            ),
+            HfAssetGroup(
+                hf_repo="unsloth/Qwen3-VL-8B-Instruct-GGUF",
+                files=("Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf", "mmproj-F16.gguf"),
+                targets=(
+                    ("Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf", "gguf/Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf"),
+                    ("mmproj-F16.gguf", "gguf/mmproj-F16.gguf"),
+                ),
+            ),
+            HfAssetGroup(
+                hf_repo="unsloth/Qwen-Image-2.1-FP8",
+                files=("vae/qwen_image_2.1_vae_bf16.safetensors",),
             ),
         ),
     ),

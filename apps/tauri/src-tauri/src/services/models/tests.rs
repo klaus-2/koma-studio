@@ -606,6 +606,37 @@ fn remaining_segmentation_detection_and_direct_enhance_payloads_match_disk_files
 }
 
 #[test]
+fn qwen_turbo_requires_the_complete_editing_bundle() {
+    let directory = tempfile::tempdir().unwrap();
+    let model_id = "qwen_image_2_1_sdcpp";
+    let root = directory.path();
+    fs::create_dir(root.join("gguf")).unwrap();
+    fs::create_dir(root.join("vae")).unwrap();
+    fs::write(
+        root.join("gguf/qwen-image-2.1-turbo-Q4_K_M.gguf"),
+        b"weights",
+    )
+    .unwrap();
+    assert!(!storage::is_installed_payload_present(model_id, root).unwrap());
+    assert_eq!(
+        super::payload::payload_progress(model_id, root),
+        Some((1, 4))
+    );
+    for part in [
+        "gguf/Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf",
+        "gguf/mmproj-F16.gguf",
+        "vae/qwen_image_2.1_vae_bf16.safetensors",
+    ] {
+        fs::write(root.join(part), b"weights").unwrap();
+    }
+    assert!(storage::is_installed_payload_present(model_id, root).unwrap());
+    assert_eq!(
+        super::payload::payload_progress(model_id, root),
+        Some((4, 4))
+    );
+}
+
+#[test]
 fn storage_config_and_change_result_serialize_with_camel_case_fields() {
     use crate::models::model_manager::{
         DesktopModelStorageChangeResult, DesktopModelStorageConfig,

@@ -17,6 +17,7 @@ export const LOCAL_IMAGE_EDIT_MODEL_IDS = [
   'qwen_image_edit_2511',
   'firered_image_edit_1_1_gguf_q3',
   'firered_image_edit_1_1',
+  'qwen_image_2_1_sdcpp',
 ] as const;
 
 export type LocalImageEditModelId = (typeof LOCAL_IMAGE_EDIT_MODEL_IDS)[number];
@@ -190,6 +191,17 @@ export const LOCAL_IMAGE_EDIT_SPECS: Readonly<Record<LocalImageEditModelId, Loca
     recommendedRamGb: 64,
     defaultSteps: 28,
     defaultGuidanceScale: 4.0,
+    tier: 'heavy',
+  },
+  qwen_image_2_1_sdcpp: {
+    id: 'qwen_image_2_1_sdcpp',
+    name: 'Qwen-Image 2.1 Turbo Q4_K_M (sd.cpp)',
+    hfRepo: 'unsloth/Qwen-Image-2.1-Turbo-GGUF',
+    compatibility: 'compatible_both',
+    minVramGb: 0,
+    recommendedRamGb: 16,
+    defaultSteps: 8,
+    defaultGuidanceScale: 1,
     tier: 'heavy',
   },
 };

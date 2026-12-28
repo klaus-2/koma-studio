@@ -40,6 +40,13 @@ const COMIC_TEXT_DETECTOR_MODEL_ID: &str = "comic_text_detector";
 const YOLO_BUBBLE_MODEL_ID: &str = "yolo_bubble";
 const FONT_RTDETR_MODEL_ID: &str = "font_rtdetr_v2";
 const PP_DOCLAYOUT_MODEL_ID: &str = "pp_doclayout_v3";
+const QWEN_TURBO_MODEL_ID: &str = "qwen_image_2_1_sdcpp";
+const QWEN_TURBO_FILES: &[&str] = &[
+    "gguf/qwen-image-2.1-turbo-Q4_K_M.gguf",
+    "gguf/Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf",
+    "gguf/mmproj-F16.gguf",
+    "vae/qwen_image_2.1_vae_bf16.safetensors",
+];
 const FONT_RTDETR_FILE_NAME: &str = "detector.onnx";
 
 pub fn is_installed_payload_present(model_id: &str, directory: &Path) -> AppResult<bool> {
@@ -332,7 +339,7 @@ pub fn is_installed_payload_present(model_id: &str, directory: &Path) -> AppResu
             "sdxl-version-marker.safetensors",
         ]),
         "flux3_klein_sdcpp" => has_one("gguf/flux-3-image-klein-Q4_K_M.gguf"),
-        "qwen_image_2_1_sdcpp" => has_one("gguf/qwen-image-2.1-turbo-Q4_K_M.gguf"),
+        QWEN_TURBO_MODEL_ID => has_files(QWEN_TURBO_FILES),
         "qwen_controlnet_inpaint" => {
             has_files(&["config.json", "diffusion_pytorch_model.safetensors"])
         }
@@ -432,6 +439,7 @@ pub fn is_installed_payload_present(model_id: &str, directory: &Path) -> AppResu
 
 pub fn payload_progress(model_id: &str, directory: &Path) -> Option<(u32, u32)> {
     let required: &[&str] = match model_id {
+        QWEN_TURBO_MODEL_ID => QWEN_TURBO_FILES,
         "instruct_pix2pix" => &[
             "model_index.json",
             "feature_extractor/preprocessor_config.json",
