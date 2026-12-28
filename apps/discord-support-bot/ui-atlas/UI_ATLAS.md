@@ -45,6 +45,13 @@ Open the topbar Export menu to choose PNG/JPG/WebP, bundle format (ZIP/CBZ/CB7/P
 - **Keywords:** export, exportar, download, salvar, psd, photoshop, cbz, pdf, zip, webp, naming pattern
 - **Steps:** 1. `topbar-export-button` -> 2. `topbar-download-menu` -> 3. `topbar-download-psd`
 
+### Remove Watermarks Before AIO (`remove-watermarks`)
+
+Load the chapter. For a repeated logo, enable automatic removal for the next AIO run. Use two pages for a fixed logo or at least three for a moving one. To review the result first, choose Select areas manually. Mark two matching logos to estimate the overlay. For a single mark, try Cleaner or a local Qwen-Image repair. Compare the result, discard unwanted edits, then send the pages to the workspace or export a ZIP.
+
+- **Keywords:** dewatermark, remove watermark, remover marca d'água, pré-AIO, manual
+- **Steps:** 1. `aio-dewatermark-entry` -> 2. `mode-dewatermark-manual`
+
 ### How to Use the Cleaner Mode (Auto AI Clean & Manual Brush) (`clean-pages`)
 
 Switch to Cleaner in the topbar and use automatic inpainting or manual brush/healing/eraser tools in the right sidebar.
@@ -293,6 +300,22 @@ Open Settings -> Integrations for Discord Rich Presence, webhooks, and publishin
 - **Description:** Watermark tool panel in the right sidebar for stamping scanlation group logos or text watermarks across pages.
 - **Keywords:** watermark, marca dagua, logo, carimbo, stamp
 - **Related source:** `packages/interface/src/components/dashboard/WorkflowSidebarPanels.tsx`
+
+### AIO Sidebar — Remove Watermarks First (`aio-dewatermark-entry`)
+
+- **Category:** `aio`
+- **File:** `apps/discord-support-bot/ui-atlas/images/aio-dewatermark-entry.png` (405x440)
+- **Description:** Enable automatic removal for the next AIO run, or choose Select areas manually to review and repair individual pages before detection.
+- **Keywords:** dewatermark, remove watermarks first, remover marcas d'água, antes do AIO, automatic removal, remoção automática, selecionar áreas manualmente
+- **Related source:** `packages/interface/src/pages/dashboard/sections/DewatermarkEntryButton.tsx`
+
+### Remove Watermark — Manual Selection and Repair (`mode-dewatermark-manual`)
+
+- **Category:** `utilities`
+- **File:** `apps/discord-support-bot/ui-atlas/images/mode-dewatermark-manual.png` (395x1159)
+- **Description:** Choose Only my boxes and draw around the watermark. For a single mark, fill the selection with Cleaner, import a same-size edit or use Qwen-Image 2.1 Turbo. Manage models opens the image editor catalog. Qwen also requires sd-cli. Check the preview before sending. Discard repair on this page keeps the other pages.
+- **Keywords:** dewatermark, only my boxes, marca d'água, seleção manual, retocar, edited page, Qwen-Image, sd-cli, discard repair, descartar retoque
+- **Related source:** `packages/interface/src/components/dashboard/dewatermark/DewatermarkEstimatePanel.tsx`
 
 ### Enhance Utility — AI Upscaler & Image Restoration (`mode-enhance-panel`)
 

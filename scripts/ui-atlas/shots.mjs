@@ -1,24 +1,5 @@
-/**
- * Declarative registry of KŌMA Studio UI screenshots and step-by-step visual
- * guides for the Discord Support Bot.
- *
- * HOW TO UPDATE OR ADD NEW INTERFACE PARTS:
- * 1. Add (or edit) an entry in `UI_SHOTS` below with a clear `id`, `title`,
- *    `description`, bilingual `keywords`, `setup(ctx)`, and `crop` target.
- * 2. Optionally add the new shot `id` to an ordered tutorial in `UI_GUIDES`.
- * 3. Run: `bun run ui-atlas:capture` (or `-- --only=<shot-id>` for fast updates).
- *
- * The script writes `apps/discord-support-bot/ui-atlas/manifest.json`,
- * `UI_ATLAS.md`, and cropped PNGs under `images/`. The Rust bot picks up
- * updates automatically on next reload or `/reindex`.
- */
-
 /** @typedef {import("./capture-ui-atlas.mjs").CaptureContext} CaptureContext */
 
-/**
- * Ordered step-by-step visual journeys that the Discord bot can attach in
- * sequence when answering "how do I / where is ..." questions.
- */
 export const UI_GUIDES = [
   {
     id: "download-models",
@@ -134,6 +115,14 @@ export const UI_GUIDES = [
       "topbar-download-menu",
       "topbar-download-psd",
     ],
+  },
+  {
+    id: "remove-watermarks",
+    title: "Remove Watermarks Before AIO",
+    summary:
+      "Load the chapter. For a repeated logo, enable automatic removal for the next AIO run. Use two pages for a fixed logo or at least three for a moving one. To review the result first, choose Select areas manually. Mark two matching logos to estimate the overlay. For a single mark, try Cleaner or a local Qwen-Image repair. Compare the result, discard unwanted edits, then send the pages to the workspace or export a ZIP.",
+    keywords: ["dewatermark", "remove watermark", "remover marca d'água", "pré-AIO", "manual"],
+    shotIds: ["aio-dewatermark-entry", "mode-dewatermark-manual"],
   },
   {
     id: "clean-pages",
@@ -346,7 +335,6 @@ export const UI_GUIDES = [
 ];
 
 /**
- * Helper to ensure we are cleanly on the dashboard route with no stray modal.
  * @param {CaptureContext} ctx
  */
 async function ensureDashboard(ctx) {
@@ -366,7 +354,6 @@ async function ensureDashboard(ctx) {
 }
 
 /**
- * Helper to switch to a topbar primary tab (aio, cleaner, typesetter, translator).
  * @param {CaptureContext} ctx
  * @param {string} mode
  */
@@ -378,7 +365,6 @@ async function switchMainMode(ctx, mode) {
 }
 
 /**
- * Helper to select a utility mode from the topbar Utilities dropdown.
  * @param {CaptureContext} ctx
  * @param {string} labelRegex
  */
@@ -398,7 +384,6 @@ async function switchUtilityMode(ctx, labelRegex) {
 }
 
 /**
- * Helper to open Settings and switch to a specific tab (0..5).
  * @param {CaptureContext} ctx
  * @param {number} tabIndex
  */
@@ -418,9 +403,6 @@ async function openSettingsTab(ctx, tabIndex) {
 }
 
 /**
- * Scrolls the AIO right sidebar down so MODELS & CONFIG sits clearly above
- * the sticky RUN AIO footer bar, optionally selecting a stage tab (0=Detect,
- * 1=OCR, 2=Translate, 3=Segment, 4=Clean).
  * @param {CaptureContext} ctx
  * @param {number} stageTabIndex
  */
@@ -433,7 +415,6 @@ async function revealAioModelsSection(ctx, stageTabIndex = 0) {
   });
   await ctx.page.waitForTimeout(300);
 
-  // Select the requested stage tab inside MODELS & CONFIG if present.
   const stageTabs = rightPanel.locator(".koma-aio-stage-tabs__bar .koma-aio-stage-tab");
   if ((await stageTabs.count()) > stageTabIndex) {
     await stageTabs.nth(stageTabIndex).click();
@@ -446,7 +427,6 @@ async function revealAioModelsSection(ctx, stageTabIndex = 0) {
 }
 
 /**
- * Helper to open a Model Manager modal from the AIO right sidebar.
  * @param {CaptureContext} ctx
  * @param {"detect" | "ocr" | "translation" | "segment" | "clean"} stage
  */
@@ -470,11 +450,7 @@ async function openAioModelManager(ctx, stage = "translation") {
   await ctx.page.waitForTimeout(450);
 }
 
-/**
- * Full catalog of KŌMA Studio UI screenshots to capture & crop.
- */
 export const UI_SHOTS = [
-  // ── 1. OVERVIEW & NAVIGATION ──────────────────────────────────────────────
   {
     id: "dashboard-overview",
     title: "KŌMA Studio Main Workspace Overview",
@@ -668,7 +644,6 @@ export const UI_SHOTS = [
     },
   },
 
-  // ── 2. LEFT SIDEBAR & WORKSPACE ───────────────────────────────────────────
   {
     id: "left-sidebar-import",
     title: "Left Sidebar — Page List, Upload Dropzone & Watch Folder",
@@ -705,7 +680,6 @@ export const UI_SHOTS = [
     },
   },
 
-  // ── 3. AIO PIPELINE & MODEL MANAGER (STEP-BY-STEP MODEL GUIDE) ────────────
   {
     id: "aio-panel-overview",
     title: "AIO Right Sidebar — Languages, Presets & Pipeline Stages",
@@ -949,7 +923,6 @@ export const UI_SHOTS = [
     needsSamplePages: true,
     setup: async (ctx) => {
       await openAioModelManager(ctx, "translation");
-      // Click the Cloud filter tab if available so Cloud Providers are right at the top.
       const cloudBtn = ctx.page
         .locator('[role="dialog"] button')
         .filter({ hasText: /^Cloud$/i })
@@ -967,7 +940,6 @@ export const UI_SHOTS = [
     },
   },
 
-  // ── 4. PRODUCTION MODES (CLEANER, TYPESETTER, TRANSLATOR) ─────────────────
   {
     id: "mode-cleaner-panel",
     title: "Cleaner Mode — AI Inpainting & Manual Brush / Mask Tools",
@@ -1063,7 +1035,6 @@ export const UI_SHOTS = [
     },
   },
 
-  // ── 5. EXPORT & DOWNLOAD ──────────────────────────────────────────────────
   {
     id: "topbar-export-button",
     title: "Step 1: Topbar Export / Download Button",
@@ -1178,7 +1149,6 @@ export const UI_SHOTS = [
     },
   },
 
-  // ── 6. UTILITIES MODES ────────────────────────────────────────────────────
   {
     id: "mode-stitch-panel",
     title: "Stitch Utility — Long-Strip / Webtoon Image Stitcher",
@@ -1259,6 +1229,47 @@ export const UI_SHOTS = [
     },
   },
   {
+    id: "aio-dewatermark-entry",
+    title: "AIO Sidebar — Remove Watermarks First",
+    category: "aio",
+    description:
+      "Enable automatic removal for the next AIO run, or choose Select areas manually to review and repair individual pages before detection.",
+    keywords: ["dewatermark", "remove watermarks first", "remover marcas d'água", "antes do AIO", "automatic removal", "remoção automática", "selecionar áreas manualmente"],
+    relatedFiles: ["packages/interface/src/pages/dashboard/sections/DewatermarkEntryButton.tsx"],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchMainMode(ctx, "aio");
+      await ctx.page.getByRole("button", { name: "Select areas manually" }).scrollIntoViewIfNeeded();
+    },
+    crop: {
+      selector: '[data-tour="aio-dewatermark"]',
+      highlight: '[data-tour="aio-dewatermark"]',
+      padding: { top: 70, right: 28, bottom: 90, left: 28 },
+    },
+  },
+  {
+    id: "mode-dewatermark-manual",
+    title: "Remove Watermark — Manual Selection and Repair",
+    category: "utilities",
+    description:
+      "Choose Only my boxes and draw around the watermark. For a single mark, fill the selection with Cleaner, import a same-size edit or use Qwen-Image 2.1 Turbo. Manage models opens the image editor catalog. Qwen also requires sd-cli. Check the preview before sending. Discard repair on this page keeps the other pages.",
+    keywords: ["dewatermark", "only my boxes", "marca d'água", "seleção manual", "retocar", "edited page", "Qwen-Image", "sd-cli", "discard repair", "descartar retoque"],
+    relatedFiles: ["packages/interface/src/components/dashboard/dewatermark/DewatermarkEstimatePanel.tsx"],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchMainMode(ctx, "aio");
+      await ctx.page.getByRole("button", { name: "Select areas manually" }).click();
+      const choice = ctx.page.locator("#koma-watermark-toolbox-host select");
+      await choice.selectOption("manual");
+      await ctx.page.getByRole("button", { name: "Import edited page" }).waitFor();
+    },
+    crop: {
+      selector: "#koma-watermark-toolbox-host",
+      highlight: "#koma-watermark-toolbox-host select",
+      padding: { top: 48, right: 0, bottom: 0, left: 32 },
+    },
+  },
+  {
     id: "mode-enhance-panel",
     title: "Enhance Utility — AI Upscaler & Image Restoration",
     category: "utilities",
@@ -1315,7 +1326,6 @@ export const UI_SHOTS = [
     },
   },
 
-  // ── 7. SETTINGS (ALL 6 TABS) ──────────────────────────────────────────────
   {
     id: "settings-nav-tabs",
     title: "Settings Navigation Sidebar (General, Presets, Typographer, Integrations, Runtime, Performance)",
@@ -1517,7 +1527,6 @@ export const UI_SHOTS = [
     crop: { mode: "viewport" },
   },
 
-  // ── 8. MODALS, SHORTCUTS & RANKINGS ───────────────────────────────────────
   {
     id: "shortcut-center-modal",
     title: "Keyboard Shortcuts Center Modal",

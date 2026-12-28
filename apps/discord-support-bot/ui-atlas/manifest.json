@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "version": "1.9.1",
-  "generatedAt": "2026-12-20T18:54:32.425Z",
+  "generatedAt": "2026-12-28T05:42:44.570Z",
   "theme": "noir-dark",
   "locale": "en",
   "shots": [
@@ -556,6 +556,51 @@
       ]
     },
     {
+      "id": "aio-dewatermark-entry",
+      "title": "AIO Sidebar — Remove Watermarks First",
+      "category": "aio",
+      "description": "Enable automatic removal for the next AIO run, or choose Select areas manually to review and repair individual pages before detection.",
+      "file": "images/aio-dewatermark-entry.png",
+      "width": 405,
+      "height": 440,
+      "keywords": [
+        "dewatermark",
+        "remove watermarks first",
+        "remover marcas d'água",
+        "antes do AIO",
+        "automatic removal",
+        "remoção automática",
+        "selecionar áreas manualmente"
+      ],
+      "relatedFiles": [
+        "packages/interface/src/pages/dashboard/sections/DewatermarkEntryButton.tsx"
+      ]
+    },
+    {
+      "id": "mode-dewatermark-manual",
+      "title": "Remove Watermark — Manual Selection and Repair",
+      "category": "utilities",
+      "description": "Choose Only my boxes and draw around the watermark. For a single mark, fill the selection with Cleaner, import a same-size edit or use Qwen-Image 2.1 Turbo. Manage models opens the image editor catalog. Qwen also requires sd-cli. Check the preview before sending. Discard repair on this page keeps the other pages.",
+      "file": "images/mode-dewatermark-manual.png",
+      "width": 395,
+      "height": 1159,
+      "keywords": [
+        "dewatermark",
+        "only my boxes",
+        "marca d'água",
+        "seleção manual",
+        "retocar",
+        "edited page",
+        "Qwen-Image",
+        "sd-cli",
+        "discard repair",
+        "descartar retoque"
+      ],
+      "relatedFiles": [
+        "packages/interface/src/components/dashboard/dewatermark/DewatermarkEstimatePanel.tsx"
+      ]
+    },
+    {
       "id": "mode-enhance-panel",
       "title": "Enhance Utility — AI Upscaler & Image Restoration",
       "category": "utilities",
@@ -966,6 +1011,22 @@
         "topbar-export-button",
         "topbar-download-menu",
         "topbar-download-psd"
+      ]
+    },
+    {
+      "id": "remove-watermarks",
+      "title": "Remove Watermarks Before AIO",
+      "summary": "Load the chapter. For a repeated logo, enable automatic removal for the next AIO run. Use two pages for a fixed logo or at least three for a moving one. To review the result first, choose Select areas manually. Mark two matching logos to estimate the overlay. For a single mark, try Cleaner or a local Qwen-Image repair. Compare the result, discard unwanted edits, then send the pages to the workspace or export a ZIP.",
+      "keywords": [
+        "dewatermark",
+        "remove watermark",
+        "remover marca d'água",
+        "pré-AIO",
+        "manual"
+      ],
+      "shotIds": [
+        "aio-dewatermark-entry",
+        "mode-dewatermark-manual"
       ]
     },
     {
