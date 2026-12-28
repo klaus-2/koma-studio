@@ -4,24 +4,19 @@ import {
   Layers,
   Image as ImageIcon,
   Trash2,
-  RotateCw,
-  ArrowUp,
-  ArrowDown,
-  X,
   Check,
   ListChecks,
   PanelLeftOpen,
   ChevronLeft,
   ChevronRight,
-  SkipBack,
-  SkipForward,
   RefreshCcw,
 } from 'lucide-react';
 
 import { useI18n, type TranslateFn } from '../../i18n';
 import VersionBadge from '../VersionBadge';
 import { PanelBoundary } from './PanelBoundary';
-import { AioPageLinkControls, usePageLinks } from './AioPageLinkControls';
+import { usePageLinks } from './AioPageLinkControls';
+import { SidebarImageItemActions } from './DashboardLeftSidebarClassicItemActions';
 import { useAioImageHistoryControls } from '@/pages/dashboard/hooks/aio-snapshot-state';
 import SidebarChapterHeader from './SidebarChapterHeader';
 import VirtualizedSidebarList, { buildVirtualizedSidebarRows, VIRTUALIZED_SIDEBAR_MIN_IMAGES, type SidebarVirtualRow, type VirtualizedSidebarRowDomProps } from './virtualized-sidebar/VirtualizedSidebarList';
@@ -192,93 +187,24 @@ const SidebarImageItem = React.memo(function SidebarImageItem({
           )}
         </p>
       </div>
-      <div
-        className={cn(
-          'koma-fileitem__actions focus-within:opacity-100!',
-          isAioMode && !selectionMode && 'grid! grid-flow-col grid-rows-2 gap-y-0! [&>div]:row-span-2 [&>div:last-of-type]:order-last',
-          selectionMode && 'hidden!',
-        )}
-      >
-        {isAioMode && (
-          <>
-            <AioPageLinkControls image={img} nextId={nextId} onLink={onLink}
-              disabled={processing} className="koma-iconbtn koma-iconbtn--xs" />
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                rewindAioPipelineForImage(img.id);
-              }}
-              className="koma-iconbtn koma-iconbtn--xs"
-              title={t('dashboard.sidebar.rewindImage')}
-              disabled={processing || !canRewind}
-            >
-              <SkipBack size={12} />
-            </button>
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                forwardAioPipelineForImage(img.id);
-              }}
-              className="koma-iconbtn koma-iconbtn--xs"
-              title={t('dashboard.sidebar.forwardImage')}
-              disabled={processing || !canForward}
-            >
-              <SkipForward size={12} />
-            </button>
-          </>
-        )}
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            rotateImage(img.id);
-          }}
-          className="koma-iconbtn koma-iconbtn--xs"
-          title={t('dashboard.sidebar.rotate90')}
-          disabled={processing || Boolean(img.linkedPages)}
-        >
-          <RotateCw size={13} />
-        </button>
-        <div className="koma-fileitem__reorder">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              moveImage(idx, 'up');
-            }}
-            disabled={idx === 0}
-            className="koma-iconbtn koma-iconbtn--xs"
-            title={t('dashboard.sidebar.moveUp')}
-          >
-            <ArrowUp size={12} />
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              moveImage(idx, 'down');
-            }}
-            disabled={idx === count - 1}
-            className="koma-iconbtn koma-iconbtn--xs"
-            title={t('dashboard.sidebar.moveDown')}
-          >
-            <ArrowDown size={12} />
-          </button>
-        </div>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            removeImage(img.id);
-          }}
-          className="koma-iconbtn koma-iconbtn--xs koma-iconbtn--danger"
-          title={t('dashboard.sidebar.remove')}
-        >
-          <X size={14} />
-        </button>
-      </div>
+      <SidebarImageItemActions
+        img={img}
+        nextId={nextId}
+        onLink={onLink}
+        idx={idx}
+        count={count}
+        processing={processing}
+        isAioMode={isAioMode}
+        selectionMode={selectionMode}
+        canRewind={canRewind}
+        canForward={canForward}
+        rotateImage={rotateImage}
+        moveImage={moveImage}
+        removeImage={removeImage}
+        rewindAioPipelineForImage={rewindAioPipelineForImage}
+        forwardAioPipelineForImage={forwardAioPipelineForImage}
+        t={t}
+      />
     </li>
   );
 });

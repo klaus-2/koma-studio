@@ -16,9 +16,31 @@ export function hasPageResults(images: readonly LoadedImage[]): boolean {
   const { aioDetectionsByImage } = useRegionEditorStore.getState();
   const { aioManualImageEditsByImage } = useManualToolsStore.getState();
   const { downloadItems } = useExportStore.getState();
-  const { aioPipelineSnapshots } = useAioPipelineStore.getState();
+  const {
+    aioPipelineSnapshots,
+    aioImageSnapshotIndexById,
+    aioAutoProcessedImageById,
+    aioAiBakedImageIds,
+    aioManualProgressByImage,
+  } = useAioPipelineStore.getState();
   const ids = new Set(images.map((image) => image.id));
-  return images.some(({ id }) => aioDetectionsByImage[id]?.length || aioManualImageEditsByImage[id])
+  return images.some(({ id }) => {
+    const progress = aioManualProgressByImage[id];
+    const hasManualProgress = Boolean(
+      progress &&
+      (progress.currentIndex > 0 ||
+        progress.unlockedMaxIndex > 0 ||
+        Object.values(progress.statusByStage).some((status) => status === 'done' || status === 'skipped')),
+    );
+    return Boolean(
+      aioDetectionsByImage[id]?.length ||
+      aioManualImageEditsByImage[id] ||
+      aioAutoProcessedImageById[id] ||
+      aioAiBakedImageIds[id] ||
+      (aioImageSnapshotIndexById[id] ?? -1) >= 0 ||
+      hasManualProgress,
+    );
+  })
     || downloadItems.some((item) => item.scope === 'aio' && ids.has(item.sourceImageId))
     || aioPipelineSnapshots.some((snapshot) =>
       images.some(({ id }) => snapshot.detectionsByImage[id]?.length)
@@ -98,13 +120,13 @@ export async function changePageLinks(
   if (!currentRangeMatches(store.images)) return;
   const status = useStatusStore.getState();
   shell.setProcessing(true);
-  const replacements: LoadedImage[] = [];
+  let replacements: LoadedImage[] = [];
   try {
     const pages = await collectPageSources(range);
     let groups = [pages];
     if (splitAt === 0) groups = pages.map((page) => [page]);
     else if (splitAt !== undefined) groups = [pages.slice(0, splitAt), pages.slice(splitAt)];
-    for (const group of groups) replacements.push(await buildLinkedImage(group, first));
+    replacements = await Promise.all(groups.map((group) => buildLinkedImage(group, first)));
     const current = useImageCollectionStore.getState().images;
     if (useUiShellStore.getState().mode !== 'aio' || !currentRangeMatches(current)) return;
     const ids = new Set(range.map((image) => image.id));
@@ -119,7 +141,8 @@ export async function changePageLinks(
     revokeLoadedImageUrls(removed, next);
     status.setTonedStatus(t(splitAt === undefined ? 'dashboard.sidebar.pagesLinked' : 'dashboard.sidebar.pagesUnlinked', { count: pages.length }), 'success');
   } catch (error) {
-    if (!useImageCollectionStore.getState().images.some((image) => replacements.includes(image))) {
+    const replacementSet = new Set(replacements);
+    if (!useImageCollectionStore.getState().images.some((image) => replacementSet.has(image))) {
       revokeLoadedImageUrls(replacements);
     }
     console.error('AIO page link failed', error);

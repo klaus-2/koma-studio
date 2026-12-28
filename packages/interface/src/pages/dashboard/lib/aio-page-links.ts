@@ -108,6 +108,16 @@ export async function buildLinkedImage(pages: AioLinkedPage[], chapter: LoadedIm
 export function hasValidPageLayout(image: Pick<LoadedImage, 'width' | 'height' | 'linkedPages'>): boolean {
   const pages = image.linkedPages;
   if (!pages || pages.length < 2) return false;
+  if (pages.some((page) => {
+    const dims = getRotatedDimensions(page);
+    return dims.width <= 0 || dims.height <= 0 ||
+      dims.width > STITCH_MAX_SAFE_AXIS || dims.height > STITCH_MAX_SAFE_AXIS;
+  })) {
+    return false;
+  }
   const size = resolveStitchOutputMetrics([...pages], 'webtoon', 0);
-  return size.width === image.width && size.height === image.height;
+  return size.width === image.width && size.height === image.height &&
+    size.width > 0 && size.height > 0 &&
+    size.width <= STITCH_MAX_SAFE_AXIS && size.height <= STITCH_MAX_SAFE_AXIS &&
+    size.width * size.height <= MAX_DETECTOR_PIXELS;
 }

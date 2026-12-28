@@ -340,6 +340,28 @@ const requireArrayField = (
   return field;
 };
 
+const MAX_LINKED_AXIS = 16_384;
+const MAX_LINKED_PIXELS = 32_000_000;
+
+const isFiniteNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+const isValidImageFilters = (value: unknown): boolean => {
+  if (!isRecord(value) || !isRecord(value.levels)) return false;
+  return (
+    isFiniteNumber(value.brightness) &&
+    isFiniteNumber(value.contrast) &&
+    isFiniteNumber(value.saturation) &&
+    isFiniteNumber(value.sharpen) &&
+    typeof value.grayscale === "boolean" &&
+    typeof value.inverted === "boolean" &&
+    isFiniteNumber(value.levels.black) &&
+    isFiniteNumber(value.levels.white) &&
+    isFiniteNumber(value.levels.gamma) &&
+    value.levels.gamma > 0
+  );
+};
+
 function validatePageLinks(images: unknown[]): void {
   const ids = new Set(images.flatMap((item) => isRecord(item) && typeof item.id === 'string' ? [item.id] : []));
   for (const image of images) {
@@ -350,11 +372,11 @@ function validatePageLinks(images: unknown[]): void {
     for (const page of pages) {
       if (!isRecord(page) || typeof page.id !== "string" || !page.id || ids.has(page.id) ||
           typeof page.fileName !== "string" || !page.fileName || typeof page.mimeType !== "string" ||
-          typeof page.width !== "number" || !Number.isSafeInteger(page.width) || page.width <= 0 ||
-          typeof page.height !== "number" || !Number.isSafeInteger(page.height) || page.height <= 0 ||
+          typeof page.width !== "number" || !Number.isSafeInteger(page.width) || page.width <= 0 || page.width > MAX_LINKED_AXIS ||
+          typeof page.height !== "number" || !Number.isSafeInteger(page.height) || page.height <= 0 || page.height > MAX_LINKED_AXIS ||
           typeof page.rotation !== "number" || ![0, 90, 180, 270].includes(page.rotation) ||
           !isRecord(page.source) || typeof page.source.assetId !== "string" ||
-          !isRecord(page.filters) || !isRecord(page.filters.levels)) {
+          !isValidImageFilters(page.filters)) {
         throw new WorkspaceDocumentValidationError("Invalid linked page source.");
       }
       ids.add(page.id);
@@ -363,7 +385,8 @@ function validatePageLinks(images: unknown[]): void {
       height += sideways ? page.width : page.height;
     }
     if (pages.length < 2 || image.width !== width || image.height !== height ||
-        image.rotation !== 0 || width * height > 32_000_000) {
+        image.rotation !== 0 || width > MAX_LINKED_AXIS || height > MAX_LINKED_AXIS ||
+        width * height > MAX_LINKED_PIXELS) {
       throw new WorkspaceDocumentValidationError("Invalid linked page dimensions.");
     }
   }

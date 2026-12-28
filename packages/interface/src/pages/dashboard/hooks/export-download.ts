@@ -321,6 +321,13 @@ export function useDashboardDownloadBundle({
       const extension = getImageExtensionFromMime(outFormat);
       const outputs: PreparedDownloadEntry[] = [];
       const images = getImages();
+      const initialDetections = useRegionEditorStore.getState().aioDetectionsByImage;
+      const regionsByImage = new Map<string, AioTextRegion[]>(
+        images.map((image) => [image.id, [...(initialDetections[image.id] ?? [])]]),
+      );
+      const baseItemsByImage = new Map(
+        images.map((image) => [image.id, getAioDownloadItemForImage(image.id)]),
+      );
       for (const imgData of images) {
         if (aioTextOnly) {
           outputs.push({
@@ -335,7 +342,7 @@ export function useDashboardDownloadBundle({
           useAioPipelineStore.getState().aioAiBakedImageIds[imgData.id],
         );
         if (stageKey === 'render' && !isAioAiBaked) {
-          const regions = useRegionEditorStore.getState().aioDetectionsByImage[imgData.id] ?? [];
+          const regions = regionsByImage.get(imgData.id) ?? [];
           const blob = imgData.linkedPages
             ? await renderAioImageToBlob(imgData, regions, 'image/png')
             : await renderAioImageToBlob(imgData, regions);
@@ -347,7 +354,7 @@ export function useDashboardDownloadBundle({
           continue;
         }
 
-        const baseItem = getAioDownloadItemForImage(imgData.id);
+        const baseItem = baseItemsByImage.get(imgData.id) ?? null;
         if (hasAioManualImageEdits(imgData.id)) {
           const composed = await composeAioEditableCanvas(
             imgData,
@@ -389,7 +396,7 @@ export function useDashboardDownloadBundle({
           expanded.push(entry);
           continue;
         }
-        const base = getAioDownloadItemForImage(image.id);
+        const base = baseItemsByImage.get(image.id) ?? null;
         let inpainted: Blob | undefined;
         if (downloadIncludeInpaintedImage && !aioTextOnly && downloadBundleFormat !== 'pdf') {
           if (hasAioManualImageEdits(image.id)) {
@@ -403,7 +410,7 @@ export function useDashboardDownloadBundle({
           format: outFormat,
           quality: outQuality,
           textOnly: aioTextOnly,
-          regions: useRegionEditorStore.getState().aioDetectionsByImage[image.id] ?? [],
+          regions: regionsByImage.get(image.id) ?? [],
           inpainted,
         }));
       }

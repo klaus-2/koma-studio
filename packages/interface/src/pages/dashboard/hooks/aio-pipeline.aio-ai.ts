@@ -53,6 +53,7 @@ import {
 import { useAioBatchPauseStore } from '@/pages/dashboard/stores/aio-batch-pause-store';
 import { useAioPipelineStore } from '@/pages/dashboard/stores/aio-pipeline-store';
 import { useAioStageTimingStore } from '@/pages/dashboard/stores/aio-stage-timing-store';
+import { useExportStore } from '@/pages/dashboard/stores/export-store';
 import { useImageCollectionStore } from '@/pages/dashboard/stores/image-collection-store';
 import { useLlmProvidersStore } from '@/pages/dashboard/stores/llm-providers-store';
 import { useStatusStore } from '@/pages/dashboard/stores/status-store';
@@ -148,6 +149,7 @@ export function useAioAiPipelineExecution(
       pipeline.aioAbortController ||
       pipeline.aioBackendRestarting ||
       useUiShellStore.getState().processing ||
+      useExportStore.getState().aioExporting ||
       images.length === 0
     ) {
       return;

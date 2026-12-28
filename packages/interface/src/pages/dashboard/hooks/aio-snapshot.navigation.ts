@@ -175,6 +175,7 @@ export function useAioSnapshotNavigation(
       const shell = useUiShellStore.getState();
       if (
         shell.processing ||
+        useExportStore.getState().aioExporting ||
         useAioBatchPauseStore.getState().pausePhase !== 'idle' ||
         isManualAioMode(shell)
       )
@@ -226,6 +227,7 @@ export function useAioSnapshotNavigation(
       const shell = useUiShellStore.getState();
       if (
         shell.processing ||
+        useExportStore.getState().aioExporting ||
         useAioBatchPauseStore.getState().pausePhase !== 'idle'
       )
         return;

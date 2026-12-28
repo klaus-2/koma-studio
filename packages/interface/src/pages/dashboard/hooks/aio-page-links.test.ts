@@ -3,7 +3,8 @@ import { DEFAULT_FILTERS } from '@/constants/dashboard.constants';
 import type { AioTextRegion, LoadedImage } from '@/types/dashboard.types';
 import { createDirectPageFile } from '@/utils/page-source';
 import { getManagedBlob, registerManagedBlobUrl, releaseManagedBlobUrl, retainManagedBlobUrl } from '@/utils/managedBlobUrl';
-import { collectPageSources, linkedPageRects, linkRange, PageLinkSizeError } from '../lib/aio-page-links';
+import { createAioManualProgressForIndex } from '../helpers';
+import { collectPageSources, hasValidPageLayout, linkedPageRects, linkRange, PageLinkSizeError } from '../lib/aio-page-links';
 import { useImageCollectionStore } from '../stores/image-collection-store';
 import { useUiShellStore } from '../stores/ui-shell-store';
 import { useRegionEditorStore } from '../stores/region-editor-store';
@@ -244,5 +245,52 @@ describe('AIO page linking', () => {
     expect(useImageCollectionStore.getState().images).toBe(images);
     expect(useUiShellStore.getState().processing).toBe(false);
     expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('detects per-image AIO progress, baked state, snapshot index, and manual progress in hasPageResults', () => {
+    const [first] = useImageCollectionStore.getState().images;
+    if (!first) throw new Error('missing page');
+
+    useAioPipelineStore.setState({
+      aioImageSnapshotIndexById: { [first.id]: -1 },
+      aioManualProgressByImage: { [first.id]: createAioManualProgressForIndex(0) },
+      aioAutoProcessedImageById: {},
+      aioAiBakedImageIds: {},
+    });
+    expect(hasPageResults([first])).toBe(false);
+
+    useAioPipelineStore.setState({ aioAutoProcessedImageById: { [first.id]: true } });
+    expect(hasPageResults([first])).toBe(true);
+
+    useAioPipelineStore.setState({ aioAutoProcessedImageById: {}, aioAiBakedImageIds: { [first.id]: true } });
+    expect(hasPageResults([first])).toBe(true);
+
+    useAioPipelineStore.setState({ aioAiBakedImageIds: {}, aioImageSnapshotIndexById: { [first.id]: 0 } });
+    expect(hasPageResults([first])).toBe(true);
+
+    useAioPipelineStore.setState({
+      aioImageSnapshotIndexById: { [first.id]: -1 },
+      aioManualProgressByImage: { [first.id]: createAioManualProgressForIndex(1) },
+    });
+    expect(hasPageResults([first])).toBe(true);
+  });
+
+  it('rejects over-axis linked layouts before allocating export canvases', async () => {
+    const createBitmap = vi.fn();
+    vi.stubGlobal('createImageBitmap', createBitmap);
+    const overAxisPages = [
+      { id: 'a', file: new File(['a'], 'a.png', { type: 'image/png' }), width: 500, height: 9000, rotation: 0, filters: DEFAULT_FILTERS },
+      { id: 'b', file: new File(['b'], 'b.png', { type: 'image/png' }), width: 500, height: 9000, rotation: 0, filters: DEFAULT_FILTERS },
+    ];
+    const overAxisGroup: LoadedImage = { ...page('over', 500, 18000), linkedPages: overAxisPages };
+    expect(hasValidPageLayout(overAxisGroup)).toBe(false);
+    await expect(
+      splitLinkedEntry(
+        overAxisGroup,
+        { sourceImageId: 'over', fileName: 'over.png', blob: new Blob(['strip']) },
+        { format: 'image/png', quality: 1, textOnly: false, regions: [] },
+      ),
+    ).rejects.toThrow('Invalid linked page dimensions.');
+    expect(createBitmap).not.toHaveBeenCalled();
   });
 });

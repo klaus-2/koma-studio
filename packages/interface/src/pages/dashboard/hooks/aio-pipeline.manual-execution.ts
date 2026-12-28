@@ -17,6 +17,7 @@ import {
 } from '@/pages/dashboard/lib/aio-observability';
 import { createAioAbortError } from '@/pages/dashboard/lib/run-aio-batch';
 import { useAioPipelineStore } from '@/pages/dashboard/stores/aio-pipeline-store';
+import { useExportStore } from '@/pages/dashboard/stores/export-store';
 import { useImageCollectionStore } from '@/pages/dashboard/stores/image-collection-store';
 import { useStatusStore } from '@/pages/dashboard/stores/status-store';
 import { useUiShellStore } from '@/pages/dashboard/stores/ui-shell-store';
@@ -214,6 +215,7 @@ export function useAioManualExecution(args: UseAioManualExecutionArgs) {
         runningRef.current ||
         processing ||
         useUiShellStore.getState().processing ||
+        useExportStore.getState().aioExporting ||
         pipeline.aioAbortController ||
         pipeline.aioBackendRestarting ||
         !activeId ||

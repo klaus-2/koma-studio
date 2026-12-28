@@ -87,7 +87,7 @@ export function useDashboardDownloadActions({
 
   const handleDownload = useCallback(async (scope: ProcessableMode | null = lastActionScope) => {
     if (scope === 'aio') {
-      if (useExportStore.getState().aioExporting) return;
+      if (useExportStore.getState().aioExporting || useUiShellStore.getState().processing) return;
       useExportStore.setState({ aioExporting: true });
     }
     try {

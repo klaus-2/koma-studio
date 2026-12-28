@@ -406,6 +406,27 @@ describe('workspace document round trip', () => {
     second.height -= 1;
     second.id = '7';
     await expect(restoreWorkspaceDocument(payload)).rejects.toThrow(WorkspaceDocumentValidationError);
+
+    const overAxis = await captureWorkspaceDocument(state);
+    const overAxisImage = requireValue(overAxis.manifest.document.images[0], 'over-axis image');
+    const overAxisPages = requireValue(overAxisImage.linkedPages, 'over-axis pages');
+    const overAxisFirst = requireValue(overAxisPages[0], 'over-axis first page');
+    const overAxisSecond = requireValue(overAxisPages[1], 'over-axis second page');
+    overAxisFirst.width = 500;
+    overAxisFirst.height = 9000;
+    overAxisSecond.width = 500;
+    overAxisSecond.height = 9000;
+    overAxisImage.width = 500;
+    overAxisImage.height = 18000;
+    await expect(restoreWorkspaceDocument(overAxis)).rejects.toThrow(WorkspaceDocumentValidationError);
+
+    const badFilters = await captureWorkspaceDocument(state);
+    const badFilterPage = requireValue(badFilters.manifest.document.images[0]?.linkedPages?.[0], 'bad-filter page');
+    Reflect.set(badFilterPage.filters, 'brightness', 'bright');
+    await expect(restoreWorkspaceDocument(badFilters)).rejects.toThrow(WorkspaceDocumentValidationError);
+    badFilterPage.filters.brightness = 0;
+    badFilterPage.filters.levels.gamma = 0;
+    await expect(restoreWorkspaceDocument(badFilters)).rejects.toThrow(WorkspaceDocumentValidationError);
   });
 
   it('captures all 10 asset-bearing fields into distinct collected assets', async () => {
