@@ -297,6 +297,7 @@ export function useAioManualExecution(args: UseAioManualExecutionArgs) {
     if (
       runningRef.current ||
       useUiShellStore.getState().processing ||
+      useExportStore.getState().aioExporting ||
       useAioPipelineStore.getState().aioAbortController ||
       useImageCollectionStore.getState().activeId !== activeId
     ) {

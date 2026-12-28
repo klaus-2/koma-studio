@@ -375,7 +375,7 @@ function validatePageLinks(images: unknown[]): void {
           typeof page.width !== "number" || !Number.isSafeInteger(page.width) || page.width <= 0 || page.width > MAX_LINKED_AXIS ||
           typeof page.height !== "number" || !Number.isSafeInteger(page.height) || page.height <= 0 || page.height > MAX_LINKED_AXIS ||
           typeof page.rotation !== "number" || ![0, 90, 180, 270].includes(page.rotation) ||
-          !isRecord(page.source) || typeof page.source.assetId !== "string" ||
+          !isRecord(page.source) || typeof page.source.assetId !== "string" || !page.source.assetId ||
           !isValidImageFilters(page.filters)) {
         throw new WorkspaceDocumentValidationError("Invalid linked page source.");
       }

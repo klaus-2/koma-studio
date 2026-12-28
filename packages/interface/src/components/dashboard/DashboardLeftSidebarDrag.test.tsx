@@ -8,6 +8,7 @@ import { setDesktopBridgeProvider } from '@/lib/desktop-bridge';
 import DashboardLeftSidebarClassic from '@/components/dashboard/DashboardLeftSidebarClassic';
 import { useImageCollectionStore } from '@/pages/dashboard/stores/image-collection-store';
 import { useAioPipelineStore } from '@/pages/dashboard/stores/aio-pipeline-store';
+import { useExportStore } from '@/pages/dashboard/stores/export-store';
 import { useUiShellStore } from '@/pages/dashboard/stores/ui-shell-store';
 import { useRegionEditorStore } from '@/pages/dashboard/stores/region-editor-store';
 import { useAioSnapshotNavigation } from '@/pages/dashboard/hooks/aio-snapshot.navigation';
@@ -215,6 +216,32 @@ describe('AIO page links', () => {
     const state = useAioPipelineStore.getState();
     expect(state.aioManualProgressByImage['img-0']).toEqual(createAioManualProgressForIndex(0));
     expect(state.aioAutoProcessedImageById['img-0']).toBeUndefined();
+  });
+
+  it('blocks global history, per-image history, and submode changes while an AIO export is active', () => {
+    const labels = getAioPipelineStageLabels((key) => key);
+    useUiShellStore.setState({ mode: 'aio', subMode: 'auto', processing: false });
+    useAioPipelineStore.setState({
+      aioPipelineSnapshotIndex: 1,
+      aioAutoHistoryAvailable: true,
+      aioImageSnapshotIndexById: { 'img-0': 1 },
+      aioAutoProcessedImageById: { 'img-0': true },
+      aioPipelineSnapshots: (['detectText', 'recognizeText'] as const).map((key) => ({
+        key, label: labels[key], detectionsByImage: { 'img-0': [] }, selectedRegionByImage: {}, aioDownloads: [],
+      })),
+    });
+    useExportStore.setState({ aioExporting: true });
+    try {
+      const { result } = renderHook(() => useAioSnapshotNavigation(labels, 'img-0'), { wrapper: I18nProvider });
+      act(() => result.current.rewindAioPipeline());
+      act(() => result.current.rewindAioPipelineForImage('img-0'));
+      act(() => result.current.handleAioSubModeChange('manual'));
+      expect(useAioPipelineStore.getState().aioPipelineSnapshotIndex).toBe(1);
+      expect(useAioPipelineStore.getState().aioImageSnapshotIndexById['img-0']).toBe(1);
+      expect(useUiShellStore.getState().subMode).toBe('auto');
+    } finally {
+      useExportStore.setState({ aioExporting: false });
+    }
   });
 });
 

@@ -32,12 +32,16 @@ export function hasPageResults(images: readonly LoadedImage[]): boolean {
         progress.unlockedMaxIndex > 0 ||
         Object.values(progress.statusByStage).some((status) => status === 'done' || status === 'skipped')),
     );
+    const isPendingManualPlaceholder =
+      Boolean(progress) && !hasManualProgress && !aioAutoProcessedImageById[id];
+    const hasSnapshotIndex =
+      (aioImageSnapshotIndexById[id] ?? -1) >= 0 && !isPendingManualPlaceholder;
     return Boolean(
       aioDetectionsByImage[id]?.length ||
       aioManualImageEditsByImage[id] ||
       aioAutoProcessedImageById[id] ||
       aioAiBakedImageIds[id] ||
-      (aioImageSnapshotIndexById[id] ?? -1) >= 0 ||
+      hasSnapshotIndex ||
       hasManualProgress,
     );
   })

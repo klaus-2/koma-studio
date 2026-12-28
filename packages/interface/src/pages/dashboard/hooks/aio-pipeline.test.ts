@@ -17,6 +17,7 @@ import { useAioPipelineExecution } from '@/pages/dashboard/hooks/aio-pipeline';
 import type { UseAioPipelineExecutionArgs } from '@/pages/dashboard/hooks/aio-pipeline.execution.types';
 import type { AioStageOption } from '@/models/aioStageCatalog';
 import { useAioPipelineStore } from '@/pages/dashboard/stores/aio-pipeline-store';
+import { useExportStore } from '@/pages/dashboard/stores/export-store';
 import { useImageCollectionStore } from '@/pages/dashboard/stores/image-collection-store';
 import { useLlmProvidersStore } from '@/pages/dashboard/stores/llm-providers-store';
 import { useStatusStore } from '@/pages/dashboard/stores/status-store';
@@ -876,5 +877,15 @@ describe('useAioPipelineExecution manual handoff', () => {
     await runProcess({ onAutoRunCompleted });
 
     expect(onAutoRunCompleted).not.toHaveBeenCalled();
+  });
+
+  it('skips starting an AIO pipeline run while an AIO export is active', async () => {
+    useExportStore.setState({ aioExporting: true });
+    try {
+      await runProcess();
+      expect(mockedChunks).not.toHaveBeenCalled();
+    } finally {
+      useExportStore.setState({ aioExporting: false });
+    }
   });
 });

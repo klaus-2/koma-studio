@@ -252,7 +252,7 @@ describe('AIO page linking', () => {
     if (!first) throw new Error('missing page');
 
     useAioPipelineStore.setState({
-      aioImageSnapshotIndexById: { [first.id]: -1 },
+      aioImageSnapshotIndexById: { [first.id]: 0 },
       aioManualProgressByImage: { [first.id]: createAioManualProgressForIndex(0) },
       aioAutoProcessedImageById: {},
       aioAiBakedImageIds: {},
@@ -265,7 +265,11 @@ describe('AIO page linking', () => {
     useAioPipelineStore.setState({ aioAutoProcessedImageById: {}, aioAiBakedImageIds: { [first.id]: true } });
     expect(hasPageResults([first])).toBe(true);
 
-    useAioPipelineStore.setState({ aioAiBakedImageIds: {}, aioImageSnapshotIndexById: { [first.id]: 0 } });
+    useAioPipelineStore.setState({
+      aioAiBakedImageIds: {},
+      aioManualProgressByImage: {},
+      aioImageSnapshotIndexById: { [first.id]: 0 },
+    });
     expect(hasPageResults([first])).toBe(true);
 
     useAioPipelineStore.setState({

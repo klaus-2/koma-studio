@@ -100,6 +100,7 @@ export function useAioSnapshotNavigation(
       const shell = useUiShellStore.getState();
       if (
         shell.processing ||
+        useExportStore.getState().aioExporting ||
         useAioBatchPauseStore.getState().pausePhase !== 'idle' ||
         nextMode === shell.subMode
       )

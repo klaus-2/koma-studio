@@ -292,7 +292,12 @@ export function useAioAiPipelineExecution(
 
       if (useCloudOcr || useCloudTranslation) {
         const token = (await args.refreshSession()) ?? args.getAuthToken();
-        if (!mountedRef.current) {
+        if (
+          !mountedRef.current ||
+          useUiShellStore.getState().processing ||
+          useExportStore.getState().aioExporting ||
+          useAioPipelineStore.getState().aioAbortController
+        ) {
           return;
         }
         if (!token) {

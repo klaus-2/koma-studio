@@ -427,6 +427,9 @@ describe('workspace document round trip', () => {
     badFilterPage.filters.brightness = 0;
     badFilterPage.filters.levels.gamma = 0;
     await expect(restoreWorkspaceDocument(badFilters)).rejects.toThrow(WorkspaceDocumentValidationError);
+    badFilterPage.filters.levels.gamma = 1;
+    badFilterPage.source.assetId = '';
+    await expect(restoreWorkspaceDocument(badFilters)).rejects.toThrow(WorkspaceDocumentValidationError);
   });
 
   it('captures all 10 asset-bearing fields into distinct collected assets', async () => {
