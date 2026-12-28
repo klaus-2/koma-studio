@@ -52,14 +52,13 @@ export function useDewatermarkPreview(
     };
   }, []);
 
+  const manualSkipped = Boolean(
+    templateId && activeImage && settings && settings.alignment === 'manual' && !settings.anchors.length,
+  );
+
   useEffect(() => {
     clearPreview();
-    if (!templateId || !activeImage || !settings) return;
-    if (settings.alignment === 'manual' && !settings.anchors.length) {
-      setPreviewImageId(activeImage.id);
-      setPreviewStatus('skipped');
-      return;
-    }
+    if (!templateId || !activeImage || !settings || manualSkipped) return;
     const timer = window.setTimeout(() => {
       void runPreview(activeImage, templateId, settings);
     }, 220);
@@ -98,14 +97,14 @@ export function useDewatermarkPreview(
         setPendingPreviews((count) => Math.max(0, count - 1));
       }
     }
-  }, [activeImage, clearPreview, previewFailedMessage, settings, showPreview, templateId]);
+  }, [activeImage, clearPreview, manualSkipped, previewFailedMessage, settings, showPreview, templateId]);
 
   return {
     error,
     previewBusy: pendingPreviews > 0,
-    previewUrl,
-    previewImageId,
-    previewStatus,
+    previewUrl: manualSkipped ? null : previewUrl,
+    previewImageId: manualSkipped && activeImage ? activeImage.id : previewImageId,
+    previewStatus: manualSkipped ? 'skipped' : previewStatus,
     previewAbortRef,
     clearPreview,
   };

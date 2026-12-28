@@ -80,6 +80,13 @@ export default function DewatermarkBoxLayer({
   onRemoveBox,
 }: DewatermarkBoxLayerProps) {
   const { t } = useI18n();
+  const seenKeys = new Map<string, number>();
+  const keyedBoxes = boxes.map((box, index) => {
+    const geom = `${box.x}-${box.y}-${box.width}-${box.height}`;
+    const occurrence = (seenKeys.get(geom) ?? 0) + 1;
+    seenKeys.set(geom, occurrence);
+    return { box, index, key: `${geom}-${occurrence}` };
+  });
   return (
     <>
       {detectedBox ? (
@@ -91,9 +98,9 @@ export default function DewatermarkBoxLayer({
           title={t('dewatermark.boxes.detected')}
         />
       ) : null}
-      {boxes.map((box, index) => (
+      {keyedBoxes.map(({ box, index, key }) => (
         <DewatermarkUserBox
-          key={`${index}-${box.x}-${box.y}-${box.width}-${box.height}`}
+          key={key}
           box={box}
           index={index}
           naturalWidth={naturalWidth}
