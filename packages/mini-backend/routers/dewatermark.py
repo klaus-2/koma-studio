@@ -4,16 +4,21 @@ import asyncio
 from typing import Annotated, Final
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile, status
-from pydantic import TypeAdapter
+from pydantic import Field, TypeAdapter
 
 from core.cancellation import raise_if_cancelled, run_cancellable_request
-from routers._boundary import parse_json_form_field, read_rgb_upload
+from models.errors import InferenceError, MissingDependencyError, ModelNotInstalledError
+from models.execution import InferenceBusyError, run_inference
+from models.image_edit.registry import QWEN_TURBO_ID
+from routers._boundary import inference_busy_to_http, parse_json_form_field, read_rgb_upload
 from schemas.dewatermark import (
     DewatermarkApplyOptions,
     DewatermarkEstimateOptions,
     DewatermarkEstimateResponse,
+    DewatermarkRoiModel,
 )
 from services.dewatermark import (
+    DewatermarkApplyOutcome,
     DewatermarkError,
     DewatermarkNoWatermarkFoundError,
     DewatermarkTemplateNotFoundError,
@@ -25,10 +30,12 @@ from services.dewatermark import (
     encode_dewatermark_image,
     estimate_dewatermark_template,
 )
+from services.dewatermark_repair import repair_with_qwen
 
 router = APIRouter(tags=["dewatermark"])
 _ESTIMATE_OPTIONS_ADAPTER: Final = TypeAdapter(DewatermarkEstimateOptions)
 _APPLY_OPTIONS_ADAPTER: Final = TypeAdapter(DewatermarkApplyOptions)
+_REPAIR_BOXES_ADAPTER: Final = TypeAdapter(Annotated[list[DewatermarkRoiModel], Field(min_length=1, max_length=32)])
 
 
 @router.post("/dewatermark/estimate", response_model=DewatermarkEstimateResponse)
@@ -37,7 +44,11 @@ async def estimate_dewatermark(
     files: Annotated[list[UploadFile], File()],
     options: Annotated[str | None, Form()] = None,
 ) -> DewatermarkEstimateResponse:
-    if len(files) < MIN_SAMPLE_COUNT:
+    parsed_options = (
+        parse_json_form_field(options, _ESTIMATE_OPTIONS_ADAPTER, field_name="options")
+        or DewatermarkEstimateOptions()
+    )
+    if len(files) < parsed_options.minimum_pages:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
             detail=f"At least {MIN_SAMPLE_COUNT} sample images are required.",
@@ -48,10 +59,6 @@ async def estimate_dewatermark(
             detail=f"At most {MAX_SAMPLE_COUNT} sample images are supported per estimation.",
         )
 
-    parsed_options = (
-        parse_json_form_field(options, _ESTIMATE_OPTIONS_ADAPTER, field_name="options")
-        or DewatermarkEstimateOptions()
-    )
     pages = []
     total_pixels = 0
     for index, upload in enumerate(files):
@@ -92,6 +99,7 @@ async def estimate_dewatermark(
         alphaPreviewDataUrl=outcome.alpha_preview_data_url,
         colorPreviewDataUrl=outcome.color_preview_data_url,
         offsets=outcome.offsets,
+        skippedPages=outcome.skipped_pages,
         warnings=outcome.warnings,
     )
 
@@ -115,7 +123,7 @@ async def apply_dewatermark(
 
     _, rgb = await read_rgb_upload(file, label="Page")
 
-    async def _run_apply() -> tuple[bytes, str, int, int, float]:
+    async def _run_apply() -> tuple[bytes, str, DewatermarkApplyOutcome]:
         outcome = await asyncio.to_thread(
             apply_dewatermark_template,
             rgb,
@@ -128,16 +136,10 @@ async def apply_dewatermark(
             output_quality=parsed_options.outputQuality,
         )
         raise_if_cancelled()
-        return (
-            encoded_bytes,
-            content_type,
-            outcome.offset_x,
-            outcome.offset_y,
-            outcome.match_score,
-        )
+        return encoded_bytes, content_type, outcome
 
     try:
-        payload, media_type, offset_x, offset_y, match_score = await run_cancellable_request(
+        payload, media_type, outcome = await run_cancellable_request(
             request,
             stage="dewatermark_apply",
             operation=_run_apply,
@@ -151,11 +153,45 @@ async def apply_dewatermark(
         content=payload,
         media_type=media_type,
         headers={
-            "X-Dewatermark-Offset-X": str(offset_x),
-            "X-Dewatermark-Offset-Y": str(offset_y),
-            "X-Dewatermark-Match-Score": str(match_score),
+            "X-Dewatermark-Status": outcome.status,
+            "X-Dewatermark-Matches": str(outcome.matches),
+            "X-Dewatermark-Offset-X": str(outcome.offset_x),
+            "X-Dewatermark-Offset-Y": str(outcome.offset_y),
+            "X-Dewatermark-Match-Score": str(outcome.match_score),
         },
     )
+
+
+@router.post("/dewatermark/repair")
+async def repair_dewatermark(
+    request: Request,
+    file: Annotated[UploadFile, File()],
+    boxes: Annotated[str, Form()],
+    seed: Annotated[int, Form(ge=0, le=2_147_483_647)] = 42,
+) -> Response:
+    selected = parse_json_form_field(boxes, _REPAIR_BOXES_ADAPTER, field_name="boxes")
+    if not selected:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Select a watermark area.")
+
+    async def _run_repair() -> bytes:
+        _, page = await read_rgb_upload(file, label="Page")
+        raise_if_cancelled()
+        return await run_inference(lambda: repair_with_qwen(page, selected, seed=seed))
+
+    try:
+        payload = await run_cancellable_request(
+            request,
+            stage="dewatermark_repair",
+            model_key=QWEN_TURBO_ID,
+            operation=_run_repair,
+        )
+    except InferenceBusyError as exc:
+        raise inference_busy_to_http(exc, stage="dewatermark_repair", model_key=QWEN_TURBO_ID) from exc
+    except (DewatermarkError, ModelNotInstalledError, MissingDependencyError) as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except InferenceError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    return Response(content=payload, media_type="image/png")
 
 
 @router.delete("/dewatermark/templates/{template_id}")

@@ -2,7 +2,20 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+DewatermarkAlignment = Literal["fixed", "nearby", "vertical", "anywhere", "manual"]
+DewatermarkEstimateAlignment = DewatermarkAlignment | Literal["auto"]
+DewatermarkPageStatus = Literal["cleaned", "no_match", "skipped"]
+
+DEFAULT_MIN_MATCH_SCORE = 0.18
+_LEGACY_ALIGNMENT_ALIASES = {"auto_shift": "nearby"}
+
+
+def _normalize_alignment(value: object) -> object:
+    if isinstance(value, str):
+        return _LEGACY_ALIGNMENT_ALIASES.get(value, value)
+    return value
 
 
 class DewatermarkRoiModel(BaseModel):
@@ -12,12 +25,24 @@ class DewatermarkRoiModel(BaseModel):
     height: int = Field(ge=8)
 
 
+class DewatermarkSampleBoxModel(DewatermarkRoiModel):
+    pageIndex: int = Field(ge=0)
+
+
 class DewatermarkEstimateOptions(BaseModel):
     roi: DewatermarkRoiModel | None = None
-    alignment: Literal["fixed", "auto_shift"] = "fixed"
+    boxes: list[DewatermarkSampleBoxModel] = Field(default_factory=list, max_length=64)
+    alignment: DewatermarkEstimateAlignment = "fixed"
     searchRadius: int = Field(default=64, ge=8, le=200)
+    minMatchScore: float = Field(default=DEFAULT_MIN_MATCH_SCORE, ge=0.0, le=0.9)
     maxAlpha: float = Field(default=0.78, ge=0.1, le=0.9)
     neutralColor: bool = False
+
+    @property
+    def minimum_pages(self) -> int:
+        return 1 if self.alignment == "manual" and len(self.boxes) >= 2 else 2
+
+    _alignment_alias = field_validator("alignment", mode="before")(_normalize_alignment)
 
 
 class DewatermarkOffsetModel(BaseModel):
@@ -40,6 +65,7 @@ class DewatermarkEstimateResponse(BaseModel):
     alphaPreviewDataUrl: str
     colorPreviewDataUrl: str
     offsets: list[DewatermarkOffsetModel]
+    skippedPages: list[int]
     warnings: list[str]
 
 
@@ -48,9 +74,21 @@ class DewatermarkApplyOptions(BaseModel):
     strength: float = Field(default=1.0, ge=0.0, le=1.5)
     alphaThreshold: float = Field(default=0.03, ge=0.0, le=0.5)
     dehalo: float = Field(default=0.25, ge=0.0, le=1.0)
-    autoAlign: bool = False
+    alignment: DewatermarkAlignment = "fixed"
     searchRadius: int = Field(default=64, ge=8, le=200)
+    minMatchScore: float = Field(default=DEFAULT_MIN_MATCH_SCORE, ge=0.0, le=0.9)
+    anchors: list[DewatermarkRoiModel] = Field(default_factory=list, max_length=32)
+    fillOpaque: bool = True
     offsetX: int = Field(default=0, ge=-2000, le=2000)
     offsetY: int = Field(default=0, ge=-2000, le=2000)
     outputFormat: Literal["png", "jpeg", "webp"] = "png"
     outputQuality: int = Field(default=92, ge=1, le=100)
+
+    _alignment_alias = field_validator("alignment", mode="before")(_normalize_alignment)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _map_legacy_auto_align(cls, data: object) -> object:
+        if isinstance(data, dict) and "alignment" not in data and data.get("autoAlign") is True:
+            return {**data, "alignment": "nearby"}
+        return data

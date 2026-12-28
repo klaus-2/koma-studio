@@ -7,7 +7,7 @@ import time
 import uuid
 from collections import OrderedDict
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final
 
 import cv2
@@ -19,8 +19,25 @@ from schemas.dewatermark import (
     DewatermarkApplyOptions,
     DewatermarkEstimateOptions,
     DewatermarkOffsetModel,
+    DewatermarkPageStatus,
     DewatermarkRoiModel,
+    DewatermarkSampleBoxModel,
 )
+from services.dewatermark_matching import (
+    MAX_OCCURRENCES_PER_PAGE,
+    MatchTemplate,
+    Occurrence,
+    align_repeating_samples,
+    clipped_gradients,
+    find_edge_occurrences,
+    find_occurrences,
+    merge_occurrences,
+    search_region,
+    snap_anchor,
+    template_from_crops,
+    to_float_rgb,
+)
+from services.dewatermark_refinement import include_faint_lines, refine_dehalo, repeated_detail_mask
 from utils.image_codec import RGBImage
 
 MIN_SAMPLE_COUNT: Final = 2
@@ -29,10 +46,12 @@ RECOMMENDED_MIN_SAMPLES: Final = 5
 MAX_CACHED_TEMPLATES: Final = 16
 MAX_CACHE_BYTES: Final = 256 * 1024 * 1024
 MAX_TOTAL_ESTIMATE_PIXELS: Final = 64_000_000
+MAX_MATTE_PIXELS: Final = 6_000_000
 TEMPLATE_TTL_SECONDS: Final = 1800.0
-_GRADIENT_CLIP: Final = 0.15
+OPAQUE_FILL_ALPHA: Final = 0.85
 _MIN_AUTO_BBOX_DIM: Final = 12
 _MIN_ROI_DIM: Final = 8
+_UNGATED_SCORE: Final = -0.99
 
 
 class DewatermarkError(ValueError):
@@ -59,6 +78,7 @@ class DewatermarkTemplate:
     ref_gy: np.ndarray
     max_alpha_cap: float
     created_at: float
+    detail_mask: np.ndarray | None = None
 
     @property
     def nbytes(self) -> int:
@@ -67,7 +87,12 @@ class DewatermarkTemplate:
             + self.color_weighted.nbytes
             + self.ref_gx.nbytes
             + self.ref_gy.nbytes
+            + (self.detail_mask.nbytes if self.detail_mask is not None else 0)
         )
+
+    @property
+    def match(self) -> MatchTemplate:
+        return MatchTemplate(gx=self.ref_gx, gy=self.ref_gy)
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,15 +106,30 @@ class DewatermarkEstimateOutcome:
     alpha_preview_data_url: str
     color_preview_data_url: str
     offsets: list[DewatermarkOffsetModel]
+    skipped_pages: list[int]
     warnings: list[str]
 
 
 @dataclass(frozen=True, slots=True)
 class DewatermarkApplyOutcome:
     image_rgb: RGBImage
+    status: DewatermarkPageStatus
+    matches: int
     offset_x: int
     offset_y: int
     match_score: float
+
+
+@dataclass(frozen=True, slots=True)
+class _PageOccurrence:
+    page_index: int
+    occurrence: Occurrence
+
+
+@dataclass(frozen=True, slots=True)
+class _OccurrenceSet:
+    found: list[_PageOccurrence]
+    skipped: list[int]
 
 
 class _TemplateCache:
@@ -194,20 +234,6 @@ def _validate_rgb_image(image: RGBImage, *, label: str) -> np.ndarray:
     return arr
 
 
-def _to_float_rgb(image: np.ndarray) -> np.ndarray:
-    return np.asarray(image, dtype=np.float32) / 255.0
-
-
-def _compute_clipped_gradients(float_rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    gray = cv2.cvtColor(float_rgb, cv2.COLOR_RGB2GRAY)
-    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3) / 4.0
-    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3) / 4.0
-    return (
-        np.clip(gx, -_GRADIENT_CLIP, _GRADIENT_CLIP),
-        np.clip(gy, -_GRADIENT_CLIP, _GRADIENT_CLIP),
-    )
-
-
 def _compute_edge_magnitude(float_rgb: np.ndarray) -> np.ndarray:
     gray = cv2.cvtColor(float_rgb, cv2.COLOR_RGB2GRAY)
     gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3) / 4.0
@@ -235,17 +261,23 @@ def _detect_auto_bbox(pages: Sequence[np.ndarray]) -> DewatermarkRoiModel:
     if common_h < 16 or common_w < 16:
         raise DewatermarkError("Sample images have insufficient overlapping dimensions.")
 
-    edges: list[np.ndarray] = []
+    total_x = np.zeros((common_h, common_w), dtype=np.float32)
+    total_y = np.zeros_like(total_x)
+    total_power = np.zeros_like(total_x)
     for page in pages:
         raise_if_cancelled()
-        edges.append(_compute_edge_magnitude(_to_float_rgb(page[:common_h, :common_w])))
-    edge_stack = np.stack(edges, axis=0)
-    quantile = 0.0 if len(pages) <= 3 else 0.25
-    persistent = np.quantile(edge_stack, quantile, axis=0)
+        gx, gy = clipped_gradients(to_float_rgb(page[:common_h, :common_w]))
+        total_x += gx
+        total_y += gy
+        total_power += gx ** 2 + gy ** 2
+    count = len(pages)
+    power = total_x ** 2 + total_y ** 2
+    persistent = np.sqrt(np.maximum(0, power - total_power) / (count * (count - 1)))
+    persistent[power < total_power * (count * 0.74)] = 0
 
     med = float(np.median(persistent))
     mad = float(np.median(np.abs(persistent - med))) + 1e-4
-    threshold = max(0.014, med + 5.0 * mad)
+    threshold = max(0.045, med + 5.0 * mad)
     binary = (persistent > threshold).astype(np.uint8)
     binary = cv2.morphologyEx(binary, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
 
@@ -267,7 +299,9 @@ def _detect_auto_bbox(pages: Sequence[np.ndarray]) -> DewatermarkRoiModel:
     best_score = 0.0
     best_box: tuple[int, int, int, int] | None = None
     candidates: list[tuple[float, int, int, int, int]] = []
+    energies = np.bincount(np.asarray(labels, dtype=np.int32).ravel(), weights=persistent.ravel(), minlength=num_labels)
     for lbl in range(1, num_labels):
+        raise_if_cancelled()
         area = int(stats[lbl, cv2.CC_STAT_AREA])
         bw = int(stats[lbl, cv2.CC_STAT_WIDTH])
         bh = int(stats[lbl, cv2.CC_STAT_HEIGHT])
@@ -275,7 +309,7 @@ def _detect_auto_bbox(pages: Sequence[np.ndarray]) -> DewatermarkRoiModel:
             continue
         bx = int(stats[lbl, cv2.CC_STAT_LEFT])
         by = int(stats[lbl, cv2.CC_STAT_TOP])
-        energy = float(persistent[labels == lbl].sum())
+        energy = float(energies[lbl])
         candidates.append((energy, bx, by, bx + bw, by + bh))
         if energy > best_score:
             best_score = energy
@@ -294,7 +328,14 @@ def _detect_auto_bbox(pages: Sequence[np.ndarray]) -> DewatermarkRoiModel:
             continue
         horiz_overlap = min(x2, cx2) - max(x1, cx1)
         vert_gap = max(0, max(y1 - cy2, cy1 - y2))
-        if horiz_overlap > 0 and vert_gap <= max(36, box_h):
+        line_overlap = min(best_box[3], cy2) - max(best_box[1], cy1)
+        gap = max(best_box[0] - cx2, cx1 - best_box[2])
+        same_line = (
+            0 <= gap <= min(box_h, cy2 - cy1)
+            and line_overlap >= 0.65 * max(box_h, cy2 - cy1)
+            and energy >= best_score * 0.15
+        )
+        if same_line or (horiz_overlap > 0 and vert_gap <= max(36, box_h)):
             x1 = min(x1, cx1)
             y1 = min(y1, cy1)
             x2 = max(x2, cx2)
@@ -305,61 +346,8 @@ def _detect_auto_bbox(pages: Sequence[np.ndarray]) -> DewatermarkRoiModel:
     y1 = max(0, y1 - pad)
     x2 = min(common_w, x2 + pad)
     y2 = min(common_h, y2 + pad)
+    y1, y2 = include_faint_lines(pages, x1, y1, x2, y2, common_h, MAX_MATTE_PIXELS)
     return DewatermarkRoiModel(x=x1, y=y1, width=x2 - x1, height=y2 - y1)
-
-
-def _match_shift(
-    ref_gx: np.ndarray,
-    ref_gy: np.ndarray,
-    target_page: np.ndarray,
-    anchor: DewatermarkRoiModel,
-    search_radius: int,
-) -> tuple[int, int, float]:
-    th, tw = target_page.shape[:2]
-    rh, rw = ref_gx.shape[:2]
-    if th < rh or tw < rw:
-        return 0, 0, 0.0
-
-    sx1 = max(0, anchor.x - search_radius)
-    sy1 = max(0, anchor.y - search_radius)
-    sx2 = min(tw, anchor.x + rw + search_radius)
-    sy2 = min(th, anchor.y + rh + search_radius)
-    if (sx2 - sx1) < rw or (sy2 - sy1) < rh:
-        sx1, sy1, sx2, sy2 = 0, 0, tw, th
-
-    target_patch = _to_float_rgb(target_page[sy1:sy2, sx1:sx2])
-    tgx, tgy = _compute_clipped_gradients(target_patch)
-
-    if (float(np.std(ref_gx)) < 1e-6 and float(np.std(ref_gy)) < 1e-6) or (
-        float(np.std(tgx)) < 1e-6 and float(np.std(tgy)) < 1e-6
-    ):
-        return 0, 0, 0.0
-
-    rx = cv2.matchTemplate(tgx, ref_gx, cv2.TM_CCOEFF_NORMED)
-    ry = cv2.matchTemplate(tgy, ref_gy, cv2.TM_CCOEFF_NORMED)
-    combined = 0.5 * (rx + ry)
-    _, max_val, _, max_loc = cv2.minMaxLoc(combined)
-    if not np.isfinite(max_val) or max_val <= 0.0:
-        return 0, 0, 0.0
-    best_x = sx1 + int(max_loc[0])
-    best_y = sy1 + int(max_loc[1])
-    return best_x - anchor.x, best_y - anchor.y, float(max_val)
-
-
-def _extract_shifted_roi(
-    page: np.ndarray,
-    bbox: DewatermarkRoiModel,
-    dx: int,
-    dy: int,
-) -> np.ndarray | None:
-    ph, pw = page.shape[:2]
-    x1 = bbox.x + dx
-    y1 = bbox.y + dy
-    x2 = x1 + bbox.width
-    y2 = y1 + bbox.height
-    if x1 < 0 or y1 < 0 or x2 > pw or y2 > ph:
-        return None
-    return _to_float_rgb(page[y1:y2, x1:x2])
 
 
 def _build_tight_support(rois: Sequence[np.ndarray]) -> np.ndarray:
@@ -391,11 +379,70 @@ def _build_tight_support(rois: Sequence[np.ndarray]) -> np.ndarray:
         + labels[:, -1].tolist()
     )
     max_hole_area = max(48, int(0.015 * h * w))
-    for lbl in range(1, num_labels):
-        if lbl not in border_labels and int(stats[lbl, cv2.CC_STAT_AREA]) <= max_hole_area:
-            closed[labels == lbl] = 1
+    holes = stats[:, cv2.CC_STAT_AREA] <= max_hole_area
+    holes[0] = False
+    holes[list(border_labels)] = False
+    closed[holes[np.asarray(labels, dtype=np.int32)]] = 1
 
     return cv2.dilate(closed, np.ones((3, 3), np.uint8), iterations=1)
+
+
+def _fit_color_palette(samples: np.ndarray, *, max_k: int = 3) -> np.ndarray | None:
+    if samples.shape[0] < 16:
+        return None
+    rng = np.random.default_rng(0)
+    best_score = float("inf")
+    best_centers: np.ndarray | None = None
+    for k in range(1, max_k + 1):
+        if samples.shape[0] < k * 10:
+            break
+        centers = np.empty((k, 3), dtype=np.float32)
+        centers[0] = samples[int(rng.integers(0, samples.shape[0]))]
+        for idx in range(1, k):
+            dists = np.min(
+                np.sum((samples[:, None, :] - centers[None, :idx, :]) ** 2, axis=2),
+                axis=1,
+            )
+            total = float(dists.sum())
+            if total <= 1e-9:
+                centers[idx] = samples[int(rng.integers(0, samples.shape[0]))]
+            else:
+                probs = dists / total
+                centers[idx] = samples[int(rng.choice(samples.shape[0], p=probs))]
+        for _ in range(25):
+            sq_dists = np.sum((samples[:, None, :] - centers[None, :, :]) ** 2, axis=2)
+            labels = np.argmin(sq_dists, axis=1)
+            next_centers = centers.copy()
+            for idx in range(k):
+                members = samples[labels == idx]
+                if members.shape[0] > 0:
+                    next_centers[idx] = members.mean(axis=0)
+            if float(np.max(np.abs(next_centers - centers))) < 1e-4:
+                centers = next_centers
+                break
+            centers = next_centers
+        sq_dists = np.sum((samples[:, None, :] - centers[None, :, :]) ** 2, axis=2)
+        mse = float(np.min(sq_dists, axis=1).mean())
+        score = mse + 0.004 * k
+        if score < best_score:
+            best_score = score
+            best_centers = np.clip(centers, 0.0, 1.0).astype(np.float32)
+    if best_centers is None:
+        return None
+    merged = best_centers
+    changed = True
+    while changed and len(merged) > 1:
+        changed = False
+        for i in range(len(merged)):
+            for j in range(i + 1, len(merged)):
+                if float(np.linalg.norm(merged[i] - merged[j])) < 0.08:
+                    merged[i] = 0.5 * (merged[i] + merged[j])
+                    merged = np.delete(merged, j, axis=0)
+                    changed = True
+                    break
+            if changed:
+                break
+    return merged.astype(np.float32)
 
 
 def _solve_alpha_matte(
@@ -426,10 +473,13 @@ def _solve_alpha_matte(
         b_hats.append(bg)
         blur = cv2.GaussianBlur(bg, (11, 11), 0)
         local_var = cv2.GaussianBlur(((bg - blur) ** 2).mean(axis=2), (11, 11), 0)
-        confs.append(1.0 / ((1.0 + (local_var / 0.00025)) ** 2))
+        flat_conf = 1.0 / ((1.0 + (local_var / 0.00025)) ** 2)
+        clipped = np.any((roi <= (1.0 / 255.0)) | (roi >= (254.0 / 255.0)), axis=2)
+        confs.append((flat_conf * np.where(clipped, 0.1, 1.0)).astype(np.float32))
 
     b_stack = np.stack(b_hats, axis=0)
-    c_stack = np.stack(confs, axis=0)[..., None]
+    c_map = np.stack(confs, axis=0)
+    c_stack = c_map[..., None]
 
     diff_mag = np.linalg.norm(i_stack - b_stack, axis=3)
     min_pages = max(2, int(np.ceil(0.6 * sample_count)))
@@ -438,8 +488,9 @@ def _solve_alpha_matte(
 
     w_irls = c_stack * np.ones((sample_count, h, w, 3), dtype=np.float32)
     ridge = 4e-4
-    alpha = np.zeros((h, w), dtype=np.float32)
-    color_weighted = np.zeros((h, w, 3), dtype=np.float32)
+    alpha_irls = np.zeros((h, w), dtype=np.float32)
+    cw_irls = np.zeros((h, w, 3), dtype=np.float32)
+    var_b = np.zeros((h, w), dtype=np.float32)
 
     for _ in range(5):
         raise_if_cancelled()
@@ -451,38 +502,103 @@ def _solve_alpha_matte(
         var_b = (w_irls * db * db).sum(axis=0).sum(axis=2)
         cov_bi = (w_irls * db * di).sum(axis=0).sum(axis=2)
         one_minus_alpha = np.clip((cov_bi + ridge) / (var_b + ridge), 1.0 - max_alpha, 1.0)
-        alpha = np.where(valid_mask, 1.0 - one_minus_alpha, 0.0).astype(np.float32)
-        color_weighted = np.where(
+        alpha_irls = np.where(valid_mask, 1.0 - one_minus_alpha, 0.0).astype(np.float32)
+        cw_irls = np.where(
             valid_mask[..., None],
             i_bar - one_minus_alpha[..., None] * b_bar,
             0.0,
         ).astype(np.float32)
         if neutral_color:
-            gray_b = color_weighted.mean(axis=2, keepdims=True)
-            color_weighted = np.broadcast_to(gray_b, color_weighted.shape).copy()
-        color_weighted = np.clip(color_weighted, 0.0, alpha[..., None])
-        pred = (1.0 - alpha[None, ..., None]) * b_stack + color_weighted[None]
+            gray_b = cw_irls.mean(axis=2, keepdims=True)
+            cw_irls = np.broadcast_to(gray_b, cw_irls.shape).copy()
+        cw_irls = np.clip(cw_irls, 0.0, alpha_irls[..., None])
+        pred = (1.0 - alpha_irls[None, ..., None]) * b_stack + cw_irls[None]
         resid = np.abs(i_stack - pred)
         w_irls = c_stack / np.maximum(1.0, resid / 0.015)
+
+    alpha = alpha_irls
+    color_weighted = cw_irls
+    palette_sel = valid_mask & (alpha_irls > 0.08)
+    if int(palette_sel.sum()) >= 24:
+        w0 = np.clip(
+            cw_irls[palette_sel] / np.maximum(alpha_irls[palette_sel, None], 1e-4),
+            0.0,
+            1.0,
+        ).astype(np.float32)
+        centers = _fit_color_palette(w0, max_k=3)
+        if centers is not None:
+            if neutral_color:
+                centers = np.repeat(centers.mean(axis=1, keepdims=True), 3, axis=1).astype(
+                    np.float32
+                )
+            best_res = np.full((h, w), np.inf, dtype=np.float32)
+            pal_alpha = np.zeros((h, w), dtype=np.float32)
+            pal_color = np.zeros((h, w, 3), dtype=np.float32)
+            for center in centers:
+                raise_if_cancelled()
+                wc = np.broadcast_to(center, (h, w, 3)).astype(np.float32)
+                delta = wc[None] - b_stack
+                nw = c_map.copy()
+                ac = np.zeros((h, w), dtype=np.float32)
+                for _ in range(4):
+                    num = (nw * ((i_stack - b_stack) * delta).sum(axis=-1)).sum(axis=0)
+                    den = (nw * (delta * delta).sum(axis=-1)).sum(axis=0) + 1e-4
+                    ac = np.clip(num / den, 0.0, max_alpha).astype(np.float32)
+                    pr = (1.0 - ac[None, ..., None]) * b_stack + ac[None, ..., None] * wc[None]
+                    nw = c_map / np.maximum(1.0, np.linalg.norm(i_stack - pr, axis=-1) / 0.02)
+                pr = (1.0 - ac[None, ..., None]) * b_stack + ac[None, ..., None] * wc[None]
+                res = (nw * np.linalg.norm(i_stack - pr, axis=-1)).sum(axis=0) / np.maximum(
+                    nw.sum(axis=0), 1e-6
+                )
+                better = res < best_res
+                best_res = np.where(better, res, best_res)
+                pal_alpha = np.where(better, ac, pal_alpha)
+                pal_color = np.where(better[..., None], wc, pal_color)
+            data_trust = np.clip(var_b / (var_b + 0.045), 0.0, 1.0).astype(np.float32)
+            alpha = np.where(
+                valid_mask,
+                data_trust * alpha_irls + (1.0 - data_trust) * pal_alpha,
+                0.0,
+            ).astype(np.float32)
+            pal_cw = pal_alpha[..., None] * pal_color
+            color_weighted = np.where(
+                valid_mask[..., None],
+                data_trust[..., None] * cw_irls + (1.0 - data_trust[..., None]) * pal_cw,
+                0.0,
+            ).astype(np.float32)
+            if neutral_color:
+                gray_b = color_weighted.mean(axis=2, keepdims=True)
+                color_weighted = np.broadcast_to(gray_b, color_weighted.shape).copy()
+            color_weighted = np.clip(color_weighted, 0.0, alpha[..., None])
 
     pred = (1.0 - alpha[None, ..., None]) * b_stack + color_weighted[None]
     err_model = np.median(np.linalg.norm(i_stack - pred, axis=3), axis=0)
     err_null = np.median(diff_mag, axis=0)
-    improves = err_model < (0.85 * err_null)
+    improves = err_model < (0.88 * err_null)
     keep = valid_mask & improves & (alpha >= 0.02)
 
     alpha = np.where(keep, alpha, 0.0).astype(np.float32)
+    color_weighted = np.where(keep[..., None], color_weighted, 0.0).astype(np.float32)
+    if sample_count < RECOMMENDED_MIN_SAMPLES and int(keep.sum()) > 16:
+        smooth_alpha = cv2.medianBlur(alpha, 3)
+        smooth_color = cv2.medianBlur(color_weighted, 3)
+        weight = np.clip(0.35 + 4.0 * np.abs(alpha - smooth_alpha), 0.0, 1.0)
+        keep |= (smooth_alpha > 0.15) & (support > 0)
+        alpha = np.where(keep, alpha + weight * (smooth_alpha - alpha), 0.0)
+        color_weighted += weight[..., None] * (smooth_color - color_weighted)
+        reliable = alpha[alpha > 0.03]
+        if reliable.size >= 60:
+            typical_peak = float(np.quantile(reliable, 0.82))
+            if typical_peak < 0.62:
+                outliers = alpha > typical_peak
+                color_weighted[outliers] *= (typical_peak / alpha[outliers])[:, None]
+                alpha[outliers] = typical_peak
+
     color_weighted = np.where(
         keep[..., None],
         np.clip(color_weighted, 0.0, alpha[..., None]),
         0.0,
     ).astype(np.float32)
-
-    if sample_count < RECOMMENDED_MIN_SAMPLES and int(keep.sum()) > 16:
-        alpha_u8 = np.clip(np.round(alpha * 255.0), 0, 255).astype(np.uint8)
-        alpha_smooth = cv2.medianBlur(alpha_u8, 3).astype(np.float32) / 255.0
-        alpha = np.where(keep, 0.65 * alpha + 0.35 * alpha_smooth, 0.0).astype(np.float32)
-        color_weighted = np.clip(color_weighted, 0.0, alpha[..., None])
 
     if int(keep.sum()) == 0:
         return alpha, color_weighted, 0.0
@@ -516,11 +632,178 @@ def _build_previews(alpha: np.ndarray, color_weighted: np.ndarray) -> tuple[str,
     return alpha_url, color_url
 
 
-def estimate_dewatermark_template(
-    pages: Sequence[RGBImage],
+def _crop_at(page: np.ndarray, x: int, y: int, bbox: DewatermarkRoiModel) -> np.ndarray | None:
+    page_h, page_w = page.shape[:2]
+    if x < 0 or y < 0 or x + bbox.width > page_w or y + bbox.height > page_h:
+        return None
+    return to_float_rgb(page[y : y + bbox.height, x : x + bbox.width])
+
+
+def _page_for_box(pages: Sequence[np.ndarray], box: DewatermarkSampleBoxModel) -> np.ndarray:
+    if box.pageIndex >= len(pages):
+        raise DewatermarkError(
+            f"Box page index {box.pageIndex} is outside the {len(pages)} uploaded sample pages."
+        )
+    return pages[box.pageIndex]
+
+
+def _automatic_estimate_options(
+    pages: Sequence[np.ndarray], options: DewatermarkEstimateOptions
+) -> DewatermarkEstimateOptions:
+    if options.boxes or options.roi is not None:
+        return options.model_copy(update={"alignment": "anywhere"})
+    by_size: dict[tuple[int, ...], list[int]] = {}
+    for index, page in enumerate(pages):
+        by_size.setdefault(page.shape, []).append(index)
+    indices = max(by_size.values(), key=len)
+    if len(indices) * 2 <= len(pages):
+        indices = list(range(len(pages)))
+    candidates = [pages[index] for index in indices]
+    try:
+        bbox = _detect_auto_bbox(candidates)
+    except DewatermarkNoWatermarkFoundError:
+        aligned = align_repeating_samples(candidates)
+        if aligned is None:
+            raise
+        reference_index, aligned_pages = aligned
+        bbox = _detect_auto_bbox(aligned_pages)
+    else:
+        if len(indices) == len(pages):
+            return options.model_copy(update={"alignment": "fixed", "roi": bbox})
+        reference_index = 0
+    seed = DewatermarkSampleBoxModel(pageIndex=indices[reference_index], **bbox.model_dump())
+    return options.model_copy(update={"alignment": "anywhere", "boxes": [seed]})
+
+
+def _resolve_reference(
+    pages: Sequence[np.ndarray],
     options: DewatermarkEstimateOptions,
-) -> DewatermarkEstimateOutcome:
-    if len(pages) < MIN_SAMPLE_COUNT:
+) -> tuple[int, DewatermarkRoiModel]:
+    if options.boxes:
+        first = options.boxes[0]
+        page = _page_for_box(pages, first)
+        return first.pageIndex, _clamp_roi(first, page.shape[1], page.shape[0])
+    if options.alignment == "manual":
+        raise DewatermarkError("Manual mode needs the watermark marked in at least 2 places.")
+    if options.roi is not None:
+        ref_h, ref_w = pages[0].shape[:2]
+        return 0, _clamp_roi(options.roi, ref_w, ref_h)
+    if options.alignment in ("vertical", "anywhere"):
+        raise DewatermarkError(
+            "Draw a box around one watermark before searching the page height or the whole page."
+        )
+    return 0, _detect_auto_bbox(pages)
+
+
+def _search_page(
+    page: np.ndarray,
+    template: MatchTemplate,
+    bbox: DewatermarkRoiModel,
+    options: DewatermarkEstimateOptions | DewatermarkApplyOptions,
+    *,
+    min_score: float,
+    max_count: int,
+    offset_x: int = 0,
+    offset_y: int = 0,
+) -> list[Occurrence]:
+    region = search_region(
+        options.alignment,
+        bbox,
+        page_width=page.shape[1],
+        page_height=page.shape[0],
+        search_radius=options.searchRadius,
+        offset_x=offset_x,
+        offset_y=offset_y,
+    )
+    if region is None:
+        return []
+    found = find_occurrences(page, template, region, min_score=min_score, max_count=max_count)
+    if isinstance(options, DewatermarkApplyOptions) and options.alignment in ("vertical", "anywhere"):
+        found.extend(find_edge_occurrences(
+            page, template, region, min_score=min_score, horizontal=options.alignment == "anywhere"
+        ))
+        found.sort(key=lambda item: item.score, reverse=True)
+        found = merge_occurrences([], found, width=template.width, height=template.height)
+    return found[:max_count]
+
+
+def _collect_occurrences(
+    pages: Sequence[np.ndarray],
+    reference: tuple[int, DewatermarkRoiModel],
+    options: DewatermarkEstimateOptions,
+    template: MatchTemplate,
+    *,
+    refined: bool,
+) -> _OccurrenceSet:
+    ref_index, bbox = reference
+    found: list[_PageOccurrence] = []
+    if not refined or not options.boxes:
+        found.append(_PageOccurrence(ref_index, Occurrence(x=bbox.x, y=bbox.y, score=1.0, anchor=bbox)))
+    skipped: list[int] = []
+    anchor_gate = options.minMatchScore if refined else min(0.05, options.minMatchScore)
+    for box in (options.boxes if refined else options.boxes[1:]):
+        raise_if_cancelled()
+        page = _page_for_box(pages, box)
+        snapped = snap_anchor(page, template, _clamp_roi(box, page.shape[1], page.shape[0]))
+        if snapped is None or snapped.score < anchor_gate:
+            skipped.append(box.pageIndex)
+            continue
+        if not any(
+            prior.page_index == box.pageIndex
+            and abs(prior.occurrence.x - snapped.x) < bbox.width // 2
+            and abs(prior.occurrence.y - snapped.y) < bbox.height // 2
+            for prior in found
+        ):
+            found.append(_PageOccurrence(box.pageIndex, snapped))
+    if options.alignment == "manual":
+        return _OccurrenceSet(found=found, skipped=skipped)
+
+    boxed_pages = {box.pageIndex for box in options.boxes} | {ref_index}
+    gate = options.minMatchScore if refined or options.alignment != "fixed" else _UNGATED_SCORE
+    for index, page in enumerate(pages):
+        if index in boxed_pages:
+            continue
+        raise_if_cancelled()
+        matches = _search_page(page, template, bbox, options, min_score=gate, max_count=1)
+        if matches:
+            found.append(_PageOccurrence(index, matches[0]))
+        else:
+            skipped.append(index)
+    return _OccurrenceSet(found=found, skipped=skipped)
+
+
+def _check_matte_budget(bbox: DewatermarkRoiModel, count: int) -> None:
+    if count * bbox.width * bbox.height > MAX_MATTE_PIXELS:
+        raise DewatermarkError(
+            "Watermark regions exceed the estimation memory budget. Draw a tighter box or select fewer samples."
+        )
+
+
+def _occurrence_crops(
+    pages: Sequence[np.ndarray],
+    occurrences: Sequence[_PageOccurrence],
+    bbox: DewatermarkRoiModel,
+) -> tuple[list[np.ndarray], list[_PageOccurrence]]:
+    _check_matte_budget(bbox, len(occurrences))
+    crops: list[np.ndarray] = []
+    kept: list[_PageOccurrence] = []
+    for item in occurrences:
+        crop = _crop_at(pages[item.page_index], item.occurrence.x, item.occurrence.y, bbox)
+        if crop is not None:
+            crops.append(crop)
+            kept.append(item)
+    return crops, kept
+
+
+def _same_occurrences(left: Sequence[_PageOccurrence], right: Sequence[_PageOccurrence]) -> bool:
+    def keys(items: Sequence[_PageOccurrence]) -> set[tuple[int, int, int]]:
+        return {(item.page_index, item.occurrence.x, item.occurrence.y) for item in items}
+
+    return keys(left) == keys(right)
+
+
+def _validated_samples(pages: Sequence[RGBImage], options: DewatermarkEstimateOptions) -> list[np.ndarray]:
+    if len(pages) < options.minimum_pages:
         raise DewatermarkError(
             f"At least {MIN_SAMPLE_COUNT} sample pages are required to estimate a watermark."
         )
@@ -528,7 +811,6 @@ def estimate_dewatermark_template(
         raise DewatermarkError(
             f"At most {MAX_SAMPLE_COUNT} sample pages can be used in a single estimation."
         )
-
     validated_pages: list[np.ndarray] = []
     total_pixels = 0
     for idx, page in enumerate(pages):
@@ -540,54 +822,76 @@ def estimate_dewatermark_template(
                 "Select fewer sample pages."
             )
         validated_pages.append(validated)
+    return validated_pages
 
-    ref_h, ref_w = validated_pages[0].shape[:2]
-    warnings: list[str] = []
-    if len(validated_pages) < RECOMMENDED_MIN_SAMPLES:
-        warnings.append("low_sample_count")
 
-    if options.roi is not None:
-        bbox = _clamp_roi(options.roi, ref_w, ref_h)
-    else:
-        bbox = _detect_auto_bbox(validated_pages)
-
-    ref_roi = _extract_shifted_roi(validated_pages[0], bbox, 0, 0)
-    if ref_roi is None:
-        raise DewatermarkError("Selected ROI lies outside the reference image bounds.")
-    ref_gx, ref_gy = _compute_clipped_gradients(ref_roi)
-
-    aligned_rois: list[np.ndarray] = [ref_roi]
-    offsets: list[DewatermarkOffsetModel] = [
-        DewatermarkOffsetModel(pageIndex=0, dx=0, dy=0, score=1.0)
-    ]
-
-    for idx in range(1, len(validated_pages)):
-        raise_if_cancelled()
-        page = validated_pages[idx]
-        if options.alignment == "auto_shift":
-            dx, dy, score = _match_shift(ref_gx, ref_gy, page, bbox, options.searchRadius)
-        else:
-            dx, dy, score = 0, 0, 1.0
-        extracted = _extract_shifted_roi(page, bbox, dx, dy)
-        if extracted is None:
-            warnings.append(f"page_{idx}_out_of_bounds")
-            continue
-        aligned_rois.append(extracted)
-        offsets.append(
-            DewatermarkOffsetModel(pageIndex=idx, dx=dx, dy=dy, score=round(score, 4))
+def _solve_from_occurrences(
+    pages: Sequence[np.ndarray],
+    occurrences: Sequence[_PageOccurrence],
+    bbox: DewatermarkRoiModel,
+    options: DewatermarkEstimateOptions,
+) -> tuple[list[np.ndarray], list[_PageOccurrence], np.ndarray, np.ndarray, float]:
+    crops, kept = _occurrence_crops(pages, occurrences, bbox)
+    if len(crops) < MIN_SAMPLE_COUNT:
+        raise DewatermarkNoWatermarkFoundError(
+            "Fewer than 2 watermark occurrences matched the selected region. "
+            "Mark the watermark on more pages or lower the minimum match score."
         )
-
-    if len(aligned_rois) < MIN_SAMPLE_COUNT:
-        raise DewatermarkError(
-            "Fewer than 2 sample pages overlapped the selected watermark region."
-        )
-
     alpha, color_weighted, confidence = _solve_alpha_matte(
-        aligned_rois,
+        crops,
         max_alpha=options.maxAlpha,
         neutral_color=options.neutralColor,
     )
+    return crops, kept, alpha, color_weighted, confidence
 
+
+def estimate_dewatermark_template(
+    pages: Sequence[RGBImage],
+    options: DewatermarkEstimateOptions,
+) -> DewatermarkEstimateOutcome:
+    validated_pages = _validated_samples(pages, options)
+    automatic = options.alignment == "auto" and not options.boxes and options.roi is None
+    if options.alignment == "auto":
+        options = _automatic_estimate_options(validated_pages, options)
+    reference = _resolve_reference(validated_pages, options)
+    ref_index, bbox = reference
+    _check_matte_budget(bbox, MIN_SAMPLE_COUNT)
+    ref_crop = _crop_at(validated_pages[ref_index], bbox.x, bbox.y, bbox)
+    if ref_crop is None:
+        raise DewatermarkError("Selected region lies outside the reference image bounds.")
+
+    initial_template = template_from_crops([ref_crop])
+    if initial_template.is_flat:
+        raise DewatermarkNoWatermarkFoundError(
+            "The selected region has no visible watermark structure. "
+            "Draw the box tightly around a watermark."
+        )
+    first_pass = _collect_occurrences(
+        validated_pages, reference, options, initial_template, refined=False
+    )
+    crops, kept, alpha, color_weighted, confidence = _solve_from_occurrences(
+        validated_pages, first_pass.found, bbox, options
+    )
+    match = _match_from_matte(crops, alpha)
+    occurrence_set = first_pass
+    if not match.is_flat:
+        occurrence_set = _collect_occurrences(
+            validated_pages, reference, options, match, refined=True
+        )
+    if _same_occurrences(occurrence_set.found, kept):
+        kept = occurrence_set.found
+    else:
+        crops, kept, alpha, color_weighted, confidence = _solve_from_occurrences(
+            validated_pages, occurrence_set.found, bbox, options
+        )
+        match = _match_from_matte(crops, alpha)
+
+    detail_mask = repeated_detail_mask(crops)
+    if detail_mask is not None and np.mean(detail_mask) > 0.04:
+        support = cv2.dilate(detail_mask.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+        alpha[~support] = 0.0
+        color_weighted[~support] = 0.0
+        match = _match_from_matte(crops, alpha)
     active = alpha > 0.02
     active_count = int(active.sum())
     if active_count < 8:
@@ -596,32 +900,36 @@ def estimate_dewatermark_template(
             "Check the selection box or provide more pages with varied backgrounds."
         )
 
-    coverage_ratio = float(active_count / max(alpha.size, 1))
-    mean_alpha = float(alpha[active].mean())
-    max_alpha = float(alpha[active].max())
+    if automatic and np.median(alpha[active]) >= 0.95 * options.maxAlpha:
+        raise DewatermarkNoWatermarkFoundError(
+            "Repeated content appears opaque. Select the watermark manually to avoid editing page artwork."
+        )
+
+    warnings: list[str] = []
+    if len(crops) < RECOMMENDED_MIN_SAMPLES:
+        warnings.append("low_sample_count")
+    used_pages = {item.page_index for item in kept}
+    skipped_pages = sorted(
+        {index for index in occurrence_set.skipped if index not in used_pages}
+    )
+    if skipped_pages:
+        warnings.append("pages_skipped")
+
+    raise_if_cancelled()
     alpha_url, color_url = _build_previews(alpha, color_weighted)
-
-    roi_gxs: list[np.ndarray] = []
-    roi_gys: list[np.ndarray] = []
-    for roi in aligned_rois:
-        gx, gy = _compute_clipped_gradients(roi)
-        roi_gxs.append(gx)
-        roi_gys.append(gy)
-    template_gx = np.median(np.stack(roi_gxs, axis=0), axis=0).astype(np.float32)
-    template_gy = np.median(np.stack(roi_gys, axis=0), axis=0).astype(np.float32)
-
     raise_if_cancelled()
     template = DewatermarkTemplate(
         template_id=uuid.uuid4().hex,
         bbox=bbox,
-        reference_width=ref_w,
-        reference_height=ref_h,
+        reference_width=int(validated_pages[ref_index].shape[1]),
+        reference_height=int(validated_pages[ref_index].shape[0]),
         alpha=alpha,
         color_weighted=color_weighted,
-        ref_gx=template_gx,
-        ref_gy=template_gy,
+        ref_gx=match.gx,
+        ref_gy=match.gy,
         max_alpha_cap=options.maxAlpha,
         created_at=time.monotonic(),
+        detail_mask=detail_mask,
     )
     if template.nbytes > MAX_CACHE_BYTES:
         raise DewatermarkError(
@@ -631,16 +939,164 @@ def estimate_dewatermark_template(
 
     return DewatermarkEstimateOutcome(
         template=template,
-        sample_count=len(aligned_rois),
-        coverage_ratio=round(coverage_ratio, 4),
-        mean_alpha=round(mean_alpha, 4),
-        max_alpha=round(max_alpha, 4),
+        sample_count=len(crops),
+        coverage_ratio=round(float(active_count / max(alpha.size, 1)), 4),
+        mean_alpha=round(float(alpha[active].mean()), 4),
+        max_alpha=round(float(alpha[active].max()), 4),
         confidence=round(confidence, 4),
         alpha_preview_data_url=alpha_url,
         color_preview_data_url=color_url,
-        offsets=offsets,
+        offsets=[
+            DewatermarkOffsetModel(
+                pageIndex=item.page_index,
+                dx=item.occurrence.x - bbox.x,
+                dy=item.occurrence.y - bbox.y,
+                score=round(item.occurrence.score, 4),
+            )
+            for item in kept
+        ],
+        skipped_pages=skipped_pages,
         warnings=warnings,
     )
+
+
+def _match_from_matte(crops: Sequence[np.ndarray], alpha: np.ndarray) -> MatchTemplate:
+    match = template_from_crops(crops)
+    outside = cv2.dilate((alpha > 0.02).astype(np.uint8), np.ones((3, 3), np.uint8)) == 0
+    match.gx[outside] = 0
+    match.gy[outside] = 0
+    return match
+
+
+def _locate_for_apply(
+    page: np.ndarray,
+    template: DewatermarkTemplate,
+    options: DewatermarkApplyOptions,
+) -> list[Occurrence]:
+    match = template.match
+    anchored: list[Occurrence] = []
+    for anchor in options.anchors:
+        raise_if_cancelled()
+        clamped = _clamp_roi(anchor, page.shape[1], page.shape[0])
+        snapped = snap_anchor(page, match, clamped)
+        if snapped is not None and snapped.score >= options.minMatchScore:
+            anchored.append(snapped)
+    if options.alignment == "manual":
+        return merge_occurrences(anchored, [], width=match.width, height=match.height)
+    max_count = MAX_OCCURRENCES_PER_PAGE if options.alignment in ("vertical", "anywhere") else 1
+    searched = _search_page(
+        page,
+        match,
+        template.bbox,
+        options,
+        min_score=options.minMatchScore,
+        max_count=max_count,
+        offset_x=options.offsetX,
+        offset_y=options.offsetY,
+    )
+    return merge_occurrences(anchored, searched, width=match.width, height=match.height)
+
+
+def _verify_physical_inversion(
+    patch: np.ndarray,
+    restored: np.ndarray,
+    template: DewatermarkTemplate,
+    active_mask: np.ndarray,
+    score: float,
+) -> bool:
+    if score >= 0.55:
+        return True
+    ax = cv2.Sobel(template.alpha, cv2.CV_32F, 1, 0, ksize=3)
+    ay = cv2.Sobel(template.alpha, cv2.CV_32F, 0, 1, ksize=3)
+    band = cv2.dilate((np.hypot(ax, ay) > 0.06).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    if int(band.sum()) < 16:
+        band = active_mask
+    t_norm2 = float((template.ref_gx[band] ** 2 + template.ref_gy[band] ** 2).sum())
+    if t_norm2 <= 1e-6:
+        return True
+    pgx, pgy = clipped_gradients(patch)
+    igx, igy = clipped_gradients(restored)
+    proj_before = float(
+        (pgx[band] * template.ref_gx[band] + pgy[band] * template.ref_gy[band]).sum()
+    ) / t_norm2
+    proj_after = float(
+        (igx[band] * template.ref_gx[band] + igy[band] * template.ref_gy[band]).sum()
+    ) / t_norm2
+    abs_drop = abs(proj_before) - abs(proj_after)
+    return proj_before > 0.04 and abs_drop > 0.01
+
+
+def _restore_occurrence(
+    out: np.ndarray,
+    template: DewatermarkTemplate,
+    occurrence: Occurrence,
+    options: DewatermarkApplyOptions,
+) -> bool:
+    height, width = template.alpha.shape
+    view = out[max(0, occurrence.y) : occurrence.y + height, max(0, occurrence.x) : occurrence.x + width]
+    if view.shape[:2] != (height, width):
+        top, left = max(0, -occurrence.y), max(0, -occurrence.x)
+        height, width = view.shape[:2]
+        visible = np.s_[top : top + height, left : left + width]
+        template = replace(
+            template,
+            alpha=template.alpha[visible],
+            color_weighted=template.color_weighted[visible],
+            ref_gx=template.ref_gx[visible],
+            ref_gy=template.ref_gy[visible],
+            detail_mask=template.detail_mask[visible] if template.detail_mask is not None else None,
+        )
+    active_mask = (template.alpha > 0) & (template.alpha >= options.alphaThreshold)
+    if not np.any(active_mask):
+        return False
+
+    eff_cap = min(0.92, max(template.max_alpha_cap, OPAQUE_FILL_ALPHA))
+    eff_alpha = np.where(
+        active_mask,
+        np.clip(template.alpha * options.strength, 0.0, eff_cap),
+        0.0,
+    ).astype(np.float32)
+    eff_scale = np.where(
+        template.alpha > 1e-6,
+        eff_alpha / np.maximum(template.alpha, 1e-6),
+        0.0,
+    ).astype(np.float32)
+    eff_color = np.where(
+        active_mask[..., None],
+        np.clip(template.color_weighted * eff_scale[..., None], 0.0, eff_alpha[..., None]),
+        0.0,
+    ).astype(np.float32)
+
+    patch = to_float_rgb(view)
+    denom = np.maximum(1.0 - eff_alpha[..., None], 1.0 - eff_cap)
+    restored = np.clip((patch - eff_color) / denom, 0.0, 1.0).astype(np.float32)
+
+    if not _verify_physical_inversion(
+        patch, restored, template, active_mask, occurrence.score
+    ):
+        return False
+
+    if options.dehalo > 0.0:
+        details = template.detail_mask if options.alphaThreshold <= 0.03 else None
+        active_mask = refine_dehalo(patch, restored, active_mask, details, options.dehalo, options.strength)
+
+    restored_u8 = np.clip(np.round(restored * 255.0), 0, 255).astype(np.uint8)
+    fill_threshold = max(0.70, min(OPAQUE_FILL_ALPHA, template.max_alpha_cap - 0.02))
+    opaque = active_mask & (eff_alpha >= fill_threshold)
+    if options.fillOpaque and np.any(opaque):
+        fill_mask = cv2.dilate(opaque.astype(np.uint8), np.ones((3, 3), np.uint8)) * 255
+        restored_u8 = cv2.inpaint(restored_u8, fill_mask, 3, cv2.INPAINT_TELEA)
+        active_mask = active_mask | (fill_mask > 0)
+    if occurrence.anchor is not None:
+        anchor = occurrence.anchor
+        rows, cols = np.ogrid[:height, :width]
+        left, top = anchor.x - occurrence.x, anchor.y - occurrence.y
+        active_mask &= (rows >= top) & (rows < top + anchor.height)
+        active_mask &= (cols >= left) & (cols < left + anchor.width)
+    if np.array_equal(view[active_mask], restored_u8[active_mask]):
+        return False
+    view[active_mask] = restored_u8[active_mask]
+    return True
 
 
 def apply_dewatermark_template(
@@ -653,102 +1109,38 @@ def apply_dewatermark_template(
     if options.strength <= 0.0:
         return DewatermarkApplyOutcome(
             image_rgb=out,
+            status="skipped",
+            matches=0,
             offset_x=options.offsetX,
             offset_y=options.offsetY,
-            match_score=1.0,
+            match_score=0.0,
         )
 
     raise_if_cancelled()
-    ih, iw = out.shape[:2]
-
-    dx = options.offsetX
-    dy = options.offsetY
-    match_score = 1.0
-    if options.autoAlign:
-        auto_dx, auto_dy, match_score = _match_shift(
-            template.ref_gx,
-            template.ref_gy,
-            out,
-            template.bbox,
-            options.searchRadius,
-        )
-        dx += auto_dx
-        dy += auto_dy
-
-    dst_x1 = template.bbox.x + dx
-    dst_y1 = template.bbox.y + dy
-    dst_x2 = dst_x1 + template.bbox.width
-    dst_y2 = dst_y1 + template.bbox.height
-
-    clip_x1 = max(0, dst_x1)
-    clip_y1 = max(0, dst_y1)
-    clip_x2 = min(iw, dst_x2)
-    clip_y2 = min(ih, dst_y2)
-    if clip_x2 <= clip_x1 or clip_y2 <= clip_y1:
-        return DewatermarkApplyOutcome(
-            image_rgb=out,
-            offset_x=dx,
-            offset_y=dy,
-            match_score=round(match_score, 4),
-        )
-
-    src_x1 = clip_x1 - dst_x1
-    src_y1 = clip_y1 - dst_y1
-    src_x2 = src_x1 + (clip_x2 - clip_x1)
-    src_y2 = src_y1 + (clip_y2 - clip_y1)
-
-    alpha_slice = template.alpha[src_y1:src_y2, src_x1:src_x2]
-    color_slice = template.color_weighted[src_y1:src_y2, src_x1:src_x2]
-
-    active_mask = alpha_slice >= options.alphaThreshold
-    if not np.any(active_mask):
-        return DewatermarkApplyOutcome(
-            image_rgb=out,
-            offset_x=dx,
-            offset_y=dy,
-            match_score=round(match_score, 4),
-        )
-
-    eff_cap = min(0.92, max(template.max_alpha_cap, 0.85))
-    eff_alpha = np.where(
-        active_mask,
-        np.clip(alpha_slice * options.strength, 0.0, eff_cap),
-        0.0,
-    ).astype(np.float32)
-    eff_scale = np.where(
-        alpha_slice > 1e-6,
-        eff_alpha / np.maximum(alpha_slice, 1e-6),
-        0.0,
-    ).astype(np.float32)
-    eff_color = np.where(
-        active_mask[..., None],
-        np.clip(color_slice * eff_scale[..., None], 0.0, eff_alpha[..., None]),
-        0.0,
-    ).astype(np.float32)
-
-    patch = _to_float_rgb(out[clip_y1:clip_y2, clip_x1:clip_x2])
-    denom = np.maximum(1.0 - eff_alpha[..., None], 1.0 - eff_cap)
-    restored = np.clip((patch - eff_color) / denom, 0.0, 1.0)
-
-    if options.dehalo > 0.0:
+    occurrences = _locate_for_apply(out, template, options)
+    restored: list[Occurrence] = []
+    for item in occurrences:
         raise_if_cancelled()
-        restored_u8 = np.clip(np.round(restored * 255.0), 0, 255).astype(np.uint8)
-        smooth_u8 = cv2.bilateralFilter(restored_u8, 5, 22, 22)
-        smooth = smooth_u8.astype(np.float32) / 255.0
-        ax = cv2.Sobel(eff_alpha, cv2.CV_32F, 1, 0, ksize=3)
-        ay = cv2.Sobel(eff_alpha, cv2.CV_32F, 0, 1, ksize=3)
-        edge_weight = np.clip(np.hypot(ax, ay) * 2.5, 0.0, 1.0) * options.dehalo
-        restored = restored * (1.0 - edge_weight[..., None]) + smooth * edge_weight[..., None]
+        if _restore_occurrence(out, template, item, options):
+            restored.append(item)
+    if not restored:
+        return DewatermarkApplyOutcome(
+            image_rgb=out,
+            status="skipped" if options.alignment == "manual" and not options.anchors else "no_match",
+            matches=0,
+            offset_x=options.offsetX,
+            offset_y=options.offsetY,
+            match_score=round(max((item.score for item in occurrences), default=0.0), 4),
+        )
 
-    restored_u8 = np.clip(np.round(restored * 255.0), 0, 255).astype(np.uint8)
-    target_view = out[clip_y1:clip_y2, clip_x1:clip_x2]
-    target_view[active_mask] = restored_u8[active_mask]
-
+    best = max(restored, key=lambda item: item.score)
     return DewatermarkApplyOutcome(
         image_rgb=out,
-        offset_x=dx,
-        offset_y=dy,
-        match_score=round(match_score, 4),
+        status="cleaned",
+        matches=len(restored),
+        offset_x=best.x - template.bbox.x,
+        offset_y=best.y - template.bbox.y,
+        match_score=round(best.score, 4),
     )
 
 

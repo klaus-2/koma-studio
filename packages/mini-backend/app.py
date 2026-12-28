@@ -243,6 +243,8 @@ def create_app(settings: LocalApiSettings) -> FastAPI:
             "X-Dewatermark-Offset-X",
             "X-Dewatermark-Offset-Y",
             "X-Dewatermark-Match-Score",
+            "X-Dewatermark-Status",
+            "X-Dewatermark-Matches",
         ],
     )
     app.add_middleware(IpcGzipMiddleware)
