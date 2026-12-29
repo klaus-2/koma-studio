@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,34 +15,13 @@ from core.cancellation import raise_if_cancelled
 from core.device import DeviceInfo, get_device_info
 from models.errors import InferenceError, MissingDependencyError, ModelNotInstalledError
 from models.execution import InferenceBusyError
+from models.image_edit.qwen_runtime import find_sd_cli, runtime_environment
 from models.image_edit.registry import LOCAL_IMAGE_EDIT_SPECS, QWEN_TURBO_ID
-from models.image_edit.sdcpp_server import managed_sd_server_dir
 from models.image_edit.storage import local_image_edit_runtime_ready, resolve_local_image_edit_model_dir
 
 _TIMEOUT_SECONDS: Final = 2 * 60 * 60
 _TURBO_SIGMAS: Final = "1.0,0.978453,0.95418,0.926626,0.89508,0.845148,0.704534,0.414568,0.0"
 _EDIT_LOCK = threading.Lock()
-_RUNTIME_ENV: Final = frozenset({
-    "PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "LOCALAPPDATA",
-    "LANG", "LC_ALL", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "CUDA_PATH", "CUDA_VISIBLE_DEVICES",
-    "HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "GGML_VK_VISIBLE_DEVICES", "VK_ICD_FILENAMES",
-    "XDG_RUNTIME_DIR", "XDG_CACHE_HOME", "OMP_NUM_THREADS",
-})
-
-
-def find_sd_cli() -> Path | None:
-    explicit = os.environ.get("KOMA_SD_CLI_BIN", "").strip()
-    if explicit:
-        path = Path(explicit).expanduser()
-        return path.resolve() if path.is_file() else None
-    name = "sd-cli.exe" if sys.platform == "win32" else "sd-cli"
-    server = os.environ.get("KOMA_SD_SERVER_BIN", "").strip()
-    directory = Path(server).expanduser().parent if server else managed_sd_server_dir()
-    sibling = directory / name
-    if sibling.is_file():
-        return sibling.resolve()
-    found = shutil.which(name)
-    return Path(found).resolve() if found else None
 
 
 def _run_cli(arguments: list[str], directory: Path) -> None:
@@ -51,7 +29,7 @@ def _run_cli(arguments: list[str], directory: Path) -> None:
     with subprocess.Popen(
         arguments,
         cwd=directory,
-        env={key: value for key, value in os.environ.items() if key.upper() in _RUNTIME_ENV},
+        env=runtime_environment(Path(arguments[0])),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

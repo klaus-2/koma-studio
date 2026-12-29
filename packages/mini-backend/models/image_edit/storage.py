@@ -10,7 +10,9 @@ from core.hf_download import (
     report_bridge_file,
 )
 from core.models_store import model_is_installed, resolve_model_dir
+from models.image_edit.qwen_runtime import ensure_qwen_runtime
 from models.image_edit.registry import (
+    QWEN_TURBO_ID,
     LocalImageEditModelSpec,
     get_local_image_edit_spec,
 )
@@ -83,7 +85,8 @@ def ensure_local_image_edit_model_installed(model_id: str) -> dict[str, Any]:
         )
 
     total_bytes = manifest_declared_total(spec.key)
-    if total_bytes is not None:
+    runtime_files = ensure_qwen_runtime(total_bytes or 0, len(required_paths)) if spec.key == QWEN_TURBO_ID else 0
+    if total_bytes is not None and not runtime_files:
         bridge = progress_bridge_var.get()
         if bridge is not None:
             bridge.declare_total(total_bytes)
@@ -95,7 +98,7 @@ def ensure_local_image_edit_model_installed(model_id: str) -> dict[str, Any]:
         for group in spec.assets
         for repo_rel_path in group.files
     ]
-    total_files = len(all_entries)
+    total_files = len(all_entries) + runtime_files
 
     for index, (group, repo_rel_path) in enumerate(all_entries):
         target_rel_path = group.target_for(repo_rel_path)
@@ -105,7 +108,7 @@ def ensure_local_image_edit_model_installed(model_id: str) -> dict[str, Any]:
         target_path = model_dir / target_rel_path
         target_path.parent.mkdir(parents=True, exist_ok=True)
 
-        report_bridge_file(target_rel_path, index, total_files)
+        report_bridge_file(target_rel_path, index + runtime_files, total_files)
         logger.debug(
             "Ensuring local image-edit asset %s/%s -> %s",
             group.hf_repo,
