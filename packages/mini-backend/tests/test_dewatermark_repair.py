@@ -8,6 +8,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 from fastapi import FastAPI
@@ -127,6 +128,31 @@ def test_qwen_cli_schedule_cpu_limits_and_cleanup(tmp_path: Path, monkeypatch: p
     assert not folders[0].exists()
     with qwen_turbo._EDIT_LOCK, pytest.raises(InferenceBusyError):
         qwen_turbo.edit_qwen_turbo(inputs, "erase logo")
+
+
+@pytest.mark.parametrize("size", [(576, 357), (357, 576), (1000, 601), (1513, 2001), (320, 224)])
+def test_qwen_matches_sd_cli_reference_grid_and_returns_original_size(
+    size: tuple[int, int], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _model_fixture(tmp_path, monkeypatch)
+    binary = tmp_path / "sd-cli"
+    binary.write_bytes(b"stub")
+    monkeypatch.setenv("KOMA_SD_CLI_BIN", str(binary))
+    source = Image.new("RGB", size, (32, 54, 72))
+
+    def run(arguments: list[str], folder: Path) -> None:
+        width = int(arguments[arguments.index("-W") + 1])
+        height = int(arguments[arguments.index("-H") + 1])
+        assert width % 32 == height % 32 == 0
+        assert 64 <= min(width, height) <= max(width, height) <= 1024
+        with Image.open(folder / "reference.png") as reference:
+            assert reference.width * height == reference.height * width
+        Image.new("RGB", (width, height), (67, 70, 92)).save(folder / "output.png")
+
+    monkeypatch.setattr(qwen_turbo, "_run_cli", run)
+    result = qwen_turbo.edit_qwen_turbo(source, "Remove the watermark", prefer_cpu=True)
+    assert result.size == size
+    assert result.getpixel((0, 0)) == (67, 70, 92)
 
 
 def test_qwen_cancel_stops_process_and_waits_for_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -280,6 +306,55 @@ def test_manual_repair_handles_local_failures(monkeypatch: pytest.MonkeyPatch, e
         )
     assert response.status_code == code
     assert response.headers["content-type"] == "application/json"
+
+
+@pytest.mark.parametrize("vertical", [False, True])
+@pytest.mark.parametrize("inverted", [False, True])
+def test_qwen_keeps_crossing_dialogue_even_if_the_edit_erases_it(
+    monkeypatch: pytest.MonkeyPatch, vertical: bool, inverted: bool,
+) -> None:
+    original = np.full((180, 400, 3), 255, np.uint8)
+    cv2.putText(original, "READ THIS LINE", (23, 112), cv2.FONT_HERSHEY_DUPLEX, 0.82, (18, 18, 18), 2, cv2.LINE_AA)
+    cv2.rectangle(original, (141, 56), (265, 73), (198, 79, 205), -1)
+    if inverted:
+        original = 255 - original
+    box = DewatermarkRoiModel(x=130, y=44, width=171, height=77)
+    if vertical:
+        original = np.ascontiguousarray(original.transpose(1, 0, 2))
+        box = DewatermarkRoiModel(x=44, y=130, width=77, height=171)
+    blank = 0 if inverted else 255
+
+    def erase(image: Image.Image, prompt: str, *, seed: int) -> Image.Image:
+        assert ("black speech bubble" if inverted else "white speech bubble") in prompt
+        return Image.new("RGB", image.size, (blank, blank, blank))
+
+    monkeypatch.setattr(dewatermark_repair, "edit_qwen_turbo", erase)
+    output = dewatermark_repair.repair_with_qwen(original, [box])
+    result = np.asarray(Image.open(io.BytesIO(output)))
+    letters = original[:, :, 0] == (237 if inverted else 18)
+    assert np.array_equal(result[letters], original[letters])
+    assert (result[60, 172] if not vertical else result[172, 60]).tolist() == [blank] * 3
+
+
+def test_qwen_rejects_new_artwork_inside_a_light_dialogue_area(monkeypatch: pytest.MonkeyPatch) -> None:
+    page = np.full((180, 400, 3), 255, np.uint8)
+    cv2.putText(page, "READ THIS LINE", (23, 112), cv2.FONT_HERSHEY_DUPLEX, 0.82, (18, 18, 18), 2, cv2.LINE_AA)
+    cv2.rectangle(page, (141, 56), (265, 73), (198, 79, 205), -1)
+    boxes = [dict(x=130, y=44, width=171, height=77)]
+
+    def draw_over_dialogue(image: Image.Image, prompt: str, *, seed: int) -> Image.Image:
+        changed = np.array(image)
+        cv2.circle(changed, (200, 80), 32, (47, 51, 85), -1)
+        return Image.fromarray(changed)
+
+    monkeypatch.setattr(dewatermark_repair, "edit_qwen_turbo", draw_over_dialogue)
+    with _client() as client:
+        response = client.post(
+            "/dewatermark/repair", files={"file": ("bubble.png", _png(page), "image/png")},
+            data={"boxes": json.dumps(boxes)},
+        )
+    assert response.status_code == 400
+    assert "text area" in response.json()["detail"]
 
 
 def test_manual_repair_refuses_empty_invalid_or_outside_rectangles(monkeypatch: pytest.MonkeyPatch) -> None:

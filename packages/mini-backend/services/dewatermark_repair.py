@@ -22,7 +22,17 @@ def _context(original: Image.Image, bounds: tuple[int, int, int, int]) -> tuple[
     return start_x, start_y, min(original.width, start_x + side), min(original.height, start_y + side)
 
 
-def _prompt(bounds: tuple[int, int, int, int], window: tuple[int, int, int, int]) -> str:
+def _prompt(
+    bounds: tuple[int, int, int, int], window: tuple[int, int, int, int], background: int | None,
+) -> str:
+    if background is not None:
+        color = "white" if background == 255 else "black"
+        return (
+            f"Erase the colored watermark logo, its lettering, website banner and border from the {color} speech bubble. "
+            "Keep the original text and the bubble outline exactly as they are. "
+            f"The cleared area must be blank {color} like the surrounding paper. "
+            "Do not add drawings, objects, people or letters."
+        )
     center = ((bounds[1] + bounds[3]) / 2 - window[1]) / (window[3] - window[1])
     location = "upper part" if center < 1 / 3 else "lower part" if center > 2 / 3 else "center"
     return (
@@ -32,6 +42,77 @@ def _prompt(bounds: tuple[int, int, int, int], window: tuple[int, int, int, int]
         "colors, panel edges and background. Keep all original dialogue, speech bubbles and sound effects "
         "intact. Do not crop, reframe or restyle the image."
     )
+
+
+def _line_ink(gray: np.ndarray, selection: np.ndarray) -> np.ndarray:
+    core = (gray <= 100).astype(np.uint8)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(core)
+    candidates = (
+        (stats[:, cv2.CC_STAT_AREA] >= 5)
+        & (stats[:, cv2.CC_STAT_WIDTH] <= 88)
+        & (stats[:, cv2.CC_STAT_HEIGHT] <= 88)
+    )
+    candidates[0] = False
+    if np.count_nonzero(candidates) < 4:
+        return np.zeros_like(selection)
+    strokes = candidates[labels].astype(np.uint8)
+    line_mask = cv2.dilate(strokes, np.ones((5, 23), np.uint8))
+    _, _, bounds, _ = cv2.connectedComponentsWithStats(line_mask)
+    keep = np.zeros_like(selection)
+    heights = bounds[:, cv2.CC_STAT_HEIGHT]
+    rows = (heights >= 11) & (heights <= 96) & (bounds[:, cv2.CC_STAT_WIDTH] >= 2.8 * heights)
+    rows[0] = False
+    for left, top, width, height, _ in bounds[rows]:
+        area = np.s_[top : top + height, left : left + width]
+        selected = selection[area]
+        if not selected.any():
+            continue
+        ink = strokes[area] > 0
+        if (ink & selected).sum() < 8 or (ink & ~selected).sum() < 18:
+            continue
+        if not 0.04 < ink.mean() < 0.40 or (gray[area] >= 194).mean() < 0.5:
+            continue
+        if np.unique(labels[area][ink]).size < 4:
+            continue
+        outline = cv2.dilate((gray[area] < 145).astype(np.uint8), np.ones((3, 3), np.uint8))
+        keep[area] |= (outline > 0) & (gray[area] < 212)
+    return keep
+
+
+def _protect_ink(crop: Image.Image, mask: Image.Image) -> Image.Image:
+    gray = np.asarray(crop.convert("L"))
+    selection = np.asarray(mask) > 0
+    ink = np.zeros_like(selection)
+    for layer in (gray, 255 - gray):
+        raise_if_cancelled()
+        ink |= _line_ink(layer, selection)
+        ink |= _line_ink(layer.T, selection.T).T
+    return Image.fromarray((selection & ~ink).astype(np.uint8) * 255)
+
+
+def _dialogue_background(crop: Image.Image, mask: Image.Image, writable: Image.Image) -> int | None:
+    selected = np.asarray(mask) > 0
+    if np.count_nonzero(selected & (np.asarray(writable) == 0)) < 20:
+        return None
+    pixels = np.asarray(crop)[selected]
+    if (pixels.min(axis=1) > 218).mean() > 0.45:
+        return 255
+    if (pixels.max(axis=1) < 37).mean() > 0.45:
+        return 0
+    return None
+
+
+def _check_dialogue_background(
+    crop: Image.Image, edited: Image.Image, writable: Image.Image, background: int,
+) -> None:
+    selected = np.asarray(writable) > 0
+    if not selected.any():
+        return
+    before = np.asarray(crop.convert("L"))[selected].astype(np.int16)
+    after = np.asarray(edited.convert("L"))[selected].astype(np.int16)
+    paper = np.abs(before - background) < 37
+    if paper.any() and (np.abs(after[paper] - background) > 85).mean() > 0.12:
+        raise DewatermarkError("Qwen changed the text area too much. Try a smaller box or use the watermark estimate.")
 
 
 def _blend_selection(original: Image.Image, edited: Image.Image, mask: Image.Image) -> Image.Image:
@@ -66,14 +147,19 @@ def repair_with_qwen(page: RGBImage, boxes: Sequence[DewatermarkRoiModel], *, se
     if max(crop_width, crop_height) > 3 * min(crop_width, crop_height) or crop_width * crop_height > 4_000_000:
         raise DewatermarkError("Select nearby watermark areas in the same panel for each Qwen edit.")
     crop = original.crop(window)
-    edited = edit_qwen_turbo(crop, _prompt(bounds, window), seed=seed)
-    raise_if_cancelled()
     mask = Image.new("L", crop.size)
     brush = ImageDraw.Draw(mask)
     for box in boxes:
         left, top = box.x - window[0], box.y - window[1]
         brush.rectangle((left, top, left + box.width - 1, top + box.height - 1), fill=255)
-    original.paste(_blend_selection(crop, edited, mask), window, mask)
+    writable = _protect_ink(crop, mask)
+    background = _dialogue_background(crop, mask, writable)
+    edited = edit_qwen_turbo(crop, _prompt(bounds, window, background), seed=seed)
+    raise_if_cancelled()
+    if background is not None:
+        _check_dialogue_background(crop, edited, writable, background)
+    blended = _blend_selection(crop, edited, mask)
+    original.paste(blended, window, writable)
     payload = BytesIO()
     original.save(payload, format="PNG")
     return payload.getvalue()

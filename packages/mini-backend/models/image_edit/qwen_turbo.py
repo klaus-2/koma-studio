@@ -88,12 +88,15 @@ def edit_qwen_turbo(
         use_cpu = prefer_cpu or profile == "cpu" or not device.has_gpu or (device.vram_gb or 0) < 12
         denoiser, encoder, vision, vae = (str(directory / path) for path in spec.required_local_paths())
         scale = min(1.0, spec.max_edge_px / max(image.size))
-        width, height = (max(64, (round(edge * scale) + 15) // 16 * 16) for edge in image.size)
+        width, height = (max(64, round(edge * scale / 32) * 32) for edge in image.size)
         threads = max(1, min(8, (os.cpu_count() or 2) // 2 - 1))
         with tempfile.TemporaryDirectory(prefix="koma-qwen-") as temp:
             folder = Path(temp)
             reference, output = folder / "reference.png", folder / "output.png"
-            image.save(reference, format="PNG")
+            aligned = image if image.width * height == image.height * width else image.resize(
+                (width, height), Image.Resampling.LANCZOS,
+            )
+            aligned.save(reference, format="PNG")
             arguments = [
                 str(binary),
                 "--diffusion-model", denoiser,
