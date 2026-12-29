@@ -78,7 +78,7 @@ jobs:
           const run = (cmd, args, { allowFail = false } = {}) => {
             const res = spawnSync(cmd, args, { encoding: "utf8" });
             if (res.status !== 0 && !allowFail) {
-              throw new Error(`${cmd} ${args.join(" ")} failed: ${res.stderr || res.stdout}`);
+              throw new Error(`${cmd} ${args.join(" ")} failed: ${res.error?.message || res.stderr || res.status}`);
             }
             return res;
           };
@@ -100,7 +100,10 @@ jobs:
           const isBeta = /-beta\.\d+$/.test(rawVersion);
           const mode = (process.env.INPUT_MODE || "auto").trim();
 
-          const releasesRes = run("gh", ["api", `repos/${process.env.GITHUB_REPOSITORY}/releases?per_page=30`]);
+          const releasesRes = run("gh", [
+            "api", `repos/${process.env.GITHUB_REPOSITORY}/releases?per_page=30`,
+            "--jq", "map({tag_name, draft, prerelease, assets: [.assets[] | {name, browser_download_url}]})",
+          ]);
           const releases = JSON.parse(releasesRes.stdout || "[]");
           const hasNativeInstaller = (r) =>
             Array.isArray(r.assets) &&
