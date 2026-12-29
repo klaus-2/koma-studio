@@ -405,6 +405,8 @@ export const settingsMessages: Readonly<Record<string, string>> = {
   "settings.integrations.mcp.description": "透過本機迴路位址上的 Streamable HTTP 向外部 AI 代理開放 KOMA 工具。",
   "settings.integrations.mcp.enableLabel": "啟用本機 MCP 伺服器",
   "settings.integrations.mcp.endpointLabel": "本機迴路端點",
+  "settings.integrations.mcp.loadError": "無法從本機後端載入 MCP 伺服器狀態。",
+  "settings.integrations.mcp.syncError": "無法在本機後端更新 MCP 伺服器狀態。",
   "settings.app.performance.desc": "本機 AI 模型使用的 CPU 執行緒數。",
   "settings.app.performance.preload.desc": "在應用程式閒置時預先載入壓縮檔的下一頁，讓進入檢視更即時。設為 0 即可關閉。",
   "settings.app.performance.preload.failed": "儲存預先載入設定失敗。",

@@ -405,6 +405,8 @@ export const settingsMessages: Readonly<Record<string, string>> = {
   "settings.integrations.mcp.description": "외부 AI 에이전트를 위해 루프백의 Streamable HTTP로 KOMA 도구를 노출합니다.",
   "settings.integrations.mcp.enableLabel": "로컬 MCP 서버 활성화",
   "settings.integrations.mcp.endpointLabel": "루프백 엔드포인트",
+  "settings.integrations.mcp.loadError": "로컬 백엔드에서 MCP 서버 상태를 불러올 수 없습니다.",
+  "settings.integrations.mcp.syncError": "로컬 백엔드에서 MCP 서버 상태를 업데이트할 수 없습니다.",
   "settings.app.performance.desc": "로컬 AI 모델이 사용하는 CPU 스레드 수입니다.",
   "settings.app.performance.preload.desc": "앱이 유휴 상태일 때 아카이브의 다음 페이지를 미리 불러와 즉시 열 수 있게 합니다. 0이면 꺼집니다.",
   "settings.app.performance.preload.failed": "미리 불러오기 설정을 저장하지 못했습니다.",

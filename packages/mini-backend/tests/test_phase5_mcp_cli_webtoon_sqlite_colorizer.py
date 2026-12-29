@@ -159,6 +159,148 @@ def test_mcp_security_and_nine_tools_contract() -> None:
     assert json.loads(undo_res.json()["result"]["content"][0]["text"])["undone"] is True
 
 
+def test_mcp_protocol_notifications_ping_and_config_auth() -> None:
+    client = _make_mcp_app(enabled=False, secret="sec")
+    bad_origin_cfg = client.get(
+        "/mcp/config",
+        headers={"Origin": "https://evil.example", "x-koma-local-session": "sec"},
+    )
+    assert bad_origin_cfg.status_code == 403
+
+    bad_session_cfg = client.get(
+        "/mcp/config",
+        headers={"Origin": "http://127.0.0.1:5173", "x-koma-local-session": "wrong"},
+    )
+    assert bad_session_cfg.status_code == 401
+
+    headers = {"Origin": "http://127.0.0.1:5173", "x-koma-local-session": "sec"}
+    cfg_get = client.get("/mcp/config", headers=headers)
+    assert cfg_get.status_code == 200
+    cfg_body = cfg_get.json()
+    assert cfg_body["enabled"] is False
+    assert set(cfg_body["unimplemented_tools"]) == {"koma_run_stage", "koma_export"}
+
+    cfg_post = client.post("/mcp/config", json={"enabled": True}, headers=headers)
+    assert cfg_post.status_code == 200
+    assert cfg_post.json() == {"enabled": True}
+
+    notif_res = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+        headers=headers,
+    )
+    assert notif_res.status_code == 202
+    assert notif_res.content == b""
+
+    ping_res = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 99, "method": "ping"},
+        headers=headers,
+    )
+    assert ping_res.status_code == 200
+    assert ping_res.json() == {"jsonrpc": "2.0", "id": 99, "result": {}}
+
+
+def test_mcp_unimplemented_stage_and_export_fail_closed() -> None:
+    client = _make_mcp_app(enabled=True, secret="sec")
+    headers = {"Origin": "http://127.0.0.1:5173", "x-koma-local-session": "sec"}
+    state = get_mcp_state()
+
+    stage_res = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "koma_run_stage",
+                "arguments": {"stage": "ingest", "urls": ["https://example.invalid/a.png"]},
+            },
+        },
+        headers=headers,
+    )
+    assert stage_res.status_code == 200
+    stage_result = stage_res.json()["result"]
+    assert stage_result["isError"] is True
+    stage_payload = json.loads(stage_result["content"][0]["text"])
+    assert stage_payload["code"] == "NOT_IMPLEMENTED"
+    assert "koma_run_stage" in stage_payload["error"]
+    assert len(state.jobs) == 0
+    assert len(state.pages) == 0
+
+    export_res = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {"name": "koma_export", "arguments": {"format": "json"}},
+        },
+        headers=headers,
+    )
+    assert export_res.status_code == 200
+    export_result = export_res.json()["result"]
+    assert export_result["isError"] is True
+    export_payload = json.loads(export_result["content"][0]["text"])
+    assert export_payload["code"] == "NOT_IMPLEMENTED"
+    assert "koma_export" in export_payload["error"]
+
+    unknown_job = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": {"name": "koma_job_status", "arguments": {"job_id": "job-missing"}},
+        },
+        headers=headers,
+    )
+    assert unknown_job.status_code == 200
+    assert unknown_job.json()["error"]["code"] == -32602
+
+
+def test_mcp_qa_report_uses_real_translation_qa_evaluators() -> None:
+    client = _make_mcp_app(enabled=True, secret="sec")
+    headers = {"Origin": "http://127.0.0.1:5173", "x-koma-local-session": "sec"}
+    state = get_mcp_state()
+    state.glossary["Sensei"] = "Master"
+    state.pages["p1"] = {
+        "width": 800,
+        "height": 1200,
+        "regions": [
+            {"id": "r1", "recognizedText": "Sensei goes?", "translatedText": "He leaves without title"},
+            {"id": "r2", "recognizedText": "大丈夫だよ", "translatedText": "Great great great"},
+            {"id": "r3", "recognizedText": "太郎さん", "translatedText": "Taro"},
+        ],
+    }
+    state.pages["p2"] = {
+        "width": 800,
+        "height": 1200,
+        "regions": [
+            {"id": "r4", "recognizedText": "太郎さん", "translatedText": "Taro"},
+            {"id": "r5", "recognizedText": "太郎さん", "translatedText": "Tarou"},
+        ],
+    }
+
+    qa_res = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 20,
+            "method": "tools/call",
+            "params": {"name": "koma_qa_report", "arguments": {"target_language": "en"}},
+        },
+        headers=headers,
+    )
+    assert qa_res.status_code == 200
+    qa_payload = json.loads(qa_res.json()["result"]["content"][0]["text"])
+    kinds = {issue["kind"] for issue in qa_payload["issues"]}
+    assert "PUNCTUATION_MISMATCH" in kinds
+    assert "glossary_missing" in kinds
+    assert "repeated_word" in kinds
+    assert "name_inconsistency" in kinds
+
+
 def test_cli_headless_exit_codes_and_json_labelplus(tmp_path: Path) -> None:
     assert run_cli(["--stages", "invalid_stage"]) == EXIT_INVALID_ARGS
     assert run_cli(["--input", str(tmp_path / "missing.png")]) == EXIT_INPUT_NOT_FOUND

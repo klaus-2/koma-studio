@@ -405,6 +405,8 @@ export const settingsMessages: Readonly<Record<string, string>> = {
   "settings.integrations.mcp.description": "Предоставляет инструменты KOMA по Streamable HTTP на loopback для внешних ИИ-агентов.",
   "settings.integrations.mcp.enableLabel": "Включить локальный MCP-сервер",
   "settings.integrations.mcp.endpointLabel": "Локальная конечная точка (loopback)",
+  "settings.integrations.mcp.loadError": "Не удалось загрузить состояние MCP-сервера с локального бэкенда.",
+  "settings.integrations.mcp.syncError": "Не удалось обновить состояние MCP-сервера на локальном бэкенде.",
   "settings.app.performance.desc": "Потоки CPU, используемые локальными ИИ-моделями.",
   "settings.app.performance.preload.desc": "Подготавливает следующие страницы архива во время простоя приложения для мгновенного открытия. 0 отключает функцию.",
   "settings.app.performance.preload.failed": "Не удалось сохранить настройки предзагрузки.",

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "test": "bun test tests/",
     "build": "bun build src/background.ts src/popup.ts src/content-overlay.ts --outdir dist --target browser"
   },
   "devDependencies": {
