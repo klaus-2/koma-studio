@@ -138,6 +138,34 @@ describe('useAioPipelineStore', () => {
     expect(state.aioManualProgressByImage).toEqual({});
   });
 
+  it('drops pipeline history only for the requested image ids', () => {
+    useAioPipelineStore.setState({
+      aioPipelineSnapshots: [
+        {
+          key: 'cleanImage',
+          label: 'clean',
+          detectionsByImage: { 'img-1': [], 'img-2': [] },
+          selectedRegionByImage: { 'img-1': null, 'img-2': null },
+          aioDownloads: [
+            { fileName: '1.png', blob: new Blob(['1']), sourceImageId: 'img-1' },
+            { fileName: '2.png', blob: new Blob(['2']), sourceImageId: 'img-2' },
+          ],
+        },
+      ],
+      aioImageSnapshotIndexById: { 'img-1': 0, 'img-2': 0 },
+      aioAutoProcessedImageById: { 'img-1': true, 'img-2': true },
+      aioAiBakedImageIds: { 'img-1': true, 'img-2': true },
+    });
+
+    useAioPipelineStore.getState().invalidateAioPipelineImages(new Set(['img-1']));
+
+    const state = useAioPipelineStore.getState();
+    expect(state.aioPipelineSnapshots[0]?.aioDownloads.map((entry) => entry.sourceImageId)).toEqual(['img-2']);
+    expect(state.aioImageSnapshotIndexById).toEqual({ 'img-2': 0 });
+    expect(state.aioAutoProcessedImageById).toEqual({ 'img-2': true });
+    expect(state.aioAiBakedImageIds).toEqual({ 'img-2': true });
+  });
+
   it('skips setter writes when Object.is matches previous value', () => {
     const before = useAioPipelineStore.getState().aioMaskDilation;
     let notified = false;

@@ -23,7 +23,7 @@ from core.device import (
 from models.engine_cache import lease_cached_engine
 from models.errors import GpuOutOfMemoryError, InferenceError
 from models.execution import run_inference
-from models.image_edit.registry import LocalImageEditModelSpec, get_local_image_edit_spec
+from models.image_edit.registry import QWEN_TURBO_ID, LocalImageEditModelSpec, get_local_image_edit_spec
 from models.image_edit.storage import (
     missing_local_image_edit_files,
     resolve_local_image_edit_model_dir,
@@ -41,7 +41,6 @@ _image_edit_cache_invalidate: Callable[[], None] | None = None
 
 
 def set_image_edit_cache_invalidate(invalidate: Callable[[], None]) -> None:
-    """Registered by the factory so engines never import it back."""
     global _image_edit_cache_invalidate
     _image_edit_cache_invalidate = invalidate
 
@@ -674,7 +673,6 @@ class LocalImageEditEngine:
         self._on_invalidate = on_invalidate
 
     def _invalidate_peer_caches(self) -> None:
-        """Clear the owning cache when inference fails or is cancelled."""
         callback = self._on_invalidate or _image_edit_cache_invalidate
         if callback is not None:
             callback()
@@ -815,6 +813,20 @@ class LocalImageEditEngine:
             source_language=source_language,
             target_language=target_language,
         )
+        if self.spec.key == QWEN_TURBO_ID:
+            from models.image_edit.qwen_turbo import edit_qwen_turbo
+
+            with lease_cached_engine(self):
+                result = edit_qwen_turbo(
+                    image,
+                    prompt,
+                    device_info=self._device_info,
+                    prefer_cpu=self._prefer_cpu,
+                    seed=model_config.seed if model_config and model_config.seed is not None else 42,
+                )
+            buffer = BytesIO()
+            result.save(buffer, format="PNG")
+            return buffer.getvalue()
         work_image, scaled_size, orig_size = _prepare_working_image(
             image,
             max_edge_px=self.spec.max_edge_px,

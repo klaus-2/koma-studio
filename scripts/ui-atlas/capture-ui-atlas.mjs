@@ -1,24 +1,4 @@
 #!/usr/bin/env node
-/**
- * KŌMA Studio UI Atlas Capture & Cropping Script
- *
- * Launches the real KŌMA Studio React interface in headless Playwright Chromium
- * (with mocked desktop bridge + sidecar HTTP responses — zero Python startup
- * required), navigates to every registered interface screen/modal/control in
- * `scripts/ui-atlas/shots.mjs`, highlights target controls when configured,
- * captures crisp cropped PNGs, and writes:
- *
- *   - apps/discord-support-bot/ui-atlas/images/<id>.png
- *   - apps/discord-support-bot/ui-atlas/manifest.json
- *   - apps/discord-support-bot/ui-atlas/UI_ATLAS.md
- *
- * Usage:
- *   bun run ui-atlas:capture
- *   bun run ui-atlas:capture -- --only=aio-sidebar-manage-models,model-manager-modal
- *   bun run ui-atlas:capture -- --category=models
- *   bun run ui-atlas:capture -- --list
- *   bun run ui-atlas:capture -- --check
- */
 
 import fs from "node:fs";
 import net from "node:net";
@@ -140,11 +120,6 @@ function normalizePadding(padding) {
   };
 }
 
-/**
- * Draws a crisp temporary KŌMA crimson highlight callout ring around the
- * target control(s) before taking a screenshot, then returns a cleanup fn.
- * Uses Playwright locators so pseudo-selectors like `:has-text(...)` work.
- */
 async function applyHighlight(page, selector, firstOnly = false) {
   if (!selector) return async () => {};
   const loc = page.locator(selector);
@@ -196,9 +171,6 @@ async function applyHighlight(page, selector, firstOnly = false) {
   };
 }
 
-/**
- * Computes the clipped viewport bounding box for a shot's crop specification.
- */
 async function computeClipRect(page, crop) {
   if (!crop || crop.mode === "viewport") {
     return null;
@@ -260,15 +232,8 @@ function clampClip(rect) {
   return { x, y, width, height };
 }
 
-/**
- * Uploads realistic sample manga pages into the left sidebar dropzone once so
- * canvas/sidebar/export controls are active and visually meaningful.
- */
 async function ensureSamplePagesLoaded(page) {
-  const existing = await page
-    .locator('[data-tour="dashboard-sidebar"] li img[alt="thumb"]')
-    .count();
-  if (existing > 0) return;
+  if (await page.evaluate(() => window.__komaE2E.imageCount() > 0)) return;
 
   const sampleCandidates = [
     path.join(repoRoot, "apps/tauri/e2e/fixtures/pages/page-1.png"),
@@ -289,11 +254,7 @@ async function ensureSamplePagesLoaded(page) {
     .first();
   if ((await fileInput.count()) > 0) {
     await fileInput.setInputFiles(sampleCandidates);
-    await page
-      .locator('[data-tour="dashboard-sidebar"] li img[alt="thumb"]')
-      .first()
-      .waitFor({ state: "visible", timeout: 10_000 })
-      .catch(() => undefined);
+    await page.waitForFunction(() => window.__komaE2E.imageCount() > 0, null, { timeout: 60_000 });
     await page.waitForTimeout(450);
   }
 }
@@ -415,7 +376,6 @@ async function main() {
 
   fs.mkdirSync(imagesDir, { recursive: true });
 
-  // Preserve existing shot dimensions/records if doing a partial `--only` run.
   let existingShotsById = new Map();
   if ((opts.only || opts.category) && fs.existsSync(manifestPath)) {
     try {
@@ -424,7 +384,7 @@ async function main() {
         existingShotsById.set(s.id, s);
       }
     } catch {
-      // ignore corrupt previous manifest
+      existingShotsById = new Map();
     }
   }
 
@@ -574,7 +534,8 @@ async function main() {
     });
 
     await page.goto(`${viteUrl}/e2e/index.html#/dashboard`, {
-      waitUntil: "domcontentloaded",
+      waitUntil: "commit",
+      timeout: 90_000,
     });
     const bootProgressTimer = setInterval(() => {
       console.log(`[ui-atlas] Loading UI modules... (${completedRequests} requests finished)`);
@@ -582,7 +543,6 @@ async function main() {
     try {
       await page.locator(".koma-dash").waitFor({ state: "attached", timeout: 240_000 });
       await page.waitForTimeout(1000);
-      // Dismiss any first-run onboarding modal if it auto-opened.
       const skipBtn = page.locator('[role="dialog"] button').filter({ hasText: /Skip Setup|Pular/i }).first();
       if ((await skipBtn.count()) > 0) {
         await skipBtn.click().catch(() => undefined);
@@ -619,7 +579,6 @@ async function main() {
     }
     await page.waitForTimeout(800);
 
-    // Dismiss any first-run onboarding modal if present.
     await page.keyboard.press("Escape");
     await page.waitForTimeout(250);
 
@@ -675,7 +634,6 @@ async function main() {
       }
     }
 
-    // Order manifest shots according to UI_SHOTS declaration order.
     const orderedShots = [];
     for (const shot of UI_SHOTS) {
       const record = capturedById.get(shot.id);

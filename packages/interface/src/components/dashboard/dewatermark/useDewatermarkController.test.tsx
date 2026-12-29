@@ -1,0 +1,819 @@
+import { act, renderHook } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const {
+  estimateDewatermarkMock,
+  applyDewatermarkMock,
+  deleteDewatermarkTemplateMock,
+  qwenMock,
+  composeBoxRepairMock,
+} = vi.hoisted(() => ({
+  estimateDewatermarkMock: vi.fn(),
+  applyDewatermarkMock: vi.fn(),
+  deleteDewatermarkTemplateMock: vi.fn(),
+  qwenMock: vi.fn(),
+  composeBoxRepairMock: vi.fn(),
+}));
+
+vi.mock('./dewatermarkRepair', () => ({ composeBoxRepair: composeBoxRepairMock }));
+
+vi.mock('./dewatermarkApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./dewatermarkApi')>();
+  return {
+    ...actual,
+    estimateDewatermark: estimateDewatermarkMock,
+    applyDewatermark: applyDewatermarkMock,
+    deleteDewatermarkTemplate: deleteDewatermarkTemplateMock,
+    repairDewatermarkWithQwen: qwenMock,
+  };
+});
+
+import { I18nProvider } from '@/i18n';
+import { setDesktopBridgeProvider } from '@/lib/desktop-bridge';
+import { useDashboardImageCollection } from '@/pages/dashboard/hooks/image-collection';
+import { useExportStore } from '@/pages/dashboard/stores/export-store';
+import { useImageCollectionStore } from '@/pages/dashboard/stores/image-collection-store';
+import { useCleanerStore } from '@/pages/dashboard/stores/cleaner-store';
+import { useManualToolsStore } from '@/pages/dashboard/stores/manual-tools-store';
+import { createDirectPageFile } from '@/utils/page-source';
+import type { LoadedImage } from '@/types/dashboard.types';
+import { useDewatermarkController } from './useDewatermarkController';
+import type { DewatermarkWorkspaceProps } from './dewatermarkTypes';
+
+const DEFAULT_FILTERS = {
+  brightness: 100,
+  contrast: 100,
+  saturation: 100,
+  sharpen: 0,
+  levels: { black: 0, white: 255, gamma: 1 },
+  grayscale: false,
+  inverted: false,
+};
+
+const makeLoadedImage = (id: string, name: string, url: string): LoadedImage => ({
+  id,
+  file: createDirectPageFile(new File(['img'], name, { type: 'image/png' })),
+  url,
+  thumbnailUrl: url,
+  width: 200,
+  height: 300,
+  rotation: 0,
+  filters: DEFAULT_FILTERS,
+});
+
+const ESTIMATE_RESPONSE = {
+  templateId: 'tpl-1',
+  bbox: { x: 10, y: 10, width: 80, height: 40 },
+  sampleCount: 2,
+  referenceWidth: 200,
+  referenceHeight: 300,
+  coverageRatio: 0.2,
+  meanAlpha: 0.35,
+  maxAlpha: 0.7,
+  confidence: 0.85,
+  alphaPreviewDataUrl: 'data:image/png;base64,AA==',
+  colorPreviewDataUrl: 'data:image/png;base64,AA==',
+  offsets: [
+    { pageIndex: 0, dx: 0, dy: 0, score: 1 },
+    { pageIndex: 1, dx: 0, dy: 0, score: 1 },
+  ],
+  skippedPages: [],
+  warnings: ['low_sample_count'],
+};
+
+const APPLY_OK = {
+  blob: new Blob(['clean'], { type: 'image/png' }),
+  status: 'cleaned' as const,
+  matches: 1,
+  offsetX: 0,
+  offsetY: 0,
+  matchScore: 0.95,
+};
+
+const wrapper = ({ children }: { children: ReactNode }) => <I18nProvider>{children}</I18nProvider>;
+
+let objectUrlCounter = 0;
+let createUrlSpy: ReturnType<typeof vi.spyOn>;
+let revokeUrlSpy: ReturnType<typeof vi.spyOn>;
+
+beforeAll(() => setDesktopBridgeProvider({ desktop: null }));
+
+beforeEach(() => {
+  objectUrlCounter = 0;
+  createUrlSpy = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+    objectUrlCounter += 1;
+    return `blob:test-${objectUrlCounter}`;
+  });
+  revokeUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  estimateDewatermarkMock.mockResolvedValue(ESTIMATE_RESPONSE);
+  applyDewatermarkMock.mockResolvedValue(APPLY_OK);
+  deleteDewatermarkTemplateMock.mockResolvedValue(undefined);
+});
+
+afterEach(() => {
+  createUrlSpy.mockRestore();
+  revokeUrlSpy.mockRestore();
+  estimateDewatermarkMock.mockReset();
+  applyDewatermarkMock.mockReset();
+  deleteDewatermarkTemplateMock.mockReset();
+  qwenMock.mockReset();
+  composeBoxRepairMock.mockReset();
+  useImageCollectionStore.getState().setImages([]);
+  useExportStore.getState().setDownloadItems([]);
+  useExportStore.getState().setLastActionScope(null);
+  useCleanerStore.getState().clearCleanerPerImageMaps();
+  useManualToolsStore.getState().setAioManualImageEditsByImage({});
+});
+
+describe('useDewatermarkController', () => {
+  it('never pairs a newly selected page with the previous page URL while loading', async () => {
+    const pages = [
+      makeLoadedImage('p1', 'strip.png', 'blob:strip'),
+      makeLoadedImage('p2', 'square.png', ''),
+    ];
+    const props: DewatermarkWorkspaceProps = {
+      images: pages,
+      outputType: 'png',
+      outputQuality: 0.9,
+      processing: false,
+      progress: 0,
+      setProcessing: vi.fn(),
+      setProgress: vi.fn(),
+      setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: vi.fn(() => true),
+      registerDownloads: vi.fn(),
+      recordProcessedPages: vi.fn(),
+      triggerBlobDownload: vi.fn(),
+    };
+    const { result } = renderHook(() => useDewatermarkController(props), { wrapper });
+    expect(result.current.activeImageUrl).toBe('blob:strip');
+    act(() => result.current.setActiveImageId('p2'));
+    expect(result.current.activeImageId).toBe('p2');
+    expect(result.current.activeImageUrl).toBeNull();
+    await vi.waitFor(() => expect(result.current.activeImageUrl).toBe('blob:test-1'));
+    act(() => result.current.setActiveImageId('p1'));
+    expect(result.current.activeImageUrl).toBe('blob:strip');
+    expect(revokeUrlSpy).toHaveBeenCalledWith('blob:test-1');
+  });
+
+  it('does not commit partial results or downloads when batch apply is cancelled mid-loop', async () => {
+    const pages = [
+      makeLoadedImage('p1', '01.png', 'blob:orig-1'),
+      makeLoadedImage('p2', '02.png', 'blob:orig-2'),
+    ];
+    const registerDownloads = vi.fn();
+    const recordProcessedPages = vi.fn();
+
+    let resolveSecond: (() => void) | null = null;
+    let callCount = 0;
+    applyDewatermarkMock.mockImplementation(
+      async (_page: unknown, _tid: unknown, _settings: unknown, _fmt: unknown, _q: unknown, signal?: AbortSignal) => {
+        callCount += 1;
+        if (callCount === 2) {
+          await new Promise<void>((resolve) => {
+            resolveSecond = resolve;
+            signal?.addEventListener('abort', () => resolve(), { once: true });
+          });
+        }
+        return {
+          blob: new Blob(['clean'], { type: 'image/png' }),
+          status: 'cleaned',
+          matches: 1,
+          offsetX: 0,
+          offsetY: 0,
+          matchScore: 1,
+        };
+      },
+    );
+
+    const props: DewatermarkWorkspaceProps = {
+      images: pages,
+      outputType: 'png',
+      outputQuality: 90,
+      processing: false,
+      progress: 0,
+      setProcessing: vi.fn(),
+      setProgress: vi.fn(),
+      setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: vi.fn(() => true),
+      registerDownloads,
+      recordProcessedPages,
+      triggerBlobDownload: vi.fn(),
+    };
+
+    const { result } = renderHook(() => useDewatermarkController(props), { wrapper });
+
+    await act(async () => {
+      await result.current.handleEstimate();
+    });
+
+    callCount = 0;
+    let batchPromise: Promise<void> = Promise.resolve();
+    act(() => {
+      batchPromise = result.current.handleApplyBatch();
+    });
+
+    await vi.waitFor(() => {
+      expect(callCount).toBe(2);
+    });
+
+    act(() => {
+      result.current.handleCancel();
+      resolveSecond?.();
+    });
+
+    await act(async () => {
+      await batchPromise;
+    });
+
+    expect(result.current.results).toHaveLength(0);
+    expect(registerDownloads).not.toHaveBeenCalled();
+    expect(recordProcessedPages).not.toHaveBeenCalled();
+  });
+
+  it('revokes replaced blob URLs and keeps the template on send to workspace', async () => {
+    const pages = [
+      makeLoadedImage('p1', '表紙.png', 'blob:orig-1'),
+      makeLoadedImage('p2', '裏表紙.png', 'blob:orig-2'),
+    ];
+    useImageCollectionStore.getState().setImages(pages);
+
+    const props: DewatermarkWorkspaceProps = {
+      images: pages,
+      outputType: 'png',
+      outputQuality: 90,
+      processing: false,
+      progress: 0,
+      setProcessing: vi.fn(),
+      setProgress: vi.fn(),
+      setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: vi.fn(() => true),
+      registerDownloads: vi.fn(),
+      recordProcessedPages: vi.fn(),
+      triggerBlobDownload: vi.fn(),
+    };
+
+    const { result } = renderHook(() => useDewatermarkController(props), { wrapper });
+
+    await act(async () => {
+      await result.current.handleEstimate();
+    });
+    await act(async () => {
+      await result.current.handleApplyBatch();
+    });
+
+    expect(result.current.results.map((entry) => entry.name)).toEqual([
+      'page-clean.png',
+      'page-clean-2.png',
+    ]);
+
+    act(() => {
+      result.current.handleSendToWorkspace();
+    });
+
+    expect(result.current.estimate?.templateId).toBe('tpl-1');
+    expect(deleteDewatermarkTemplateMock).not.toHaveBeenCalled();
+    expect(result.current.results).toHaveLength(0);
+    expect(revokeUrlSpy).toHaveBeenCalledWith('blob:orig-1');
+    expect(revokeUrlSpy).toHaveBeenCalledWith('blob:orig-2');
+    expect(useImageCollectionStore.getState().images.map((img) => img.file.name)).toEqual([
+      'page-clean.png',
+      'page-clean-2.png',
+    ]);
+  });
+
+  it('drops cleaner bases for replaced pages and keeps untouched pages', async () => {
+    const pages = [
+      makeLoadedImage('p1', '01.png', 'blob:orig-1'),
+      makeLoadedImage('p2', '02.png', 'blob:orig-2'),
+    ];
+    useImageCollectionStore.getState().setImages(pages);
+    useCleanerStore.getState().setCleanerProcessedBaseByImage({
+      p1: 'data:image/png;base64,old',
+      keep: 'data:image/png;base64,keep',
+    });
+
+    const props: DewatermarkWorkspaceProps = {
+      images: pages,
+      outputType: 'png',
+      outputQuality: 90,
+      processing: false,
+      progress: 0,
+      setProcessing: vi.fn(),
+      setProgress: vi.fn(),
+      setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: vi.fn(() => true),
+      registerDownloads: vi.fn(),
+      recordProcessedPages: vi.fn(),
+      triggerBlobDownload: vi.fn(),
+    };
+
+    const { result } = renderHook(() => useDewatermarkController(props), { wrapper });
+    await act(async () => {
+      await result.current.handleEstimate();
+    });
+    await act(async () => {
+      await result.current.handleApplyBatch();
+    });
+    act(() => {
+      result.current.handleSendToWorkspace();
+    });
+
+    expect(useCleanerStore.getState().cleanerProcessedBaseByImage).toEqual({
+      keep: 'data:image/png;base64,keep',
+    });
+  });
+
+  it('drops AIO manual edits for replaced pages and keeps untouched pages', async () => {
+    const pages = [
+      makeLoadedImage('p1', '01.png', 'blob:orig-1'),
+      makeLoadedImage('p2', '02.png', 'blob:orig-2'),
+    ];
+    useImageCollectionStore.getState().setImages(pages);
+    useManualToolsStore.getState().setAioManualImageEditsByImage({
+      p1: {
+        paintLayerDataUrl: null,
+        baseImageDataUrl: 'data:image/png;base64,old',
+        wandMaskDataUrl: null,
+        segmentBrushDataUrl: null,
+      },
+      keep: {
+        paintLayerDataUrl: null,
+        baseImageDataUrl: 'data:image/png;base64,keep',
+        wandMaskDataUrl: null,
+        segmentBrushDataUrl: null,
+      },
+    });
+
+    const props: DewatermarkWorkspaceProps = {
+      images: pages,
+      outputType: 'png',
+      outputQuality: 90,
+      processing: false,
+      progress: 0,
+      setProcessing: vi.fn(),
+      setProgress: vi.fn(),
+      setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: vi.fn(() => true),
+      registerDownloads: vi.fn(),
+      recordProcessedPages: vi.fn(),
+      triggerBlobDownload: vi.fn(),
+    };
+
+    const { result } = renderHook(() => useDewatermarkController(props), { wrapper });
+    await act(async () => {
+      await result.current.handleEstimate();
+    });
+    await act(async () => {
+      await result.current.handleApplyBatch();
+    });
+    act(() => {
+      result.current.handleSendToWorkspace();
+    });
+
+    expect(useManualToolsStore.getState().aioManualImageEditsByImage).toEqual({
+      keep: {
+        paintLayerDataUrl: null,
+        baseImageDataUrl: 'data:image/png;base64,keep',
+        wandMaskDataUrl: null,
+        segmentBrushDataUrl: null,
+      },
+    });
+  });
+
+  it('fires only a single debounced preview request after estimate completes', async () => {
+    vi.useFakeTimers();
+    try {
+      const pages = [
+        makeLoadedImage('p1', '01.png', 'blob:orig-1'),
+        makeLoadedImage('p2', '02.png', 'blob:orig-2'),
+      ];
+      const props: DewatermarkWorkspaceProps = {
+        images: pages,
+        outputType: 'png',
+        outputQuality: 90,
+        processing: false,
+        progress: 0,
+        setProcessing: vi.fn(),
+        setProgress: vi.fn(),
+        setStatusMessage: vi.fn(),
+        ensureVerifiedEmailOrNotify: vi.fn(() => true),
+        registerDownloads: vi.fn(),
+        recordProcessedPages: vi.fn(),
+        triggerBlobDownload: vi.fn(),
+      };
+
+      const { result } = renderHook(() => useDewatermarkController(props), { wrapper });
+      await act(async () => {
+        await result.current.handleEstimate();
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+
+      expect(applyDewatermarkMock).toHaveBeenCalledTimes(1);
+      expect(result.current.previewImageId).toBe('p1');
+      act(() => result.current.setAlignment('manual'));
+      expect(result.current.previewUrl).toBeNull();
+      expect(result.current.previewStatus).toBe('skipped');
+      await act(async () => vi.advanceTimersByTimeAsync(500));
+      expect(applyDewatermarkMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a manual sample selection after the user drops below two pages', () => {
+    const pages = [
+      makeLoadedImage('p1', '01.png', 'blob:orig-1'),
+      makeLoadedImage('p2', '02.png', 'blob:orig-2'),
+      makeLoadedImage('p3', '03.png', 'blob:orig-3'),
+    ];
+    const props: DewatermarkWorkspaceProps = {
+      images: pages,
+      outputType: 'png',
+      outputQuality: 90,
+      processing: false,
+      progress: 0,
+      setProcessing: vi.fn(),
+      setProgress: vi.fn(),
+      setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: vi.fn(() => true),
+      registerDownloads: vi.fn(),
+      recordProcessedPages: vi.fn(),
+      triggerBlobDownload: vi.fn(),
+    };
+
+    const { result } = renderHook(() => useDewatermarkController(props), { wrapper });
+
+    act(() => {
+      result.current.toggleSampleId('p3');
+    });
+    expect(result.current.selectedSampleIds).toEqual(['p1', 'p2']);
+
+    act(() => {
+      result.current.toggleSampleId('p2');
+    });
+    expect(result.current.selectedSampleIds).toEqual(['p1']);
+  });
+
+  it('selects every page up to the backend sample limit', () => {
+    const pages = Array.from({ length: 21 }, (_, index) =>
+      makeLoadedImage(`p${index + 1}`, `${index + 1}.png`, `blob:orig-${index + 1}`),
+    );
+    const props: DewatermarkWorkspaceProps = {
+      images: pages,
+      outputType: 'png',
+      outputQuality: 90,
+      processing: false,
+      progress: 0,
+      setProcessing: vi.fn(),
+      setProgress: vi.fn(),
+      setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: vi.fn(() => true),
+      registerDownloads: vi.fn(),
+      recordProcessedPages: vi.fn(),
+      triggerBlobDownload: vi.fn(),
+    };
+
+    const { result } = renderHook(() => useDewatermarkController(props), { wrapper });
+    expect(result.current.selectedSampleIds).toHaveLength(20);
+    act(() => {
+      result.current.selectAllSamples();
+    });
+    expect(result.current.selectedSampleIds).toHaveLength(21);
+  });
+
+  it('sends boxed pages first and only replaces cleaned pages', async () => {
+    const pages = [
+      makeLoadedImage('p1', '01.png', 'blob:orig-1'),
+      makeLoadedImage('p2', '02.png', 'blob:orig-2'),
+      makeLoadedImage('p3', '03.png', 'blob:orig-3'),
+    ];
+    useImageCollectionStore.getState().setImages(pages);
+    const downloads = useExportStore.getState();
+    downloads.setDownloadItems(pages.map((page) => ({
+      name: page.file.name,
+      scope: 'aio',
+      blob: new Blob(['previous']),
+      sourceImageId: page.id,
+      previewUrl: 'blob:previous-' + page.id,
+    })));
+    const collection = renderHook(() => useDashboardImageCollection({
+      setDownloadItems: downloads.setDownloadItems,
+      setLastActionScope: downloads.setLastActionScope,
+      invalidateAioPipelineHistory: vi.fn(),
+      setAioDetectionsByImage: vi.fn(),
+      setAioSelectedRegionByImage: vi.fn(),
+      setCleanerDetectionsByImage: vi.fn(),
+      setCleanerSelectedRegionByImage: vi.fn(),
+      setCleanerProcessedBaseByImage: vi.fn(),
+      setCleanerRunMetaByImage: vi.fn(),
+      setCleanerManualImageEditsByImage: vi.fn(),
+      setCleanerHealingBusyByImage: vi.fn(),
+      setTranslatorDetectionsByImage: vi.fn(),
+      setTranslatorSelectedRegionByImage: vi.fn(),
+      setTranslatorRunMetaByImage: vi.fn(),
+      setTranslatorProcessedBaseByImage: vi.fn(),
+    }));
+    const onSentToWorkspace = vi.fn();
+    applyDewatermarkMock.mockImplementation(async (page: { name: string }) => ({
+      ...APPLY_OK,
+      status: page.name === '02.png' ? 'no_match' : 'cleaned',
+      matches: page.name === '02.png' ? 0 : 1,
+    }));
+
+    const props: DewatermarkWorkspaceProps = {
+      images: pages,
+      outputType: 'png',
+      outputQuality: 90,
+      processing: false,
+      progress: 0,
+      setProcessing: vi.fn(),
+      setProgress: vi.fn(),
+      setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: vi.fn(() => true),
+      registerDownloads: collection.result.current.registerDownloads,
+      recordProcessedPages: vi.fn(),
+      triggerBlobDownload: vi.fn(),
+      onSentToWorkspace,
+    };
+
+    const { result } = renderHook(() => useDewatermarkController(props), { wrapper });
+    act(() => {
+      result.current.addBox('p3', { x: 4, y: 6, width: 20, height: 12 });
+      result.current.addBox('p2', { x: 1, y: 2, width: 16, height: 10 });
+    });
+
+    await act(async () => {
+      await result.current.handleEstimate();
+    });
+
+    expect(estimateDewatermarkMock.mock.calls[0]?.[1]).toEqual(
+      expect.objectContaining({
+        alignment: 'fixed',
+        boxes: [
+          { pageIndex: 0, x: 1, y: 2, width: 16, height: 10 },
+          { pageIndex: 1, x: 4, y: 6, width: 20, height: 12 },
+        ],
+      }),
+    );
+    expect(result.current.estimateSampleIds.slice(0, 2)).toEqual(['p2', 'p3']);
+
+    await act(async () => {
+      await result.current.handleApplyBatch();
+    });
+    expect(result.current.statusByImageId.p2).toBe('no_match');
+    expect(props.recordProcessedPages).toHaveBeenCalledWith(2);
+    expect(result.current.needsReviewCount).toBe(1);
+    expect(result.current.cleanedCount).toBe(2);
+    expect(useExportStore.getState().downloadItems.filter((item) => item.scope === 'aio')).toHaveLength(3);
+
+    act(() => {
+      result.current.handleSendToWorkspace();
+    });
+
+    expect(onSentToWorkspace).toHaveBeenCalledWith(2);
+    const retained = useExportStore.getState().downloadItems.filter((item) => item.scope === 'aio');
+    expect(retained.map((item) => item.sourceImageId)).toEqual(['p2']);
+    expect(revokeUrlSpy).not.toHaveBeenCalledWith('blob:previous-p2');
+    expect(result.current.estimate?.templateId).toBe('tpl-1');
+    expect(useImageCollectionStore.getState().images.map((img) => img.file.name)).toEqual([
+      '01-clean.png',
+      '02.png',
+      '03-clean.png',
+    ]);
+  });
+
+  it('can review and discard one Qwen result without replacing the original or other repairs', async () => {
+    const pages = [
+      makeLoadedImage('p1', '01.png', 'blob:orig-1'),
+      makeLoadedImage('p2', '02.png', 'blob:orig-2'),
+    ];
+    const props: DewatermarkWorkspaceProps = {
+      images: pages,
+      initialAlignment: 'manual',
+      outputType: 'png',
+      outputQuality: 90,
+      processing: false,
+      progress: 0,
+      setProcessing: vi.fn(),
+      setProgress: vi.fn(),
+      setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: vi.fn(() => true),
+      registerDownloads: vi.fn(),
+      recordProcessedPages: vi.fn(),
+      triggerBlobDownload: vi.fn(),
+    };
+    const { result } = renderHook(() => useDewatermarkController(props), { wrapper });
+    const selection = { x: 8, y: 16, width: 80, height: 40 };
+    const generated = new Blob(['local repair'], { type: 'image/png' });
+    qwenMock.mockResolvedValue(generated);
+    composeBoxRepairMock.mockResolvedValue(generated);
+    act(() => {
+      result.current.addBox('p1', selection);
+      result.current.addBox('p2', selection);
+    });
+    await act(async () => { await result.current.handleRepairPage('qwen'); });
+    expect(qwenMock).toHaveBeenCalledWith(expect.objectContaining({ name: '01.png' }), [selection], expect.any(AbortSignal), 42);
+    expect(result.current.previewUrl).toBe('blob:test-1');
+    expect(result.current.compareMode).toBe('split');
+    expect(result.current.cleanedCount).toBe(1);
+    expect(pages[0]?.url).toBe('blob:orig-1');
+    await act(async () => { await result.current.handleRepairPage('qwen'); });
+    expect(qwenMock).toHaveBeenLastCalledWith(expect.objectContaining({ name: '01.png' }), [selection], expect.any(AbortSignal), 43);
+    expect(result.current.cleanedCount).toBe(1);
+    expect(revokeUrlSpy).toHaveBeenCalledWith('blob:test-1');
+    act(() => { result.current.setActiveImageId('p2'); });
+    await act(async () => { await result.current.handleRepairPage('qwen'); });
+    expect(result.current.cleanedCount).toBe(2);
+    act(() => { result.current.handleDiscardRepair(); });
+    expect(result.current.cleanedCount).toBe(1);
+    expect(result.current.results.map((item) => item.sourceImageId)).toEqual(['p1']);
+    expect(revokeUrlSpy).toHaveBeenCalledWith('blob:test-3');
+    expect(props.registerDownloads).toHaveBeenLastCalledWith(
+      [expect.objectContaining({ sourceImageId: 'p1' })], 'watermark', 'scope',
+    );
+    expect(props.recordProcessedPages).toHaveBeenCalledTimes(3);
+  });
+
+  it('drops stale edits and aborts Qwen when a source file changes under its original id', async () => {
+    const pages = [
+      makeLoadedImage('p1', '01.png', 'blob:orig-1'),
+      makeLoadedImage('p2', '02.png', 'blob:orig-2'),
+    ];
+    const props: DewatermarkWorkspaceProps = {
+      images: pages,
+      initialAlignment: 'manual',
+      outputType: 'png',
+      outputQuality: 90,
+      processing: false,
+      progress: 0,
+      setProcessing: vi.fn(),
+      setProgress: vi.fn(),
+      setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: vi.fn(() => true),
+      registerDownloads: vi.fn(),
+      recordProcessedPages: vi.fn(),
+      triggerBlobDownload: vi.fn(),
+    };
+    const { result, rerender } = renderHook(
+      (params: DewatermarkWorkspaceProps) => useDewatermarkController(params),
+      { wrapper, initialProps: props },
+    );
+    const box = { x: 8, y: 16, width: 80, height: 40 };
+    act(() => {
+      result.current.addBox('p1', box);
+      result.current.addBox('p2', box);
+    });
+    const generated = new Blob(['repaired'], { type: 'image/png' });
+    qwenMock.mockResolvedValue(generated);
+    composeBoxRepairMock.mockResolvedValue(generated);
+    await act(async () => { await result.current.handleRepairPage('qwen'); });
+    act(() => { result.current.setActiveImageId('p2'); });
+    await act(async () => { await result.current.handleRepairPage('qwen'); });
+    const thumbs = pages.map((page) => ({ ...page, thumbnailUrl: 'blob:thumb-' + page.id }));
+    rerender({ ...props, images: thumbs });
+    expect(result.current.cleanedCount).toBe(2);
+    let finish: ((blob: Blob) => void) | undefined;
+    const pending = new Promise<Blob>((resolve) => { finish = resolve; });
+    const started = vi.fn<(signal: AbortSignal) => void>();
+    qwenMock.mockImplementationOnce((_page: object, _boxes: object[], signal: AbortSignal) => {
+      started(signal);
+      return pending;
+    });
+    let request: Promise<void> | undefined;
+    await act(async () => {
+      request = result.current.handleRepairPage('qwen');
+      await Promise.resolve();
+    });
+    expect(started).toHaveBeenCalledOnce();
+    const updated = thumbs.map((page) => page.id === 'p2' ? makeLoadedImage('p2', '02.png', 'blob:new') : page);
+    rerender({ ...props, images: updated });
+    await act(async () => {
+      if (!finish) throw new Error('Missing Qwen request');
+      finish(generated);
+      await request;
+    });
+    expect(started.mock.calls[0]?.[0].aborted).toBe(true);
+    expect(result.current.results.map((entry) => entry.sourceImageId)).toEqual(['p1']);
+    expect(result.current.previewUrl).toBeNull();
+    expect(result.current.boxesByImage.p2).toBeUndefined();
+    expect(result.current.boxesByImage.p1).toEqual([box]);
+    expect(revokeUrlSpy).toHaveBeenCalledWith('blob:test-2');
+    expect(props.registerDownloads).toHaveBeenLastCalledWith(
+      [expect.objectContaining({ sourceImageId: 'p1' })], 'watermark', 'scope',
+    );
+    expect(props.recordProcessedPages).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not publish a Qwen result arriving after cancellation', async () => {
+    const pages = [
+      makeLoadedImage('p1', '01.png', 'blob:orig-1'),
+      makeLoadedImage('p2', '02.png', 'blob:orig-2'),
+    ];
+    const props: DewatermarkWorkspaceProps = {
+      images: pages,
+      initialAlignment: 'manual',
+      outputType: 'png',
+      outputQuality: 90,
+      processing: false,
+      progress: 0,
+      setProcessing: vi.fn(),
+      setProgress: vi.fn(),
+      setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: vi.fn(() => true),
+      registerDownloads: vi.fn(),
+      recordProcessedPages: vi.fn(),
+      triggerBlobDownload: vi.fn(),
+    };
+    const { result } = renderHook(() => useDewatermarkController(props), { wrapper });
+    act(() => { result.current.addBox('p1', { x: 6, y: 12, width: 45, height: 45 }); });
+    qwenMock.mockImplementation(async (_page: object, _boxes: object[], signal: AbortSignal) => {
+      result.current.handleCancel();
+      expect(signal.aborted).toBe(true);
+      return new Blob(['late']);
+    });
+    await act(async () => { await result.current.handleRepairPage('qwen'); });
+    expect(qwenMock).toHaveBeenCalledTimes(1);
+    expect(composeBoxRepairMock).not.toHaveBeenCalled();
+    expect(result.current.results).toEqual([]);
+    expect(props.registerDownloads).not.toHaveBeenCalled();
+    expect(props.recordProcessedPages).not.toHaveBeenCalled();
+  });
+
+  it('blocks manual estimate until two boxes are marked', async () => {
+    const pages = [
+      makeLoadedImage('p1', '01.png', 'blob:orig-1'),
+      makeLoadedImage('p2', '02.png', 'blob:orig-2'),
+    ];
+    const props: DewatermarkWorkspaceProps = {
+      images: pages,
+      outputType: 'png',
+      outputQuality: 90,
+      processing: false,
+      progress: 0,
+      setProcessing: vi.fn(),
+      setProgress: vi.fn(),
+      setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: vi.fn(() => true),
+      registerDownloads: vi.fn(),
+      recordProcessedPages: vi.fn(),
+      triggerBlobDownload: vi.fn(),
+    };
+    const { result } = renderHook(() => useDewatermarkController(props), { wrapper });
+    act(() => {
+      result.current.setAlignment('manual');
+    });
+    await act(async () => {
+      await result.current.handleEstimate();
+    });
+    expect(estimateDewatermarkMock).not.toHaveBeenCalled();
+    expect(result.current.errorMessage).toBeTruthy();
+  });
+
+  it('drops boxes for pages that leave the collection and clamps page navigation', () => {
+    const pages = [
+      makeLoadedImage('p1', '01.png', 'blob:orig-1'),
+      makeLoadedImage('p2', '02.png', 'blob:orig-2'),
+    ];
+    const props: DewatermarkWorkspaceProps = {
+      images: pages,
+      outputType: 'png',
+      outputQuality: 90,
+      processing: false,
+      progress: 0,
+      setProcessing: vi.fn(),
+      setProgress: vi.fn(),
+      setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: vi.fn(() => true),
+      registerDownloads: vi.fn(),
+      recordProcessedPages: vi.fn(),
+      triggerBlobDownload: vi.fn(),
+    };
+    const { result, rerender } = renderHook(
+      ({ images }) => useDewatermarkController({ ...props, images }),
+      { wrapper, initialProps: { images: pages } },
+    );
+
+    act(() => {
+      result.current.addBox('p1', { x: 1, y: 1, width: 10, height: 10 });
+      result.current.addBox('p2', { x: 2, y: 2, width: 10, height: 10 });
+      result.current.goToAdjacentPage(-1);
+    });
+    expect(result.current.activeImageId).toBe('p1');
+    act(() => {
+      result.current.goToAdjacentPage(1);
+      result.current.goToAdjacentPage(1);
+    });
+    expect(result.current.activeImageId).toBe('p2');
+
+    const firstPage = pages[0];
+    if (firstPage === undefined) throw new Error('missing page');
+    rerender({ images: [firstPage] });
+    expect(result.current.boxesByImage.p2).toBeUndefined();
+    expect(result.current.totalBoxCount).toBe(1);
+  });
+});

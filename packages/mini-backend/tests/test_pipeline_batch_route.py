@@ -119,8 +119,6 @@ class _FakeOCREngine:
 
 
 class _ConcurrencyTrackingOCREngine(_FakeOCREngine):
-    """Counts overlapping OCR calls: the queue must never exceed the effective cap."""
-
     def __init__(self) -> None:
         super().__init__()
         self.active = 0
@@ -231,8 +229,6 @@ class _FakeSegmenter:
 
 
 class _StubBatchOrchestrator:
-    """Marks every item successful without touching a model."""
-
     def __init__(self, config, cancellation_event, *, progress=None) -> None:  # noqa: ANN001
         _ = cancellation_event
         _ = progress
@@ -274,8 +270,6 @@ class PipelineBatchRouteTests(unittest.TestCase):
         translation_router.CACHE_MANAGER = CacheManager(ttl_seconds=1800, max_entries=128, bbox_tolerance_px=5)
 
     def _patch_pipeline_dependencies(self):
-        # The batch stages own the model factories now; patching pipeline_router
-        # alone would leave the real ONNX factories in play.
         stack = ExitStack()
         stack.enter_context(
             patch.multiple(
@@ -285,8 +279,6 @@ class PipelineBatchRouteTests(unittest.TestCase):
                 get_inpainter=lambda **_: self.fake_inpainter,
             )
         )
-        # Seed detection (batch OCR without supplied seeds) resolves the
-        # detector through the shared detection_seeds module.
         stack.enter_context(
             patch.object(
                 detection_seeds_module,
@@ -294,7 +286,6 @@ class PipelineBatchRouteTests(unittest.TestCase):
                 lambda **_: self.fake_detector,
             )
         )
-        # Engine resolution lives in the Recognize Text stage module now.
         stack.enter_context(
             patch.object(ocr_stage, "get_ocr_engine", lambda **_: self.fake_ocr)
         )
@@ -471,7 +462,6 @@ class PipelineBatchRouteTests(unittest.TestCase):
             response = self.client.post("/pipeline/batch", files=files, data={"run_clean": "false"})
 
         self.assertEqual(response.status_code, 400)
-        # tauri app responds in English (legacy test expected PT — v2 debt)
         self.assertIn("limit", response.json()["detail"])
 
     def test_batch_detect_and_segment_returns_detailed_payload(self) -> None:
@@ -509,8 +499,6 @@ class PipelineBatchRouteTests(unittest.TestCase):
         self.assertGreaterEqual(len(item["translation"]["regions"]), 1)
         self.assertGreaterEqual(len(item["segment"]["regions"]), 1)
         self.assertEqual(item["detect"]["detections"][0]["foreground_rgb"], [12, 34, 56])
-
-    # ------------------------------------------------------------- 3.1 caps
 
     def test_config_caps_match_phase_three_budget(self) -> None:
         cfg = get_config()
@@ -596,8 +584,6 @@ class PipelineBatchRouteTests(unittest.TestCase):
         self.assertEqual(raised.exception.status_code, 413)
         self.assertIn("50 MiB", str(raised.exception.detail))
 
-    # --------------------------------------------------------- 3.2 batch id
-
     def test_batch_id_is_echoed_on_json_report(self) -> None:
         files = [("files", ("page.png", _png_bytes(20), "image/png"))]
         with self._patch_pipeline_dependencies():
@@ -675,11 +661,20 @@ class PipelineBatchRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers.get("x-koma-batch-id"), "cors-batch")
         self.assertEqual(
-            response.headers.get("access-control-expose-headers"),
-            "X-Koma-Batch-Id",
+            [
+                header.strip()
+                for header in (response.headers.get("access-control-expose-headers") or "").split(",")
+                if header.strip()
+            ],
+            [
+                "X-Koma-Batch-Id",
+                "X-Dewatermark-Offset-X",
+                "X-Dewatermark-Offset-Y",
+                "X-Dewatermark-Match-Score",
+                "X-Dewatermark-Status",
+                "X-Dewatermark-Matches",
+            ],
         )
-
-    # ------------------------------------------------------ 3.3 concurrency
 
     def test_batch_capacity_contract(self) -> None:
         cfg = get_config()
@@ -737,7 +732,6 @@ class PipelineBatchRouteTests(unittest.TestCase):
         self.assertEqual(report["requested_concurrency"], 32)
         self.assertEqual(report["effective_concurrency"], expected)
         if capacity == 4:
-            # The measured device-independent case: ask 32, run 4.
             self.assertEqual(report["effective_concurrency"], 4)
         self.assertEqual(len(report["results"]), 8)
         self.assertTrue(all(item["status"] == "success" for item in report["results"]))
@@ -773,8 +767,6 @@ class PipelineBatchRouteTests(unittest.TestCase):
         self.assertEqual(report["effective_concurrency"], expected)
         if cfg.batch_default_concurrency < 32:
             self.assertLess(report["effective_concurrency"], 32)
-
-    # -------------------------------------------------- 3.4 failure isolation
 
     def test_batch_failure_isolated_to_one_item(self) -> None:
         files = [
@@ -812,10 +804,7 @@ class PipelineBatchRouteTests(unittest.TestCase):
             if index != 2:
                 self.assertEqual(item["errors"], [])
 
-    # -------------------------------------------------- 3.5 payload / timeout
-
     def _post_complex_background_batch(self, extra_data: dict[str, str]) -> dict[str, object]:
-        """Run the batch with a mask that always reaches the strategy resolver."""
         import numpy as np
         from utils.inpaint_heuristics import HeuristicInpaintPreparation
 
@@ -857,12 +846,6 @@ class PipelineBatchRouteTests(unittest.TestCase):
         return clean
 
     def test_clean_defaults_to_resize_strategy_for_the_batch(self) -> None:
-        """GATE-3 (2026-11-04): the batch clean default resolves "resize".
-
-        The complexity heuristic used to send every unset request to "crop"
-        (measured 35-42s/page vs 1.1-1.7s for resize on identical input).
-        "crop" stays available to explicit requests.
-        """
         clean = self._post_complex_background_batch({})
         self.assertEqual(clean["hd_strategy"], "resize")
 
@@ -988,7 +971,6 @@ class PipelineBatchRouteTests(unittest.TestCase):
     ) -> None:
         from models.ocr.hibi_geometry import HibiLine
 
-        # Free-text image (non-blank) and blank white image.
         free_img = Image.new("RGB", (300, 200), (255, 255, 255))
         free_img.paste((30, 30, 30), (40, 50, 190, 95))
         buf = BytesIO()
@@ -1093,7 +1075,6 @@ class PipelineBatchRouteTests(unittest.TestCase):
                 translation_stage, "get_translation_engine", lambda **_: translator_stub
             ),
         ):
-            # 1. Single-image POST /ocr with hibi_global & auto
             ocr_resp = self.client.post(
                 "/ocr",
                 files={"file": ("free.png", free_png, "image/png")},
@@ -1114,7 +1095,6 @@ class PipelineBatchRouteTests(unittest.TestCase):
             self.assertEqual(single_id, "hibi-text-40-50-190-90")
             self.assertEqual(ocr_body["regions"][0]["ocr_model_key"], "paddleocr_latin_v5")
 
-            # 2. Batch POST /pipeline/batch (run_detect=false) with SAME free-text image
             batch_resp = self.client.post(
                 "/pipeline/batch",
                 files=[("files", ("free.png", free_png, "image/png"))],
@@ -1139,10 +1119,8 @@ class PipelineBatchRouteTests(unittest.TestCase):
             self.assertEqual(batch_item["ocr"]["regions"][0]["id"], single_id)
             self.assertEqual(batch_item["translation"]["regions"][0]["id"], single_id)
             self.assertEqual(batch_item["segment"]["regions"][0]["id"], single_id)
-            # Detected per-region language ("pt-br") reached translation in auto mode!
             self.assertEqual(captured_translation_sources, ["pt-br"])
 
-            # 3. Blank white page returns empty regions in both /ocr and /pipeline/batch.
             blank_ocr = self.client.post(
                 "/ocr",
                 files={"file": ("blank.png", blank_png, "image/png")},
@@ -1151,7 +1129,6 @@ class PipelineBatchRouteTests(unittest.TestCase):
             self.assertEqual(blank_ocr.status_code, 200)
             self.assertEqual(blank_ocr.json()["regions"], [])
 
-            # 4. Explicit manual region is never replaced or augmented by discovery.
             manual_resp = self.client.post(
                 "/ocr",
                 files={"file": ("free.png", free_png, "image/png")},
@@ -1169,7 +1146,6 @@ class PipelineBatchRouteTests(unittest.TestCase):
                 [r["id"] for r in manual_resp.json()["regions"]], ["manual-only"]
             )
 
-            # 5. Invalid bbox returns 400 with "Invalid bbox for region".
             bad_bbox_resp = self.client.post(
                 "/ocr",
                 files={"file": ("free.png", free_png, "image/png")},
@@ -1182,7 +1158,6 @@ class PipelineBatchRouteTests(unittest.TestCase):
             self.assertEqual(bad_bbox_resp.status_code, 400)
             self.assertIn("Invalid bbox for region 'bad-1'", bad_bbox_resp.json()["detail"])
 
-            # 6. Legacy model with language="auto" still normalizes to legacy defaults ("en" / "ja").
             legacy_ocr = self.client.post(
                 "/ocr",
                 files={"file": ("free.png", free_png, "image/png")},

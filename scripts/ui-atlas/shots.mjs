@@ -117,6 +117,14 @@ export const UI_GUIDES = [
     ],
   },
   {
+    id: "remove-watermarks",
+    title: "Remove Watermarks Before AIO",
+    summary:
+      "Load the chapter. For a repeated logo, enable automatic removal for the next AIO run. Use two pages for a fixed logo or at least three for a moving one. To review the result first, choose Select areas manually. Mark two matching logos to estimate the overlay. For a single mark, try Cleaner or a local Qwen-Image repair. Compare the result, discard unwanted edits, then send the pages to the workspace or export a ZIP.",
+    keywords: ["dewatermark", "remove watermark", "remover marca d'água", "pré-AIO", "manual"],
+    shotIds: ["aio-dewatermark-entry", "mode-dewatermark-manual"],
+  },
+  {
     id: "clean-pages",
     title: "How to Use the Cleaner Mode (Auto AI Clean & Manual Brush)",
     summary:
@@ -1272,6 +1280,47 @@ export const UI_SHOTS = [
     crop: {
       selector: '[data-tour="dashboard-tools-panel"]',
       padding: { top: 56, right: 0, bottom: 0, left: 80 },
+    },
+  },
+  {
+    id: "aio-dewatermark-entry",
+    title: "AIO Sidebar — Remove Watermarks First",
+    category: "aio",
+    description:
+      "Enable automatic removal for the next AIO run, or choose Select areas manually to review and repair individual pages before detection.",
+    keywords: ["dewatermark", "remove watermarks first", "remover marcas d'água", "antes do AIO", "automatic removal", "remoção automática", "selecionar áreas manualmente"],
+    relatedFiles: ["packages/interface/src/pages/dashboard/sections/DewatermarkEntryButton.tsx"],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchMainMode(ctx, "aio");
+      await ctx.page.getByRole("button", { name: "Select areas manually" }).scrollIntoViewIfNeeded();
+    },
+    crop: {
+      selector: '[data-tour="aio-dewatermark"]',
+      highlight: '[data-tour="aio-dewatermark"]',
+      padding: { top: 70, right: 28, bottom: 90, left: 28 },
+    },
+  },
+  {
+    id: "mode-dewatermark-manual",
+    title: "Remove Watermark — Manual Selection and Repair",
+    category: "utilities",
+    description:
+      "Choose Only my boxes and draw around the watermark. For a single mark, fill the selection with Cleaner, import a same-size edit or use Qwen-Image 2.1 Turbo. Manage models opens the image editor catalog. Qwen also requires sd-cli. Check the preview before sending. Discard repair on this page keeps the other pages.",
+    keywords: ["dewatermark", "only my boxes", "marca d'água", "seleção manual", "retocar", "edited page", "Qwen-Image", "sd-cli", "discard repair", "descartar retoque"],
+    relatedFiles: ["packages/interface/src/components/dashboard/dewatermark/DewatermarkEstimatePanel.tsx"],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchMainMode(ctx, "aio");
+      await ctx.page.getByRole("button", { name: "Select areas manually" }).click();
+      const choice = ctx.page.locator("#koma-watermark-toolbox-host select");
+      await choice.selectOption("manual");
+      await ctx.page.getByRole("button", { name: "Import edited page" }).waitFor();
+    },
+    crop: {
+      selector: "#koma-watermark-toolbox-host",
+      highlight: "#koma-watermark-toolbox-host select",
+      padding: { top: 48, right: 0, bottom: 0, left: 32 },
     },
   },
   {

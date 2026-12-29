@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { getLocalImageEditSpec, isLocalImageEditModelKey, LOCAL_IMAGE_EDIT_PREFIX } from "../utils/imageEditLocalModels";
 
 import { buildModelInstallStates, parseHumanSizeToBytes } from "./model-storage";
 import { checkModelVersions } from "./model-version-checker";
@@ -69,6 +70,21 @@ describe("translation models registry", () => {
     const model = getTranslationModelById(id);
     if (!model) throw new Error(id);
     expect(modelSupportsLanguage(model, source, target)).toBe(expected);
+  });
+
+  test("recognizes the complete Qwen Turbo bundle as a local edit model", () => {
+    const model = IMAGE_EDIT_MODELS_REGISTRY.find((item) => item.name.includes("Qwen-Image 2.1 Turbo"));
+    if (!model) throw new Error("Missing Qwen Turbo");
+    const key = LOCAL_IMAGE_EDIT_PREFIX + model.id;
+    expect(isLocalImageEditModelKey(key)).toBe(true);
+    expect(getLocalImageEditSpec(key)).toMatchObject({
+      defaultSteps: 8,
+      defaultGuidanceScale: 1,
+      name: model.name,
+      hfRepo: model.downloadUrl.replace("https://huggingface.co/", ""),
+    });
+    expect(model.requirements.gpu).toBe(false);
+    expect(parseHumanSizeToBytes(model.fileSize)).toBeGreaterThanOrEqual(11_182_803_600);
   });
 
   test("keeps public registries available after data split", () => {

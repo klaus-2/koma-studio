@@ -544,6 +544,59 @@ export const useAioPipelineStore = create<AioPipelineStore>()((set, get) => {
       });
     },
 
+    invalidateAioPipelineImages: (imageIds) => {
+      if (imageIds.size === 0) return;
+      const state = get();
+      const dropKeys = <T,>(record: Record<string, T>): Record<string, T> => {
+        const next = { ...record };
+        let changed = false;
+        for (const imageId of imageIds) {
+          if (!(imageId in next)) continue;
+          delete next[imageId];
+          changed = true;
+        }
+        return changed ? next : record;
+      };
+      const aioPipelineSnapshots = state.aioPipelineSnapshots.map((snapshot) => {
+        const aioDownloads = snapshot.aioDownloads.filter(
+          (entry) => !imageIds.has(entry.sourceImageId),
+        );
+        const detectionsByImage = dropKeys(snapshot.detectionsByImage);
+        const selectedRegionByImage = dropKeys(snapshot.selectedRegionByImage);
+        if (
+          aioDownloads.length === snapshot.aioDownloads.length &&
+          detectionsByImage === snapshot.detectionsByImage &&
+          selectedRegionByImage === snapshot.selectedRegionByImage
+        ) {
+          return snapshot;
+        }
+        return { ...snapshot, aioDownloads, detectionsByImage, selectedRegionByImage };
+      });
+      const snapshotsChanged = aioPipelineSnapshots.some(
+        (snapshot, index) => snapshot !== state.aioPipelineSnapshots[index],
+      );
+      const aioImageSnapshotIndexById = dropKeys(state.aioImageSnapshotIndexById);
+      const aioAutoProcessedImageById = dropKeys(state.aioAutoProcessedImageById);
+      const aioManualProgressByImage = dropKeys(state.aioManualProgressByImage);
+      const aioAiBakedImageIds = dropKeys(state.aioAiBakedImageIds);
+      if (
+        !snapshotsChanged &&
+        aioImageSnapshotIndexById === state.aioImageSnapshotIndexById &&
+        aioAutoProcessedImageById === state.aioAutoProcessedImageById &&
+        aioManualProgressByImage === state.aioManualProgressByImage &&
+        aioAiBakedImageIds === state.aioAiBakedImageIds
+      ) {
+        return;
+      }
+      set({
+        aioPipelineSnapshots: snapshotsChanged ? aioPipelineSnapshots : state.aioPipelineSnapshots,
+        aioImageSnapshotIndexById,
+        aioAutoProcessedImageById,
+        aioManualProgressByImage,
+        aioAiBakedImageIds,
+      });
+    },
+
     ...createAioExecutionActions(set, get),
   };
 });

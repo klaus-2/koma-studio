@@ -114,6 +114,17 @@ beforeEach(() => {
 });
 
 describe('useAioExecutionPreparation capacity preflight', () => {
+  it('checks readiness before removal and preserves history when removal stops the run', async () => {
+    mockedFetch.mockResolvedValue(new Response(capacityBody(), { status: 200 }));
+    const args = makeArgs();
+    const { result } = renderHook(() => useAioExecutionPreparation(args), { wrapper: I18nProvider });
+    const beforeStart = vi.fn(async () => false);
+    await act(async () => { expect(await result.current(beforeStart)).toBeNull(); });
+    expect(mockedFetch).toHaveBeenCalledBefore(beforeStart);
+    expect(args.invalidateAioPipelineHistory).not.toHaveBeenCalled();
+    expect(args.emitProcessStartWebhook).not.toHaveBeenCalled();
+  });
+
   it('renders 4 effective threads (not the image count) when the preflight fails', async () => {
     mockedFetch.mockRejectedValue(new Error('preflight offline'));
     const setStatusMessage = vi.fn<(message: string) => void>();

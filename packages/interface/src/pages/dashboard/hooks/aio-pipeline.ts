@@ -51,6 +51,7 @@ import {
   runChapterQueue,
   type ChapterSource,
 } from '@/pages/dashboard/lib/chapter-queue';
+import { prepareAioDewatermark } from '@/pages/dashboard/lib/aio-dewatermark';
 import { createBatchPauseGate } from '@/pages/dashboard/lib/batch-pause-gate';
 import { runBatchPauseBoundary } from '@/pages/dashboard/lib/batch-pause-boundary';
 import { useAioBatchPauseStore } from '@/pages/dashboard/stores/aio-batch-pause-store';
@@ -315,15 +316,9 @@ export function useAioPipelineExecution(
       pipeline.aioCleanViaAi !== cleanViaAi ||
       pipeline.aioCleanAiModelKey !== cleanAiModelKey ||
       pipeline.aioCleanAiInstructions !== cleanAiInstructions ||
-      !isSameImageCollection(
-        useImageCollectionStore.getState().images,
-        images,
-      )
+      !isSameImageCollection(useImageCollectionStore.getState().images, images) ||
+      !args.ensureVerifiedEmailOrNotify()
     ) {
-      return;
-    }
-
-    if (!args.ensureVerifiedEmailOrNotify()) {
       return;
     }
 
@@ -367,13 +362,15 @@ export function useAioPipelineExecution(
         }
       });
 
-      const prepared = await prepare();
+      const prepared = await prepare(
+        useUiShellStore.getState().dewatermarkBeforeAio
+          ? () => prepareAioDewatermark(executionImages, executionController.signal, t)
+          : undefined,
+      );
 
       throwIfAioAborted(executionController.signal);
 
-      if (!prepared) {
-        return;
-      }
+      if (!prepared) return;
 
       if (prepared.useCloudOcr || prepared.useCloudTranslation) {
         useAioStageTimingStore

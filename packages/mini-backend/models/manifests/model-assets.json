@@ -3049,9 +3049,26 @@
           "sha256": "8940e8b522af886e0c0f5afddf720e82dd223cb9a43580b5f61c4d740452ac20",
           "size": 4199565120,
           "target": "gguf/qwen-image-2.1-turbo-Q4_K_M.gguf"
+        },
+        {
+          "path": "Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf",
+          "sha256": "e3d1a6e87c5cb31e054f2c3bc0dd82ffde052f613de5eef3665b7bd33c9b703e",
+          "size": 5148699488,
+          "target": "gguf/Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf"
+        },
+        {
+          "path": "mmproj-F16.gguf",
+          "sha256": "d406d03ebabefdef86a2c86bf0c1b65f9e046f7a81c218f25de4931b46a07fc4",
+          "size": 1159030336,
+          "target": "gguf/mmproj-F16.gguf"
+        },
+        {
+          "path": "vae/qwen_image_2.1_vae_bf16.safetensors",
+          "sha256": "71879ffd5321e6d10c3c87513e2b474b1252efa7f3dec2969214a9bf06a6dd5c",
+          "size": 675508656
         }
       ],
-      "totalBytes": 4199565120
+      "totalBytes": 11182803600
     },
     "qwen_image_edit_2511": {
       "assets": [

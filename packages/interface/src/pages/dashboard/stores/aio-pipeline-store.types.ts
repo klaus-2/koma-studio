@@ -163,6 +163,8 @@ export interface AioPipelineStore
   ) => void;
 
   invalidateAioPipelineHistory: () => void;
+
+  invalidateAioPipelineImages: (imageIds: ReadonlySet<string>) => void;
 }
 
 export type SetAioPipelineState = (
