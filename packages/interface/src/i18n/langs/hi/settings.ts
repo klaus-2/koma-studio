@@ -405,6 +405,8 @@ export const settingsMessages: Readonly<Record<string, string>> = {
   "settings.integrations.mcp.description": "बाहरी AI एजेंटों के लिए लूपबैक पर Streamable HTTP के माध्यम से KOMA टूल उपलब्ध कराएँ।",
   "settings.integrations.mcp.enableLabel": "स्थानीय MCP सर्वर सक्षम करें",
   "settings.integrations.mcp.endpointLabel": "लूपबैक एंडपॉइंट",
+  "settings.integrations.mcp.loadError": "लोकल बैकएंड से MCP सर्वर की स्थिति लोड नहीं हो सकी।",
+  "settings.integrations.mcp.syncError": "लोकल बैकएंड पर MCP सर्वर की स्थिति अपडेट नहीं हो सकी।",
   "settings.app.performance.desc": "लोकल AI मॉडल द्वारा उपयोग किए जाने वाले CPU थ्रेड।",
   "settings.app.performance.preload.desc": "ऐप निष्क्रिय होने पर आर्काइव के अगले पेज पहले से तैयार करता है ताकि व्यू तुरंत खुले। 0 इसे बंद कर देता है।",
   "settings.app.performance.preload.failed": "प्रीफ़ेच सेटिंग्स सहेजने में विफल।",

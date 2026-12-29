@@ -454,6 +454,8 @@ export const settingsMessages = {
   "settings.integrations.mcp.description": "Expose KOMA tools over Streamable HTTP on loopback for external AI agents.",
   "settings.integrations.mcp.enableLabel": "Enable local MCP server",
   "settings.integrations.mcp.endpointLabel": "Loopback endpoint",
+  "settings.integrations.mcp.loadError": "Could not load the MCP server status from the local backend.",
+  "settings.integrations.mcp.syncError": "Could not update the MCP server state on the local backend.",
   "settings.runtime.installedProfile": "Installed profile",
   "settings.runtime.notInstalled": "Not installed",
   "settings.runtime.profileUnavailable": "Unavailable",

@@ -405,6 +405,8 @@ export const settingsMessages: Readonly<Record<string, string>> = {
   "settings.integrations.mcp.description": "توفير أدوات KOMA عبر Streamable HTTP على العنوان المحلي لوكلاء الذكاء الاصطناعي الخارجيين.",
   "settings.integrations.mcp.enableLabel": "تفعيل خادم MCP المحلي",
   "settings.integrations.mcp.endpointLabel": "نقطة النهاية المحلية (loopback)",
+  "settings.integrations.mcp.loadError": "تعذر تحميل حالة خادم MCP من الخادم المحلي.",
+  "settings.integrations.mcp.syncError": "تعذر تحديث حالة خادم MCP على الخادم المحلي.",
   "settings.app.performance.desc": "خيوط CPU المستخدمة بواسطة نماذج الذكاء الاصطناعي المحلية.",
   "settings.app.performance.preload.desc": "يُجهّز الصفحات التالية من الأرشيف أثناء خمول التطبيق ليكون فتح العرض فورياً. القيمة 0 تعطل الميزة.",
   "settings.app.performance.preload.failed": "فشل حفظ إعدادات التحميل المسبق.",

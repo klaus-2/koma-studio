@@ -14,6 +14,7 @@ import {
   Sec, Field, Alert, InkToggle, inputCls, selectCls,
   btnPrimary, btnGhost, iconBtnDanger,
 } from "./primitives";
+import { SettingsMcpServerSectionNoir } from "./SettingsMcpServerSectionNoir";
 
 type TranslationFn = ReturnType<typeof useI18n>["t"];
 
@@ -59,7 +60,9 @@ interface SettingsIntegrationsTabArgs {
   providersFeedback: BloggerFeedbackState;
   mcpEnabled?: boolean;
   mcpEndpoint?: string;
-  onToggleMcpEnabled?: (enabled: boolean) => void;
+  mcpPending?: boolean;
+  mcpFeedback?: BloggerFeedbackState;
+  onToggleMcpEnabled?: (enabled: boolean) => void | Promise<void>;
 }
 
 const LiveDot = ({ on }: { on: boolean }) => (
@@ -492,23 +495,14 @@ export const renderSettingsIntegrationsTabNoir = (a: SettingsIntegrationsTabArgs
       </Sec>
 
       {a.onToggleMcpEnabled && (
-        <Sec
-          icon={<span className="font-mono text-[10px] font-bold">MCP</span>}
-          title={t("settings.integrations.mcp.title")}
-          desc={t("settings.integrations.mcp.description")}
-          actions={<LiveDot on={Boolean(a.mcpEnabled)} />}
-        >
-          <div className="space-y-4">
-            <InkToggle
-              checked={Boolean(a.mcpEnabled)}
-              onChange={a.onToggleMcpEnabled}
-              label={t("settings.integrations.mcp.enableLabel")}
-            />
-            <Field label={t("settings.integrations.mcp.endpointLabel")}>
-              <input type="text" readOnly className={inputCls} value={a.mcpEndpoint ?? "http://127.0.0.1:8001/mcp"} />
-            </Field>
-          </div>
-        </Sec>
+        <SettingsMcpServerSectionNoir
+          t={t}
+          mcpEnabled={Boolean(a.mcpEnabled)}
+          mcpEndpoint={a.mcpEndpoint ?? "http://127.0.0.1:8001/mcp"}
+          mcpPending={Boolean(a.mcpPending)}
+          mcpFeedback={a.mcpFeedback ?? null}
+          onToggleMcpEnabled={a.onToggleMcpEnabled}
+        />
       )}
     </div>
   );

@@ -405,6 +405,8 @@ export const settingsMessages: Readonly<Record<string, string>> = {
   "settings.integrations.mcp.description": "Stellt KOMA-Werkzeuge über Streamable HTTP auf Loopback für externe KI-Agenten bereit.",
   "settings.integrations.mcp.enableLabel": "Lokalen MCP-Server aktivieren",
   "settings.integrations.mcp.endpointLabel": "Loopback-Endpunkt",
+  "settings.integrations.mcp.loadError": "Der Status des MCP-Servers konnte nicht vom lokalen Backend geladen werden.",
+  "settings.integrations.mcp.syncError": "Der Status des MCP-Servers konnte im lokalen Backend nicht aktualisiert werden.",
   "settings.app.performance.desc": "CPU-Threads für lokale KI-Modelle.",
   "settings.app.performance.preload.desc": "Bereitet die nächsten Seiten eines Archivs im Leerlauf vor, sodass der Wechsel sofort erfolgt. 0 deaktiviert dies.",
   "settings.app.performance.preload.failed": "Prefetch-Einstellungen konnten nicht gespeichert werden.",

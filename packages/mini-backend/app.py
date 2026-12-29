@@ -66,7 +66,7 @@ from routers.export import router as export_router  # noqa: E402
 from routers.font_style import router as font_style_router  # noqa: E402
 from routers.ingest import router as ingest_router  # noqa: E402
 from routers.inpainting import router as inpainting_router  # noqa: E402
-from routers.mcp_server import router as mcp_router  # noqa: E402
+from routers.mcp_server import is_allowed_mcp_origin, router as mcp_router  # noqa: E402
 from routers.model_downloads import router as model_downloads_router  # noqa: E402
 from routers.model_install import router as model_install_router  # noqa: E402
 from routers.ocr import CACHE_MANAGER as OCR_CACHE_MANAGER  # noqa: E402,F401
@@ -276,13 +276,32 @@ def create_app(settings: LocalApiSettings) -> FastAPI:
                     },
                 )
 
-        origin = (request.headers.get("origin") or "").strip().rstrip("/").lower()
+        raw_origin = (request.headers.get("origin") or "").strip().rstrip("/")
+        origin = raw_origin.lower()
+        is_mcp_route = request.url.path in {"/mcp", "/mcp/config"}
+        allow_mcp_cors = is_mcp_route and bool(raw_origin) and is_allowed_mcp_origin(raw_origin)
+
+        def _with_mcp_cors(response: Response) -> Response:
+            if allow_mcp_cors and "access-control-allow-origin" not in response.headers:
+                response.headers["Access-Control-Allow-Origin"] = raw_origin
+                response.headers["Vary"] = "Origin"
+            return response
 
         if request.method == "OPTIONS":
             if origin in trusted_origins or origin in frozenset(
                 o.lower() for o in DESKTOP_APP_ORIGINS
             ):
                 return await call_next(request)
+            if allow_mcp_cors:
+                return Response(
+                    status_code=204,
+                    headers={
+                        "Access-Control-Allow-Origin": raw_origin,
+                        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+                        "Access-Control-Allow-Headers": f"Content-Type, {LOCAL_API_SESSION_HEADER}",
+                        "Vary": "Origin",
+                    },
+                )
             return JSONResponse(
                 status_code=403,
                 content={
@@ -292,29 +311,33 @@ def create_app(settings: LocalApiSettings) -> FastAPI:
             )
 
         if allow_unauth:
-            return await call_next(request)
+            return _with_mcp_cors(await call_next(request))
 
         if not LOCAL_API_SESSION_SECRET:
-            return JSONResponse(
-                status_code=403,
-                content={
-                    "error": "Local API session secret is not configured.",
-                    "code": "LOCAL_API_SESSION_SECRET_REQUIRED",
-                },
+            return _with_mcp_cors(
+                JSONResponse(
+                    status_code=403,
+                    content={
+                        "error": "Local API session secret is not configured.",
+                        "code": "LOCAL_API_SESSION_SECRET_REQUIRED",
+                    },
+                )
             )
 
         provided = (request.headers.get(LOCAL_API_SESSION_HEADER) or "").strip()
         if not provided or not hmac.compare_digest(
             provided.encode("utf-8"), LOCAL_API_SESSION_SECRET.encode("utf-8")
         ):
-            return JSONResponse(
-                status_code=403,
-                content={
-                    "error": "Access is only allowed from the desktop application.",
-                    "code": "LOCAL_API_SESSION_REQUIRED",
-                },
+            return _with_mcp_cors(
+                JSONResponse(
+                    status_code=403,
+                    content={
+                        "error": "Access is only allowed from the desktop application.",
+                        "code": "LOCAL_API_SESSION_REQUIRED",
+                    },
+                )
             )
-        return await call_next(request)
+        return _with_mcp_cors(await call_next(request))
 
     @app.middleware("http")
     async def request_context_middleware(

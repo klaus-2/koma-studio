@@ -383,6 +383,8 @@ export const settingsMessages: Readonly<Record<string, string>> = {
   "settings.integrations.mcp.description": "Expose les outils KOMA via Streamable HTTP en loopback pour des agents IA externes.",
   "settings.integrations.mcp.enableLabel": "Activer le serveur MCP local",
   "settings.integrations.mcp.endpointLabel": "Point de terminaison loopback",
+  "settings.integrations.mcp.loadError": "Impossible de charger l'état du serveur MCP depuis le backend local.",
+  "settings.integrations.mcp.syncError": "Impossible de mettre à jour l'état du serveur MCP sur le backend local.",
   "settings.aioPresets.catalog": "Catalogue",
   "settings.aioPresets.clearActive": "Effacer l'actif",
   "settings.aioPresets.createFirst": "Créer le premier",

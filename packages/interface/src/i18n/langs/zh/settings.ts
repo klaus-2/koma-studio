@@ -405,6 +405,8 @@ export const settingsMessages: Readonly<Record<string, string>> = {
   "settings.integrations.mcp.description": "通过本地回环地址上的 Streamable HTTP 向外部 AI 代理开放 KOMA 工具。",
   "settings.integrations.mcp.enableLabel": "启用本地 MCP 服务器",
   "settings.integrations.mcp.endpointLabel": "本地回环端点",
+  "settings.integrations.mcp.loadError": "无法从本地后端加载 MCP 服务器状态。",
+  "settings.integrations.mcp.syncError": "无法在本地后端更新 MCP 服务器状态。",
   "settings.app.performance.desc": "本地 AI 模型使用的 CPU 线程数。",
   "settings.app.performance.preload.desc": "在应用空闲时预加载压缩包的下一页，让进入视图更加迅速。设为 0 可关闭。",
   "settings.app.performance.preload.failed": "保存预加载设置失败。",

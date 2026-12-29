@@ -121,7 +121,7 @@ export const SettingsPage = ({ onBackDashboard }: SettingsPageProps) => {
   const blogger = useSettingsBlogger({ t });
   const imgur = useSettingsImgur({ t });
   const translationProviders = useSettingsTranslationProviders({ t });
-  const mcpServer = useSettingsMcpServer();
+  const mcpServer = useSettingsMcpServer({ t });
   const { presetFontOptions } = useRenderFontCatalog();
   const aio = useAioPresets({ t, userId: user?.id ?? null });
   const textFill = useTextFillSwatches({ t });
@@ -190,6 +190,8 @@ export const SettingsPage = ({ onBackDashboard }: SettingsPageProps) => {
       fmtDate,
       mcpEnabled: mcpServer.mcpEnabled,
       mcpEndpoint: mcpServer.mcpEndpoint,
+      mcpPending: mcpServer.mcpPending,
+      mcpFeedback: mcpServer.mcpFeedback,
       onToggleMcpEnabled: mcpServer.toggleMcpEnabled,
     });
 

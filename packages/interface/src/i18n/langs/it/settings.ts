@@ -394,6 +394,8 @@ export const settingsMessages: Readonly<Record<string, string>> = {
   "settings.integrations.mcp.description": "Espone gli strumenti KOMA tramite Streamable HTTP su loopback per agenti IA esterni.",
   "settings.integrations.mcp.enableLabel": "Abilita server MCP locale",
   "settings.integrations.mcp.endpointLabel": "Endpoint loopback",
+  "settings.integrations.mcp.loadError": "Impossibile caricare lo stato del server MCP dal backend locale.",
+  "settings.integrations.mcp.syncError": "Impossibile aggiornare lo stato del server MCP sul backend locale.",
   "settings.app.performance.desc": "Thread CPU utilizzati dai modelli AI locali.",
   "settings.app.performance.preload.desc": "Prepara le pagine successive di un archivio mentre l'app è inattiva per renderne istantanea l'apertura. 0 lo disattiva.",
   "settings.app.performance.preload.failed": "Impossibile salvare le impostazioni di precaricamento.",

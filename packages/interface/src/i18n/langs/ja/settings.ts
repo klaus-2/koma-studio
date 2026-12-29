@@ -405,6 +405,8 @@ export const settingsMessages: Readonly<Record<string, string>> = {
   "settings.integrations.mcp.description": "外部 AI エージェント向けにループバック上の Streamable HTTP で KOMA ツールを公開します。",
   "settings.integrations.mcp.enableLabel": "ローカル MCP サーバーを有効にする",
   "settings.integrations.mcp.endpointLabel": "ループバックエンドポイント",
+  "settings.integrations.mcp.loadError": "ローカルバックエンドから MCP サーバーの状態を読み込めませんでした。",
+  "settings.integrations.mcp.syncError": "ローカルバックエンドで MCP サーバーの状態を更新できませんでした。",
   "settings.app.performance.desc": "ローカルAIモデルが使用するCPUスレッド数。",
   "settings.app.performance.preload.desc": "アプリのアイドル中にアーカイブの次ページを事前読み込みし、表示を瞬時にします。0で無効になります。",
   "settings.app.performance.preload.failed": "事前読み込み設定の保存に失敗しました。",

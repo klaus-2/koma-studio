@@ -454,4 +454,6 @@ export const settingsMessages: Readonly<Record<string, string>> = {
   "settings.integrations.mcp.description": "Expoe ferramentas do KOMA via Streamable HTTP em loopback para agentes externos.",
   "settings.integrations.mcp.enableLabel": "Habilitar servidor MCP local",
   "settings.integrations.mcp.endpointLabel": "Endpoint loopback",
+  "settings.integrations.mcp.loadError": "Não foi possível carregar o estado do servidor MCP no backend local.",
+  "settings.integrations.mcp.syncError": "Não foi possível atualizar o estado do servidor MCP no backend local.",
 };
