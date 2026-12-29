@@ -5,6 +5,7 @@ export async function composeBoxRepair(
   original: Blob,
   editedPage: Blob,
   boxes: readonly DewatermarkRoi[],
+  protection?: { source: Blob; boxes: readonly DewatermarkRoi[] },
 ): Promise<Blob | null> {
   const source = await createImageBitmap(original);
   try {
@@ -21,6 +22,17 @@ export async function composeBoxRepair(
       for (const box of boxes) context.rect(box.x, box.y, box.width, box.height);
       context.clip();
       context.drawImage(edited, 0, 0);
+      if (protection) {
+        const originalPage = await createImageBitmap(protection.source);
+        try {
+          for (const { x, y, width, height } of protection.boxes) {
+            context.clearRect(x, y, width, height);
+            context.drawImage(originalPage, x, y, width, height, x, y, width, height);
+          }
+        } finally {
+          originalPage.close();
+        }
+      }
       return await canvasToBlob(canvas, 'image/png', 1);
     } finally {
       edited.close();

@@ -54,7 +54,7 @@ export default function DewatermarkToolboxNoir({
         <button
           type="button"
           className="btn-primary panel-cut-sm flex flex-1 items-center justify-center gap-2 py-2.5 font-mono text-[11px] font-bold uppercase tracking-wider disabled:opacity-40"
-          disabled={!estimate || busy || imagesCount === 0}
+          disabled={!estimate || busy || controller.reviewPending || imagesCount === 0}
           onClick={() => void handleApplyBatch()}
         >
           <Eraser size={13} />

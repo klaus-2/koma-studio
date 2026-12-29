@@ -1,10 +1,14 @@
-import { fireEvent, render, within } from '@testing-library/react';
+import { act, fireEvent, render, within } from '@testing-library/react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { I18nProvider } from '@/i18n';
 import { setDesktopBridgeProvider } from '@/lib/desktop-bridge';
 import { useUiShellStore } from '@/pages/dashboard/stores/ui-shell-store';
-import { useCleanerStore } from '@/pages/dashboard/stores/cleaner-store';
+import { modelStore } from '@/stores/model-store';
+import { buildModelInstallStates } from '@/models/model-storage';
+import { IMAGE_EDIT_MODELS_REGISTRY } from '@/models/translation-models-registry';
+import { QWEN_TURBO_ID } from '@/utils/imageEditLocalModels';
+import { createDirectPageFile } from '@/utils/page-source';
 import WatermarkWorkspace from '../watermark/WatermarkWorkspace';
 import DewatermarkWorkspaceClassic from './DewatermarkWorkspaceClassic';
 import DewatermarkWorkspaceNoir from '../noir/DewatermarkWorkspaceNoir';
@@ -20,7 +24,13 @@ const controllerRef = vi.hoisted((): { current: DewatermarkController | null } =
   current: null,
 }));
 
+const install = vi.fn<(id: string) => Promise<void>>();
+const cancel = vi.fn<(id: string) => Promise<void>>();
+const available = vi.hoisted(() => vi.fn<(id: string, signal: AbortSignal) => Promise<boolean>>());
+vi.mock('./dewatermarkApi', () => ({ checkQwenAvailability: available }));
+
 vi.mock('@/pages/dashboard/context/DashboardActionsContext', () => ({
+  useDashboardModelsActions: () => ({ installTranslationModel: install, cancelTranslationModel: cancel }),
   useDashboardShellActions: () => ({ handleModeChange: vi.fn() }),
 }));
 
@@ -148,6 +158,16 @@ const createController = (
     handleEstimate: vi.fn(async () => undefined),
     handleRepairPage: vi.fn(async () => undefined),
     handleDiscardRepair: vi.fn(),
+    reviewPending: false,
+    protecting: false,
+    toggleProtection: vi.fn(),
+    protection: {
+      boxesByImage: {}, totalBoxCount: 0, boxedPageCount: 0, addBox: vi.fn(), addMatches: vi.fn(),
+      removeBox: vi.fn(), undoLastBox: vi.fn(), clearPageBoxes: vi.fn(), clearAllBoxes: vi.fn(),
+    },
+    qwenPendingPages: 0,
+    handleLocateAreas: vi.fn(),
+    resolvePrevious: vi.fn(),
     handleApplyBatch: vi.fn(async () => undefined),
     handleCancel: vi.fn(),
     handleResetTemplate: vi.fn(),
@@ -181,6 +201,10 @@ beforeAll(() => setDesktopBridgeProvider({ desktop: null }));
 beforeEach(() => {
   useUiShellStore.setState({ watermarkSubMode: 'apply', dewatermarkReturnMode: null });
   controllerRef.current = createController();
+  install.mockReset().mockResolvedValue(undefined);
+  cancel.mockReset().mockResolvedValue(undefined);
+  available.mockReset().mockResolvedValue(true);
+  modelStore.setState({ entries: buildModelInstallStates(IMAGE_EDIT_MODELS_REGISTRY, []) });
 });
 
 describe('DewatermarkWorkspace Classic/Noir parity', () => {
@@ -231,15 +255,9 @@ describe('DewatermarkWorkspace Classic/Noir parity', () => {
       expect(fill).toHaveProperty('disabled', false);
       fireEvent.click(fill);
       expect(controllerRef.current.handleRepairPage).toHaveBeenCalledWith('cleaner');
-      const qwen = within(manual.host).getByRole('button', { name: /Qwen-Image/ });
+      const qwen = within(manual.host).getByRole('button', { name: /Install Qwen-Image/ });
       expect(qwen).toHaveProperty('disabled', false);
-      fireEvent.click(qwen);
-      expect(controllerRef.current.handleRepairPage).toHaveBeenCalledWith('qwen');
-      const selected = useCleanerStore.getState().cleanerAiModelKey;
-      fireEvent.click(within(manual.host).getByRole('button', { name: 'Manage models' }));
-      expect(useCleanerStore.getState().cleanerAiModelManagerOpen).toBe(true);
-      expect(useCleanerStore.getState().cleanerAiModelKey).toBe(selected);
-      useCleanerStore.getState().setCleanerAiModelManagerOpen(false);
+      expect(within(manual.host).queryByText('Manage models')).toBeNull();
       const repair = new File(['repair'], 'repair.png', { type: 'image/png' });
       const input = manual.host.querySelector('input[type="file"]');
       if (!(input instanceof HTMLInputElement)) throw new Error('Missing repair input');
@@ -307,6 +325,89 @@ describe('DewatermarkWorkspace Classic/Noir parity', () => {
       blocked.cleanup();
     },
   );
+
+  it.each(skins)('%s installs only Qwen, reports progress, supports cancellation and checks readiness', async (skin, Component) => {
+    controllerRef.current = createController({ alignment: 'manual', totalBoxCount: 1 });
+    const view = renderSkin(Component, 'qwen-' + skin);
+    const scope = within(view.host);
+    const entry = modelStore.getState().entries[QWEN_TURBO_ID];
+    if (!entry) throw new Error('Missing Qwen registry entry');
+    await act(async () => { fireEvent.click(scope.getByRole('button', { name: /Install Qwen-Image/ })); });
+    expect(install.mock.calls).toEqual([[QWEN_TURBO_ID]]);
+    expect(controllerRef.current.handleRepairPage).not.toHaveBeenCalled();
+    act(() => modelStore.setState({ entries: { [QWEN_TURBO_ID]: {
+      ...entry, status: 'downloading', progress: {
+        modelId: QWEN_TURBO_ID, percent: 52, bytesDownloaded: 52, totalBytes: 100, speedBytesPerSecond: 4, attempt: 1,
+      },
+    } } }));
+    expect(scope.getByRole('progressbar')).toHaveProperty('value', 52);
+    await act(async () => { fireEvent.click(scope.getByRole('button', { name: 'Cancel' })); });
+    expect(cancel.mock.calls).toEqual([[QWEN_TURBO_ID]]);
+    act(() => modelStore.setState({ entries: { [QWEN_TURBO_ID]: { ...entry, status: 'failed', error: 'Disk full' } } }));
+    expect(scope.getByRole('alert').textContent).toBe('Disk full');
+    available.mockResolvedValueOnce(false);
+    act(() => modelStore.setState({ entries: { [QWEN_TURBO_ID]: { ...entry, status: 'installed' } } }));
+    const complete = await scope.findByRole('button', { name: 'Complete Qwen-Image installation' });
+    await act(async () => { fireEvent.click(complete); });
+    expect(install).toHaveBeenCalledTimes(2);
+    act(() => modelStore.setState({ entries: { [QWEN_TURBO_ID]: { ...entry, status: 'queued' } } }));
+    act(() => modelStore.setState({ entries: { [QWEN_TURBO_ID]: { ...entry, status: 'installed' } } }));
+    fireEvent.click(await scope.findByRole('button', { name: 'Repair with Qwen-Image' }));
+    expect(controllerRef.current.handleRepairPage).toHaveBeenCalledWith('qwen');
+    view.cleanup();
+  });
+
+  it.each(skins)('%s exposes Qwen search and batch repair in Anywhere mode', async (skin, Component) => {
+    const entry = modelStore.getState().entries[QWEN_TURBO_ID];
+    if (!entry) throw new Error('Missing Qwen registry entry');
+    modelStore.setState({ entries: { [QWEN_TURBO_ID]: { ...entry, status: 'installed' } } });
+    controllerRef.current = createController({
+      alignment: 'anywhere', estimate: estimateFixture(), boxedPageCount: 3, qwenPendingPages: 2,
+    });
+    const view = renderSkin(Component, 'anywhere-' + skin);
+    const scope = within(view.host);
+    fireEvent.click(await scope.findByRole('button', { name: 'Find matching areas' }));
+    expect(controllerRef.current.handleLocateAreas).toHaveBeenCalledOnce();
+    fireEvent.click(scope.getByRole('button', { name: 'Repair marked pages with Qwen (2)' }));
+    expect(controllerRef.current.handleRepairPage).toHaveBeenCalledWith('qwen', true);
+    expect(scope.getByRole('button', { name: 'Repair with Qwen-Image' })).toBeTruthy();
+    view.cleanup();
+  });
+
+  it.each(skins)('%s asks before filling a large area with Cleaner', (skin, Component) => {
+    controllerRef.current = createController({
+      alignment: 'manual', activeImage: {
+        id: 'page-1', file: createDirectPageFile(new File(['image'], 'face.png')), url: 'blob:input',
+        width: 566, height: 566, rotation: 0,
+        filters: { brightness: 1, contrast: 1, saturation: 1, sharpen: 0, levels: { black: 0, white: 255, gamma: 1 }, grayscale: false, inverted: false },
+      },
+      boxesByImage: { 'page-1': [{ x: 6, y: 0, width: 491, height: 149 }] },
+    });
+    const view = renderSkin(Component, 'cleaner-' + skin);
+    const scope = within(view.host);
+    fireEvent.click(scope.getByRole('button', { name: 'Fill selected areas with Cleaner' }));
+    expect(scope.getByText(/erase faces/)).toBeTruthy();
+    expect(controllerRef.current.handleRepairPage).not.toHaveBeenCalled();
+    fireEvent.click(scope.getByRole('button', { name: 'Fill anyway' }));
+    expect(controllerRef.current.handleRepairPage).toHaveBeenCalledWith('cleaner');
+    view.cleanup();
+  });
+
+  it.each(skins)('%s requires a decision on a previous repair before exporting', (skin, Component) => {
+    controllerRef.current = createController({
+      results: [{ ...resultEntry('page-1', 'cleaned', 0), matchScore: null, previousResult: true, repairSource: 'cleaner' }],
+      cleanedCount: 1, reviewPending: true,
+    });
+    const view = renderSkin(Component, 'review-' + skin);
+    const output = within(view.rendered.container);
+    expect(output.getByText(/last repair failed/)).toBeTruthy();
+    expect(output.getByText('Cleaner')).toBeTruthy();
+    expect(output.getByRole('button', { name: /Send to workspace/ })).toHaveProperty('disabled', true);
+    expect(output.getByRole('button', { name: /ZIP/ })).toHaveProperty('disabled', true);
+    fireEvent.click(output.getByRole('button', { name: 'Keep previous result' }));
+    expect(controllerRef.current.resolvePrevious).toHaveBeenCalledWith('page-1', true);
+    view.cleanup();
+  });
 
   it('switches between Apply Watermark and Remove Watermark tabs', () => {
     const host = document.createElement('div');

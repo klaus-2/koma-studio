@@ -7,6 +7,7 @@ export interface DewatermarkBoxesState {
   totalBoxCount: number;
   boxedPageCount: number;
   addBox: (imageId: string, box: DewatermarkRoi) => void;
+  addMatches: (matches: ReadonlyMap<string, readonly DewatermarkRoi[]>) => void;
   removeBox: (imageId: string, index: number) => void;
   undoLastBox: (imageId: string) => void;
   clearPageBoxes: (imageId: string) => void;
@@ -53,6 +54,20 @@ export function useDewatermarkBoxes(imageIds: readonly string[]): DewatermarkBox
     }));
   }, []);
 
+  const addMatches = useCallback((matches: ReadonlyMap<string, readonly DewatermarkRoi[]>) => {
+    setBoxesByImage((prev) => {
+      const next = { ...prev };
+      for (const [imageId, found] of matches) {
+        const existing = prev[imageId] ?? [];
+        const additions = found.filter((box) => !existing.some((prior) =>
+          prior.x < box.x + box.width && box.x < prior.x + prior.width &&
+          prior.y < box.y + box.height && box.y < prior.y + prior.height));
+        if (additions.length) next[imageId] = [...existing, ...additions.map(copyBox)];
+      }
+      return next;
+    });
+  }, []);
+
   const removeBox = useCallback((imageId: string, index: number) => {
     setBoxesByImage((prev) => {
       const current = prev[imageId];
@@ -95,6 +110,7 @@ export function useDewatermarkBoxes(imageIds: readonly string[]): DewatermarkBox
     totalBoxCount,
     boxedPageCount,
     addBox,
+    addMatches,
     removeBox,
     undoLastBox,
     clearPageBoxes,

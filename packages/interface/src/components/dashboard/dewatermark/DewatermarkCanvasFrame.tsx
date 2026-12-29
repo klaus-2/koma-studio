@@ -12,6 +12,9 @@ interface DewatermarkCanvasFrameProps {
   image: WatermarkLoadedImage;
   imageUrl: string;
   boxes: readonly DewatermarkRoi[];
+  protectedBoxes: readonly DewatermarkRoi[];
+  protecting: boolean;
+  onRemoveProtection: (index: number) => void;
   detectedBox: DewatermarkRoi | null;
   previewUrl: string | null;
   previewStatus: DewatermarkPageStatus | null;
@@ -88,6 +91,9 @@ export default function DewatermarkCanvasFrame({
   image,
   imageUrl,
   boxes,
+  protectedBoxes,
+  protecting,
+  onRemoveProtection,
   detectedBox,
   previewUrl,
   previewStatus,
@@ -122,7 +128,7 @@ export default function DewatermarkCanvasFrame({
     [cleanView, onNavigate, onUndoBox],
   );
 
-  const hint = t('dewatermark.canvas.dragHint');
+  const hint = t(protecting ? 'dewatermark.repair.protectHint' : 'dewatermark.canvas.dragHint');
 
   return (
     <div
@@ -149,14 +155,26 @@ export default function DewatermarkCanvasFrame({
         compareSplit={compareSplit}
       />
       {cleanView ? null : (
-        <DewatermarkBoxLayer
-          boxes={boxes}
-          detectedBox={detectedBox}
-          draftBox={drag.draftBox}
-          naturalWidth={naturalWidth}
-          naturalHeight={naturalHeight}
-          onRemoveBox={onRemoveBox}
-        />
+        <>
+          <DewatermarkBoxLayer
+            boxes={boxes}
+            detectedBox={detectedBox}
+            draftBox={protecting ? null : drag.draftBox}
+            naturalWidth={naturalWidth}
+            naturalHeight={naturalHeight}
+            onRemoveBox={onRemoveBox}
+          />
+          <div className="koma-dw-protection">
+            <DewatermarkBoxLayer
+              boxes={protectedBoxes}
+              detectedBox={null}
+              draftBox={protecting ? drag.draftBox : null}
+              naturalWidth={naturalWidth}
+              naturalHeight={naturalHeight}
+              onRemoveBox={onRemoveProtection}
+            />
+          </div>
+        </>
       )}
       <DewatermarkCanvasBadges
         previewStatus={previewStatus}

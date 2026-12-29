@@ -96,11 +96,15 @@ describe('runDewatermarkBatch', () => {
       0.9,
       new AbortController().signal,
       () => {},
-      new Map([['p2', repair]]),
+      new Map([['p2', {
+        sourceImageId: 'p2', name: 'prior.png', previewUrl: 'blob:prior', blob: repair, status: 'cleaned',
+        matches: 0, offsetX: 0, offsetY: 0, matchScore: null, repairSource: 'import',
+      }]]),
     );
     expect(applyDewatermarkMock).toHaveBeenCalledTimes(1);
     expect(outcome?.entries.map((entry) => entry.name)).toEqual(['01-clean.jpg', '02-clean.png']);
     expect(outcome?.entries[1]?.blob).toBe(repair);
+    expect(outcome?.entries[1]?.repairSource).toBe('import');
     expect(outcome?.entries[1]?.matchScore).toBeNull();
   });
 
@@ -154,6 +158,15 @@ describe('runDewatermarkBatch', () => {
     expect(outcome?.failedCount).toBe(1);
     expect(outcome?.entries.map((entry) => entry.status)).toEqual(['cleaned', 'skipped']);
     expect(await outcome?.entries[1]?.blob.text()).toBe('orig-p2');
+  });
+
+  it('releases existing previews when a later page cannot start', async () => {
+    await expect(runDewatermarkBatch(
+      [makePage('p1', '01.png'), makePage('p2', '02.png')],
+      'tpl', () => SETTINGS, 'png', 1, new AbortController().signal,
+      (index) => { if (index === 1) throw new Error('cannot start'); },
+    )).rejects.toThrow('cannot start');
+    expect(revokeUrlSpy).toHaveBeenCalledExactlyOnceWith('blob:batch-1');
   });
 
   it('discards partial results when the run is aborted', async () => {

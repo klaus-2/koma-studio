@@ -111,6 +111,16 @@ const makeController = (overrides: Partial<DewatermarkController> = {}): Dewater
   handleEstimate: vi.fn(async () => undefined),
   handleRepairPage: vi.fn(async () => undefined),
   handleDiscardRepair: vi.fn(),
+  reviewPending: false,
+  protecting: false,
+  toggleProtection: vi.fn(),
+  protection: {
+    boxesByImage: {}, totalBoxCount: 0, boxedPageCount: 0, addBox: vi.fn(), addMatches: vi.fn(),
+    removeBox: vi.fn(), undoLastBox: vi.fn(), clearPageBoxes: vi.fn(), clearAllBoxes: vi.fn(),
+  },
+  qwenPendingPages: 0,
+  handleLocateAreas: vi.fn(),
+  resolvePrevious: vi.fn(),
   handleApplyBatch: vi.fn(async () => undefined),
   handleCancel: vi.fn(),
   handleResetTemplate: vi.fn(),
@@ -153,6 +163,15 @@ describe('DewatermarkCanvasStage',
 
       const expected: DewatermarkRoi = { x: 20, y: 40, width: 60, height: 60 };
       expect(controller.addBox).toHaveBeenCalledWith('page-1', expected);
+    });
+
+    it('routes protection drags to separate boxes without adding repair targets', () => {
+      const controller = makeController({ protecting: true });
+      renderStage(controller);
+      const frame = screen.getByRole('group', { name: /Draw green boxes/ });
+      dragOnFrame(frame, [10, 20], [40, 50]);
+      expect(controller.protection.addBox).toHaveBeenCalledWith('page-1', { x: 20, y: 40, width: 60, height: 60 });
+      expect(controller.addBox).not.toHaveBeenCalled();
     });
 
     it('ignores drags smaller than 12 natural pixels', () => {

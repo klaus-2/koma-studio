@@ -182,6 +182,48 @@ export const estimateDewatermark = async (
   );
 };
 
+export const checkQwenAvailability = (modelId: string, signal: AbortSignal): Promise<boolean> =>
+  fetchAndReadWithTimeoutAndRetry(
+    `${getApiConfig().localUrl}/pipeline/options`,
+    async (response) => {
+      if (!response.ok) throw new Error(await extractErrorMessage(response, 'Could not check Qwen-Image'));
+      const data: unknown = await response.json();
+      if (isRecord(data) && isRecord(data.stages) && Array.isArray(data.stages.imageEdit)) {
+        const entry: unknown = data.stages.imageEdit.find((item: unknown) => isRecord(item) && item.key === modelId);
+        if (isRecord(entry) && typeof entry.available === 'boolean') return entry.available;
+      }
+      throw new Error('Unexpected Qwen-Image availability response.');
+    },
+    { signal },
+    { timeoutMs: 15_000, retryCount: 0 },
+  );
+
+export async function locateDewatermarkAreas(
+  page: { blob: Blob; name: string },
+  templateId: string,
+  settings: DewatermarkApplySettings,
+  signal: AbortSignal,
+): Promise<DewatermarkRoi[]> {
+  const form = new FormData();
+  form.append('file', page.blob, page.name);
+  form.append('options', JSON.stringify({ ...settings, templateId }));
+  return fetchAndReadWithTimeoutAndRetry(
+    getApiConfig().localUrl + '/dewatermark/locate',
+    async (response) => {
+      if (!response.ok) throw new Error(await extractErrorMessage(response, 'Watermark search failed'));
+      const data: unknown = await response.json();
+      if (!Array.isArray(data) || !data.every(isRoi) || data.some((box) =>
+        !isPageIndex(box.x) || !isPageIndex(box.y) || !Number.isInteger(box.width) || !Number.isInteger(box.height) ||
+        box.width < 8 || box.height < 8)) {
+        throw new Error('Unexpected watermark areas.');
+      }
+      return data;
+    },
+    { method: 'POST', body: form, signal },
+    { timeoutMs: 60_000, retryCount: 0 },
+  );
+}
+
 export const repairDewatermarkWithQwen = async (
   page: { blob: Blob; name: string },
   boxes: readonly DewatermarkRoi[],

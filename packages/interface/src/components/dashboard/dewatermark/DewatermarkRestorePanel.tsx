@@ -12,7 +12,16 @@ interface DewatermarkRestorePanelProps {
 }
 
 export default function DewatermarkRestorePanel(props: DewatermarkRestorePanelProps) {
-  return props.variant === 'noir' ? <RestoreNoir {...props} /> : <RestoreClassic {...props} />;
+  const { t } = useI18n();
+  const { strength, alphaThreshold } = props.controller.restoreSettings;
+  return (
+    <>
+      {(strength > 1 || alphaThreshold > 0.03) && (
+        <p role="status" className="text-[11px] leading-relaxed text-amber-400">{t('dewatermark.restore.tuningHint')}</p>
+      )}
+      {props.variant === 'noir' ? <RestoreNoir {...props} /> : <RestoreClassic {...props} />}
+    </>
+  );
 }
 
 function RestoreClassic({ estimate, controller }: DewatermarkRestorePanelProps) {

@@ -63,6 +63,8 @@ export const buildDewatermarkZip = async (
   return new Blob([new Uint8Array(zipped)], { type: 'application/zip' });
 };
 
+type BatchPage = Omit<DewatermarkResultEntry, 'previewUrl'>;
+
 const entryFromBlob = (
   page: WatermarkLoadedImage,
   blob: Blob,
@@ -72,11 +74,10 @@ const entryFromBlob = (
   offsetX: number,
   offsetY: number,
   matchScore: number | null,
-): DewatermarkResultEntry => ({
+): BatchPage => ({
   sourceImageId: page.id,
   name,
   blob,
-  previewUrl: URL.createObjectURL(blob),
   status,
   matches,
   offsetX,
@@ -92,11 +93,15 @@ const applyOnePage = async (
   outputQuality: number,
   usedNames: Set<string>,
   signal: AbortSignal,
-  repair: Blob | undefined,
-): Promise<{ entry: DewatermarkResultEntry; failed: boolean } | null> => {
+  repair: DewatermarkResultEntry | undefined,
+): Promise<{ entry: BatchPage; failed: boolean } | null> => {
   if (repair) {
     const name = deduplicateOutputName(buildDewatermarkOutputName(page.file.name, 'png'), usedNames);
-    return { entry: entryFromBlob(page, repair, name, 'cleaned', 0, 0, 0, null), failed: false };
+    const entry = entryFromBlob(page, repair.blob, name, 'cleaned', 0, 0, 0, null);
+    entry.repairSource = repair.repairSource;
+    entry.repairedBoxes = repair.repairedBoxes;
+    entry.protectedBoxes = repair.protectedBoxes;
+    return { entry, failed: false };
   }
   let sourceBlob: Blob;
   try {
@@ -105,7 +110,7 @@ const applyOnePage = async (
     return null;
   }
   if (signal.aborted) return null;
-  const originalEntry = (status: 'no_match' | 'skipped', score: number): DewatermarkResultEntry => {
+  const originalEntry = (status: 'no_match' | 'skipped', score: number): BatchPage => {
     const name = deduplicateOutputName(originalName(page), usedNames);
     return entryFromBlob(page, sourceBlob, name, status, 0, 0, 0, score);
   };
@@ -152,43 +157,28 @@ export const runDewatermarkBatch = async (
   outputQuality: number,
   signal: AbortSignal,
   onPage: (index: number, total: number) => void,
-  repairs?: ReadonlyMap<string, Blob>,
+  repairs?: ReadonlyMap<string, DewatermarkResultEntry>,
 ): Promise<DewatermarkBatchOutcome | null> => {
   const entries: DewatermarkResultEntry[] = [];
   const usedNames = new Set<string>();
   let failedCount = 0;
 
-  const step = async (index: number): Promise<DewatermarkBatchOutcome | null> => {
-    if (signal.aborted) {
-      revokeResultUrls(entries);
-      return null;
-    }
-    const page = pages[index];
-    if (page === undefined) return { entries, failedCount };
-    onPage(index, pages.length);
-    const result = await applyOnePage(
-      page,
-      templateId,
-      settingsForPage(page),
-      outputType,
-      outputQuality,
-      usedNames,
-      signal,
-      repairs?.get(page.id),
-    );
-    if (signal.aborted) {
-      if (result !== null) revokeResultUrls([result.entry]);
-      revokeResultUrls(entries);
-      return null;
-    }
-    if (result === null) {
-      failedCount += 1;
-      return step(index + 1);
-    }
-    entries.push(result.entry);
-    if (result.failed) failedCount += 1;
-    return step(index + 1);
-  };
-
-  return step(0);
+  try {
+    await runWithConcurrency(pages, 1, async (page, index) => {
+      signal.throwIfAborted();
+      onPage(index, pages.length);
+      const result = await applyOnePage(
+        page, templateId, settingsForPage(page), outputType, outputQuality, usedNames, signal, repairs?.get(page.id),
+      );
+      signal.throwIfAborted();
+      if (result === null || result.failed) failedCount += 1;
+      if (result) entries.push({ ...result.entry, previewUrl: URL.createObjectURL(result.entry.blob) });
+    });
+    signal.throwIfAborted();
+    return { entries, failedCount };
+  } catch (error) {
+    revokeResultUrls(entries);
+    if (signal.aborted) return null;
+    throw error;
+  }
 };

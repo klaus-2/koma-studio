@@ -2,6 +2,8 @@ export type LocalImageEditCompatibility = 'compatible_both' | 'clean_only';
 
 export const LOCAL_IMAGE_EDIT_PREFIX = 'local_image_edit:' as const;
 
+export const QWEN_TURBO_ID = 'qwen_image_2_1_sdcpp';
+
 export const LOCAL_IMAGE_EDIT_MODEL_IDS = [
   'instruct_pix2pix',
   'magicbrush_lcm',
@@ -17,7 +19,7 @@ export const LOCAL_IMAGE_EDIT_MODEL_IDS = [
   'qwen_image_edit_2511',
   'firered_image_edit_1_1_gguf_q3',
   'firered_image_edit_1_1',
-  'qwen_image_2_1_sdcpp',
+  QWEN_TURBO_ID,
 ] as const;
 
 export type LocalImageEditModelId = (typeof LOCAL_IMAGE_EDIT_MODEL_IDS)[number];

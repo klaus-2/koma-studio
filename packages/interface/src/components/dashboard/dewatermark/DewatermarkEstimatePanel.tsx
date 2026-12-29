@@ -1,8 +1,8 @@
-import { useRef } from 'react';
-import { Eraser, Undo2, Upload, WandSparkles } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Eraser, Undo2, Upload } from 'lucide-react';
 
 import { useI18n } from '../../../i18n';
-import { useCleanerStore } from '../../../pages/dashboard/stores/cleaner-store';
+import DewatermarkQwenButton from './DewatermarkQwenButton';
 import DewatermarkEstimateClassic from './DewatermarkEstimateClassic';
 import DewatermarkEstimateNoir from './DewatermarkEstimateNoir';
 import type { DewatermarkController } from './dewatermarkTypes';
@@ -15,12 +15,48 @@ export interface DewatermarkEstimatePanelProps {
   controller: DewatermarkController;
 }
 
+function CleanerFillButton({ className, controller, disabled }: {
+  className: string;
+  controller: DewatermarkController;
+  disabled: boolean;
+}) {
+  const { t } = useI18n();
+  const { activeImage, activeImageId, boxesByImage } = controller;
+  const boxes = activeImageId ? boxesByImage[activeImageId] : undefined;
+  const [confirmedBoxes, setConfirmedBoxes] = useState<typeof boxes>();
+  const area = boxes?.reduce((total, box) => total + box.width * box.height, 0) ?? 0;
+  const large = activeImage && area >= Math.min(activeImage.width * activeImage.height * 0.1, 32_768);
+  const confirming = large && confirmedBoxes === boxes;
+  const fill = () => {
+    if (large && !confirming) {
+      setConfirmedBoxes(boxes);
+      return;
+    }
+    setConfirmedBoxes(undefined);
+    void controller.handleRepairPage('cleaner');
+  };
+  return (
+    <>
+      <button type="button" disabled={disabled} className={className} onClick={fill}>
+        <Eraser size={13} aria-hidden="true" /> {t(confirming ? 'dewatermark.repair.fillAnyway' : 'dewatermark.repair.fill')}
+      </button>
+      {large && (
+        <p role="status" className="text-[11px] leading-relaxed text-amber-400">{t('dewatermark.repair.fillWarning')}</p>
+      )}
+      {confirming && (
+        <button type="button" className={className} onClick={() => setConfirmedBoxes(undefined)}>{t('watermark.action.cancel')}</button>
+      )}
+    </>
+  );
+}
+
 export default function DewatermarkEstimatePanel(props: DewatermarkEstimatePanelProps) {
   const { t } = useI18n();
-  const openImageEditModelManager = useCleanerStore((state) => state.openImageEditModelManager);
   const fileInput = useRef<HTMLInputElement>(null);
   const { activeImageId, alignment, boxesByImage, handleRepairPage } = props.controller;
-  const hasRepair = props.controller.results.some((entry) => entry.sourceImageId === activeImageId && entry.matchScore === null);
+  const hasRepair = props.controller.results.some(
+    (entry) => entry.sourceImageId === activeImageId && entry.matchScore === null && !entry.previousResult,
+  );
   const noir = props.variant === 'noir';
   const hasSelection = activeImageId && boxesByImage[activeImageId]?.length;
   const buttonClass = noir
@@ -29,41 +65,24 @@ export default function DewatermarkEstimatePanel(props: DewatermarkEstimatePanel
   return (
     <>
       {noir ? <DewatermarkEstimateNoir {...props} /> : <DewatermarkEstimateClassic {...props} />}
+      <DewatermarkQwenButton
+        className={buttonClass}
+        busy={props.busy}
+        hasSelection={Boolean(hasSelection)}
+        controller={props.controller}
+      />
+      {hasRepair ? (
+        <button type="button" disabled={props.busy} className={buttonClass} onClick={props.controller.handleDiscardRepair}>
+          <Undo2 size={13} aria-hidden="true" /> {t('dewatermark.repair.discard')}
+        </button>
+      ) : null}
       {alignment === 'manual' ? (
         <div className="flex flex-col gap-1.5">
-          <button
-            type="button"
-            disabled={props.busy || !hasSelection}
+          <CleanerFillButton
             className={buttonClass}
-            onClick={() => void handleRepairPage('cleaner')}
-          >
-            <Eraser size={13} aria-hidden="true" /> {t('dewatermark.repair.fill')}
-          </button>
-          <button
-            type="button"
+            controller={props.controller}
             disabled={props.busy || !hasSelection}
-            className={buttonClass}
-            onClick={() => void handleRepairPage('qwen')}
-          >
-            <WandSparkles size={13} aria-hidden="true" /> {t('dewatermark.repair.qwen')}
-          </button>
-          <div className="text-[11px] leading-relaxed">
-            <p className="opacity-75">{t('dewatermark.repair.qwenHint')}</p>
-            <p className="opacity-75">{t('dewatermark.repair.qwenLicense')}</p>
-            <button
-              type="button"
-              className="underline underline-offset-2 disabled:opacity-50"
-              disabled={props.busy}
-              onClick={() => openImageEditModelManager('cleaner')}
-            >
-              {t('dewatermark.repair.manage')}
-            </button>
-          </div>
-          {hasRepair ? (
-            <button type="button" disabled={props.busy} className={buttonClass} onClick={props.controller.handleDiscardRepair}>
-              <Undo2 size={13} aria-hidden="true" /> {t('dewatermark.repair.discard')}
-            </button>
-          ) : null}
+          />
           <button
             type="button"
             disabled={props.busy || !hasSelection}

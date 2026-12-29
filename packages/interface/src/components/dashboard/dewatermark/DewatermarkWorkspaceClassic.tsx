@@ -88,6 +88,7 @@ export default function DewatermarkWorkspaceClassic(props: DewatermarkWorkspaceP
               <button
                 type="button"
                 className="koma-btn koma-btn--sm"
+                disabled={processing || controller.reviewPending}
                 onClick={() => void controller.handleDownloadZip()}
               >
                 <Archive size={12} /> {t('watermark.action.zip')}
@@ -95,7 +96,7 @@ export default function DewatermarkWorkspaceClassic(props: DewatermarkWorkspaceP
               <button
                 type="button"
                 className="koma-btn koma-btn--primary koma-btn--sm"
-                disabled={processing || controller.estimating || controller.cleanedCount === 0}
+                disabled={processing || controller.estimating || controller.reviewPending || controller.cleanedCount === 0}
                 onClick={controller.handleSendToWorkspace}
               >
                 <ArrowUpRight size={12} /> {t('dewatermark.action.sendToWorkspace')}
@@ -114,7 +115,9 @@ export default function DewatermarkWorkspaceClassic(props: DewatermarkWorkspaceP
             variant="classic"
             results={controller.results}
             needsReviewCount={controller.needsReviewCount}
-            onDownload={triggerBlobDownload}
+              onDownload={triggerBlobDownload}
+              busy={processing || controller.estimating}
+              resolvePrevious={controller.resolvePrevious}
           />
         )}
       </div>

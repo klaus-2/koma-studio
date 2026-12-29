@@ -79,12 +79,12 @@ export default function DewatermarkWorkspaceNoir(props: DewatermarkWorkspaceProp
           right={
             controller.results.length > 0 ? (
               <div className="flex items-center gap-1.5">
-                <ToolBtn onClick={() => void controller.handleDownloadZip()}>
+                <ToolBtn disabled={processing || controller.reviewPending} onClick={() => void controller.handleDownloadZip()}>
                   <Archive size={11} /> {t('watermark.action.zip')}
                 </ToolBtn>
                 <ToolBtn
                   onClick={controller.handleSendToWorkspace}
-                  disabled={processing || controller.estimating || controller.cleanedCount === 0}
+                  disabled={processing || controller.estimating || controller.reviewPending || controller.cleanedCount === 0}
                   active
                   tone="mint"
                 >
@@ -106,6 +106,8 @@ export default function DewatermarkWorkspaceNoir(props: DewatermarkWorkspaceProp
             results={controller.results}
             needsReviewCount={controller.needsReviewCount}
             onDownload={triggerBlobDownload}
+            busy={processing || controller.estimating}
+            resolvePrevious={controller.resolvePrevious}
           />
         )}
       </WsPanel>

@@ -14,6 +14,8 @@ interface DewatermarkResultsListProps {
   results: readonly DewatermarkResultEntry[];
   needsReviewCount: number;
   onDownload: (blob: Blob, filename: string) => void;
+  busy: boolean;
+  resolvePrevious: (imageId: string, keep: boolean) => void;
 }
 
 const NOIR_CHIP_TONE: Record<DewatermarkResultEntry['status'], string> = {
@@ -27,6 +29,8 @@ export default function DewatermarkResultsList({
   results,
   needsReviewCount,
   onDownload,
+  busy,
+  resolvePrevious,
 }: DewatermarkResultsListProps) {
   const { t } = useI18n();
   const noir = variant === 'noir';
@@ -56,7 +60,27 @@ export default function DewatermarkResultsList({
         const scoreTitle = entry.matchScore === null
           ? t('dewatermark.alignment.manual')
           : t('dewatermark.pageStatus.score', { score: matchScorePercent(entry.matchScore) });
-        const statusLabel = t(pageStatusLabelKey(entry.status));
+        const statusLabel = entry.repairSource === 'qwen' ? 'Qwen-Image'
+          : entry.repairSource === 'cleaner' ? 'Cleaner'
+            : entry.repairSource === 'import' ? t('dewatermark.repair.imported')
+              : t(pageStatusLabelKey(entry.status));
+        if (entry.previousResult) {
+          return (
+            <div key={entry.sourceImageId} className="flex flex-col gap-2 border border-amber-400/40 p-2 text-xs">
+              <div className="flex items-center gap-2">
+                <img src={entry.previewUrl} alt={entry.name} className="h-12 w-10 shrink-0 rounded object-cover" />
+                <div className="min-w-0"><p className="truncate">{entry.name}</p><strong>{statusLabel}</strong></div>
+              </div>
+              <p role="alert" className="text-amber-400">{t('dewatermark.repair.previous')}</p>
+              <button type="button" disabled={busy} className="border p-1.5" onClick={() => resolvePrevious(entry.sourceImageId, true)}>
+                {t('dewatermark.repair.keep')}
+              </button>
+              <button type="button" disabled={busy} className="underline" onClick={() => resolvePrevious(entry.sourceImageId, false)}>
+                {t('dewatermark.repair.discard')}
+              </button>
+            </div>
+          );
+        }
         return (
           <div
             key={entry.sourceImageId}

@@ -13,6 +13,7 @@ import {
   deleteDewatermarkTemplate,
   estimateDewatermark,
   inpaintDewatermarkBoxes,
+  locateDewatermarkAreas,
   repairDewatermarkWithQwen,
 } from './dewatermarkApi';
 import { buildDewatermarkZip, composeApplySettings, revokeResultUrls, runDewatermarkBatch } from './dewatermarkBatch';
@@ -97,7 +98,15 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps): Dewa
   const nextRepairSeed = useRef(42);
   const resultsRef = useRef<DewatermarkResultEntry[]>([]);
   const templateIdRef = useRef<string | null>(null);
-  const boxes = useDewatermarkBoxes(useMemo(() => images.map((img) => img.id), [images]));
+  const pageIds = useMemo(() => images.map((img) => img.id), [images]);
+  const boxes = useDewatermarkBoxes(pageIds);
+  const protection = useDewatermarkBoxes(pageIds);
+  const { boxesByImage: protectedByImage, clearPageBoxes: clearProtection } = protection;
+  const [protecting, setProtecting] = useState(false);
+  const toggleProtection = useCallback(() => {
+    setProtecting((value) => !value);
+    setCompareMode('original');
+  }, []);
 
   useEffect(() => {
     templateIdRef.current = estimate?.templateId ?? null;
@@ -303,7 +312,7 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps): Dewa
   ]);
 
   const registerCleanedPages = useCallback((entries: DewatermarkResultEntry[]) => {
-    const cleaned = entries.filter((entry) => entry.status === 'cleaned');
+    const cleaned = entries.filter((entry) => entry.status === 'cleaned' && !entry.previousResult);
     registerDownloads(
       cleaned.map((entry) => ({ sourceImageId: entry.sourceImageId, fileName: entry.name, blob: entry.blob })),
       'watermark',
@@ -314,14 +323,17 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps): Dewa
 
   const { clearPageBoxes } = boxes;
   const clearSourceBoxes = useCallback((sourceIds: ReadonlySet<string>) => {
-    for (const imageId of sourceIds) clearPageBoxes(imageId);
+    for (const imageId of sourceIds) {
+      clearPageBoxes(imageId);
+      clearProtection(imageId);
+    }
     setDetectedBoxesByImage((previous) => {
       if (!Object.keys(previous).some((imageId) => sourceIds.has(imageId))) return previous;
       const next = { ...previous };
       for (const imageId of sourceIds) delete next[imageId];
       return next;
     });
-  }, [clearPageBoxes]);
+  }, [clearPageBoxes, clearProtection]);
 
   const previousImages = useRef(images);
   useEffect(() => {
@@ -342,84 +354,170 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps): Dewa
     registerCleanedPages(kept);
   }, [images, clearSourceBoxes, registerCleanedPages]);
 
-  const handleDiscardRepair = useCallback(() => {
-    if (processing || estimating || !manualRepair) return;
-    const remaining = resultsRef.current.filter((item) => item !== manualRepair);
-    revokeResultUrls([manualRepair]);
-    resultsRef.current = remaining;
-    setResults(remaining);
-    registerCleanedPages(remaining);
-    setErrorMessage(null);
-  }, [estimating, manualRepair, processing, registerCleanedPages]);
+  const reviewPending = results.some((entry) => entry.previousResult);
+  const updateRepair = useCallback((imageId: string, action: 'confirm' | 'discard' | 'failed') => {
+    const selected = resultsRef.current.find((entry) => entry.sourceImageId === imageId && entry.status === 'cleaned');
+    if (!selected) return;
+    const next = action === 'discard'
+      ? resultsRef.current.filter((entry) => entry !== selected)
+      : resultsRef.current.map((entry) => entry === selected ? { ...entry, previousResult: action === 'failed' } : entry);
+    if (action === 'discard') revokeResultUrls([selected]);
+    resultsRef.current = next;
+    setResults(next);
+    registerCleanedPages(next);
+    if (action !== 'failed') setErrorMessage(null);
+  }, [registerCleanedPages]);
 
-  const handleRepairPage = useCallback(async (edit: File | 'cleaner' | 'qwen') => {
-    if (alignment !== 'manual' || !activeImage || !activeBoxes.length || processing || estimating) return;
+  const resolvePrevious = useCallback((imageId: string, keep: boolean) => {
+    if (processing || estimating) return;
+    updateRepair(imageId, keep ? 'confirm' : 'discard');
+  }, [estimating, processing, updateRepair]);
+
+  const handleDiscardRepair = useCallback(() => {
+    if (manualRepair) resolvePrevious(manualRepair.sourceImageId, false);
+  }, [manualRepair, resolvePrevious]);
+
+  const { boxesByImage, addMatches } = boxes;
+  const handleLocateAreas = useCallback(async () => {
+    if (!estimate || processing || estimating || alignment === 'manual') return;
     if (!ensureVerifiedEmailOrNotify()) return;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
-    setProcessing(true);
+    setEstimating(true);
+    setProgress(0);
     setErrorMessage(null);
     try {
-      const source = await activeImage.file.toBlob();
+      const matches = new Map<string, DewatermarkRoi[]>();
+      const settings = composeApplySettings(DEFAULT_RESTORE_SETTINGS, alignment, searchRadius, minMatchScore, []);
+      await runWithConcurrency(images, 1, async (image, index) => {
+        controller.signal.throwIfAborted();
+        setStatusMessage(t('dewatermark.repair.searching', { current: index + 1, total: images.length }));
+        const blob = await image.file.toBlob();
+        controller.signal.throwIfAborted();
+        const found = await locateDewatermarkAreas({ blob, name: image.file.name }, estimate.templateId, settings, controller.signal);
+        controller.signal.throwIfAborted();
+        if (found.length) matches.set(image.id, found);
+        setProgress(Math.round(((index + 1) / images.length) * 100));
+      });
       if (controller.signal.aborted) return;
-      const page = { blob: source, name: activeImage.file.name };
-      let editedPage: Blob;
-      if (edit === 'qwen') {
-        const seed = nextRepairSeed.current++;
-        editedPage = await repairDewatermarkWithQwen(page, activeBoxes, controller.signal, seed);
-      } else if (edit === 'cleaner') {
-        editedPage = await inpaintDewatermarkBoxes(
-          page, activeBoxes, useAioPipelineStore.getState().aioStageSelection.cleanImage, controller.signal,
-        );
-      } else {
-        editedPage = edit;
-      }
-      if (controller.signal.aborted) return;
-      const base = resultsRef.current.find((item) => item.sourceImageId === activeImage.id && item.status === 'cleaned');
-      const blob = await composeBoxRepair(base?.blob ?? source, editedPage, activeBoxes);
-      if (controller.signal.aborted) return;
-      if (!blob) {
-        setErrorMessage(t('dewatermark.repair.invalid'));
-        return;
-      }
-      const previous = resultsRef.current;
-      const others = previous.filter((item) => item.sourceImageId !== activeImage.id);
-      const name = deduplicateOutputName(
-        buildDewatermarkOutputName(activeImage.file.name, 'png'),
-        new Set(others.map((item) => item.name)),
-      );
-      const repaired: DewatermarkResultEntry = {
-        sourceImageId: activeImage.id,
-        name,
-        blob,
-        previewUrl: URL.createObjectURL(blob),
-        status: 'cleaned',
-        matches: 0,
-        offsetX: 0,
-        offsetY: 0,
-        matchScore: null,
-      };
-      const byId = new Map(others.map((item) => [item.sourceImageId, item]));
-      byId.set(activeImage.id, repaired);
-      const next = images.flatMap((image) => byId.get(image.id) ?? []);
-      revokeResultUrls(previous.filter((item) => item.sourceImageId === activeImage.id));
-      resultsRef.current = next;
-      setResults(next);
-      registerCleanedPages(next);
-      setCompareMode('split');
-      setCompareSplit(50);
-      if (typeof edit === 'string') recordProcessedPages(1);
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      setErrorMessage(typeof edit === 'string' && err instanceof Error ? err.message : t('dewatermark.repair.invalid'));
+      addMatches(matches);
+      setStatusMessage(t('dewatermark.repair.found', { count: matches.size }));
+    } catch (error) {
+      if (!controller.signal.aborted) setErrorMessage(error instanceof Error ? error.message : t('dewatermark.error.estimateFailed'));
     } finally {
-      if (abortRef.current === controller) setProcessing(false);
+      if (abortRef.current === controller) {
+        setEstimating(false);
+        setProgress(0);
+      }
     }
-  }, [activeBoxes, activeImage, alignment, ensureVerifiedEmailOrNotify, estimating, images, processing, recordProcessedPages, registerCleanedPages, setProcessing, t]);
+  }, [addMatches, alignment, ensureVerifiedEmailOrNotify, estimate, estimating, images, minMatchScore, processing, searchRadius, setProgress, setStatusMessage, t]);
+
+  const qwenTargets = useMemo(() => {
+    const completed = new Map(results.filter((item) => item.repairSource === 'qwen')
+      .map((item) => [item.sourceImageId, item]));
+    return images.filter(({ id }) => {
+      const prior = completed.get(id);
+      return boxesByImage[id]?.length && (boxesByImage[id] !== prior?.repairedBoxes || protectedByImage[id] !== prior?.protectedBoxes);
+    });
+  }, [boxesByImage, images, protectedByImage, results]);
+
+  const storeRepair = useCallback((image: WatermarkLoadedImage, blob: Blob, edit: File | 'cleaner' | 'qwen') => {
+    const previous = resultsRef.current;
+    const others = previous.filter((item) => item.sourceImageId !== image.id);
+    const name = deduplicateOutputName(
+      buildDewatermarkOutputName(image.file.name, 'png'),
+      new Set(others.map((item) => item.name)),
+    );
+    const repaired: DewatermarkResultEntry = {
+      sourceImageId: image.id,
+      repairSource: typeof edit === 'string' ? edit : 'import',
+      repairedBoxes: boxesByImage[image.id],
+      protectedBoxes: protectedByImage[image.id],
+      name,
+      blob,
+      previewUrl: URL.createObjectURL(blob),
+      status: 'cleaned',
+      matches: 0,
+      offsetX: 0,
+      offsetY: 0,
+      matchScore: null,
+    };
+    const byId = new Map(others.map((item) => [item.sourceImageId, item]));
+    byId.set(image.id, repaired);
+    const next = images.flatMap((item) => byId.get(item.id) ?? []);
+    revokeResultUrls(previous.filter((item) => item.sourceImageId === image.id));
+    resultsRef.current = next;
+    setResults(next);
+    registerCleanedPages(next);
+    setCompareMode('split');
+    setCompareSplit(50);
+    if (typeof edit === 'string') recordProcessedPages(1);
+  }, [boxesByImage, images, protectedByImage, recordProcessedPages, registerCleanedPages]);
+
+  const handleRepairPage = useCallback(async (edit: File | 'cleaner' | 'qwen', batch = false) => {
+    if (processing || estimating || (edit !== 'qwen' && alignment !== 'manual')) return;
+    if (batch && (edit !== 'qwen' || reviewPending)) return;
+    const targets = batch ? qwenTargets : activeImage && activeBoxes.length ? [activeImage] : [];
+    if (!targets.length || !ensureVerifiedEmailOrNotify()) return;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const { signal } = controller;
+    setProcessing(true);
+    setProgress(0);
+    setErrorMessage(null);
+    setProtecting(false);
+    let currentId: string | null = null;
+    try {
+      await runWithConcurrency(targets, 1, async (image, index) => {
+        signal.throwIfAborted();
+        currentId = image.id;
+        const selected = boxesByImage[image.id] ?? [];
+        if (batch) setSelectedActiveImageId(image.id);
+        if (edit === 'qwen') setStatusMessage(t('dewatermark.repair.progress', { current: index + 1, total: targets.length }));
+        const source = await image.file.toBlob();
+        signal.throwIfAborted();
+        const page = { blob: source, name: image.file.name };
+        const base = resultsRef.current.find((item) => item.sourceImageId === image.id && item.status === 'cleaned');
+        let repaired = base?.blob ?? source;
+        const groups = edit === 'qwen' ? selected.map((box) => [box]) : [selected];
+        await runWithConcurrency(groups, 1, async (group) => {
+          signal.throwIfAborted();
+          const editedPage = edit === 'qwen'
+            ? await repairDewatermarkWithQwen(page, group, signal, nextRepairSeed.current++)
+            : edit === 'cleaner'
+              ? await inpaintDewatermarkBoxes(page, group, useAioPipelineStore.getState().aioStageSelection.cleanImage, signal)
+              : edit;
+          signal.throwIfAborted();
+          const exclusions = edit === 'qwen' ? protectedByImage[image.id] : undefined;
+          const blob = exclusions?.length
+            ? await composeBoxRepair(repaired, editedPage, group, { source, boxes: exclusions })
+            : await composeBoxRepair(repaired, editedPage, group);
+          if (!blob) throw new Error(t('dewatermark.repair.invalid'));
+          repaired = blob;
+        });
+        signal.throwIfAborted();
+        storeRepair(image, repaired, edit);
+        setProgress(Math.round(((index + 1) / targets.length) * 100));
+      });
+      if (!signal.aborted) setStatusMessage(t('dewatermark.status.batchComplete', { count: targets.length }));
+    } catch (err) {
+      if (signal.aborted) return;
+      if (currentId) updateRepair(currentId, 'failed');
+      const message = typeof edit === 'string' && err instanceof Error ? err.message : t('dewatermark.repair.invalid');
+      setErrorMessage(message);
+      setStatusMessage(message);
+    } finally {
+      if (abortRef.current === controller) {
+        setProcessing(false);
+        setProgress(0);
+      }
+    }
+  }, [activeBoxes, activeImage, alignment, boxesByImage, ensureVerifiedEmailOrNotify, estimating, processing, protectedByImage, qwenTargets, reviewPending, setProcessing, setProgress, setStatusMessage, storeRepair, t, updateRepair]);
 
   const handleApplyBatch = useCallback(async () => {
-    if (!estimate || images.length === 0 || processing) return;
+    if (!estimate || images.length === 0 || processing || reviewPending) return;
     if (!ensureVerifiedEmailOrNotify()) return;
 
     abortRef.current?.abort();
@@ -430,9 +528,9 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps): Dewa
     setErrorMessage(null);
 
     try {
-      const repairs = new Map<string, Blob>();
+      const repairs = new Map<string, DewatermarkResultEntry>();
       for (const entry of resultsRef.current) {
-        if (entry.matchScore === null) repairs.set(entry.sourceImageId, entry.blob);
+        if (entry.matchScore === null) repairs.set(entry.sourceImageId, entry);
       }
       const outcome = await runDewatermarkBatch(
         images,
@@ -497,6 +595,7 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps): Dewa
     recordProcessedPages,
     registerCleanedPages,
     restoreSettings,
+    reviewPending,
     searchRadius,
     setProcessing,
     setProgress,
@@ -535,7 +634,7 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps): Dewa
   }, [preview, setProcessing, setProgress]);
 
   const handleDownloadZip = useCallback(async () => {
-    if (results.length === 0 || images.length === 0) return;
+    if (results.length === 0 || images.length === 0 || processing || reviewPending) return;
     try {
       const archive = await buildDewatermarkZip(images, results);
       triggerBlobDownload(archive, 'dewatermarked-chapter.zip');
@@ -544,10 +643,10 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps): Dewa
       setErrorMessage(message);
       setStatusMessage(message);
     }
-  }, [images, results, setStatusMessage, t, triggerBlobDownload]);
+  }, [images, processing, results, reviewPending, setStatusMessage, t, triggerBlobDownload]);
 
   const handleSendToWorkspace = useCallback(() => {
-    if (processing || estimating) return;
+    if (processing || estimating || reviewPending) return;
     const transferredIds = replaceDewatermarkedPages(results);
     if (transferredIds.size === 0) return;
     clearSourceBoxes(transferredIds);
@@ -555,11 +654,13 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps): Dewa
     setResults([]);
     setStatusMessage(t('dewatermark.status.sentToWorkspace', { count: transferredIds.size }));
     onSentToWorkspace?.(transferredIds.size);
-  }, [clearSourceBoxes, estimating, onSentToWorkspace, processing, results, setStatusMessage, t]);
+  }, [clearSourceBoxes, estimating, onSentToWorkspace, processing, results, reviewPending, setStatusMessage, t]);
 
   const statusByImageId = useMemo(() => {
     const next: Record<string, DewatermarkPageStatus> = {};
-    for (const entry of results) next[entry.sourceImageId] = entry.status;
+    for (const entry of results) {
+      if (!entry.previousResult) next[entry.sourceImageId] = entry.status;
+    }
     return next;
   }, [results]);
 
@@ -574,13 +675,22 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps): Dewa
     toggleSampleId,
     selectAllSamples,
     boxesByImage: boxes.boxesByImage,
+    protection,
+    protecting,
+    toggleProtection,
     totalBoxCount: boxes.totalBoxCount,
     boxedPageCount: boxes.boxedPageCount,
     addBox: boxes.addBox,
     removeBox: boxes.removeBox,
     undoLastBox: boxes.undoLastBox,
-    clearPageBoxes: boxes.clearPageBoxes,
-    clearAllBoxes: boxes.clearAllBoxes,
+    clearPageBoxes: (imageId) => {
+      boxes.clearPageBoxes(imageId);
+      protection.clearPageBoxes(imageId);
+    },
+    clearAllBoxes: () => {
+      boxes.clearAllBoxes();
+      protection.clearAllBoxes();
+    },
     alignment,
     setAlignment,
     searchRadius,
@@ -609,10 +719,14 @@ export function useDewatermarkController(props: DewatermarkWorkspaceProps): Dewa
     results,
     statusByImageId,
     needsReviewCount: countStatus(results, (status) => status !== 'cleaned'),
-    cleanedCount: countStatus(results, (status) => status === 'cleaned'),
+    cleanedCount: results.filter((entry) => entry.status === 'cleaned' && !entry.previousResult).length,
+    reviewPending,
+    resolvePrevious,
     errorMessage: errorMessage ?? preview.error,
     handleEstimate,
     handleRepairPage,
+    handleLocateAreas,
+    qwenPendingPages: qwenTargets.length,
     handleDiscardRepair,
     handleApplyBatch,
     handleCancel,

@@ -19,10 +19,12 @@ vi.mock('../../../config/api', () => ({
 import {
   applyDewatermark,
   buildDewatermarkOutputName,
+  checkQwenAvailability,
   deduplicateOutputName,
   deleteDewatermarkTemplate,
   estimateDewatermark,
   inpaintDewatermarkBoxes,
+  locateDewatermarkAreas,
   normalizeOutputFormat,
   repairDewatermarkWithQwen,
   toBackendOutputQuality,
@@ -73,6 +75,27 @@ const queueResponse = (response: Response): void => {
     async <Result>(_url: string, read: (response: Response) => Promise<Result>) => read(response),
   );
 };
+
+it('checks the requested Qwen runtime separately from other installed editors', async () => {
+  const signal = new AbortController().signal;
+  for (const ready of [false, true]) {
+    queueResponse(Response.json({ stages: { imageEdit: [{ key: 'other', available: true }, { key: 'test', available: ready }] } }));
+    await expect(checkQwenAvailability('test', signal)).resolves.toBe(ready);
+  }
+  queueResponse(Response.json({ stages: { imageEdit: [{ key: 'test', available: 'false' }] } }));
+  await expect(checkQwenAvailability('test', signal)).rejects.toThrow(/availability/);
+});
+
+it('returns only validated matching areas before Qwen runs', async () => {
+  const page = { blob: new Blob(['page']), name: 'page.png' };
+  const area = { x: 0, y: 12, width: 83, height: 40 };
+  const signal = new AbortController().signal;
+  queueResponse(Response.json([area]));
+  await expect(locateDewatermarkAreas(page, 'template', { ...APPLY_SETTINGS, alignment: 'anywhere' }, signal)).resolves.toEqual([area]);
+  expect(readPostedOptions()).toMatchObject({ templateId: 'template', alignment: 'anywhere', minMatchScore: 0.18 });
+  queueResponse(Response.json([{ ...area, x: -1 }]));
+  await expect(locateDewatermarkAreas(page, 'template', APPLY_SETTINGS, signal)).rejects.toThrow(/areas/);
+});
 
 const readPostedOptions = (): object | null => {
   const call = fetchAndReadWithTimeoutAndRetryMock.mock.calls[0];

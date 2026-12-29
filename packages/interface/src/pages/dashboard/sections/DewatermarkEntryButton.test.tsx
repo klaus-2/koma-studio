@@ -50,13 +50,16 @@ beforeEach(() => {
 });
 
 describe('DewatermarkEntryButton', () => {
-  it('stays hidden until pages are loaded', () => {
+  it('shows the disabled entry and explains how to start before loading pages', () => {
     const rendered = render(
       <I18nProvider>
         <DewatermarkEntryButton />
       </I18nProvider>,
     );
-    expect(rendered.queryByRole('button')).toBeNull();
+    expect(rendered.getByText('Remove watermarks first')).toBeTruthy();
+    expect(rendered.getByText('Load a page or chapter to get started.')).toBeTruthy();
+    expect(rendered.getByRole('button', { name: 'Select areas manually' })).toHaveProperty('disabled', true);
+    expect(rendered.getByRole('checkbox')).toHaveProperty('disabled', true);
     rendered.unmount();
   });
 

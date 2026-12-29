@@ -21,7 +21,7 @@ export default function DewatermarkEntryButton() {
   const { handleModeChange } = useDashboardShellActions();
   const openDewatermarkStage = useOpenDewatermarkStage(handleModeChange);
 
-  if (pageCount === 0) return null;
+  const empty = pageCount === 0;
 
   return (
     <AioSection icon={Eraser} title={t('dewatermark.entry.removeFirst')} data-tour="aio-dewatermark">
@@ -29,19 +29,20 @@ export default function DewatermarkEntryButton() {
         <>
           <AioChecklistOption
             noir={noir}
-            checked={enabled}
+            checked={!empty && enabled}
             label={t('dewatermark.entry.auto')}
-            disabled={processing || (pageCount < 2 && !enabled)}
+            disabled={processing || empty || (pageCount < 2 && !enabled)}
             onChange={setEnabled}
           />
-          <p className={skin.hint}>{t('dewatermark.entry.hint')}</p>
+          {!empty && <p className={skin.hint}>{t('dewatermark.entry.hint')}</p>}
         </>
       )}
+      {empty && <p className={skin.hint}>{t('dewatermark.entry.load')}</p>}
       <button
         type="button"
         className={skin.primaryFullButton}
         title={t('dewatermark.entry.removeFirstHint')}
-        disabled={processing}
+        disabled={processing || empty}
         onClick={openDewatermarkStage}
       >
         {t('dewatermark.entry.manual')}

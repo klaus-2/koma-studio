@@ -1,4 +1,5 @@
 import type { WatermarkLoadedImage } from '../watermark/watermarkTypes';
+import type { DewatermarkBoxesState } from './useDewatermarkBoxes';
 
 export interface DewatermarkRoi {
   x: number;
@@ -87,6 +88,10 @@ export interface DewatermarkApplyResponse {
 
 export interface DewatermarkResultEntry {
   sourceImageId: string;
+  repairSource?: 'cleaner' | 'qwen' | 'import';
+  repairedBoxes?: readonly DewatermarkRoi[];
+  protectedBoxes?: readonly DewatermarkRoi[];
+  previousResult?: boolean;
   name: string;
   blob: Blob;
   previewUrl: string;
@@ -132,6 +137,9 @@ export interface DewatermarkController {
   selectAllSamples: () => void;
 
   boxesByImage: Readonly<Record<string, readonly DewatermarkRoi[]>>;
+  protection: DewatermarkBoxesState;
+  protecting: boolean;
+  toggleProtection: () => void;
   totalBoxCount: number;
   boxedPageCount: number;
   addBox: (imageId: string, box: DewatermarkRoi) => void;
@@ -175,8 +183,12 @@ export interface DewatermarkController {
   errorMessage: string | null;
 
   handleEstimate: () => Promise<void>;
-  handleRepairPage: (edit: File | 'cleaner' | 'qwen') => Promise<void>;
+  handleRepairPage: (edit: File | 'cleaner' | 'qwen', batch?: boolean) => Promise<void>;
+  handleLocateAreas: () => Promise<void>;
+  qwenPendingPages: number;
   handleDiscardRepair: () => void;
+  reviewPending: boolean;
+  resolvePrevious: (imageId: string, keep: boolean) => void;
   handleApplyBatch: () => Promise<void>;
   handleCancel: () => void;
   handleResetTemplate: () => void;

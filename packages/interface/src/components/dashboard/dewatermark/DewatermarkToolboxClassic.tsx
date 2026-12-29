@@ -53,7 +53,7 @@ export default function DewatermarkToolboxClassic({
         <button
           type="button"
           className="koma-btn koma-btn--primary flex-1"
-          disabled={!estimate || busy || imagesCount === 0}
+          disabled={!estimate || busy || controller.reviewPending || imagesCount === 0}
           onClick={() => void handleApplyBatch()}
         >
           <Eraser size={14} />

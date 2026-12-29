@@ -29,9 +29,9 @@ export default function DewatermarkCanvasStage({
     selectedSampleIdSet,
     toggleSampleId,
     boxesByImage,
-    addBox,
+    protecting,
+    protection,
     removeBox,
-    undoLastBox,
     skippedSampleIds,
     detectedBoxesByImage,
     statusByImageId,
@@ -45,6 +45,7 @@ export default function DewatermarkCanvasStage({
 
   const activeImageId = activeImage?.id ?? null;
 
+  const { addBox, undoLastBox } = protecting ? protection : controller;
   const handleAddBox = useCallback(
     (box: DewatermarkRoi) => {
       if (activeImageId) addBox(activeImageId, box);
@@ -108,6 +109,9 @@ export default function DewatermarkCanvasStage({
           image={activeImage}
           imageUrl={activeImageUrl}
           boxes={boxesByImage[activeImage.id] ?? EMPTY_BOXES}
+          protectedBoxes={protection.boxesByImage[activeImage.id] ?? EMPTY_BOXES}
+          protecting={protecting}
+          onRemoveProtection={(index) => protection.removeBox(activeImage.id, index)}
           detectedBox={detectedBoxesByImage[activeImage.id] ?? null}
           previewUrl={previewMatches ? previewUrl : null}
           previewStatus={previewMatches ? previewStatus : null}
