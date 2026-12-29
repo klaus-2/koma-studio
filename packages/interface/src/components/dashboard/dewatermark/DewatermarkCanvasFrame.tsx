@@ -11,6 +11,7 @@ import { useDewatermarkBoxDrag } from './useDewatermarkBoxDrag';
 interface DewatermarkCanvasFrameProps {
   image: WatermarkLoadedImage;
   imageUrl: string;
+  locked: boolean;
   boxes: readonly DewatermarkRoi[];
   protectedBoxes: readonly DewatermarkRoi[];
   protecting: boolean;
@@ -90,6 +91,7 @@ function DewatermarkCanvasBadges({
 export default function DewatermarkCanvasFrame({
   image,
   imageUrl,
+  locked,
   boxes,
   protectedBoxes,
   protecting,
@@ -111,6 +113,7 @@ export default function DewatermarkCanvasFrame({
   const naturalHeight = image.height || 1;
   const drag = useDewatermarkBoxDrag(naturalWidth, naturalHeight, onAddBox);
   const cleanView = Boolean(previewUrl) && compareMode === 'preview';
+  const editable = !locked && !cleanView;
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
@@ -120,12 +123,12 @@ export default function DewatermarkCanvasFrame({
         onNavigate(event.key === 'ArrowRight' ? 1 : -1);
         return;
       }
-      if (!cleanView && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+      if (editable && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
         event.preventDefault();
         onUndoBox();
       }
     },
-    [cleanView, onNavigate, onUndoBox],
+    [editable, onNavigate, onUndoBox],
   );
 
   const hint = t(protecting ? 'dewatermark.repair.protectHint' : 'dewatermark.canvas.dragHint');
@@ -135,6 +138,7 @@ export default function DewatermarkCanvasFrame({
       ref={drag.frameRef}
       className="koma-dw-canvas-frame"
       data-clean-view={cleanView}
+      aria-busy={locked}
       tabIndex={0}
       role="group"
       aria-label={hint}
@@ -142,10 +146,10 @@ export default function DewatermarkCanvasFrame({
       onKeyDown={handleKeyDown}
       onPointerDown={(event) => {
         event.currentTarget.focus({ preventScroll: true });
-        if (!cleanView) drag.onPointerDown(event);
+        if (editable) drag.onPointerDown(event);
       }}
       onPointerMove={drag.onPointerMove}
-      onPointerUp={drag.onPointerUp}
+      onPointerUp={editable ? drag.onPointerUp : drag.onPointerCancel}
       onPointerCancel={drag.onPointerCancel}
     >
       <img src={imageUrl} alt={image.file.name} draggable={false} />
@@ -162,7 +166,7 @@ export default function DewatermarkCanvasFrame({
             draftBox={protecting ? null : drag.draftBox}
             naturalWidth={naturalWidth}
             naturalHeight={naturalHeight}
-            onRemoveBox={onRemoveBox}
+            onRemoveBox={locked ? undefined : onRemoveBox}
           />
           <div className="koma-dw-protection">
             <DewatermarkBoxLayer
@@ -171,7 +175,7 @@ export default function DewatermarkCanvasFrame({
               draftBox={protecting ? drag.draftBox : null}
               naturalWidth={naturalWidth}
               naturalHeight={naturalHeight}
-              onRemoveBox={onRemoveProtection}
+              onRemoveBox={locked ? undefined : onRemoveProtection}
             />
           </div>
         </>

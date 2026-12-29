@@ -75,6 +75,7 @@
   outline: none;
 }
 
+.koma-dw-canvas-frame[aria-busy='true'],
 .koma-dw-canvas-frame[data-clean-view='true'] {
   cursor: default;
 }
@@ -157,6 +158,11 @@
   color: #f9fafb;
   cursor: pointer;
   pointer-events: auto;
+}
+
+.koma-dw-user-box__remove:disabled {
+  cursor: default;
+  opacity: 0.4;
 }
 
 .koma-dw-user-box__remove:focus-visible {

@@ -11,7 +11,7 @@ interface DewatermarkBoxLayerProps {
   draftBox: DewatermarkRoi | null;
   naturalWidth: number;
   naturalHeight: number;
-  onRemoveBox: (index: number) => void;
+  onRemoveBox: ((index: number) => void) | undefined;
 }
 
 interface UserBoxProps {
@@ -19,7 +19,7 @@ interface UserBoxProps {
   index: number;
   naturalWidth: number;
   naturalHeight: number;
-  onRemove: (index: number) => void;
+  onRemove: ((index: number) => void) | undefined;
 }
 
 const stopDragStart = (event: PointerEvent<HTMLButtonElement>): void => {
@@ -40,7 +40,8 @@ function DewatermarkUserBox({ box, index, naturalWidth, naturalHeight, onRemove 
         className="koma-dw-user-box__remove"
         aria-label={t('dewatermark.boxes.remove', { index: index + 1 })}
         onPointerDown={stopDragStart}
-        onClick={() => onRemove(index)}
+        disabled={!onRemove}
+        onClick={() => onRemove?.(index)}
       >
         <X size={10} aria-hidden="true" />
       </button>

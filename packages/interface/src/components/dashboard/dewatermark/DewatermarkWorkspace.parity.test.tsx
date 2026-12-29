@@ -215,6 +215,16 @@ describe('DewatermarkWorkspace Classic/Noir parity', () => {
     view.cleanup();
   });
 
+  it.each(skins)('%s freezes the selections while an estimate is running', (skin, Component) => {
+    controllerRef.current = createController({ estimating: true });
+    const view = renderSkin(Component, 'busy-' + skin);
+    const scope = within(view.host);
+    for (const name of ['Clear page boxes', 'Clear all boxes', 'Use all pages']) {
+      expect(scope.getByRole('button', { name })).toBeDisabled();
+    }
+    view.cleanup();
+  });
+
   it.each(skins)('%s exposes the five alignment modes and match controls', (_skin, Component) => {
     const view = renderSkin(Component, `test-dw-align-${_skin}`);
     const scope = within(view.host);

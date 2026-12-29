@@ -64,7 +64,9 @@ export default function DewatermarkEstimatePanel(props: DewatermarkEstimatePanel
     : 'koma-btn';
   return (
     <>
-      {noir ? <DewatermarkEstimateNoir {...props} /> : <DewatermarkEstimateClassic {...props} />}
+      <fieldset disabled={props.busy} className="contents">
+        {noir ? <DewatermarkEstimateNoir {...props} /> : <DewatermarkEstimateClassic {...props} />}
+      </fieldset>
       <DewatermarkQwenButton
         className={buttonClass}
         busy={props.busy}

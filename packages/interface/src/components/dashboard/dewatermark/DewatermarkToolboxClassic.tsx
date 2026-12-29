@@ -46,7 +46,9 @@ export default function DewatermarkToolboxClassic({
       />
 
       {estimate ? (
-        <DewatermarkRestorePanel variant="classic" estimate={estimate} controller={controller} />
+        <fieldset disabled={busy} className="contents">
+          <DewatermarkRestorePanel variant="classic" estimate={estimate} controller={controller} />
+        </fieldset>
       ) : null}
 
       <div className="flex gap-2">

@@ -68,7 +68,7 @@ export default function DewatermarkWorkspaceNoir(props: DewatermarkWorkspaceProp
           }
         />
 
-        <DewatermarkCanvasStage images={images} controller={controller} variant="noir" />
+        <DewatermarkCanvasStage images={images} controller={controller} processing={processing} variant="noir" />
       </WsPanel>
 
       <WsPanel accent="mint" className="flex min-h-0 flex-col overflow-hidden">

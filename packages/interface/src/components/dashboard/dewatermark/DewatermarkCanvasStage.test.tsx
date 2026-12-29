@@ -132,7 +132,7 @@ const makeController = (overrides: Partial<DewatermarkController> = {}): Dewater
 const renderStage = (controller: DewatermarkController, variant: 'classic' | 'noir' = 'classic') =>
   render(
     <I18nProvider>
-      <DewatermarkCanvasStage images={images} controller={controller} variant={variant} />
+      <DewatermarkCanvasStage images={images} controller={controller} processing={false} variant={variant} />
     </I18nProvider>,
   );
 
@@ -172,6 +172,25 @@ describe('DewatermarkCanvasStage',
       dragOnFrame(frame, [10, 20], [40, 50]);
       expect(controller.protection.addBox).toHaveBeenCalledWith('page-1', { x: 20, y: 40, width: 60, height: 60 });
       expect(controller.addBox).not.toHaveBeenCalled();
+    });
+
+    it.each([true, false])('locks gestures and both box layers while estimating (protection %s)', (protecting) => {
+      const boxes = { 'page-1': [{ x: 20, y: 40, width: 60, height: 60 }] };
+      const controller = makeController({ estimating: true, protecting, boxesByImage: boxes });
+      controller.protection.boxesByImage = boxes;
+      renderStage(controller);
+      const frame = screen.getByRole('group', { name: /Drag to mark|Draw green/ });
+      dragOnFrame(frame, [10, 15], [30, 45]);
+      fireEvent.keyDown(frame, { key: 'z', ctrlKey: true });
+      fireEvent.keyDown(frame, { key: 'ArrowRight' });
+      expect(controller.goToAdjacentPage).toHaveBeenCalledWith(1);
+      for (const layer of [controller, controller.protection]) {
+        expect(layer.addBox).not.toHaveBeenCalled();
+        expect(layer.undoLastBox).not.toHaveBeenCalled();
+      }
+      const buttons = within(frame).getAllByRole('button', { name: 'Remove box 1' });
+      expect(buttons).toHaveLength(2);
+      for (const button of buttons) expect(button).toBeDisabled();
     });
 
     it('ignores drags smaller than 12 natural pixels', () => {

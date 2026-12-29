@@ -47,7 +47,9 @@ export default function DewatermarkToolboxNoir({
       />
 
       {estimate ? (
-        <DewatermarkRestorePanel variant="noir" estimate={estimate} controller={controller} />
+        <fieldset disabled={busy} className="contents">
+          <DewatermarkRestorePanel variant="noir" estimate={estimate} controller={controller} />
+        </fieldset>
       ) : null}
 
       <div className="mt-auto flex gap-2 pt-2">

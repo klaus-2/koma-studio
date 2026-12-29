@@ -74,7 +74,7 @@ export default function DewatermarkWorkspaceClassic(props: DewatermarkWorkspaceP
           </div>
         </div>
 
-        <DewatermarkCanvasStage images={images} controller={controller} variant="classic" />
+        <DewatermarkCanvasStage images={images} controller={controller} processing={processing} variant="classic" />
       </div>
 
       <div className="koma-wm-output">
