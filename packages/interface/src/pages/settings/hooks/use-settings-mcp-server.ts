@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useMemo, useState } from 'react';
 
 import { buildUrl } from '../../../config/api';
 import type { useI18n } from '../../../i18n';
@@ -19,14 +20,33 @@ const resolveMcpEndpoint = (): string => {
   }
 };
 
-const fetchLiveMcpEnabled = async (): Promise<boolean> => {
-  const response = await fetch(buildUrl('localUrl', '/mcp/config'));
+const fetchLiveMcpEnabled = async (signal?: AbortSignal): Promise<boolean> => {
+  const response = await fetch(
+    buildUrl('localUrl', '/mcp/config'),
+    signal ? { signal } : undefined,
+  );
   if (!response.ok) {
     throw new Error(`mcp config HTTP ${response.status}`);
   }
   const data: unknown = await response.json();
   if (!isRecord(data) || typeof data.enabled !== 'boolean') {
     throw new Error('invalid mcp config payload');
+  }
+  return data.enabled;
+};
+
+const updateLiveMcpEnabled = async (nextEnabled: boolean): Promise<boolean> => {
+  const response = await fetch(buildUrl('localUrl', '/mcp/config'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: nextEnabled }),
+  });
+  if (!response.ok) {
+    throw new Error(`mcp config update HTTP ${response.status}`);
+  }
+  const data: unknown = await response.json();
+  if (!isRecord(data) || typeof data.enabled !== 'boolean') {
+    throw new Error('invalid mcp config update payload');
   }
   return data.enabled;
 };
@@ -53,98 +73,65 @@ export interface UseSettingsMcpServerReturn {
 export const useSettingsMcpServer = ({
   t,
 }: UseSettingsMcpServerArgs): UseSettingsMcpServerReturn => {
-  const [mcpEnabled, setMcpEnabled] = useState<boolean>(false);
-  const [mcpEndpoint, setMcpEndpoint] = useState<string>(resolveMcpEndpoint);
-  const [mcpPending, setMcpPending] = useState<boolean>(true);
-  const [mcpFeedback, setMcpFeedback] = useState<BloggerFeedbackState>(null);
-  const isMountedRef = useRef<boolean>(true);
-  const tRef = useRef<TranslationFn>(t);
-  tRef.current = t;
-  const requestSeqRef = useRef<number>(0);
+  const queryClient = useQueryClient();
+  const mcpEndpoint = resolveMcpEndpoint();
+  const queryKey = useMemo(() => ['settings', 'mcp-config', mcpEndpoint] as const, [mcpEndpoint]);
+  const [syncError, setSyncError] = useState<boolean>(false);
 
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-    };
-  }, []);
+  const configQuery = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => fetchLiveMcpEnabled(signal),
+    retry: false,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+  });
 
-  useEffect(() => {
-    let cancelled = false;
-    const seq = ++requestSeqRef.current;
-    setMcpEndpoint(resolveMcpEndpoint());
-    setMcpPending(true);
-    void (async () => {
-      try {
-        const enabled = await fetchLiveMcpEnabled();
-        if (cancelled || requestSeqRef.current !== seq) return;
-        setMcpEnabled(enabled);
-        setMcpFeedback(null);
-      } catch {
-        if (!cancelled && requestSeqRef.current === seq) {
-          setMcpFeedback({
-            type: 'error',
-            message: tRef.current('settings.integrations.mcp.loadError'),
-          });
-        }
-      } finally {
-        if (!cancelled && requestSeqRef.current === seq) {
-          setMcpPending(false);
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const toggleMcpEnabled = useCallback(async (nextEnabled: boolean): Promise<void> => {
-    const seq = ++requestSeqRef.current;
-    setMcpEndpoint(resolveMcpEndpoint());
-    setMcpPending(true);
-    setMcpFeedback(null);
-    try {
-      const response = await fetch(buildUrl('localUrl', '/mcp/config'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled: nextEnabled }),
-      });
-      if (!response.ok) {
-        throw new Error(`mcp config update HTTP ${response.status}`);
-      }
-      const data: unknown = await response.json();
-      if (!isRecord(data) || typeof data.enabled !== 'boolean') {
-        throw new Error('invalid mcp config update payload');
-      }
-      if (isMountedRef.current && requestSeqRef.current === seq) {
-        setMcpEnabled(data.enabled);
-      }
-    } catch {
-      if (isMountedRef.current && requestSeqRef.current === seq) {
-        setMcpFeedback({
-          type: 'error',
-          message: tRef.current('settings.integrations.mcp.syncError'),
-        });
-      }
+  const { mutateAsync, isPending: isMutating } = useMutation({
+    mutationFn: updateLiveMcpEnabled,
+    onMutate: async () => {
+      setSyncError(false);
+      await queryClient.cancelQueries({ queryKey });
+    },
+    onSuccess: (enabled) => {
+      queryClient.setQueryData(queryKey, enabled);
+      setSyncError(false);
+    },
+    onError: async () => {
+      setSyncError(true);
       try {
         const liveEnabled = await fetchLiveMcpEnabled();
-        if (isMountedRef.current && requestSeqRef.current === seq) {
-          setMcpEnabled(liveEnabled);
-        }
+        queryClient.setQueryData(queryKey, liveEnabled);
       } catch {
         // Keep the last known state when backend reconciliation is also unreachable.
       }
-    } finally {
-      if (isMountedRef.current && requestSeqRef.current === seq) {
-        setMcpPending(false);
+    },
+  });
+
+  const toggleMcpEnabled = useCallback(
+    async (nextEnabled: boolean): Promise<void> => {
+      try {
+        await mutateAsync(nextEnabled);
+      } catch {
+        // Error state and backend reconciliation are handled in mutation onError.
       }
+    },
+    [mutateAsync],
+  );
+
+  const mcpFeedback = useMemo<BloggerFeedbackState>(() => {
+    if (syncError) {
+      return { type: 'error', message: t('settings.integrations.mcp.syncError') };
     }
-  }, []);
+    if (configQuery.isError) {
+      return { type: 'error', message: t('settings.integrations.mcp.loadError') };
+    }
+    return null;
+  }, [configQuery.isError, syncError, t]);
 
   return {
-    mcpEnabled,
+    mcpEnabled: configQuery.data ?? false,
     mcpEndpoint,
-    mcpPending,
+    mcpPending: configQuery.isLoading || isMutating,
     mcpFeedback,
     toggleMcpEnabled,
   };

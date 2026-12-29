@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { installJsdomBrowserStubs } from '@/components/dashboard/renderTextPreviewTestSetup';
@@ -127,6 +129,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const createWrapper = () => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return ({ children }: { readonly children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
+};
+
 describe('useSettingsMcpServer', () => {
   it('derives the live loopback endpoint from runtime config and hydrates from GET /mcp/config', async () => {
     const fetchMock = vi.fn(async () =>
@@ -134,7 +145,9 @@ describe('useSettingsMcpServer', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
 
-    const { result } = renderHook(() => useSettingsMcpServer({ t }));
+    const { result } = renderHook(() => useSettingsMcpServer({ t }), {
+      wrapper: createWrapper(),
+    });
 
     await waitFor(() => {
       expect(result.current.mcpPending).toBe(false);
@@ -143,7 +156,10 @@ describe('useSettingsMcpServer', () => {
     expect(result.current.mcpEndpoint).toBe('http://127.0.0.1:54321/mcp');
     expect(result.current.mcpEnabled).toBe(true);
     expect(result.current.mcpFeedback).toBeNull();
-    expect(fetchMock).toHaveBeenCalledWith('http://127.0.0.1:54321/mcp/config');
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:54321/mcp/config',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
   });
 
   it('persists toggles to POST /mcp/config and reflects backend-confirmed state', async () => {
@@ -153,7 +169,9 @@ describe('useSettingsMcpServer', () => {
       .mockResolvedValueOnce(jsonResponse({ enabled: true }));
     vi.stubGlobal('fetch', fetchMock);
 
-    const { result } = renderHook(() => useSettingsMcpServer({ t }));
+    const { result } = renderHook(() => useSettingsMcpServer({ t }), {
+      wrapper: createWrapper(),
+    });
     await waitFor(() => expect(result.current.mcpPending).toBe(false));
     expect(result.current.mcpEnabled).toBe(false);
 
@@ -178,7 +196,9 @@ describe('useSettingsMcpServer', () => {
       .mockResolvedValueOnce(jsonResponse({ enabled: true, endpoint: '/mcp', tool_count: 9 }));
     vi.stubGlobal('fetch', fetchMock);
 
-    const { result } = renderHook(() => useSettingsMcpServer({ t }));
+    const { result } = renderHook(() => useSettingsMcpServer({ t }), {
+      wrapper: createWrapper(),
+    });
     await waitFor(() => expect(result.current.mcpPending).toBe(false));
 
     await act(async () => {
@@ -201,7 +221,9 @@ describe('useSettingsMcpServer', () => {
       .mockResolvedValueOnce(jsonResponse({ detail: 'down' }, 503));
     vi.stubGlobal('fetch', fetchMock);
 
-    const { result } = renderHook(() => useSettingsMcpServer({ t }));
+    const { result } = renderHook(() => useSettingsMcpServer({ t }), {
+      wrapper: createWrapper(),
+    });
     await waitFor(() => expect(result.current.mcpPending).toBe(false));
 
     await act(async () => {
@@ -219,7 +241,9 @@ describe('useSettingsMcpServer', () => {
     const fetchMock = vi.fn(async () => jsonResponse({ detail: 'down' }, 503));
     vi.stubGlobal('fetch', fetchMock);
 
-    const { result } = renderHook(() => useSettingsMcpServer({ t }));
+    const { result } = renderHook(() => useSettingsMcpServer({ t }), {
+      wrapper: createWrapper(),
+    });
     await waitFor(() => expect(result.current.mcpPending).toBe(false));
 
     expect(result.current.mcpEnabled).toBe(false);
@@ -246,7 +270,7 @@ describe('useSettingsMcpServer', () => {
 
     const { result, rerender } = renderHook(
       ({ translate }: { readonly translate: typeof t }) => useSettingsMcpServer({ t: translate }),
-      { initialProps: { translate: t } },
+      { initialProps: { translate: t }, wrapper: createWrapper() },
     );
     await waitFor(() => expect(result.current.mcpPending).toBe(false));
 
