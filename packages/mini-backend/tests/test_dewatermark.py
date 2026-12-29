@@ -39,6 +39,7 @@ from services.dewatermark import (
     clear_dewatermark_cache,
     encode_dewatermark_image,
     estimate_dewatermark_template,
+    locate_dewatermark_areas,
 )
 
 
@@ -656,6 +657,14 @@ def test_anywhere_alignment_removes_every_occurrence_on_a_tall_page() -> None:
     assert applied.status == "cleaned"
     assert applied.matches == 2
     assert _mae_inside(applied.image_rgb, clean, alpha_full) < 0.35 * _mae_inside(wm, clean, alpha_full)
+    original = wm.copy()
+    settings = DewatermarkApplyOptions(templateId=estimate.template.template_id, alignment="anywhere")
+    areas = locate_dewatermark_areas(wm, settings)
+    assert sorted((box.x, box.y, box.width, box.height) for box in areas) == [
+        (74, 114, 312, 102), (324, 1174, 312, 102),
+    ]
+    assert np.array_equal(wm, original)
+    assert locate_dewatermark_areas(clean, settings) == []
 
 
 def test_phase_alignment_checks_the_budget_for_each_reference(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -742,6 +751,47 @@ def test_three_samples_with_periodic_hatching_keep_the_logo_and_reject_plain_hat
     absent = apply_dewatermark_template(pages[-1], options)
     assert absent.status == "no_match"
     assert np.array_equal(absent.image_rgb, pages[-1])
+
+
+@pytest.mark.parametrize("background", [(243, 242, 233), (78, 25, 49)])
+def test_color_matte_recovers_a_moving_banner_and_translucent_frame(background: tuple[int, int, int]) -> None:
+    opacity = np.zeros((76, 166), np.uint8)
+    color = np.zeros((76, 166, 3), np.uint8)
+    for layer, border, paper, ink, letters in (
+        (opacity, 88, 116, 180, 150),
+        (color, (222, 82, 198), (248, 239, 215), (43, 34, 62), (160, 60, 188)),
+    ):
+        cv2.rectangle(layer, (7, 6), (158, 69), border, 3, cv2.LINE_AA)
+        cv2.rectangle(layer, (29, 42), (139, 57), paper, -1)
+        cv2.putText(layer, "PAGES", (31, 36), cv2.FONT_HERSHEY_DUPLEX, 1.05, letters, 4, cv2.LINE_AA)
+        cv2.putText(layer, "vol. five", (55, 54), cv2.FONT_HERSHEY_DUPLEX, 0.42, ink, 1, cv2.LINE_AA)
+    alpha = opacity[..., None].astype(np.float32) / 255
+    positions = [(18, 67), (128, 195), (83, 132), (31, 221), (154, 30), (98, 209)]
+    shades = [(252, 250, 247), (63, 40, 73), (88, 168, 209), (218, 173, 92), (118, 61, 29), background]
+    samples = []
+    for index, ((left, top), shade) in enumerate(zip(positions, shades, strict=True)):
+        clean = np.full((340, 360, 3), shade, np.uint8)
+        cv2.line(clean, (left + 18 * index, top - 18), (left + 24 + 19 * index, top + 90), (12, 23, 34), 4)
+        observed = clean.copy()
+        region = np.s_[top : top + 76, left : left + 166]
+        observed[region] = np.rint(observed[region] * (1 - alpha) + color * alpha)
+        encoded = cv2.imencode(".jpg", observed, [cv2.IMWRITE_JPEG_QUALITY, 92])[1]
+        samples.append(cv2.imdecode(encoded, cv2.IMREAD_COLOR))
+    box = DewatermarkSampleBoxModel(pageIndex=0, x=18, y=67, width=166, height=76)
+    estimated = estimate_dewatermark_template(
+        samples[:5], DewatermarkEstimateOptions(alignment="anywhere", boxes=[box], neutralColor=False),
+    )
+    options = DewatermarkApplyOptions(templateId=estimated.template.template_id, alignment="anywhere")
+    result = apply_dewatermark_template(samples[-1], options)
+    assert result.matches == 1
+    error = np.abs(result.image_rgb[region].astype(np.float32) - clean[region])
+    original = np.abs(samples[-1][region].astype(np.float32) - clean[region])
+    for selected in (opacity == 88, opacity >= 116):
+        assert error[selected].mean() < 0.4 * original[selected].mean()
+    outside = np.any(samples[-1] != result.image_rgb, axis=2)
+    outside[region] = False
+    assert not outside.any()
+    assert np.array_equal(apply_dewatermark_template(clean, options).image_rgb, clean)
 
 
 @pytest.mark.parametrize("pattern", ["hatching", "dots"])

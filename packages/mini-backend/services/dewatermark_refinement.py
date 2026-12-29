@@ -122,6 +122,42 @@ def repeated_detail_mask(crops: Sequence[np.ndarray]) -> np.ndarray | None:
     return mask > 0
 
 
+def refine_color_matte(
+    crops: Sequence[np.ndarray], alpha: np.ndarray, color: np.ndarray, max_alpha: float,
+) -> None:
+    side = min(alpha.shape)
+    if side < 16:
+        return
+    kernel = min(121, int(side * 1.6) | 1)
+    backgrounds: list[np.ndarray] = []
+    for crop in crops:
+        raise_if_cancelled()
+        pixels = np.rint(crop * 255).astype(np.uint8)
+        backgrounds.append(cv2.medianBlur(pixels, kernel))
+    rows_per_tile = max(1, 400_000 // (len(crops) * alpha.shape[1]))
+    for start in range(0, alpha.shape[0], rows_per_tile):
+        rows = slice(start, start + rows_per_tile)
+        background = np.stack([image[rows] for image in backgrounds]).astype(np.float32) / 255
+        change = np.stack([crop[rows] for crop in crops]) - background
+        weights = np.ones(change.shape[:3], np.float32)
+        for _ in range(5):
+            raise_if_cancelled()
+            total = np.maximum(weights.sum(axis=0), 1e-7)[..., None]
+            mean = (background * weights[..., None]).sum(axis=0) / total
+            shift = (change * weights[..., None]).sum(axis=0) / total
+            centered = background - mean
+            spread = (weights * (centered**2).sum(axis=-1)).sum(axis=0)
+            covariance = (weights * ((change - shift) * centered).sum(axis=-1)).sum(axis=0)
+            opacity = np.clip(-covariance / (spread + 0.00045), 0, max_alpha)
+            ink = np.clip(shift + opacity[..., None] * mean, 0, opacity[..., None])
+            error = np.linalg.norm(change + opacity[None, ..., None] * background - ink, axis=-1)
+            weights = 1 / (1 + (error / 0.05) ** 2)
+        agreement = (error < np.minimum(np.linalg.norm(change, axis=-1) * 0.48, 0.085)).mean(axis=0)
+        accepted = (agreement >= 0.6) & (opacity > 0.03) & (spread > 0.04)
+        alpha[rows][accepted] = opacity[accepted]
+        color[rows][accepted] = ink[accepted]
+
+
 def _interpolate_flat_areas(image: np.ndarray, radius: int, gate: np.ndarray) -> None:
     raise_if_cancelled()
     smoothed = cv2.blur(image, (3, 3))

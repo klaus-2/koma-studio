@@ -37,6 +37,7 @@ _MIN_CONSENSUS_PIXELS: Final = 150
 class MatchTemplate:
     gx: np.ndarray
     gy: np.ndarray
+    allow_contrast_flip: bool = False
 
     @property
     def width(self) -> int:
@@ -51,7 +52,7 @@ class MatchTemplate:
         return float(np.std(self.gx)) < 1e-6 and float(np.std(self.gy)) < 1e-6
 
     def crop(self, rows: slice, cols: slice) -> MatchTemplate:
-        return MatchTemplate(self.gx[rows, cols], self.gy[rows, cols])
+        return MatchTemplate(self.gx[rows, cols], self.gy[rows, cols], self.allow_contrast_flip)
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +114,11 @@ def score_map(region_rgb: np.ndarray, template: MatchTemplate) -> np.ndarray:
         cv2.matchTemplate(gx, template.gx, cv2.TM_CCOEFF_NORMED)
         + cv2.matchTemplate(gy, template.gy, cv2.TM_CCOEFF_NORMED)
     )
+    if template.allow_contrast_flip:
+        edges = cv2.matchTemplate(
+            cv2.magnitude(gx, gy), cv2.magnitude(template.gx, template.gy), cv2.TM_CCOEFF_NORMED,
+        )
+        combined = np.where(edges >= 0.36, np.maximum(combined, edges * 0.7), combined)
     return np.where(np.isfinite(combined), combined, _INVALID_SCORE).astype(np.float32)
 
 
@@ -269,6 +275,7 @@ def _find_occurrences_pyramid(
 
     small_rgb = cv2.resize(region_rgb, (small_w, small_h), interpolation=cv2.INTER_AREA)
     small_template = MatchTemplate(
+        allow_contrast_flip=template.allow_contrast_flip,
         gx=(
             template.gx
             if (fx == 1 and fy == 1)

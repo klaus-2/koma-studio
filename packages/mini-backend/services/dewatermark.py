@@ -37,7 +37,7 @@ from services.dewatermark_matching import (
     template_from_crops,
     to_float_rgb,
 )
-from services.dewatermark_refinement import include_faint_lines, refine_dehalo, repeated_detail_mask
+from services.dewatermark_refinement import include_faint_lines, refine_color_matte, refine_dehalo, repeated_detail_mask
 from utils.image_codec import RGBImage
 
 MIN_SAMPLE_COUNT: Final = 2
@@ -79,6 +79,7 @@ class DewatermarkTemplate:
     max_alpha_cap: float
     created_at: float
     detail_mask: np.ndarray | None = None
+    allow_contrast_flip: bool = False
 
     @property
     def nbytes(self) -> int:
@@ -92,7 +93,7 @@ class DewatermarkTemplate:
 
     @property
     def match(self) -> MatchTemplate:
-        return MatchTemplate(gx=self.ref_gx, gy=self.ref_gy)
+        return MatchTemplate(gx=self.ref_gx, gy=self.ref_gy, allow_contrast_flip=self.allow_contrast_flip)
 
 
 @dataclass(frozen=True, slots=True)
@@ -860,7 +861,8 @@ def estimate_dewatermark_template(
     if ref_crop is None:
         raise DewatermarkError("Selected region lies outside the reference image bounds.")
 
-    initial_template = template_from_crops([ref_crop])
+    allow_flip = not options.neutralColor and len(pages) >= 4
+    initial_template = replace(template_from_crops([ref_crop]), allow_contrast_flip=allow_flip)
     if initial_template.is_flat:
         raise DewatermarkNoWatermarkFoundError(
             "The selected region has no visible watermark structure. "
@@ -872,7 +874,7 @@ def estimate_dewatermark_template(
     crops, kept, alpha, color_weighted, confidence = _solve_from_occurrences(
         validated_pages, first_pass.found, bbox, options
     )
-    match = _match_from_matte(crops, alpha)
+    match = replace(_match_from_matte(crops, alpha), allow_contrast_flip=allow_flip)
     occurrence_set = first_pass
     if not match.is_flat:
         occurrence_set = _collect_occurrences(
@@ -891,6 +893,9 @@ def estimate_dewatermark_template(
         support = cv2.dilate(detail_mask.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
         alpha[~support] = 0.0
         color_weighted[~support] = 0.0
+        match = _match_from_matte(crops, alpha)
+    if allow_flip and len(crops) >= 4:
+        refine_color_matte(crops, alpha, color_weighted, options.maxAlpha)
         match = _match_from_matte(crops, alpha)
     active = alpha > 0.02
     active_count = int(active.sum())
@@ -930,6 +935,7 @@ def estimate_dewatermark_template(
         max_alpha_cap=options.maxAlpha,
         created_at=time.monotonic(),
         detail_mask=detail_mask,
+        allow_contrast_flip=allow_flip,
     )
     if template.nbytes > MAX_CACHE_BYTES:
         raise DewatermarkError(
@@ -1023,7 +1029,13 @@ def _verify_physical_inversion(
         (igx[band] * template.ref_gx[band] + igy[band] * template.ref_gy[band]).sum()
     ) / t_norm2
     abs_drop = abs(proj_before) - abs(proj_after)
-    return proj_before > 0.04 and abs_drop > 0.01
+    if proj_before > 0.04 and abs_drop > 0.01:
+        return True
+    if not template.allow_contrast_flip or score < 0.25:
+        return False
+    before = np.hypot(pgx[band], pgy[band]).mean()
+    after = np.hypot(igx[band], igy[band]).mean()
+    return bool(before > 0.02 and after < 0.82 * before)
 
 
 def _restore_occurrence(
@@ -1097,6 +1109,27 @@ def _restore_occurrence(
         return False
     view[active_mask] = restored_u8[active_mask]
     return True
+
+
+def locate_dewatermark_areas(
+    image: RGBImage, options: DewatermarkApplyOptions,
+) -> list[DewatermarkRoiModel]:
+    template = get_dewatermark_template(options.templateId)
+    page = _validate_rgb_image(image, label="Target page")
+    height, width = page.shape[:2]
+    areas: list[DewatermarkRoiModel] = []
+    verification = options.model_copy(update={"strength": 1.0, "dehalo": 0.0, "fillOpaque": False})
+    for hit in _locate_for_apply(page, template, verification):
+        raise_if_cancelled()
+        left, top = max(0, hit.x), max(0, hit.y)
+        right, bottom = min(width, hit.x + template.bbox.width), min(height, hit.y + template.bbox.height)
+        if right - left < _MIN_ROI_DIM or bottom - top < _MIN_ROI_DIM:
+            continue
+        patch = page[top:bottom, left:right].copy()
+        relative = Occurrence(hit.x - left, hit.y - top, hit.score)
+        if _restore_occurrence(patch, template, relative, verification):
+            areas.append(DewatermarkRoiModel(x=left, y=top, width=right - left, height=bottom - top))
+    return areas
 
 
 def apply_dewatermark_template(

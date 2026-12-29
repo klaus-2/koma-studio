@@ -29,6 +29,7 @@ from services.dewatermark import (
     delete_dewatermark_template,
     encode_dewatermark_image,
     estimate_dewatermark_template,
+    locate_dewatermark_areas,
 )
 from services.dewatermark_repair import repair_with_qwen
 
@@ -160,6 +161,28 @@ async def apply_dewatermark(
             "X-Dewatermark-Match-Score": str(outcome.match_score),
         },
     )
+
+
+@router.post("/dewatermark/locate")
+async def locate_dewatermark(
+    request: Request,
+    file: Annotated[UploadFile, File()],
+    options: Annotated[str, Form()],
+) -> list[DewatermarkRoiModel]:
+    parsed = parse_json_form_field(options, _APPLY_OPTIONS_ADAPTER, field_name="options")
+    if parsed is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="options field is required.")
+    _, page = await read_rgb_upload(file, label="Page")
+    try:
+        return await run_cancellable_request(
+            request,
+            stage="dewatermark_locate",
+            operation=lambda: asyncio.to_thread(locate_dewatermark_areas, page, parsed),
+        )
+    except DewatermarkTemplateNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except DewatermarkError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @router.post("/dewatermark/repair")
