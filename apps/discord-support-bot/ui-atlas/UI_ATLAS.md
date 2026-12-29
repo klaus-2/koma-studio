@@ -1,6 +1,6 @@
 # KŌMA Studio UI Visual Atlas (Discord Support Bot Knowledge Base)
 
-Generated from KŌMA Studio **v1.9.2-beta.2** (theme: `noir-dark`, locale: `en`).
+Generated from KŌMA Studio **v1.9.2-beta.3** (theme: `noir-dark`, locale: `en`).
 
 To regenerate after UI changes or when adding new screens, edit `scripts/ui-atlas/shots.mjs` and run:
 

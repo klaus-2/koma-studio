@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.9.2-beta.2] - 2026-12-29
+## [1.9.2-beta.3] - 2026-12-29
 
 This beta updates watermark removal in Classic and Noir. Test on copies and review faces, speech bubbles and linework before exporting. ([#69](https://github.com/klaus-2/koma-studio/issues/69))
 
@@ -20,6 +20,7 @@ This beta updates watermark removal in Classic and Noir. Test on copies and revi
 ### Fixed
 
 - Colored logos and narrow frames are easier to remove on light and dark backgrounds. Turn off Monochrome watermark for a colored logo. Start with 100% removal strength and a 3% alpha threshold.
+- A blank area beside a watermark could hide the correct match. The detector now ignores these false peaks before choosing a position.
 - Qwen now handles non-square crops and rejects large changes to the background of detected dialogue. Selections stay locked while the batch runs.
 - A failed repair now identifies the previous result and asks whether to keep or discard it before export. Cleaner warns before filling large selections. The AIO entry is visible before pages are loaded.
 
