@@ -170,11 +170,35 @@ describe('useSettingsMcpServer', () => {
     expect(result.current.mcpFeedback).toBeNull();
   });
 
-  it('does not falsely flip mcpEnabled when POST /mcp/config fails', async () => {
+  it('reconciles mcpEnabled with backend state when POST /mcp/config response fails', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ enabled: false, endpoint: '/mcp', tool_count: 9 }))
-      .mockResolvedValueOnce(jsonResponse({ detail: 'denied' }, 500));
+      .mockResolvedValueOnce(jsonResponse({ detail: 'lost' }, 500))
+      .mockResolvedValueOnce(jsonResponse({ enabled: true, endpoint: '/mcp', tool_count: 9 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result } = renderHook(() => useSettingsMcpServer({ t }));
+    await waitFor(() => expect(result.current.mcpPending).toBe(false));
+
+    await act(async () => {
+      await result.current.toggleMcpEnabled(true);
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(result.current.mcpEnabled).toBe(true);
+    expect(result.current.mcpFeedback).toEqual({
+      type: 'error',
+      message: t('settings.integrations.mcp.syncError'),
+    });
+  });
+
+  it('keeps previous mcpEnabled when POST and reconciliation GET both fail', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ enabled: false, endpoint: '/mcp', tool_count: 9 }))
+      .mockResolvedValueOnce(jsonResponse({ detail: 'denied' }, 500))
+      .mockResolvedValueOnce(jsonResponse({ detail: 'down' }, 503));
     vi.stubGlobal('fetch', fetchMock);
 
     const { result } = renderHook(() => useSettingsMcpServer({ t }));
@@ -191,8 +215,7 @@ describe('useSettingsMcpServer', () => {
     });
   });
 
-  it('keeps mcpEnabled false and surfaces loadError when initial GET fails', async () => {
-    window.localStorage.setItem('koma.mcpServer.enabled', 'true');
+  it('surfaces loadError when initial GET fails', async () => {
     const fetchMock = vi.fn(async () => jsonResponse({ detail: 'down' }, 503));
     vi.stubGlobal('fetch', fetchMock);
 
@@ -204,6 +227,38 @@ describe('useSettingsMcpServer', () => {
       type: 'error',
       message: t('settings.integrations.mcp.loadError'),
     });
+  });
+
+  it('does not reload or overwrite a completed toggle when translation callback changes', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ enabled: false }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ enabled: true }),
+      });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result, rerender } = renderHook(
+      ({ translate }: { readonly translate: typeof t }) => useSettingsMcpServer({ t: translate }),
+      { initialProps: { translate: t } },
+    );
+    await waitFor(() => expect(result.current.mcpPending).toBe(false));
+
+    const altTranslate: typeof t = (key, params) => t(key, params);
+    await act(async () => {
+      const pendingToggle = result.current.toggleMcpEnabled(true);
+      rerender({ translate: altTranslate });
+      await pendingToggle;
+    });
+
+    expect(result.current.mcpEnabled).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -223,8 +278,10 @@ describe('MCP settings section (classic + noir parity)', () => {
       </I18nProvider>,
     );
 
-    const endpointInput = screen.getByDisplayValue('http://127.0.0.1:54321/mcp');
-    expect(endpointInput).toBeDefined();
+    const endpointInput = screen.getByLabelText(t('settings.integrations.mcp.endpointLabel'));
+    expect(endpointInput instanceof HTMLInputElement ? endpointInput.value : '').toBe(
+      'http://127.0.0.1:54321/mcp',
+    );
     expect(screen.getByText(t('settings.integrations.mcp.syncError'))).toBeDefined();
 
     const checkbox = screen.getByLabelText(t('settings.integrations.mcp.enableLabel'));

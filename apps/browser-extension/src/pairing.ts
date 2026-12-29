@@ -123,13 +123,14 @@ export const sendPagesToKomaWorkspace = async (
   if (config.sessionToken.trim()) {
     headers['x-koma-local-session'] = config.sessionToken.trim();
   }
+  const requestId = 1;
   try {
     const resp = await fetchFn(`${base}/mcp`, {
       method: 'POST',
       headers,
       body: JSON.stringify({
         jsonrpc: '2.0',
-        id: 1,
+        id: requestId,
         method: 'tools/call',
         params: {
           name: 'koma_run_stage',
@@ -157,6 +158,14 @@ export const sendPagesToKomaWorkspace = async (
         ok: false,
         sentCount: 0,
         error: 'Invalid JSON-RPC envelope from KŌMA MCP server',
+      };
+    }
+
+    if (body.id !== requestId) {
+      return {
+        ok: false,
+        sentCount: 0,
+        error: 'Mismatched JSON-RPC response ID from KŌMA MCP server',
       };
     }
 
@@ -225,6 +234,14 @@ export const sendPagesToKomaWorkspace = async (
         ok: false,
         sentCount: 0,
         error: 'KŌMA MCP server did not confirm page ingest',
+      };
+    }
+
+    if (imageUrls.length > 0 && confirmedCount === 0) {
+      return {
+        ok: false,
+        sentCount: 0,
+        error: 'KŌMA MCP server ingested 0 pages',
       };
     }
 

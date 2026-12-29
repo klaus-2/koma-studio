@@ -294,11 +294,110 @@ def test_mcp_qa_report_uses_real_translation_qa_evaluators() -> None:
     )
     assert qa_res.status_code == 200
     qa_payload = json.loads(qa_res.json()["result"]["content"][0]["text"])
+    assert qa_payload["truncated"] is False
     kinds = {issue["kind"] for issue in qa_payload["issues"]}
     assert "PUNCTUATION_MISMATCH" in kinds
     assert "glossary_missing" in kinds
     assert "repeated_word" in kinds
     assert "name_inconsistency" in kinds
+
+    # Verify flag-to-note pairing does not misalign when multiple flags fire together.
+    state.pages.clear()
+    state.glossary.clear()
+    state.pages["a::b"] = {
+        "width": 800,
+        "height": 1200,
+        "regions": [
+            {
+                "id": "c",
+                "recognizedText": "こんにちは?",
+                "translatedText": "Hello こんにちは hello hello",
+            },
+            {"id": "dup", "recognizedText": "太郎さん", "translatedText": "Taro"},
+        ],
+    }
+    state.pages["a"] = {
+        "width": 800,
+        "height": 1200,
+        "regions": [
+            {"id": "b::c", "recognizedText": "太郎さん", "translatedText": "Taro"},
+            {"id": "dup", "recognizedText": "太郎さん", "translatedText": "Tarou"},
+        ],
+    }
+    qa_multi = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 21,
+            "method": "tools/call",
+            "params": {"name": "koma_qa_report", "arguments": {"target_language": "en"}},
+        },
+        headers=headers,
+    )
+    multi_issues = json.loads(qa_multi.json()["result"]["content"][0]["text"])["issues"]
+    by_kind = {issue["kind"]: issue for issue in multi_issues}
+    assert "Pontuação" in by_kind["PUNCTUATION_MISMATCH"]["note"]
+    assert "Resíduo" in by_kind["foreign_residue"]["note"]
+    assert "eco" in by_kind["repeated_word"]["note"].lower()
+    assert by_kind["name_inconsistency"]["page_id"] == "a"
+    assert by_kind["name_inconsistency"]["region_id"] == "dup"
+
+    # Preserve exact-copy untranslated detection for same-script Latin translations.
+    state.pages.clear()
+    state.pages["p_latin"] = {
+        "width": 800,
+        "height": 1200,
+        "regions": [
+            {
+                "id": "r_latin",
+                "recognizedText": "Where are you going?",
+                "translatedText": "Where are you going?",
+            }
+        ],
+    }
+    qa_latin = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 24,
+            "method": "tools/call",
+            "params": {"name": "koma_qa_report", "arguments": {"target_language": "es"}},
+        },
+        headers=headers,
+    )
+    latin_issues = json.loads(qa_latin.json()["result"]["content"][0]["text"])["issues"]
+    assert any(
+        issue["page_id"] == "p_latin"
+        and issue["region_id"] == "r_latin"
+        and issue["kind"] == "untranslated"
+        for issue in latin_issues
+    )
+
+    # Enforce storage bounds on glossary/region inputs.
+    oversized_glossary = {f"term_{i}": f"val_{i}" for i in range(501)}
+    bounded_res = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 22,
+            "method": "tools/call",
+            "params": {"name": "koma_put_lore", "arguments": {"glossary": oversized_glossary}},
+        },
+        headers=headers,
+    )
+    assert bounded_res.json()["error"]["code"] == -32602
+
+    oversized_term_res = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 23,
+            "method": "tools/call",
+            "params": {"name": "koma_put_lore", "arguments": {"glossary": {"k": "x" * 201}}},
+        },
+        headers=headers,
+    )
+    assert oversized_term_res.json()["error"]["code"] == -32602
 
 
 def test_cli_headless_exit_codes_and_json_labelplus(tmp_path: Path) -> None:

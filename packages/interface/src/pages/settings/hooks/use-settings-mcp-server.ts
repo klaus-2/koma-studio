@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { buildUrl } from '../../../config/api';
 import type { useI18n } from '../../../i18n';
@@ -6,7 +6,6 @@ import type { BloggerFeedbackState } from '../settings.types';
 
 type TranslationFn = ReturnType<typeof useI18n>['t'];
 
-const MCP_ENABLED_STORAGE_KEY = 'koma.mcpServer.enabled';
 const FALLBACK_MCP_ENDPOINT = 'http://127.0.0.1:8001/mcp';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -20,13 +19,16 @@ const resolveMcpEndpoint = (): string => {
   }
 };
 
-const writeStoredMcpEnabled = (enabled: boolean): void => {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(MCP_ENABLED_STORAGE_KEY, String(enabled));
-  } catch {
-    return;
+const fetchLiveMcpEnabled = async (): Promise<boolean> => {
+  const response = await fetch(buildUrl('localUrl', '/mcp/config'));
+  if (!response.ok) {
+    throw new Error(`mcp config HTTP ${response.status}`);
   }
+  const data: unknown = await response.json();
+  if (!isRecord(data) || typeof data.enabled !== 'boolean') {
+    throw new Error('invalid mcp config payload');
+  }
+  return data.enabled;
 };
 
 export interface UseSettingsMcpServerArgs {
@@ -45,6 +47,8 @@ export interface UseSettingsMcpServerReturn {
  * Loads and updates the live sidecar MCP configuration (`/mcp/config`) and
  * derives the displayed loopback endpoint from the active runtime `localUrl`
  * (the desktop shell attaches `x-koma-local-session` automatically via fetch).
+ * The toggle is intentionally session-scoped (sidecar restarts default to
+ * `KOMA_MCP_ENABLED=false` unless explicitly configured via env).
  */
 export const useSettingsMcpServer = ({
   t,
@@ -53,35 +57,38 @@ export const useSettingsMcpServer = ({
   const [mcpEndpoint, setMcpEndpoint] = useState<string>(resolveMcpEndpoint);
   const [mcpPending, setMcpPending] = useState<boolean>(true);
   const [mcpFeedback, setMcpFeedback] = useState<BloggerFeedbackState>(null);
+  const isMountedRef = useRef<boolean>(true);
+  const tRef = useRef<TranslationFn>(t);
+  tRef.current = t;
+  const requestSeqRef = useRef<number>(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
+    const seq = ++requestSeqRef.current;
     setMcpEndpoint(resolveMcpEndpoint());
     setMcpPending(true);
     void (async () => {
       try {
-        const response = await fetch(buildUrl('localUrl', '/mcp/config'));
-        if (!response.ok) {
-          throw new Error(`mcp config HTTP ${response.status}`);
-        }
-        const data: unknown = await response.json();
-        if (!isRecord(data) || typeof data.enabled !== 'boolean') {
-          throw new Error('invalid mcp config payload');
-        }
-        if (cancelled) return;
-        setMcpEnabled(data.enabled);
-        writeStoredMcpEnabled(data.enabled);
+        const enabled = await fetchLiveMcpEnabled();
+        if (cancelled || requestSeqRef.current !== seq) return;
+        setMcpEnabled(enabled);
         setMcpFeedback(null);
       } catch {
-        if (!cancelled) {
-          setMcpEnabled(false);
+        if (!cancelled && requestSeqRef.current === seq) {
           setMcpFeedback({
             type: 'error',
-            message: t('settings.integrations.mcp.loadError'),
+            message: tRef.current('settings.integrations.mcp.loadError'),
           });
         }
       } finally {
-        if (!cancelled) {
+        if (!cancelled && requestSeqRef.current === seq) {
           setMcpPending(false);
         }
       }
@@ -89,39 +96,50 @@ export const useSettingsMcpServer = ({
     return () => {
       cancelled = true;
     };
-  }, [t]);
+  }, []);
 
-  const toggleMcpEnabled = useCallback(
-    async (nextEnabled: boolean): Promise<void> => {
-      setMcpEndpoint(resolveMcpEndpoint());
-      setMcpPending(true);
-      setMcpFeedback(null);
-      try {
-        const response = await fetch(buildUrl('localUrl', '/mcp/config'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ enabled: nextEnabled }),
-        });
-        if (!response.ok) {
-          throw new Error(`mcp config update HTTP ${response.status}`);
-        }
-        const data: unknown = await response.json();
-        if (!isRecord(data) || typeof data.enabled !== 'boolean') {
-          throw new Error('invalid mcp config update payload');
-        }
+  const toggleMcpEnabled = useCallback(async (nextEnabled: boolean): Promise<void> => {
+    const seq = ++requestSeqRef.current;
+    setMcpEndpoint(resolveMcpEndpoint());
+    setMcpPending(true);
+    setMcpFeedback(null);
+    try {
+      const response = await fetch(buildUrl('localUrl', '/mcp/config'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: nextEnabled }),
+      });
+      if (!response.ok) {
+        throw new Error(`mcp config update HTTP ${response.status}`);
+      }
+      const data: unknown = await response.json();
+      if (!isRecord(data) || typeof data.enabled !== 'boolean') {
+        throw new Error('invalid mcp config update payload');
+      }
+      if (isMountedRef.current && requestSeqRef.current === seq) {
         setMcpEnabled(data.enabled);
-        writeStoredMcpEnabled(data.enabled);
-      } catch {
+      }
+    } catch {
+      if (isMountedRef.current && requestSeqRef.current === seq) {
         setMcpFeedback({
           type: 'error',
-          message: t('settings.integrations.mcp.syncError'),
+          message: tRef.current('settings.integrations.mcp.syncError'),
         });
-      } finally {
+      }
+      try {
+        const liveEnabled = await fetchLiveMcpEnabled();
+        if (isMountedRef.current && requestSeqRef.current === seq) {
+          setMcpEnabled(liveEnabled);
+        }
+      } catch {
+        // Keep the last known state when backend reconciliation is also unreachable.
+      }
+    } finally {
+      if (isMountedRef.current && requestSeqRef.current === seq) {
         setMcpPending(false);
       }
-    },
-    [t],
-  );
+    }
+  }, []);
 
   return {
     mcpEnabled,

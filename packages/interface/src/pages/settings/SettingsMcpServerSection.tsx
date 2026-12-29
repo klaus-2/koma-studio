@@ -1,4 +1,4 @@
-import type { JSX } from "react";
+import { useId, type JSX } from "react";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 
 import type { useI18n } from "../../i18n";
@@ -22,7 +22,10 @@ export const SettingsMcpServerSection = ({
   mcpPending,
   mcpFeedback,
   onToggleMcpEnabled,
-}: SettingsMcpServerSectionProps): JSX.Element => (
+}: SettingsMcpServerSectionProps): JSX.Element => {
+  const endpointInputId = useId();
+
+  return (
   <section className="koma-integ-card">
     <div className="koma-integ-card__head">
       <div className="koma-integ-card__title-group">
@@ -44,8 +47,16 @@ export const SettingsMcpServerSection = ({
         <span>{t("settings.integrations.mcp.enableLabel")}</span>
       </label>
       <div className="koma-ig-field">
-        <label className="koma-ig-field__label">{t("settings.integrations.mcp.endpointLabel")}</label>
-        <input type="text" readOnly className="koma-ig-field__input" value={mcpEndpoint} />
+        <label htmlFor={endpointInputId} className="koma-ig-field__label">
+          {t("settings.integrations.mcp.endpointLabel")}
+        </label>
+        <input
+          id={endpointInputId}
+          type="text"
+          readOnly
+          className="koma-ig-field__input"
+          value={mcpEndpoint}
+        />
       </div>
       {mcpFeedback && (
         <div
@@ -62,4 +73,5 @@ export const SettingsMcpServerSection = ({
       )}
     </div>
   </section>
-);
+  );
+};

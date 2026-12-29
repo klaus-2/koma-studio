@@ -137,6 +137,66 @@ class LocalApiGateTests(unittest.TestCase):
         allowed = self.client.get("/models/downloads", headers={"host": LOOPBACK_HOST})
         self.assertEqual(allowed.status_code, 200)
 
+    def test_mcp_routes_allow_extension_preflight_and_cors_without_widening_other_routes(self) -> None:
+        self._production()
+        ext_origin = "chrome-extension://abcdefghijklmnop"
+
+        mcp_preflight = self.client.options(
+            "/mcp/config",
+            headers={
+                "host": LOOPBACK_HOST,
+                "origin": ext_origin,
+                "access-control-request-method": "GET",
+                "access-control-request-headers": "x-koma-local-session",
+            },
+        )
+        self.assertEqual(mcp_preflight.status_code, 204)
+        self.assertEqual(mcp_preflight.headers.get("access-control-allow-origin"), ext_origin)
+
+        mcp_get = self.client.get(
+            "/mcp/config",
+            headers={
+                "host": LOOPBACK_HOST,
+                "origin": ext_origin,
+                "x-koma-local-session": SECRET,
+            },
+        )
+        self.assertEqual(mcp_get.status_code, 200)
+        self.assertEqual(mcp_get.headers.get("access-control-allow-origin"), ext_origin)
+
+        mcp_bad_secret = self.client.get(
+            "/mcp/config",
+            headers={
+                "host": LOOPBACK_HOST,
+                "origin": ext_origin,
+                "x-koma-local-session": "wrong-secret",
+            },
+        )
+        self.assertEqual(mcp_bad_secret.status_code, 403)
+        self.assertEqual(mcp_bad_secret.headers.get("access-control-allow-origin"), ext_origin)
+
+        non_mcp_preflight = self.client.options(
+            "/models/downloads",
+            headers={
+                "host": LOOPBACK_HOST,
+                "origin": ext_origin,
+                "access-control-request-method": "GET",
+            },
+        )
+        self.assertEqual(non_mcp_preflight.status_code, 403)
+        self.assertEqual(non_mcp_preflight.json()["code"], "LOCAL_API_ORIGIN_REJECTED")
+
+        evil_mcp_preflight = self.client.options(
+            "/mcp/config",
+            headers={
+                "host": LOOPBACK_HOST,
+                "origin": "https://attacker.example",
+                "access-control-request-method": "GET",
+            },
+        )
+        self.assertEqual(evil_mcp_preflight.status_code, 403)
+        self.assertEqual(evil_mcp_preflight.json()["code"], "LOCAL_API_ORIGIN_REJECTED")
+
 
 if __name__ == "__main__":
     unittest.main()

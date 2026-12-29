@@ -168,6 +168,54 @@ describe('sendPagesToKomaWorkspace', () => {
 
     expect(result).toEqual({ ok: true, sentCount: 2 });
   });
+
+  it('rejects responses with missing or mismatched JSON-RPC id', async () => {
+    const mismatched = await sendPagesToKomaWorkspace(
+      CONFIG,
+      ['https://example.invalid/01.png'],
+      async () =>
+        jsonResponse({
+          jsonrpc: '2.0',
+          id: 999,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify({ ingestedCount: 1 }) }],
+            isError: false,
+          },
+        }),
+    );
+
+    expect(mismatched).toEqual({
+      ok: false,
+      sentCount: 0,
+      error: 'Mismatched JSON-RPC response ID from KŌMA MCP server',
+    });
+  });
+
+  it('treats ingestedCount=0 as failure when pages were submitted, but allows empty submission', async () => {
+    const zeroReply: typeof fetch = async () =>
+      jsonResponse({
+        jsonrpc: '2.0',
+        id: 1,
+        result: {
+          content: [{ type: 'text', text: JSON.stringify({ ingestedCount: 0 }) }],
+          isError: false,
+        },
+      });
+
+    const nonEmpty = await sendPagesToKomaWorkspace(
+      CONFIG,
+      ['https://example.invalid/01.png'],
+      zeroReply,
+    );
+    expect(nonEmpty).toEqual({
+      ok: false,
+      sentCount: 0,
+      error: 'KŌMA MCP server ingested 0 pages',
+    });
+
+    const empty = await sendPagesToKomaWorkspace(CONFIG, [], zeroReply);
+    expect(empty).toEqual({ ok: true, sentCount: 0 });
+  });
 });
 
 describe('pairWithKomaLocal', () => {
