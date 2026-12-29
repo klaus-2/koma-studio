@@ -120,9 +120,9 @@ export const UI_GUIDES = [
     id: "remove-watermarks",
     title: "Remove Watermarks Before AIO",
     summary:
-      "Load the chapter. For a repeated logo, enable automatic removal for the next AIO run. Use two pages for a fixed logo or at least three for a moving one. To review the result first, choose Select areas manually. Mark two matching logos to estimate the overlay. For a single mark, try Cleaner or a local Qwen-Image repair. Compare the result, discard unwanted edits, then send the pages to the workspace or export a ZIP.",
+      "Load the chapter. For a repeated mark, enable removal before AIO or choose Select areas manually. Install Qwen-Image in the panel for difficult marks. In Anywhere on the page, estimate the logo, use Find matching areas and review the boxes. Protect text from Qwen adds green exclusions. Repair marked pages with Qwen processes pages in sequence. If a retry fails, keep or discard the previous result before export.",
     keywords: ["dewatermark", "remove watermark", "remover marca d'água", "pré-AIO", "manual"],
-    shotIds: ["aio-dewatermark-entry", "mode-dewatermark-manual"],
+    shotIds: ["aio-dewatermark-entry", "mode-dewatermark-manual", "mode-dewatermark-qwen"],
   },
   {
     id: "clean-pages",
@@ -1287,7 +1287,7 @@ export const UI_SHOTS = [
     title: "AIO Sidebar — Remove Watermarks First",
     category: "aio",
     description:
-      "Enable automatic removal for the next AIO run, or choose Select areas manually to review and repair individual pages before detection.",
+      "Visible even before opening a chapter. Load a page to select areas manually. With multiple pages, you can enable automatic removal before detection and OCR.",
     keywords: ["dewatermark", "remove watermarks first", "remover marcas d'água", "antes do AIO", "automatic removal", "remoção automática", "selecionar áreas manualmente"],
     relatedFiles: ["packages/interface/src/pages/dashboard/sections/DewatermarkEntryButton.tsx"],
     needsSamplePages: true,
@@ -1306,21 +1306,63 @@ export const UI_SHOTS = [
     title: "Remove Watermark — Manual Selection and Repair",
     category: "utilities",
     description:
-      "Choose Only my boxes and draw around the watermark. For a single mark, fill the selection with Cleaner, import a same-size edit or use Qwen-Image 2.1 Turbo. Manage models opens the image editor catalog. Qwen also requires sd-cli. Check the preview before sending. Discard repair on this page keeps the other pages.",
-    keywords: ["dewatermark", "only my boxes", "marca d'água", "seleção manual", "retocar", "edited page", "Qwen-Image", "sd-cli", "discard repair", "descartar retoque"],
-    relatedFiles: ["packages/interface/src/components/dashboard/dewatermark/DewatermarkEstimatePanel.tsx"],
+      "Install Qwen-Image 2.1 Turbo directly in any position mode. The optional download includes sd-cli. Mark areas in orange and protect text in green before using Qwen. To repair repeated marks, estimate them, find matching areas and review the boxes before starting the batch. Cleaner fills the entire selection and can erase details.",
+    keywords: ["dewatermark", "only my boxes", "marca d'água", "seleção manual", "retocar", "edited page", "Qwen-Image", "sd-cli", "install Qwen", "instalar Qwen", "protect text", "proteger texto", "find matching areas", "buscar áreas correspondentes", "repair marked pages", "em lote", "discard repair", "descartar retoque"],
+    relatedFiles: ["packages/interface/src/components/dashboard/dewatermark/DewatermarkEstimatePanel.tsx", "packages/interface/src/components/dashboard/dewatermark/DewatermarkQwenButton.tsx"],
     needsSamplePages: true,
     setup: async (ctx) => {
       await switchMainMode(ctx, "aio");
       await ctx.page.getByRole("button", { name: "Select areas manually" }).click();
       const choice = ctx.page.locator("#koma-watermark-toolbox-host select");
       await choice.selectOption("manual");
-      await ctx.page.getByRole("button", { name: "Import edited page" }).waitFor();
+      await ctx.page.getByRole("button", { name: /Install Qwen-Image/ }).waitFor();
+      await ctx.page.getByRole("button", { name: "Import edited page" }).scrollIntoViewIfNeeded();
     },
     crop: {
       selector: "#koma-watermark-toolbox-host",
-      highlight: "#koma-watermark-toolbox-host select",
+      highlight: '[data-tour="dewatermark-qwen"]',
       padding: { top: 48, right: 0, bottom: 0, left: 32 },
+    },
+  },
+  {
+    id: "mode-dewatermark-qwen",
+    title: "Qwen-Image — Batch Repair and Text Protection",
+    category: "utilities",
+    description:
+      "In Anywhere on the page, estimate a logo before Find matching areas. Review the orange boxes. Protect text from Qwen draws green boxes that preserve original pixels. Repair with Qwen-Image edits one page. Repair marked pages with Qwen edits the remaining marked pages in sequence.",
+    keywords: ["Qwen-Image", "batch", "anywhere on the page", "protect text", "lote", "proteger texto", "caixas verdes"],
+    relatedFiles: ["packages/interface/src/components/dashboard/dewatermark/DewatermarkQwenButton.tsx"],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchMainMode(ctx, "aio");
+      const { page } = ctx;
+      await page.getByRole("button", { name: "Select areas manually" }).click();
+      await page.locator("#koma-watermark-toolbox-host select").selectOption("anywhere");
+      await page.getByRole("button", { name: /Install Qwen-Image/ }).click();
+      await page.getByRole("progressbar", { name: "Qwen-Image" }).waitFor();
+      await page.evaluate((modelId) => {
+        const { __e2eDispatchModelEvent: dispatchModelEvent } = window;
+        dispatchModelEvent({ type: "completed", modelId, version: "1.1.0", installedAt: new Date().toISOString() });
+      }, "qwen_image_2_1_sdcpp");
+      await page.getByRole("button", { name: "Protect text from Qwen" }).waitFor();
+      const thumbs = page.locator(".koma-dw-strip button[aria-label$='.png']");
+      for (const thumb of (await thumbs.all()).slice(0, 2)) {
+        await thumb.click();
+        const frame = page.locator(".koma-dw-canvas-frame:visible");
+        const rect = await frame.boundingBox();
+        if (!rect) throw new Error("Missing watermark canvas");
+        await page.mouse.move(rect.x + 20, rect.y + 40);
+        await page.mouse.down();
+        await page.mouse.move(rect.x + 125, rect.y + 82);
+        await page.mouse.up();
+        await frame.locator(".koma-dw-user-box").first().waitFor();
+      }
+      await page.getByRole("button", { name: /Repair marked pages with Qwen/ }).scrollIntoViewIfNeeded();
+    },
+    crop: {
+      selector: '[data-tour="dewatermark-qwen"]',
+      highlight: '[data-tour="dewatermark-qwen"]',
+      padding: { top: 52, right: 18, bottom: 32, left: 18 },
     },
   },
   {

@@ -294,7 +294,16 @@ export function createAtlasMockHost({ repoRoot }) {
 
   return {
     version,
-    async handle(channel) {
+    async handle(channel, args) {
+      if (channel === "desktop-models:download" && args?.payload?.id === "qwen_image_2_1_sdcpp") {
+        const { id, version: modelVersion, checksumSHA256, expectedDownloadBytes } = args.payload;
+        const modelDir = path.join(storageConfig.path, id);
+        installedModels.push({
+          modelId: id, version: modelVersion, checksumSHA256, installedAt: nowIso, status: "installed", origin: "download",
+          modelDir, manifestPath: path.join(modelDir, "manifest.json"), sizeBytes: expectedDownloadBytes,
+        });
+        return { queued: true, queueLength: 1 };
+      }
       const fn = handlers.get(channel);
       if (fn) return fn();
       if (channel.startsWith("discord-rpc:")) return undefined;
@@ -327,6 +336,11 @@ export async function installBackendApiMocks(page, localApiUrl) {
           vram_gb: 12.0,
         }),
       });
+      return;
+    }
+
+    if (pathname === "/pipeline/options") {
+      await route.fulfill({ json: { stages: { imageEdit: [{ key: "qwen_image_2_1_sdcpp", available: true }] } } });
       return;
     }
 

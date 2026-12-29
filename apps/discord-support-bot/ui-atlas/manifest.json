@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "1.9.1",
-  "generatedAt": "2026-12-28T05:42:44.570Z",
+  "version": "1.9.2-beta.2",
+  "generatedAt": "2026-12-29T05:00:58.298Z",
   "theme": "noir-dark",
   "locale": "en",
   "shots": [
@@ -595,7 +595,7 @@
       "id": "aio-dewatermark-entry",
       "title": "AIO Sidebar — Remove Watermarks First",
       "category": "aio",
-      "description": "Enable automatic removal for the next AIO run, or choose Select areas manually to review and repair individual pages before detection.",
+      "description": "Visible even before opening a chapter. Load a page to select areas manually. With multiple pages, you can enable automatic removal before detection and OCR.",
       "file": "images/aio-dewatermark-entry.png",
       "width": 405,
       "height": 440,
@@ -616,10 +616,10 @@
       "id": "mode-dewatermark-manual",
       "title": "Remove Watermark — Manual Selection and Repair",
       "category": "utilities",
-      "description": "Choose Only my boxes and draw around the watermark. For a single mark, fill the selection with Cleaner, import a same-size edit or use Qwen-Image 2.1 Turbo. Manage models opens the image editor catalog. Qwen also requires sd-cli. Check the preview before sending. Discard repair on this page keeps the other pages.",
+      "description": "Install Qwen-Image 2.1 Turbo directly in any position mode. The optional download includes sd-cli. Mark areas in orange and protect text in green before using Qwen. To repair repeated marks, estimate them, find matching areas and review the boxes before starting the batch. Cleaner fills the entire selection and can erase details.",
       "file": "images/mode-dewatermark-manual.png",
       "width": 395,
-      "height": 1159,
+      "height": 1144,
       "keywords": [
         "dewatermark",
         "only my boxes",
@@ -629,11 +629,41 @@
         "edited page",
         "Qwen-Image",
         "sd-cli",
+        "install Qwen",
+        "instalar Qwen",
+        "protect text",
+        "proteger texto",
+        "find matching areas",
+        "buscar áreas correspondentes",
+        "repair marked pages",
+        "em lote",
         "discard repair",
         "descartar retoque"
       ],
       "relatedFiles": [
-        "packages/interface/src/components/dashboard/dewatermark/DewatermarkEstimatePanel.tsx"
+        "packages/interface/src/components/dashboard/dewatermark/DewatermarkEstimatePanel.tsx",
+        "packages/interface/src/components/dashboard/dewatermark/DewatermarkQwenButton.tsx"
+      ]
+    },
+    {
+      "id": "mode-dewatermark-qwen",
+      "title": "Qwen-Image — Batch Repair and Text Protection",
+      "category": "utilities",
+      "description": "In Anywhere on the page, estimate a logo before Find matching areas. Review the orange boxes. Protect text from Qwen draws green boxes that preserve original pixels. Repair with Qwen-Image edits one page. Repair marked pages with Qwen edits the remaining marked pages in sequence.",
+      "file": "images/mode-dewatermark-qwen.png",
+      "width": 370,
+      "height": 463,
+      "keywords": [
+        "Qwen-Image",
+        "batch",
+        "anywhere on the page",
+        "protect text",
+        "lote",
+        "proteger texto",
+        "caixas verdes"
+      ],
+      "relatedFiles": [
+        "packages/interface/src/components/dashboard/dewatermark/DewatermarkQwenButton.tsx"
       ]
     },
     {
@@ -1052,7 +1082,7 @@
     {
       "id": "remove-watermarks",
       "title": "Remove Watermarks Before AIO",
-      "summary": "Load the chapter. For a repeated logo, enable automatic removal for the next AIO run. Use two pages for a fixed logo or at least three for a moving one. To review the result first, choose Select areas manually. Mark two matching logos to estimate the overlay. For a single mark, try Cleaner or a local Qwen-Image repair. Compare the result, discard unwanted edits, then send the pages to the workspace or export a ZIP.",
+      "summary": "Load the chapter. For a repeated mark, enable removal before AIO or choose Select areas manually. Install Qwen-Image in the panel for difficult marks. In Anywhere on the page, estimate the logo, use Find matching areas and review the boxes. Protect text from Qwen adds green exclusions. Repair marked pages with Qwen processes pages in sequence. If a retry fails, keep or discard the previous result before export.",
       "keywords": [
         "dewatermark",
         "remove watermark",
@@ -1062,7 +1092,8 @@
       ],
       "shotIds": [
         "aio-dewatermark-entry",
-        "mode-dewatermark-manual"
+        "mode-dewatermark-manual",
+        "mode-dewatermark-qwen"
       ]
     },
     {

@@ -1,6 +1,6 @@
 # KŌMA Studio UI Visual Atlas (Discord Support Bot Knowledge Base)
 
-Generated from KŌMA Studio **v1.9.1** (theme: `noir-dark`, locale: `en`).
+Generated from KŌMA Studio **v1.9.2-beta.2** (theme: `noir-dark`, locale: `en`).
 
 To regenerate after UI changes or when adding new screens, edit `scripts/ui-atlas/shots.mjs` and run:
 
@@ -47,10 +47,10 @@ Open the topbar Export menu to choose PNG/JPG/WebP, bundle format (ZIP/CBZ/CB7/P
 
 ### Remove Watermarks Before AIO (`remove-watermarks`)
 
-Load the chapter. For a repeated logo, enable automatic removal for the next AIO run. Use two pages for a fixed logo or at least three for a moving one. To review the result first, choose Select areas manually. Mark two matching logos to estimate the overlay. For a single mark, try Cleaner or a local Qwen-Image repair. Compare the result, discard unwanted edits, then send the pages to the workspace or export a ZIP.
+Load the chapter. For a repeated mark, enable removal before AIO or choose Select areas manually. Install Qwen-Image in the panel for difficult marks. In Anywhere on the page, estimate the logo, use Find matching areas and review the boxes. Protect text from Qwen adds green exclusions. Repair marked pages with Qwen processes pages in sequence. If a retry fails, keep or discard the previous result before export.
 
 - **Keywords:** dewatermark, remove watermark, remover marca d'água, pré-AIO, manual
-- **Steps:** 1. `aio-dewatermark-entry` -> 2. `mode-dewatermark-manual`
+- **Steps:** 1. `aio-dewatermark-entry` -> 2. `mode-dewatermark-manual` -> 3. `mode-dewatermark-qwen`
 
 ### How to Use the Cleaner Mode (Auto AI Clean & Manual Brush) (`clean-pages`)
 
@@ -313,17 +313,25 @@ Open Settings -> Integrations for Discord Rich Presence, webhooks, and publishin
 
 - **Category:** `aio`
 - **File:** `apps/discord-support-bot/ui-atlas/images/aio-dewatermark-entry.png` (405x440)
-- **Description:** Enable automatic removal for the next AIO run, or choose Select areas manually to review and repair individual pages before detection.
+- **Description:** Visible even before opening a chapter. Load a page to select areas manually. With multiple pages, you can enable automatic removal before detection and OCR.
 - **Keywords:** dewatermark, remove watermarks first, remover marcas d'água, antes do AIO, automatic removal, remoção automática, selecionar áreas manualmente
 - **Related source:** `packages/interface/src/pages/dashboard/sections/DewatermarkEntryButton.tsx`
 
 ### Remove Watermark — Manual Selection and Repair (`mode-dewatermark-manual`)
 
 - **Category:** `utilities`
-- **File:** `apps/discord-support-bot/ui-atlas/images/mode-dewatermark-manual.png` (395x1159)
-- **Description:** Choose Only my boxes and draw around the watermark. For a single mark, fill the selection with Cleaner, import a same-size edit or use Qwen-Image 2.1 Turbo. Manage models opens the image editor catalog. Qwen also requires sd-cli. Check the preview before sending. Discard repair on this page keeps the other pages.
-- **Keywords:** dewatermark, only my boxes, marca d'água, seleção manual, retocar, edited page, Qwen-Image, sd-cli, discard repair, descartar retoque
-- **Related source:** `packages/interface/src/components/dashboard/dewatermark/DewatermarkEstimatePanel.tsx`
+- **File:** `apps/discord-support-bot/ui-atlas/images/mode-dewatermark-manual.png` (395x1144)
+- **Description:** Install Qwen-Image 2.1 Turbo directly in any position mode. The optional download includes sd-cli. Mark areas in orange and protect text in green before using Qwen. To repair repeated marks, estimate them, find matching areas and review the boxes before starting the batch. Cleaner fills the entire selection and can erase details.
+- **Keywords:** dewatermark, only my boxes, marca d'água, seleção manual, retocar, edited page, Qwen-Image, sd-cli, install Qwen, instalar Qwen, protect text, proteger texto, find matching areas, buscar áreas correspondentes, repair marked pages, em lote, discard repair, descartar retoque
+- **Related source:** `packages/interface/src/components/dashboard/dewatermark/DewatermarkEstimatePanel.tsx`, `packages/interface/src/components/dashboard/dewatermark/DewatermarkQwenButton.tsx`
+
+### Qwen-Image — Batch Repair and Text Protection (`mode-dewatermark-qwen`)
+
+- **Category:** `utilities`
+- **File:** `apps/discord-support-bot/ui-atlas/images/mode-dewatermark-qwen.png` (370x463)
+- **Description:** In Anywhere on the page, estimate a logo before Find matching areas. Review the orange boxes. Protect text from Qwen draws green boxes that preserve original pixels. Repair with Qwen-Image edits one page. Repair marked pages with Qwen edits the remaining marked pages in sequence.
+- **Keywords:** Qwen-Image, batch, anywhere on the page, protect text, lote, proteger texto, caixas verdes
+- **Related source:** `packages/interface/src/components/dashboard/dewatermark/DewatermarkQwenButton.tsx`
 
 ### Enhance Utility — AI Upscaler & Image Restoration (`mode-enhance-panel`)
 
