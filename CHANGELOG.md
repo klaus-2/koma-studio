@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.2-beta.2] - 2026-12-29
+
+This beta updates watermark removal in Classic and Noir. Test on copies and review faces, speech bubbles and linework before exporting. ([#69](https://github.com/klaus-2/koma-studio/issues/69))
+
+### Added
+
+- **Install Qwen-Image 2.1 Turbo directly from Remove Watermark.** The optional download includes the four model files (11.18 GB) and installs a verified sd-cli runtime when needed. CPU repairs can take 30 minutes or more per box. The Qwen license covers noncommercial research and evaluation unless separately authorized.
+- **Repair a batch with Qwen in any position mode.** For a moving logo, choose Anywhere on the page, mark an example, estimate the watermark, then click Find matching areas. Review the orange boxes before starting Repair marked pages with Qwen. Canceling keeps completed pages. The next batch skips unchanged Qwen repairs.
+- **Protect text from Qwen.** Draw green boxes around lettering or details you want to keep. Those pixels stay unchanged, including any overlapping part of the watermark. Automatic protection also looks for high-contrast text lines crossing a selection. It can miss stylized or fully covered letters.
+
+### Fixed
+
+- Colored logos and narrow frames are easier to remove on light and dark backgrounds. Turn off Monochrome watermark for a colored logo. Start with 100% removal strength and a 3% alpha threshold.
+- Qwen now handles non-square crops and rejects large changes to the background of detected dialogue. Selections stay locked while the batch runs.
+- A failed repair now identifies the previous result and asks whether to keep or discard it before export. Cleaner warns before filling large selections. The AIO entry is visible before pages are loaded.
+
 ## [1.9.2-beta.1] - 2026-12-28
 
 This experimental desktop build adds optional watermark removal before AIO. Test on copies of your pages and review the artwork before exporting. Faint marks can remain, and generative repair can redraw details inside a selection.
