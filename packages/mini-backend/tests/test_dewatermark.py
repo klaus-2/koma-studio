@@ -41,6 +41,7 @@ from services.dewatermark import (
     estimate_dewatermark_template,
     locate_dewatermark_areas,
 )
+from services.dewatermark_matching import MatchTemplate, SearchRegion, clipped_gradients, find_occurrences, to_float_rgb
 
 
 def _make_watermark(height: int, width: int, *, dx: int = 0, dy: int = 0) -> tuple[np.ndarray, np.ndarray]:
@@ -323,6 +324,24 @@ def test_auto_detection_rejects_unrelated_textures_and_opposite_edges() -> None:
         cv2.rectangle(page, (86, 130), (310, 240), (255, 255, 255) if index % 2 else (0, 0, 0), 6)
     with pytest.raises(DewatermarkNoWatermarkFoundError):
         estimate_dewatermark_template(pages, DewatermarkEstimateOptions())
+
+
+@pytest.mark.parametrize("contrast_flip", [False, True])
+def test_flat_peak_cannot_suppress_a_nearby_logo(monkeypatch: pytest.MonkeyPatch, contrast_flip: bool) -> None:
+    page = np.full((94, 180, 3), 223, np.uint8)
+    cv2.rectangle(page, (28, 37), (45, 48), (118, 55, 164), 2)
+    gradients = clipped_gradients(to_float_rgb(page[30:58, 16:62]))
+    template = MatchTemplate(*gradients, allow_contrast_flip=contrast_flip)
+
+    def match_with_flat_peak(image: np.ndarray, needle: np.ndarray, method: int) -> np.ndarray:
+        scores = np.zeros((image.shape[0] - needle.shape[0] + 1, image.shape[1] - needle.shape[1] + 1), np.float32)
+        scores[52, 54] = 1.0
+        scores[30, 16] = 0.5
+        return scores
+
+    monkeypatch.setattr(cv2, "matchTemplate", match_with_flat_peak)
+    hits = find_occurrences(page, template, SearchRegion(0, 0, 180, 94), min_score=0.18, max_count=1)
+    assert [(hit.x, hit.y) for hit in hits] == [(16, 30)]
 
 
 def test_apply_handles_shorter_and_flat_target_pages_and_clamped_strength() -> None:

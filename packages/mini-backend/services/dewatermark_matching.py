@@ -114,12 +114,15 @@ def score_map(region_rgb: np.ndarray, template: MatchTemplate) -> np.ndarray:
         cv2.matchTemplate(gx, template.gx, cv2.TM_CCOEFF_NORMED)
         + cv2.matchTemplate(gy, template.gy, cv2.TM_CCOEFF_NORMED)
     )
+    magnitude = cv2.magnitude(gx, gy)
     if template.allow_contrast_flip:
         edges = cv2.matchTemplate(
-            cv2.magnitude(gx, gy), cv2.magnitude(template.gx, template.gy), cv2.TM_CCOEFF_NORMED,
+            magnitude, cv2.magnitude(template.gx, template.gy), cv2.TM_CCOEFF_NORMED,
         )
         combined = np.where(edges >= 0.36, np.maximum(combined, edges * 0.7), combined)
-    return np.where(np.isfinite(combined), combined, _INVALID_SCORE).astype(np.float32)
+    energy = cv2.boxFilter(magnitude, -1, (template.width, template.height), dst=magnitude, anchor=(0, 0))
+    textured = energy[: combined.shape[0], : combined.shape[1]] > 1e-6
+    return np.where(textured & np.isfinite(combined), combined, _INVALID_SCORE).astype(np.float32)
 
 
 def search_region(
