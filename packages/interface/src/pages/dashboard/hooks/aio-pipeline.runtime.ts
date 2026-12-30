@@ -18,6 +18,7 @@ import type { AioStageSelection } from '@/types/aioModelPresets';
 import { normalizeBatchConcurrency } from '@/utils/concurrentBatch';
 import { isCustomModelSelectionKey } from '@/utils/customLlm';
 import { fetchWithTimeoutAndRetry } from '@/utils/http';
+import { QWEN_TURBO_ID } from '@/utils/imageEditLocalModels';
 import { TRANSLATION_AUTO_MODEL_KEY } from '@/utils/translationAutoResolution';
 
 export function useAioMiniBackendRuntimeSync(): void {
@@ -220,7 +221,7 @@ function resolveSelection(
     return current;
   }
 
-  return options[0]?.key ?? current;
+  return options.find((option) => option.key !== QWEN_TURBO_ID)?.key ?? current;
 }
 
 export function useAioStageSelectionFallbacks(

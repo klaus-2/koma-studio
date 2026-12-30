@@ -376,6 +376,21 @@ class PipelineBatchRouteTests(unittest.TestCase):
         self.assertEqual(report["failed"], 0)
         self.assertEqual(report["partial"], 0)
 
+    def test_explicit_masked_qwen_serializes_the_batch(self) -> None:
+        from models.image_edit.registry import QWEN_TURBO_ID
+
+        with self._patch_pipeline_dependencies(), patch("routers.pipeline._resolve_concurrency", return_value=(4, 4)):
+            response = self.client.post(
+                "/pipeline/batch",
+                files=[("files", ("page.png", _png_bytes(20), "image/png"))],
+                data={"run_clean": "true", "concurrency": "4", "clean_model_key": QWEN_TURBO_ID},
+            )
+        self.assertEqual(response.status_code, 200)
+        with zipfile.ZipFile(BytesIO(response.content)) as archive:
+            report = json.loads(archive.read("batch_report.json"))
+        self.assertEqual(report["requested_concurrency"], 4)
+        self.assertEqual(report["effective_concurrency"], 1)
+
     def test_batch_continues_when_one_image_fails_ocr(self) -> None:
         files = [
             ("files", ("broken.png", _png_bytes(17), "image/png")),

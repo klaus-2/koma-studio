@@ -1,3 +1,4 @@
+import { QWEN_TURBO_ID } from '@/utils/imageEditLocalModels';
 import {
   registerManagedBlobUrl,
   releaseManagedBlobUrls,
@@ -63,7 +64,7 @@ export async function runAssistedCleanerWorkflow(ctx: CleanerRunContext): Promis
     hdResizeLimit,
     hdCropMargin,
     hdCropTriggerSize,
-    effectiveBatchConcurrency,
+    effectiveBatchConcurrency: requestedConcurrency,
     minRegionSize,
     modelEntries,
     selectedCustomOcrProfile,
@@ -95,6 +96,7 @@ export async function runAssistedCleanerWorkflow(ctx: CleanerRunContext): Promis
   const selectedOcrKey = ocrSelectionKey;
   const selectedSegmentKey = segmentSelectionKey;
   const selectedCleanKey = cleanSelectionKey;
+  const effectiveBatchConcurrency = selectedCleanKey === QWEN_TURBO_ID ? 1 : requestedConcurrency;
   const readinessSink = { setStatusMessage, openModelManagerForStage };
   const ensureReady = (
     args: Parameters<typeof ensureStageModelReadiness>[0],

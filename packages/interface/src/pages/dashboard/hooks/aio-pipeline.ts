@@ -1,3 +1,4 @@
+import { QWEN_TURBO_ID } from '@/utils/imageEditLocalModels';
 import { useCallback, useEffect, useRef } from 'react';
 
 import {
@@ -136,6 +137,8 @@ export function useAioPipelineExecution(
   const aioSrcLang = useAioPipelineStore((state) => state.aioSrcLang);
   const selection = useAioPipelineStore((state) => state.aioStageSelection);
   const cleanViaAi = useAioPipelineStore((state) => state.aioCleanViaAi);
+  const effectiveBatchConcurrency = aioSteps.cleanImage && !cleanViaAi && selection.cleanImage === QWEN_TURBO_ID
+    ? 1 : args.effectiveBatchConcurrency;
   const cleanAiModelKey = useAioPipelineStore(
     (state) => state.aioCleanAiModelKey,
   );
@@ -187,7 +190,7 @@ export function useAioPipelineExecution(
     ),
     segmentSelectionKey: selection.segmentText,
     cleanSelectionKey: selection.cleanImage,
-    effectiveBatchConcurrency: args.effectiveBatchConcurrency,
+    effectiveBatchConcurrency,
     modelEntries: args.modelEntries,
     selectedCustomOcrProfile: args.selectedCustomOcrProfile,
     selectedCustomTranslationProfile: args.selectedCustomTranslationProfile,
@@ -428,7 +431,7 @@ export function useAioPipelineExecution(
       reportAioEvent('batch-started', {
         scope: 'auto',
         pages: executionImages.length,
-        concurrency: args.effectiveBatchConcurrency,
+        concurrency: effectiveBatchConcurrency,
       });
 
       publishBatchRunning(0, executionImages.length);
@@ -679,7 +682,7 @@ export function useAioPipelineExecution(
           };
 
           const chapterRunOptions = (chapter: AioChapterGroup): LocalAioBatchOptions => {
-            const options = resolveChapterBatchOptions(
+            const chapterOptions = resolveChapterBatchOptions(
               localOptions,
               findChapterPreset(
                 pipeline.aioPresetState.presets,
@@ -689,12 +692,12 @@ export function useAioPipelineExecution(
               pipeline.aioStageOptions,
             );
             return {
-              ...options,
+              ...chapterOptions,
               llmSettings: resolveWorkGlossaryForChapter(
                 chapter.id === DIRECT_IMAGES_CHAPTER_ID
                   ? DIRECT_IMAGES_CHAPTER_ID
                   : chapter.label,
-                options.llmSettings,
+                chapterOptions.llmSettings,
               ),
             };
           };
@@ -708,7 +711,7 @@ export function useAioPipelineExecution(
 
           const runChapter = createLocalBatchChapterRunner({
             localApiUrl: args.localApiUrl,
-            concurrency: args.effectiveBatchConcurrency,
+            concurrency: effectiveBatchConcurrency,
             capacity: prepared.batchCapacity,
             onWireProgress: (chapter, progress) => {
               useAioStageTimingStore
@@ -807,7 +810,7 @@ export function useAioPipelineExecution(
       } else {
         results = await runAioBatch({
           items: executionImages,
-          concurrency: args.effectiveBatchConcurrency,
+          concurrency: effectiveBatchConcurrency,
           controller: executionController,
           onProgress: (completed, total) => {
             publishBatchRunning(completed, total);

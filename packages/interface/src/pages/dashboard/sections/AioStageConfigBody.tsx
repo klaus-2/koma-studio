@@ -15,10 +15,7 @@ import ImageEditModelConfigFields from '../../../components/dashboard/ImageEditM
 import ImageEditModelGuideCard from '../../../components/dashboard/ImageEditModelGuideCard';
 import StageModelGuideCard from '../../../components/dashboard/StageModelGuideCard';
 import KlSlider from '../../../components/dashboard/KlSlider';
-import StageModelSelect, {
-  STAGE_HINTS_CLEAN,
-  STAGE_HINTS_RECOGNIZE,
-} from '../../../components/AioStageModelControls/StageModelSelect.tsx';
+import StageModelSelect from '../../../components/AioStageModelControls/StageModelSelect.tsx';
 import TranslationModelControl from '../../../components/AioStageModelControls/TranslationModelControl.tsx';
 import { useI18n } from '../../../i18n';
 import { translateOrFallback } from '../../../i18n/messages';
@@ -64,6 +61,9 @@ type ModelManagerApi = ReturnType<typeof useModelManager>;
 type ModelManagerPanelApi = ReturnType<typeof useDashboardModelManager>;
 type RenderFontCatalogApi = ReturnType<typeof useRenderFontCatalog>;
 type AioModelSelectionApi = ReturnType<typeof useAioModelSelection>;
+
+const STAGE_HINTS_RECOGNIZE = ['device', 'languages', 'useCase', 'status'] as const;
+const STAGE_HINTS_CLEAN = ['useCase', 'status'] as const;
 
 const APPLY_STYLE_ATTRIBUTES: RenderStyleAttribute[] = [
   'fontFamily',
@@ -194,7 +194,7 @@ export default memo(function AioStageConfigBody({
   const setAioStageModelRefusal = useAioPipelineStore(
     (s) => s.setAioStageModelRefusal,
   );
-  const useDefaultModelForStage = (
+  const selectDefaultModelForStage = (
     stage: 'detectText' | 'segmentText' | 'getTranslations',
   ): void => {
     const defaultKey = DEFAULT_AIO_STAGE_OPTIONS[stage][0]?.key;
@@ -320,7 +320,7 @@ export default memo(function AioStageConfigBody({
           })
         }
         refusal={stageModelRefusals[stage] ?? null}
-        onUseDefaultModel={() => useDefaultModelForStage(stage)}
+        onUseDefaultModel={() => selectDefaultModelForStage(stage)}
       />
       <StageModelGuideCard stage={stage} noir={noir} compact className="mt-2" />
     </>
@@ -371,7 +371,7 @@ export default memo(function AioStageConfigBody({
             updatesCount={modelSummary.updateCount}
             autoResolved={translationAutoResolved}
             refusal={stageModelRefusals.getTranslations ?? null}
-            onUseDefaultModel={() => useDefaultModelForStage('getTranslations')}
+            onUseDefaultModel={() => selectDefaultModelForStage('getTranslations')}
             onSelectModel={selectAioTranslationModel}
             onOpenManager={(args) => {
               openModelManagerForStage('getTranslations', {

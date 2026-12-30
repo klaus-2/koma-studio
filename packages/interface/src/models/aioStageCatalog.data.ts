@@ -4,6 +4,7 @@ import {
   TRANSLATION_MODELS_REGISTRY,
 } from '@/models/translation-models-registry';
 import { EASYOCR_LANGUAGES } from '@/models/translation-text-model-registry-data';
+import { LOCAL_IMAGE_EDIT_SPECS, QWEN_TURBO_ID } from '@/utils/imageEditLocalModels';
 import type {
   AioLanguageOption,
   AioStageOptionMap,
@@ -663,6 +664,14 @@ export const BASE_AIO_STAGE_OPTIONS: AioStageOptionMap = {
       name: 'MI-GAN (ONNX)',
       device: 'cpu_gpu',
       use_case: 'Lightweight Mobile Inpainting GAN (~28 MB, <50ms/crop on CPU)',
+      available: false,
+      implemented: true,
+    },
+    {
+      key: QWEN_TURBO_ID,
+      name: LOCAL_IMAGE_EDIT_SPECS[QWEN_TURBO_ID].name,
+      device: 'cpu_gpu',
+      use_case: 'aio.model.qwenMaskHint',
       available: false,
       implemented: true,
     },

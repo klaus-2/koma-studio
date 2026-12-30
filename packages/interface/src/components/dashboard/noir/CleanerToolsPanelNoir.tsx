@@ -9,6 +9,7 @@ import ImageEditModelConfigFields from '../ImageEditModelConfigFields';
 import ImageEditModelGuideCard from '../ImageEditModelGuideCard';
 import StageModelGuideCard from '../StageModelGuideCard';
 import { useI18n } from '../../../i18n';
+import CleanImageModelSelect from '../CleanImageModelSelect';
 import { CleanerProcessingLabel } from '../CleanerProcessingLabel';
 import type { TranslationKey } from '../../../i18n/messages';
 import type { CleanerMode } from '@/types/dashboard.types';
@@ -84,6 +85,8 @@ interface CleanerToolsPanelProps {
   handleClean: () => void;
 }
 
+const selectVal = (options: readonly AioStageOption[], value: string) => options.find((item) => item.key === value)?.key ?? '';
+
 export default function CleanerToolsPanel(props: CleanerToolsPanelProps) {
   const {
     cleanerMode, setCleanerMode, cleanerSrcLang, setCleanerSrcLang, sourceLanguageOptions,
@@ -104,8 +107,6 @@ export default function CleanerToolsPanel(props: CleanerToolsPanelProps) {
   const { t } = useI18n();
   const isAutomaticAi = cleanerMode === 'automatic_ai';
   const isAiSfx = cleanerMode === 'ai_sfx';
-
-  const selectVal = (opts: Array<{ key: string }>, v: string) => (opts.some((o) => o.key === v) ? v : '');
 
   return (
     <div className="font-display text-paper">
@@ -157,9 +158,8 @@ export default function CleanerToolsPanel(props: CleanerToolsPanelProps) {
             <ModelSlot icon={Eraser} title={t('dashboard.cleaner.clean.title')} onManage={openCleanImageManager} manageLabel={t('dashboard.cleaner.models.button')}
               meta={selectedCleanModel && (<>{selectedCleanModel.tier?.join(', ') ?? '—'}<MetaDot />{selectedCleanModel.device ?? '—'}</>)}
               hint={selectedCleanStatusText}>
-              <select value={selectVal(availableCleanStageOptions, cleanImageValue)} onChange={(e) => selectCleanImageModel(e.target.value)} className="noir-select panel-cut-sm" disabled={availableCleanStageOptions.length === 0} aria-label={t('dashboard.cleaner.clean.modelAria')}>
-                {availableCleanStageOptions.length === 0 ? <option value="" disabled>{t('dashboard.cleaner.models.none')}</option> : availableCleanStageOptions.map((opt) => (<option key={opt.key} value={opt.key}>{formatAioStageOptionLabel(opt)}</option>))}
-              </select>
+              <CleanImageModelSelect value={cleanImageValue} options={availableCleanStageOptions}
+                onSelect={selectCleanImageModel} format={formatAioStageOptionLabel} className="noir-select panel-cut-sm" />
             </ModelSlot>
 
             <StageModelGuideCard stage="cleanImage" noir compact className="mt-2" />

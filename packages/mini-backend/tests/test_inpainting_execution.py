@@ -11,6 +11,7 @@ MINI_BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(MINI_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(MINI_BACKEND_DIR))
 
+from core.device import DeviceInfo
 from models.inpainting.base_inpainter import HDStrategy  # noqa: E402
 from schemas.inpainting import InpaintOptions  # noqa: E402
 from services import device_fallback  # noqa: E402
@@ -206,3 +207,66 @@ async def test_gpu_runtime_fallback_error_propagates_reason_and_preserves_gpu_er
     assert isinstance(http_exc.detail, dict)
     assert http_exc.detail["code"] == "RUNTIME_ERROR"
     assert "EP execution crashed" in http_exc.detail["raw_detail"]
+
+
+@pytest.fixture
+def cpu_device() -> DeviceInfo:
+    return DeviceInfo("CPU", False, "CPUExecutionProvider", ("CPUExecutionProvider",), None)
+
+
+@pytest.mark.anyio
+async def test_qwen_clean_uses_installed_editor_only_inside_mask(
+    monkeypatch: pytest.MonkeyPatch, cpu_device: DeviceInfo,
+) -> None:
+    from PIL import Image
+
+    from models.image_edit.registry import QWEN_TURBO_ID
+    from models.inpainting import factory, qwen
+
+    calls: list[tuple[int, int]] = []
+
+    def edit(crop: Image.Image, prompt: str, *, device_info: object, prefer_cpu: bool) -> Image.Image:
+        assert prefer_cpu and "printed text" in prompt
+        calls.append(crop.size)
+        return Image.new("RGB", crop.size, (196, 125, 64))
+
+    monkeypatch.setattr(factory, "_qwen_ready", lambda: True)
+    monkeypatch.setattr(qwen, "edit_qwen_turbo", edit)
+    source = np.full((1420, 640, 3), 12, dtype=np.uint8)
+    selection = np.zeros(source.shape[:2], dtype=np.uint8)
+    selection[10:62, 20:92] = 255
+    selection[25:36, 37:48] = 0
+    selection[1370:1400, 20:92] = 255
+    options = InpaintOptions(model_key=QWEN_TURBO_ID, use_gpu=False)
+    outcome = await execution.inpaint_masked_image(
+        rgb_image=source, mask=selection, options=options, device=cpu_device,
+    )
+    assert len(calls) == 2
+    assert all(max(size) < 600 for size in calls)
+    assert outcome.model_label == QWEN_TURBO_ID
+    assert np.array_equal(outcome.image_rgb[selection == 0], source[selection == 0])
+    assert tuple(outcome.image_rgb[20, 60]) == (196, 125, 64)
+    assert tuple(outcome.image_rgb[1380, 60]) == (196, 125, 64)
+    empty = await execution.inpaint_masked_image(
+        rgb_image=source, mask=np.zeros_like(selection), options=options, device=cpu_device,
+    )
+    assert np.array_equal(empty.image_rgb, source)
+    assert len(calls) == 2
+
+
+def test_qwen_clean_requires_the_runtime_and_never_becomes_auto(
+    monkeypatch: pytest.MonkeyPatch, cpu_device: DeviceInfo,
+) -> None:
+    from models.image_edit.registry import QWEN_TURBO_ID
+    from models.inpainting import factory
+
+    monkeypatch.setattr(factory, "_is_available", lambda spec: False)
+    monkeypatch.setattr(factory, "local_image_edit_runtime_ready", lambda key: key == QWEN_TURBO_ID)
+    monkeypatch.setattr(factory, "find_sd_cli", lambda: None)
+    assert not any(item["key"] == QWEN_TURBO_ID for item in factory.list_inpainting_models(False))
+    with pytest.raises(factory.NoInpaintModelAvailableError, match="sd-cli"):
+        factory.get_inpainter(False, model_key=QWEN_TURBO_ID, device_info=cpu_device)
+    monkeypatch.setattr(factory, "find_sd_cli", lambda: Path("sd-cli"))
+    assert [item["key"] for item in factory.list_inpainting_models(False) if item["available"]] == [QWEN_TURBO_ID]
+    with pytest.raises(factory.NoInpaintModelAvailableError):
+        factory.get_inpainter(False, model_key="auto", device_info=cpu_device)

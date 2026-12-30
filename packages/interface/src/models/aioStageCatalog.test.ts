@@ -15,8 +15,9 @@ import type {
   AioStageOption,
   LocalModelEntries,
 } from '@/models/aioStageCatalog';
-import { getTranslationModelById, TRANSLATION_MODELS_REGISTRY } from '@/models/translation-models-registry';
+import { getLocalAioModelById, TRANSLATION_MODELS_REGISTRY } from '@/models/translation-models-registry';
 import type { ModelInstallState } from '@/models/types';
+import { QWEN_TURBO_ID } from '@/utils/imageEditLocalModels';
 
 const NLLB_LOCAL_IDS = [
   'nllb-200-600m-int8',
@@ -166,7 +167,38 @@ describe('isStageOptionSelectable', () => {
   });
 });
 
+const installedEntry = (modelId: string): ModelInstallState => {
+  const model = getLocalAioModelById(modelId);
+  if (!model) {
+    throw new Error(`Unknown test model: ${modelId}`);
+  }
+
+  return {
+    model,
+    status: 'installed',
+    installedVersion: model.version,
+    availableVersion: model.version,
+    installedAt: null,
+    checksumSHA256: null,
+    updateAvailable: false,
+    error: null,
+    errorCode: null,
+    progress: null,
+    incomplete: false,
+  };
+};
+
 describe('buildAioStageCatalog', () => {
+  it('offers masked Qwen cleanup only with the installed image editor', () => {
+    const localModelEntries = { [QWEN_TURBO_ID]: installedEntry(QWEN_TURBO_ID) };
+    const { cleanImage } = buildAioStageCatalog({ sourceLanguage: 'ko', localModelEntries });
+    const editor = cleanImage.find((model) => model.key === QWEN_TURBO_ID);
+    expect(editor?.available).toBe(true);
+    expect(isStageOptionSelectable(editor, localModelEntries)).toBe(true);
+    expect(isStageOptionSelectable(editor, {})).toBe(false);
+    expect(cleanImage[0]?.key).not.toBe(QWEN_TURBO_ID);
+  });
+
   it('offers implemented segmentation engines including sam2_text', () => {
     const catalog = buildAioStageCatalog({ sourceLanguage: 'ja' });
 
@@ -251,26 +283,6 @@ describe('managed NLLB translation entries', () => {
   });
 
   it('makes them selectable once installed and not before', () => {
-    const installedEntry = (modelId: string): ModelInstallState => {
-      const model = getTranslationModelById(modelId);
-      if (!model) {
-        throw new Error(`Unknown test model: ${modelId}`);
-      }
-
-      return {
-        model,
-        status: 'installed',
-        installedVersion: model.version,
-        availableVersion: model.version,
-        installedAt: null,
-        checksumSHA256: null,
-        updateAvailable: false,
-        error: null,
-        errorCode: null,
-        progress: null,
-        incomplete: false,
-      };
-    };
     const entries: Record<string, ModelInstallState> = {
       'nllb-200-600m-int8': installedEntry('nllb-200-600m-int8'),
       'nllb-200-1.3b': installedEntry('nllb-200-1.3b'),

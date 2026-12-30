@@ -19,6 +19,9 @@ from core.device import (
 from core.engine_idle import register_idle_cache
 from core.models_store import model_is_installed
 from models.engine_cache import LruEngineCache
+from models.image_edit.qwen_runtime import find_sd_cli
+from models.image_edit.registry import LOCAL_IMAGE_EDIT_SPECS, QWEN_TURBO_ID
+from models.image_edit.storage import local_image_edit_runtime_ready
 from models.inpainting.base_inpainter import BaseInpainter
 from models.inpainting.registry import (
     AUTO_PREFERENCE,
@@ -119,9 +122,17 @@ def _is_available(spec: InpaintModelSpec) -> bool:
     return model_is_installed(spec.key) and inpainting_runtime_ready(spec.key)
 
 
+def is_qwen_inpainter(model_key: str | None) -> bool:
+    return (model_key or "").strip().lower() == QWEN_TURBO_ID
+
+
+def _qwen_ready() -> bool:
+    return local_image_edit_runtime_ready(QWEN_TURBO_ID) and find_sd_cli() is not None
+
+
 def list_inpainting_models(has_gpu: bool) -> list[InpaintingModelOption]:
     del has_gpu
-    return [
+    options = [
         InpaintingModelOption(
             key=spec.key,
             name=spec.name,
@@ -133,6 +144,17 @@ def list_inpainting_models(has_gpu: bool) -> list[InpaintingModelOption]:
         )
         for spec in INPAINT_MODEL_SPECS.values()
     ]
+    if _qwen_ready():
+        options.append(InpaintingModelOption(
+            key=QWEN_TURBO_ID,
+            name=LOCAL_IMAGE_EDIT_SPECS[QWEN_TURBO_ID].name,
+            device="cpu_gpu",
+            use_case="Local generative cleanup inside the mask. Research and evaluation only.",
+            quality="generative",
+            implemented=True,
+            available=True,
+        ))
+    return options
 
 
 def _resolve_model_key(requested: str | None) -> str:
@@ -221,6 +243,13 @@ def get_inpainter(
             device,
             fallback_reason="gpu_disabled_for_inpainting_stage",
         )
+
+    if is_qwen_inpainter(model_key):
+        if not _qwen_ready():
+            raise NoInpaintModelAvailableError("Install the complete Qwen-Image 2.1 Turbo bundle and sd-cli in Models.")
+        from models.inpainting.qwen import QwenInpainter
+
+        return QwenInpainter(device, prefer_cpu=not has_gpu)
 
     spec = INPAINT_MODEL_SPECS[_resolve_model_key(model_key)]
     providers = _CPU_PROVIDERS if spec.cpu_only else _plain_providers(device)

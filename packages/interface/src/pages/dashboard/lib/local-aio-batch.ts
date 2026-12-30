@@ -22,6 +22,7 @@ import {
   type BatchProgress,
 } from '@/pages/dashboard/lib/batch-wire';
 import { createAioAbortError } from '@/pages/dashboard/lib/run-aio-batch';
+import { QWEN_CLEAN_TIMEOUT_MS, QWEN_TURBO_ID } from '@/utils/imageEditLocalModels';
 import type {
   AioBatchImageResult,
   AioPipelineSnapshotKey,
@@ -635,11 +636,14 @@ export async function runLocalAioBatch({
     );
   }
 
-  const timeoutMs = resolveTimeoutMs(images.length, capacity);
+  const cleanCapacity = options.aioSteps.cleanImage && options.cleanModelKey === QWEN_TURBO_ID
+    ? { ...capacity, effectiveConcurrency: 1, perImageBudgetSeconds: QWEN_CLEAN_TIMEOUT_MS / 1000 }
+    : capacity;
+  const timeoutMs = resolveTimeoutMs(images.length, cleanCapacity);
   const batchId = requestedBatchId?.trim() || createBatchId();
   onBatchId?.(batchId);
   try {
-    const form = await buildBatchForm(images, options, capacity, batchId);
+    const form = await buildBatchForm(images, options, cleanCapacity, batchId);
 
     // The request owns the materialized bytes from here on; the pages' own
     // caches are released as soon as the request settles.

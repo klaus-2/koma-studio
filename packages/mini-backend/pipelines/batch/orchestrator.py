@@ -28,6 +28,7 @@ from pipelines.batch.progress import (
     NULL_BATCH_PROGRESS,
     BatchProgressSink,
 )
+from models.inpainting.factory import is_qwen_inpainter
 from pipelines.batch.stages import CleanSettings, LLMRequestSettings, StageOutput
 from pipelines.detection_seeds import is_hibi_global_model
 from pipelines.queue_processor import QueueProcessor
@@ -60,6 +61,7 @@ type GpuStageRun[T] = Callable[[bool], Awaitable[T]]
 # regions (~28.8 s/region): a dense ~40-region page extrapolates to ~1150 s.
 # 1200 s is an extrapolation, not a measured dense-page timing.
 PER_IMAGE_TIMEOUT_SECONDS = 1200.0
+QWEN_IMAGE_TIMEOUT_SECONDS = 125 * 60.0
 _NEIGHBOR_MAX_ITEMS = 8
 _NEIGHBOR_MAX_CHARS = 800
 
@@ -445,11 +447,12 @@ class BatchOrchestrator:
         processor: QueueProcessor[_ImageState, _ImageState] = QueueProcessor(
             concurrency=self._config.concurrency, continue_on_error=True
         )
+        qwen_clean = self._config.stages.clean and is_qwen_inpainter(self._config.clean.model_key)
         outcomes = await processor.process(
             ordered,
             worker,
             cancellation_event=self._cancellation,
-            per_task_timeout=PER_IMAGE_TIMEOUT_SECONDS,
+            per_task_timeout=QWEN_IMAGE_TIMEOUT_SECONDS if qwen_clean else PER_IMAGE_TIMEOUT_SECONDS,
         )
         for outcome in outcomes:
             if outcome.result is None:
@@ -870,7 +873,7 @@ class BatchOrchestrator:
             or "ocr" in state.completed_without_work
         )
         try:
-            async def run_clean(use_gpu: bool) -> Any:
+            async def run_clean(use_gpu: bool) -> stages.CleanStageResult:
                 if use_gpu and is_low_vram_gpu(self._device):
                     await asyncio.to_thread(stages.release_gpu_caches_for_clean)
                 return await stages.run_clean_stage(

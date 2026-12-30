@@ -34,15 +34,6 @@ export interface StageModelSelectProps {
 
 const DEFAULT_HINTS: readonly StageModelHint[] = ["device", "useCase", "status"];
 
-export const STAGE_HINTS_RECOGNIZE: readonly StageModelHint[] = [
-  "device",
-  "languages",
-  "useCase",
-  "status",
-];
-
-export const STAGE_HINTS_CLEAN: readonly StageModelHint[] = ["useCase", "status"];
-
 const StageModelSelectBase = ({
   label,
   stage,
@@ -101,6 +92,9 @@ const StageModelSelectBase = ({
         className={tokens.select}
         disabled={options.length === 0}
       >
+        {stage === 'cleanImage' && !selectedValue && options.length > 0 && (
+          <option value="" disabled>{t('aioManual.selectValidCleanModel')}</option>
+        )}
         {options.length === 0 ? (
           <option value="" disabled>{t("aio.model.noneAvailable")}</option>
         ) : (

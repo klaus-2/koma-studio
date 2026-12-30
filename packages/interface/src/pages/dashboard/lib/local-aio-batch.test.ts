@@ -1,3 +1,4 @@
+import { QWEN_CLEAN_TIMEOUT_MS, QWEN_TURBO_ID } from '@/utils/imageEditLocalModels';
 import { strToU8, zipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -298,6 +299,27 @@ describe('fetchBatchCapacity', () => {
 });
 
 describe('runLocalAioBatch', () => {
+  it('gives each masked Qwen page a full serial execution window', async () => {
+    const report = makeReport([makeResult(0), makeResult(1)]);
+    const zip = zipSync({
+      'batch_report.json': strToU8(JSON.stringify(report)),
+      'cleaned/000-page-0.png': new Uint8Array([1, 2, 3]),
+      'cleaned/001-page-1.png': new Uint8Array([4, 5, 6]),
+    });
+    mockedFetch.mockResolvedValue(new Response(new Uint8Array(zip)));
+    await runLocalAioBatch({
+      localApiUrl: 'http://127.0.0.1:8765', images: [makeImage(0), makeImage(1)],
+      options: { ...makeOptions(), cleanModelKey: QWEN_TURBO_ID },
+      capacity: makeCapacity(), signal: new AbortController().signal,
+    });
+    const [, init, requestOptions] = firstCall();
+    const form = formFrom(init);
+    expect(stringField(form, 'clean_model_key')).toBe(QWEN_TURBO_ID);
+    expect(stringField(form, 'run_segment')).toBe('true');
+    expect(stringField(form, 'concurrency')).toBe('1');
+    expect(requestOptions?.timeoutMs).toBe(2 * QWEN_CLEAN_TIMEOUT_MS + 120_000);
+  });
+
   it('issues one multipart request and maps the zip report', async () => {
     const images = [makeImage(0), makeImage(1)];
     const report = makeReport([makeResult(0), makeResult(1)]);

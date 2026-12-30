@@ -16,6 +16,7 @@ import type {
   CleanerMode,
 } from '../../types/dashboard.types';
 import type { AioStageOption } from '../../models/aioStageCatalog';
+import CleanImageModelSelect from './CleanImageModelSelect';
 import KlSlider from './KlSlider';
 import ImageEditCompatibilityBanner from './ImageEditCompatibilityBanner';
 import ImageEditModelConfigFields from './ImageEditModelConfigFields';
@@ -355,33 +356,13 @@ export default function CleanerToolsPanelClassic({
                     <HardDrive size={9} /> {t('dashboard.cleaner.models.button')}
                   </button>
                 </div>
-                <select
-                  value={
-                    availableCleanStageOptions.some(
-                      (option) => option.key === cleanImageValue,
-                    )
-                      ? cleanImageValue
-                      : ''
-                  }
-                  onChange={(event) =>
-                    selectCleanImageModel(event.target.value)
-                  }
+                <CleanImageModelSelect
+                  value={cleanImageValue}
+                  options={availableCleanStageOptions}
+                  onSelect={selectCleanImageModel}
+                  format={formatAioStageOptionLabel}
                   className="panel-cut-sm w-full appearance-none border border-paper/12 bg-ink px-2.5 py-1.5 font-mono text-[11px] uppercase text-paper/80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-crimson"
-                  disabled={availableCleanStageOptions.length === 0}
-                  aria-label={t('dashboard.cleaner.clean.modelAria')}
-                >
-                  {availableCleanStageOptions.length === 0 ? (
-                    <option value="" disabled>
-                      {t('dashboard.cleaner.models.none')}
-                    </option>
-                  ) : (
-                    availableCleanStageOptions.map((opt) => (
-                      <option key={opt.key} value={opt.key}>
-                        {formatAioStageOptionLabel(opt)}
-                      </option>
-                    ))
-                  )}
-                </select>
+                />
                 {selectedCleanModel && (
                   <span className="koma-model-slot__meta">
                     {selectedCleanModel.device ?? '—'}

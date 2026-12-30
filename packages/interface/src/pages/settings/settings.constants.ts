@@ -1,5 +1,6 @@
 import { RENDER_TEXT_MODE_LABELS, type DetectedRenderTextMode } from "../../utils/renderModes";
 import type { RenderTextStyle } from "../../utils/renderText";
+import { QWEN_TURBO_ID } from "../../utils/imageEditLocalModels";
 import type { AioStageKey, AioStageSelection } from "../../types/aioModelPresets";
 import type { AioStageOptionMap } from "../../models/aioStageCatalog";
 import type { RenderModePresetMode, RenderModeStylePreset } from "../../utils/renderModePresets";
@@ -133,7 +134,7 @@ export const getFallbackStageSelection = (options: AioStageOptionMap): AioStageS
   recognizeText: options.recognizeText[0]?.key ?? "",
   getTranslations: options.getTranslations[0]?.key ?? "",
   segmentText: options.segmentText[0]?.key ?? "",
-  cleanImage: options.cleanImage[0]?.key ?? "",
+  cleanImage: options.cleanImage.find((item) => item.key !== QWEN_TURBO_ID)?.key ?? "",
 });
 
 export const sanitizeStageSelection = (

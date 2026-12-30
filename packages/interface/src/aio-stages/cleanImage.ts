@@ -1,4 +1,5 @@
 /** Clean Image stage-run — brush mask + inpaint. */
+import { QWEN_CLEAN_TIMEOUT_MS, QWEN_TURBO_ID } from '@/utils/imageEditLocalModels';
 import { createStageForm } from './formPrep';
 import { toCleanRegionsJson } from './payloads';
 import { STAGE_TIMEOUT_MS, runStageForm, type StageRunOptions } from './transport';
@@ -104,7 +105,7 @@ export async function runCleanImageStage(
   return runStageForm(runtime, options, {
     path: '/inpaint',
     form,
-    timeoutMs: STAGE_TIMEOUT_MS.cleanImage,
+    timeoutMs: args.modelKey === QWEN_TURBO_ID ? QWEN_CLEAN_TIMEOUT_MS : STAGE_TIMEOUT_MS.cleanImage,
     parse: (response) => response.blob(),
   });
 }

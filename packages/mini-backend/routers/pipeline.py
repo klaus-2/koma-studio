@@ -36,7 +36,7 @@ from core.languages import (
 from models.detection.factory import list_detection_models
 from models.execution import get_inference_worker_capacity
 from models.image_edit.factory import list_local_image_edit_models
-from models.inpainting.factory import list_inpainting_models
+from models.inpainting.factory import is_qwen_inpainter, list_inpainting_models
 from models.ocr.factory import list_ocr_models
 from models.segmentation.factory import list_segmentation_models
 from models.translation.factory import list_translation_models
@@ -347,6 +347,8 @@ async def pipeline_batch(  # noqa: PLR0913
     device = get_device_info()
     resolved_batch_id = _resolve_batch_id(batch_id)
     requested_concurrency, effective_concurrency = _resolve_concurrency(concurrency)
+    if run_clean and is_qwen_inpainter(clean_model_key):
+        effective_concurrency = 1
     parsed_bypass_stages: set[str] = set()
     if bypass_cache:
         parsed_bypass_stages.update({"detect", "ocr", "translation", "segment", "clean"})

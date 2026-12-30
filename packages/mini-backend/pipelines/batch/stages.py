@@ -26,6 +26,7 @@ from models.detection.base_detector import TextDetection
 from models.detection.factory import get_detector
 from models.inpainting.base_inpainter import HDStrategy, InpaintConfig
 from models.inpainting.factory import (
+    is_qwen_inpainter,
     clear_inpainter_cache,
     get_inpainter,
     get_inpainter_cache_size,
@@ -698,7 +699,7 @@ async def run_clean_stage(
         )
         return prepared
 
-    plan = _clean_working_plan(rgb.shape[1], rgb.shape[0])
+    plan = None if is_qwen_inpainter(settings.model_key) else _clean_working_plan(rgb.shape[1], rgb.shape[0])
     job_rgb = prepared.image_rgb
     job_mask = prepared.remaining_mask
     if plan is not None and plan.downscaled:
