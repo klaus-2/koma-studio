@@ -184,6 +184,11 @@ def _shared_detail(reference: MatchTemplate, candidate: MatchTemplate, shift: tu
     return weakest > 0.12 * GRADIENT_CLIP**2
 
 
+def _chroma_detail(page: np.ndarray) -> np.ndarray:
+    opponent = page[:, :, 1].astype(np.float32) - 0.5 * page[:, :, 0] - 0.5 * page[:, :, 2]
+    return opponent - cv2.GaussianBlur(opponent, (0, 0), 1.5)
+
+
 def align_repeating_samples(pages: Sequence[np.ndarray]) -> tuple[int, list[np.ndarray]] | None:
     for reference_index in range(min(3, len(pages) - 2)):
         raise_if_cancelled()
@@ -192,6 +197,7 @@ def align_repeating_samples(pages: Sequence[np.ndarray]) -> tuple[int, list[np.n
         if height * width > _MAX_PHASE_PIXELS:
             continue
         gradient = _phase_gradients(reference)
+        chroma: np.ndarray | None = None
         agreement = np.zeros((height, width), dtype=np.uint8)
         aligned = [reference]
         for page in pages[reference_index + 1 : reference_index + 9]:
@@ -204,8 +210,17 @@ def align_repeating_samples(pages: Sequence[np.ndarray]) -> tuple[int, list[np.n
             second = _pad_height(candidate.gx, rows)
             (shift_x, shift_y), response = cv2.phaseCorrelate(first, second)
             if not np.isfinite((shift_x, shift_y, response)).all() or response < _MIN_PHASE_RESPONSE:
-                continue
-            shift = (-round(shift_y), -round(shift_x))
+                if chroma is None:
+                    chroma = _chroma_detail(reference)
+                if cv2.norm(chroma, cv2.NORM_INF) < 4:
+                    continue
+                raise_if_cancelled()
+                (shift_x, shift_y), response = cv2.phaseCorrelate(
+                    _pad_height(chroma, rows), _pad_height(_chroma_detail(page), rows),
+                )
+                if not np.isfinite((shift_x, shift_y, response)).all() or response < _MIN_PHASE_RESPONSE:
+                    continue
+            shift = (-round(shift_y - 0.5 * (rows % 2)), -round(shift_x - 0.5 * (cv2.getOptimalDFTSize(width) % 2)))
             shared = _shared_detail(
                 MatchTemplate(first, _pad_height(gradient.gy, rows)),
                 MatchTemplate(second, _pad_height(candidate.gy, rows)),
@@ -418,6 +433,24 @@ def find_occurrences(
     )
 
 
+def find_padded_sample(page: np.ndarray, template: MatchTemplate, *, min_score: float) -> Occurrence | None:
+    height, width = page.shape[:2]
+    margin_x = min(64, template.width // 5)
+    margin_y = min(64, template.height // 3)
+    if min(template.width, template.height) < 24 or width < template.width or height < template.height:
+        return None
+    padded = cv2.copyMakeBorder(page, margin_y, margin_y, margin_x, margin_x, cv2.BORDER_REPLICATE)
+    region = SearchRegion(0, 0, padded.shape[1], padded.shape[0])
+    found = find_occurrences(padded, template, region, min_score=max(min_score, 0.32), max_count=1)
+    if not found:
+        return None
+    hit = found[0]
+    left, top = hit.x - margin_x, hit.y - margin_y
+    if 0 <= left <= width - template.width and 0 <= top <= height - template.height:
+        return None
+    return Occurrence(left, top, hit.score)
+
+
 def find_edge_occurrences(
     page: np.ndarray,
     template: MatchTemplate,
@@ -462,7 +495,9 @@ def find_edge_occurrences(
             visible = template.crop(rows, cols)
             patch = page[max(0, origin_y) : origin_y + height, max(0, origin_x) : origin_x + width]
             score = float(score_map(patch, visible)[0, 0])
-            if score >= min_score:
+            coverage = visible.height * visible.width / (height * width)
+            threshold = max(min_score, _MIN_DOMINANT_SCORE) if coverage < 0.75 else min_score
+            if score >= threshold:
                 matches.append(Occurrence(origin_x, origin_y, score))
     return matches
 

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Eraser, Undo2, Upload } from 'lucide-react';
+import { Check, Eraser, RotateCcw, Save, ScanSearch, Undo2, Upload } from 'lucide-react';
 
 import { useI18n } from '../../../i18n';
 import DewatermarkQwenButton from './DewatermarkQwenButton';
@@ -50,13 +50,41 @@ function CleanerFillButton({ className, controller, disabled }: {
   );
 }
 
+function PageResultActions({ controller, busy, buttonClass }: {
+  controller: DewatermarkController;
+  busy: boolean;
+  buttonClass: string;
+}) {
+  const { t } = useI18n();
+  const { activeImageId, previewImageId, previewStatus } = controller;
+  const repair = controller.results.find((entry) => entry.sourceImageId === activeImageId && entry.matchScore === null);
+  if (repair?.previousResult || (!repair && (previewImageId !== activeImageId || previewStatus !== 'cleaned'))) return null;
+  const saved = Boolean(repair && repair.savedBase === repair.blob);
+  return (
+    <div className="flex flex-col gap-1.5" data-tour="dewatermark-page-result">
+      <button type="button" disabled={busy || saved} className={buttonClass} onClick={controller.handleSaveResult}>
+        {saved ? <Check size={13} aria-hidden="true" /> : <Save size={13} aria-hidden="true" />}
+        {t(saved ? 'dewatermark.repair.saved' : 'dewatermark.repair.save')}
+      </button>
+      <p className="text-[11px] leading-relaxed opacity-80">{t('dewatermark.repair.saveHint')}</p>
+      {repair?.undo && (
+        <button type="button" disabled={busy} className={buttonClass} onClick={controller.handleUndoRepair}>
+          <Undo2 size={13} aria-hidden="true" /> {t('dewatermark.repair.undo')}
+        </button>
+      )}
+      {repair && (
+        <button type="button" disabled={busy} className={buttonClass} onClick={controller.handleDiscardRepair}>
+          <RotateCcw size={13} aria-hidden="true" /> {t('dewatermark.repair.restore')}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export default function DewatermarkEstimatePanel(props: DewatermarkEstimatePanelProps) {
   const { t } = useI18n();
   const fileInput = useRef<HTMLInputElement>(null);
   const { activeImageId, alignment, boxesByImage, handleRepairPage } = props.controller;
-  const hasRepair = props.controller.results.some(
-    (entry) => entry.sourceImageId === activeImageId && entry.matchScore === null && !entry.previousResult,
-  );
   const noir = props.variant === 'noir';
   const hasSelection = activeImageId && boxesByImage[activeImageId]?.length;
   const buttonClass = noir
@@ -67,17 +95,21 @@ export default function DewatermarkEstimatePanel(props: DewatermarkEstimatePanel
       <fieldset disabled={props.busy} className="contents">
         {noir ? <DewatermarkEstimateNoir {...props} /> : <DewatermarkEstimateClassic {...props} />}
       </fieldset>
+      {alignment !== 'manual' && props.controller.estimate && (
+        <div className="flex flex-col gap-1">
+          <button type="button" className={buttonClass} disabled={props.busy} onClick={() => void props.controller.handleLocateAreas()}>
+            <ScanSearch size={13} aria-hidden="true" /> {t('dewatermark.repair.find')}
+          </button>
+          <p className="text-[11px] leading-relaxed opacity-80">{t('dewatermark.repair.findHint')}</p>
+        </div>
+      )}
+      <PageResultActions controller={props.controller} busy={props.busy} buttonClass={buttonClass} />
       <DewatermarkQwenButton
         className={buttonClass}
         busy={props.busy}
         hasSelection={Boolean(hasSelection)}
         controller={props.controller}
       />
-      {hasRepair ? (
-        <button type="button" disabled={props.busy} className={buttonClass} onClick={props.controller.handleDiscardRepair}>
-          <Undo2 size={13} aria-hidden="true" /> {t('dewatermark.repair.discard')}
-        </button>
-      ) : null}
       {alignment === 'manual' ? (
         <div className="flex flex-col gap-1.5">
           <CleanerFillButton

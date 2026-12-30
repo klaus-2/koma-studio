@@ -20,6 +20,7 @@ export default function DewatermarkEstimateClassic({
   const {
     selectedSampleIds,
     selectAllSamples,
+    clearSamples,
     alignment,
     setAlignment,
     searchRadius,
@@ -47,23 +48,21 @@ export default function DewatermarkEstimateClassic({
         <span>
           <ScanSearch size={12} /> {t('dewatermark.section.samples')}
         </span>
-        {alignment !== 'manual' ? (
-          <button
-            type="button"
-            className="koma-wm-link-btn"
-            onClick={selectAllSamples}
-            disabled={imagesCount === 0}
-          >
-            {t('dewatermark.samples.selectAll')}
-          </button>
-        ) : null}
       </div>
-
-      {alignment !== 'manual' ? (
-        <p className="text-xs opacity-75">
-          {t('dewatermark.samples.summary', { selected: selectedSampleIds.length, total: imagesCount })}
-        </p>
-      ) : null}
+      {alignment !== 'manual' && (
+        <div className="flex flex-col gap-1.5" data-tour="dewatermark-samples">
+          <p className="text-xs">{t('dewatermark.samples.summary', { selected: selectedSampleIds.length, total: imagesCount })}</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" className="koma-wm-link-btn" onClick={selectAllSamples} disabled={imagesCount === 0}>
+              {t('dewatermark.samples.selectAll')}
+            </button>
+            <button type="button" className="koma-wm-link-btn" onClick={clearSamples} disabled={!selectedSampleIds.length}>
+              {t('dewatermark.samples.clear')}
+            </button>
+          </div>
+          <p className="text-[11px] leading-relaxed opacity-75">{t('dewatermark.samples.hint')}</p>
+        </div>
+      )}
 
       <div className="koma-wm-field">
         <label htmlFor="dw-align-classic">{t('dewatermark.alignment.label')}</label>

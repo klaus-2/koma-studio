@@ -7,7 +7,6 @@ import numpy as np
 
 from core.cancellation import raise_if_cancelled
 
-
 _TILE_SIZE = 384
 _TILE_MARGIN = 46
 
@@ -70,7 +69,7 @@ def _agreement(crops: Sequence[np.ndarray]) -> np.ndarray:
         pattern = _screentone(crop)
         gray = cv2.cvtColor(crop if pattern is None else crop - pattern, cv2.COLOR_RGB2GRAY)
         detail = gray - cv2.GaussianBlur(gray, (0, 0), 2.25)
-        rms = np.sqrt(cv2.blur(detail * detail, (9, 9)))
+        rms = np.sqrt(np.maximum(cv2.blur(detail * detail, (9, 9)), 0))
         signal = np.clip(detail / np.maximum(rms, 0.008), -2.0, 2.0)
         total += signal
         power += signal * signal
@@ -122,6 +121,89 @@ def repeated_detail_mask(crops: Sequence[np.ndarray]) -> np.ndarray | None:
     return mask > 0
 
 
+def refine_faint_matte(
+    crops: Sequence[np.ndarray], alpha: np.ndarray, color: np.ndarray, details: np.ndarray, cap: float,
+) -> None:
+    if len(crops) < 5 or alpha.size * len(crops) > 1_000_000 or details.mean() < 0.1:
+        return
+    if (alpha > 0.03).mean() > 0.25 * details.mean():
+        return
+    samples = np.stack([cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY) for crop in crops])
+    base = np.stack([cv2.GaussianBlur(gray, (0, 0), 23) for gray in samples])
+    transmission = np.ones_like(alpha)
+    ink = np.zeros_like(alpha)
+    for radius in (11.0, 5.0, 2.5, 1.25, 0.65, 0.0):
+        raise_if_cancelled()
+        layer = np.stack([cv2.GaussianBlur(gray, (0, 0), radius) for gray in samples]) if radius else samples
+        difference = layer - base
+        weights = 1 / (1 + (difference / 0.10) ** 2)
+        for iteration in range(5):
+            total = np.maximum(weights.sum(axis=0), 1e-6)
+            mean = (base * weights).sum(axis=0) / total
+            shift = (difference * weights).sum(axis=0) / total
+            centered = base - mean
+            variance = (centered * centered * weights).sum(axis=0)
+            covariance = (centered * (difference - shift) * weights).sum(axis=0)
+            slope = np.clip(covariance / (variance + 0.0007), -cap, 2.0)
+            bias = shift - slope * mean
+            if iteration == 4:
+                ink = ink * (1 + slope) + bias
+                transmission *= 1 + slope
+                break
+            error = difference - (slope * base + bias)
+            weights = 1 / (1 + (error / (0.035 if iteration < 2 else 0.012)) ** 2)
+        base = layer
+    proposed = np.clip(1 - transmission, 0, cap)
+    accepted = details & (proposed > 0.03)
+    alpha[accepted] = proposed[accepted]
+    color[accepted] = np.clip(ink[accepted], 0, proposed[accepted])[:, None]
+
+
+def _refine_color_residue(
+    crops: Sequence[np.ndarray], alpha: np.ndarray, color: np.ndarray, cap: float,
+) -> None:
+    active = alpha > 0.03
+    if not active.any():
+        return
+    samples = np.stack(crops)
+    slope = 1 / (1 - alpha)
+    offset = -color * slope[..., None]
+    clean = samples * slope[..., None] + offset
+    detail_sum = np.zeros_like(color)
+    power = np.zeros_like(color)
+    for image in clean:
+        raise_if_cancelled()
+        clipped = np.clip(image, 0, 1)
+        detail = clipped - cv2.GaussianBlur(clipped, (0, 0), 2)
+        detail_sum += detail
+        power += detail * detail
+    shared = (detail_sum * detail_sum - power).mean(axis=2) / (len(crops) * (len(crops) - 1))
+    if (shared[active] > 0.003).mean() < 0.10:
+        return
+    spread = np.zeros_like(alpha)
+    for radius in (4.0, 2.0, 1.5, 1.0, 0.8):
+        raise_if_cancelled()
+        target = np.clip(np.stack([cv2.GaussianBlur(page, (0, 0), radius) for page in clean]), 0, 1)
+        for _ in range(3):
+            residual = ((clean - target) ** 2).sum(axis=-1)
+            weights = 1 / (1 + residual / (0.07 * min(2.0, radius)) ** 2)
+            total = np.maximum(weights.sum(axis=0), 1e-6)[..., None]
+            center = (samples * weights[..., None]).sum(axis=0) / total
+            dest = (target * weights[..., None]).sum(axis=0) / total
+            centered = samples - center
+            covariance = (centered * (target - dest) * weights[..., None]).sum(axis=(0, 3))
+            np.sum(centered ** 2 * weights[..., None], axis=(0, 3), out=spread)
+            scale = (covariance + 0.006 * slope) / (spread + 0.006)
+            lower = np.maximum(dest / np.maximum(center, 0.2), (1 - dest) / np.maximum(1 - center, 0.2)).max(axis=2)
+            slope = np.clip(np.maximum(lower, scale), 1, 1 / (1 - cap))
+            offset = np.clip(dest - center * slope[..., None], 1 - slope[..., None], 0)
+            clean = samples * slope[..., None] + offset
+    supported = cv2.dilate(active.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    trust = np.clip((spread - 0.013) / 0.035, 0, 1) * supported
+    alpha += (1 - 1 / slope - alpha) * trust
+    color += (-offset / slope[..., None] - color) * trust[..., None]
+
+
 def refine_color_matte(
     crops: Sequence[np.ndarray], alpha: np.ndarray, color: np.ndarray, max_alpha: float,
 ) -> None:
@@ -140,7 +222,7 @@ def refine_color_matte(
         background = np.stack([image[rows] for image in backgrounds]).astype(np.float32) / 255
         change = np.stack([crop[rows] for crop in crops]) - background
         weights = np.ones(change.shape[:3], np.float32)
-        for _ in range(5):
+        for iteration in range(5):
             raise_if_cancelled()
             total = np.maximum(weights.sum(axis=0), 1e-7)[..., None]
             mean = (background * weights[..., None]).sum(axis=0) / total
@@ -151,11 +233,15 @@ def refine_color_matte(
             opacity = np.clip(-covariance / (spread + 0.00045), 0, max_alpha)
             ink = np.clip(shift + opacity[..., None] * mean, 0, opacity[..., None])
             error = np.linalg.norm(change + opacity[None, ..., None] * background - ink, axis=-1)
+            if iteration == 4:
+                agreement = (error < np.minimum(np.linalg.norm(change, axis=-1) * 0.48, 0.085)).mean(axis=0)
+                accepted = (agreement >= 0.6) & (opacity > 0.03) & (spread > 0.04)
+                alpha[rows][accepted] = opacity[accepted]
+                color[rows][accepted] = ink[accepted]
+                break
             weights = 1 / (1 + (error / 0.05) ** 2)
-        agreement = (error < np.minimum(np.linalg.norm(change, axis=-1) * 0.48, 0.085)).mean(axis=0)
-        accepted = (agreement >= 0.6) & (opacity > 0.03) & (spread > 0.04)
-        alpha[rows][accepted] = opacity[accepted]
-        color[rows][accepted] = ink[accepted]
+    if alpha.size * len(crops) <= 1_000_000:
+        _refine_color_residue(crops, alpha, color, max_alpha)
 
 
 def _interpolate_flat_areas(image: np.ndarray, radius: int, gate: np.ndarray) -> None:

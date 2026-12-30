@@ -86,14 +86,19 @@ export interface DewatermarkApplyResponse {
   matchScore: number;
 }
 
-export interface DewatermarkResultEntry {
-  sourceImageId: string;
+export interface DewatermarkPageEdit {
+  blob: Blob;
   repairSource?: 'cleaner' | 'qwen' | 'import';
   repairedBoxes?: readonly DewatermarkRoi[];
   protectedBoxes?: readonly DewatermarkRoi[];
+  savedBase?: Blob;
+}
+
+export interface DewatermarkResultEntry extends DewatermarkPageEdit {
+  sourceImageId: string;
   previousResult?: boolean;
+  undo?: DewatermarkPageEdit;
   name: string;
-  blob: Blob;
   previewUrl: string;
   status: DewatermarkPageStatus;
   matches: number;
@@ -135,6 +140,7 @@ export interface DewatermarkController {
   selectedSampleIdSet: ReadonlySet<string>;
   toggleSampleId: (imageId: string) => void;
   selectAllSamples: () => void;
+  clearSamples: () => void;
 
   boxesByImage: Readonly<Record<string, readonly DewatermarkRoi[]>>;
   protection: DewatermarkBoxesState;
@@ -186,6 +192,8 @@ export interface DewatermarkController {
   handleRepairPage: (edit: File | 'cleaner' | 'qwen', batch?: boolean) => Promise<void>;
   handleLocateAreas: () => Promise<void>;
   qwenPendingPages: number;
+  handleSaveResult: () => void;
+  handleUndoRepair: () => void;
   handleDiscardRepair: () => void;
   reviewPending: boolean;
   resolvePrevious: (imageId: string, keep: boolean) => void;

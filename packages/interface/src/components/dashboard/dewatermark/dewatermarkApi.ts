@@ -1,3 +1,4 @@
+import { QWEN_CLEAN_TIMEOUT_MS, QWEN_TURBO_ID } from '@/utils/imageEditLocalModels';
 import { getApiConfig } from '../../../config/api';
 import { fetchAndReadWithTimeoutAndRetry } from '../../../utils/http';
 import type {
@@ -142,12 +143,14 @@ export const deduplicateOutputName = (candidate: string, usedNames: Set<string>)
 export class NoRepeatingWatermarkError extends Error {}
 
 export const estimateDewatermark = async (
-  samples: ReadonlyArray<{ blob: Blob; name: string }>,
+  samples: ReadonlyArray<{ blob: Blob; name: string; pixels?: number }>,
   options: DewatermarkEstimateOptions,
   signal?: AbortSignal,
 ): Promise<DewatermarkEstimateResult> => {
   const apiConfig = getApiConfig();
   const formData = new FormData();
+  const chapter = samples.length > 32 || samples.reduce((sum, sample) => sum + (sample.pixels ?? 0), 0) > 64_000_000;
+  if (chapter) formData.append('chapter', 'true');
   for (const sample of samples) {
     formData.append('files', sample.blob, sample.name);
   }
@@ -178,7 +181,7 @@ export const estimateDewatermark = async (
       return payload;
     },
     { method: 'POST', body: formData, signal },
-    { timeoutMs: 120_000, retryCount: 0 },
+    { timeoutMs: chapter ? Math.max(120_000, samples.length * 10_000) : 120_000, retryCount: 0 },
   );
 };
 
@@ -244,7 +247,7 @@ export const repairDewatermarkWithQwen = async (
         return response.blob();
       },
       { method: 'POST', body: form, signal, headers: { 'X-Koma-Execution-Id': executionId } },
-      { timeoutMs: 125 * 60_000, retryCount: 0 },
+      { timeoutMs: QWEN_CLEAN_TIMEOUT_MS, retryCount: 0 },
     );
   } catch (error) {
     if (signal.aborted || error instanceof TypeError || (error instanceof Error && error.name === 'TimeoutError')) {
@@ -288,7 +291,7 @@ export const inpaintDewatermarkBoxes = async (
       return response.blob();
     },
     { method: 'POST', body: form, signal },
-    { timeoutMs: 180_000, retryCount: 0 },
+    { timeoutMs: modelKey === QWEN_TURBO_ID ? QWEN_CLEAN_TIMEOUT_MS : 180_000, retryCount: 0 },
   );
 };
 

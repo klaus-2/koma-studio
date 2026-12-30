@@ -23,6 +23,7 @@ from schemas.dewatermark import (
     DewatermarkRoiModel,
     DewatermarkSampleBoxModel,
 )
+from services.dewatermark_chapter import ChapterSamples
 from services.dewatermark_matching import (
     MAX_OCCURRENCES_PER_PAGE,
     MatchTemplate,
@@ -31,13 +32,21 @@ from services.dewatermark_matching import (
     clipped_gradients,
     find_edge_occurrences,
     find_occurrences,
+    find_padded_sample,
     merge_occurrences,
     search_region,
     snap_anchor,
     template_from_crops,
     to_float_rgb,
 )
-from services.dewatermark_refinement import include_faint_lines, refine_color_matte, refine_dehalo, repeated_detail_mask
+from services.dewatermark_refinement import (
+    include_faint_lines,
+    refine_color_matte,
+    refine_dehalo,
+    refine_faint_matte,
+    repeated_detail_mask,
+)
+from services.dewatermark_scale import locate_resized_area
 from utils.image_codec import RGBImage
 
 MIN_SAMPLE_COUNT: Final = 2
@@ -650,15 +659,22 @@ def _page_for_box(pages: Sequence[np.ndarray], box: DewatermarkSampleBoxModel) -
 
 def _automatic_estimate_options(
     pages: Sequence[np.ndarray], options: DewatermarkEstimateOptions
-) -> DewatermarkEstimateOptions:
+) -> tuple[DewatermarkEstimateOptions, MatchTemplate | None]:
     if options.boxes or options.roi is not None:
-        return options.model_copy(update={"alignment": "anywhere"})
+        return options.model_copy(update={"alignment": "anywhere"}), None
     by_size: dict[tuple[int, ...], list[int]] = {}
     for index, page in enumerate(pages):
         by_size.setdefault(page.shape, []).append(index)
     indices = max(by_size.values(), key=len)
     if len(indices) * 2 <= len(pages):
         indices = list(range(len(pages)))
+    if isinstance(pages, ChapterSamples):
+        highest = max(shape[0] * shape[1] for shape in by_size)
+        limit = min(MAX_SAMPLE_COUNT, MAX_TOTAL_ESTIMATE_PIXELS // highest)
+        if limit < 2:
+            raise DewatermarkError("Draw a box around the watermark on these large pages.")
+        if len(indices) > limit:
+            indices = [indices[round(slot * (len(indices) - 1) / (limit - 1))] for slot in range(limit)]
     candidates = [pages[index] for index in indices]
     try:
         bbox = _detect_auto_bbox(candidates)
@@ -670,10 +686,13 @@ def _automatic_estimate_options(
         bbox = _detect_auto_bbox(aligned_pages)
     else:
         if len(indices) == len(pages):
-            return options.model_copy(update={"alignment": "fixed", "roi": bbox})
+            return options.model_copy(update={"alignment": "fixed", "roi": bbox}), None
         reference_index = 0
+        aligned_pages = candidates
     seed = DewatermarkSampleBoxModel(pageIndex=indices[reference_index], **bbox.model_dump())
-    return options.model_copy(update={"alignment": "anywhere", "boxes": [seed]})
+    _check_matte_budget(bbox, len(aligned_pages))
+    cropped = [to_float_rgb(page[bbox.y:bbox.y + bbox.height, bbox.x:bbox.x + bbox.width]) for page in aligned_pages]
+    return options.model_copy(update={"alignment": "anywhere", "boxes": [seed]}), template_from_crops(cropped)
 
 
 def _resolve_reference(
@@ -761,16 +780,40 @@ def _collect_occurrences(
 
     boxed_pages = {box.pageIndex for box in options.boxes} | {ref_index}
     gate = options.minMatchScore if refined or options.alignment != "fixed" else _UNGATED_SCORE
-    for index, page in enumerate(pages):
+    for index in range(len(pages)):
         if index in boxed_pages:
             continue
         raise_if_cancelled()
+        page = pages[index]
         matches = _search_page(page, template, bbox, options, min_score=gate, max_count=1)
+        if not refined and options.alignment == "anywhere" and (not matches or matches[0].score < 0.30):
+            edge = find_padded_sample(page, template, min_score=gate)
+            if edge is not None:
+                matches = [edge]
         if matches:
             found.append(_PageOccurrence(index, matches[0]))
         else:
             skipped.append(index)
     return _OccurrenceSet(found=found, skipped=skipped)
+
+
+def _common_sample_area(
+    pages: Sequence[np.ndarray], bbox: DewatermarkRoiModel, occurrences: _OccurrenceSet,
+) -> tuple[DewatermarkRoiModel, _OccurrenceSet]:
+    left, top, right, bottom = 0, 0, bbox.width, bbox.height
+    for sample in occurrences.found:
+        height, width = pages[sample.page_index].shape[:2]
+        hit = sample.occurrence
+        left, top = max(left, -hit.x), max(top, -hit.y)
+        right, bottom = min(right, width - hit.x), min(bottom, height - hit.y)
+    if (left, top, right, bottom) == (0, 0, bbox.width, bbox.height):
+        return bbox, occurrences
+    visible = DewatermarkRoiModel(x=bbox.x + left, y=bbox.y + top, width=right - left, height=bottom - top)
+    shifted = [
+        _PageOccurrence(item.page_index, replace(item.occurrence, x=item.occurrence.x + left, y=item.occurrence.y + top))
+        for item in occurrences.found
+    ]
+    return visible, _OccurrenceSet(shifted, occurrences.skipped)
 
 
 def _check_matte_budget(bbox: DewatermarkRoiModel, count: int) -> None:
@@ -784,16 +827,21 @@ def _occurrence_crops(
     pages: Sequence[np.ndarray],
     occurrences: Sequence[_PageOccurrence],
     bbox: DewatermarkRoiModel,
-) -> tuple[list[np.ndarray], list[_PageOccurrence]]:
+) -> list[np.ndarray]:
     _check_matte_budget(bbox, len(occurrences))
     crops: list[np.ndarray] = []
-    kept: list[_PageOccurrence] = []
     for item in occurrences:
+        raise_if_cancelled()
         crop = _crop_at(pages[item.page_index], item.occurrence.x, item.occurrence.y, bbox)
-        if crop is not None:
-            crops.append(crop)
-            kept.append(item)
-    return crops, kept
+        if crop is None:
+            raise DewatermarkError("Matched region lies outside the sample page.")
+        crops.append(crop)
+    if len(crops) < MIN_SAMPLE_COUNT:
+        raise DewatermarkNoWatermarkFoundError(
+            "Fewer than 2 watermark occurrences matched the selected region. "
+            "Mark the watermark on more pages or lower the minimum match score."
+        )
+    return crops
 
 
 def _same_occurrences(left: Sequence[_PageOccurrence], right: Sequence[_PageOccurrence]) -> bool:
@@ -826,43 +874,87 @@ def _validated_samples(pages: Sequence[RGBImage], options: DewatermarkEstimateOp
     return validated_pages
 
 
-def _solve_from_occurrences(
-    pages: Sequence[np.ndarray],
-    occurrences: Sequence[_PageOccurrence],
-    bbox: DewatermarkRoiModel,
-    options: DewatermarkEstimateOptions,
-) -> tuple[list[np.ndarray], list[_PageOccurrence], np.ndarray, np.ndarray, float]:
-    crops, kept = _occurrence_crops(pages, occurrences, bbox)
-    if len(crops) < MIN_SAMPLE_COUNT:
-        raise DewatermarkNoWatermarkFoundError(
-            "Fewer than 2 watermark occurrences matched the selected region. "
-            "Mark the watermark on more pages or lower the minimum match score."
-        )
-    alpha, color_weighted, confidence = _solve_alpha_matte(
-        crops,
-        max_alpha=options.maxAlpha,
-        neutral_color=options.neutralColor,
-    )
-    return crops, kept, alpha, color_weighted, confidence
+@dataclass(frozen=True, slots=True)
+class _MatteFit:
+    alpha: np.ndarray
+    color: np.ndarray
+    confidence: float
+    preliminary: MatchTemplate
+    match: MatchTemplate
+    details: np.ndarray | None
 
+
+def _fit_group(
+    crops: Sequence[np.ndarray], options: DewatermarkEstimateOptions,
+) -> _MatteFit:
+    alpha, color, confidence = _solve_alpha_matte(
+        crops, max_alpha=options.maxAlpha, neutral_color=options.neutralColor,
+    )
+    preliminary = _match_from_matte(crops, alpha)
+    details = repeated_detail_mask(crops)
+    if details is not None and np.mean(details) > 0.04:
+        support = cv2.dilate(details.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+        alpha[~support] = 0.0
+        color[~support] = 0.0
+    if not options.neutralColor and len(crops) >= 4:
+        refine_color_matte(crops, alpha, color, options.maxAlpha)
+    elif details is not None and options.neutralColor:
+        refine_faint_matte(crops, alpha, color, details, options.maxAlpha)
+    match = _match_from_matte(crops, alpha) if len(crops) >= 3 else preliminary
+    return _MatteFit(alpha, color, confidence, preliminary, match, details)
+
+
+def _fit_samples(
+    pages: Sequence[np.ndarray], occurrences: Sequence[_PageOccurrence], bbox: DewatermarkRoiModel,
+    options: DewatermarkEstimateOptions,
+) -> _MatteFit:
+    capacity = min(MAX_SAMPLE_COUNT, MAX_MATTE_PIXELS // (bbox.width * bbox.height))
+    if capacity < MIN_SAMPLE_COUNT or (capacity == 2 and len(occurrences) % 2):
+        _check_matte_budget(bbox, max(MIN_SAMPLE_COUNT, len(occurrences)))
+    groups = max(1, (len(occurrences) + capacity - 1) // capacity)
+    if groups == 1:
+        return _fit_group(_occurrence_crops(pages, occurrences, bbox), options)
+    height, width = bbox.height, bbox.width
+    alpha, votes, coarse_x, coarse_y, grad_x, grad_y = np.zeros((6, height, width), np.float32)
+    color = np.zeros((height, width, 3), np.float32)
+    confidence = 0.0
+    for index in range(groups):
+        raise_if_cancelled()
+        group = occurrences[index::groups]
+        fit = _fit_group(_occurrence_crops(pages, group, bbox), options)
+        weight = len(group) / len(occurrences)
+        alpha += fit.alpha * weight
+        color += fit.color * weight
+        confidence += fit.confidence * weight
+        coarse_x += fit.preliminary.gx * weight
+        coarse_y += fit.preliminary.gy * weight
+        grad_x += fit.match.gx * weight
+        grad_y += fit.match.gy * weight
+        if fit.details is not None:
+            votes += fit.details * weight
+    return _MatteFit(alpha, color, confidence, MatchTemplate(coarse_x, coarse_y), MatchTemplate(grad_x, grad_y), votes >= 0.5)
 
 def estimate_dewatermark_template(
     pages: Sequence[RGBImage],
     options: DewatermarkEstimateOptions,
 ) -> DewatermarkEstimateOutcome:
-    validated_pages = _validated_samples(pages, options)
+    validated_pages = pages if isinstance(pages, ChapterSamples) else _validated_samples(pages, options)
     automatic = options.alignment == "auto" and not options.boxes and options.roi is None
+    consensus = None
     if options.alignment == "auto":
-        options = _automatic_estimate_options(validated_pages, options)
+        options, consensus = _automatic_estimate_options(validated_pages, options)
     reference = _resolve_reference(validated_pages, options)
     ref_index, bbox = reference
     _check_matte_budget(bbox, MIN_SAMPLE_COUNT)
-    ref_crop = _crop_at(validated_pages[ref_index], bbox.x, bbox.y, bbox)
+    reference_page = validated_pages[ref_index]
+    ref_height, ref_width = reference_page.shape[:2]
+    ref_crop = _crop_at(reference_page, bbox.x, bbox.y, bbox)
+    del reference_page
     if ref_crop is None:
         raise DewatermarkError("Selected region lies outside the reference image bounds.")
 
     allow_flip = not options.neutralColor and len(pages) >= 4
-    initial_template = replace(template_from_crops([ref_crop]), allow_contrast_flip=allow_flip)
+    initial_template = replace(consensus or template_from_crops([ref_crop]), allow_contrast_flip=allow_flip)
     if initial_template.is_flat:
         raise DewatermarkNoWatermarkFoundError(
             "The selected region has no visible watermark structure. "
@@ -871,32 +963,21 @@ def estimate_dewatermark_template(
     first_pass = _collect_occurrences(
         validated_pages, reference, options, initial_template, refined=False
     )
-    crops, kept, alpha, color_weighted, confidence = _solve_from_occurrences(
-        validated_pages, first_pass.found, bbox, options
-    )
-    match = replace(_match_from_matte(crops, alpha), allow_contrast_flip=allow_flip)
+    if options.alignment == "anywhere":
+        bbox, first_pass = _common_sample_area(validated_pages, bbox, first_pass)
+        reference = (ref_index, bbox)
+    initial = _fit_samples(validated_pages, first_pass.found, bbox, options)
+    match = replace(initial.preliminary, allow_contrast_flip=allow_flip)
     occurrence_set = first_pass
     if not match.is_flat:
-        occurrence_set = _collect_occurrences(
-            validated_pages, reference, options, match, refined=True
-        )
-    if _same_occurrences(occurrence_set.found, kept):
-        kept = occurrence_set.found
+        occurrence_set = _collect_occurrences(validated_pages, reference, options, match, refined=True)
+    kept = occurrence_set.found
+    if _same_occurrences(kept, first_pass.found):
+        fitted = initial
     else:
-        crops, kept, alpha, color_weighted, confidence = _solve_from_occurrences(
-            validated_pages, occurrence_set.found, bbox, options
-        )
-        match = _match_from_matte(crops, alpha)
-
-    detail_mask = repeated_detail_mask(crops)
-    if detail_mask is not None and np.mean(detail_mask) > 0.04:
-        support = cv2.dilate(detail_mask.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
-        alpha[~support] = 0.0
-        color_weighted[~support] = 0.0
-        match = _match_from_matte(crops, alpha)
-    if allow_flip and len(crops) >= 4:
-        refine_color_matte(crops, alpha, color_weighted, options.maxAlpha)
-        match = _match_from_matte(crops, alpha)
+        fitted = _fit_samples(validated_pages, kept, bbox, options)
+    alpha, color_weighted = fitted.alpha, fitted.color
+    match, detail_mask, confidence = fitted.match, fitted.details, fitted.confidence
     active = alpha > 0.02
     active_count = int(active.sum())
     if active_count < 8:
@@ -911,7 +992,7 @@ def estimate_dewatermark_template(
         )
 
     warnings: list[str] = []
-    if len(crops) < RECOMMENDED_MIN_SAMPLES:
+    if len(kept) < RECOMMENDED_MIN_SAMPLES:
         warnings.append("low_sample_count")
     used_pages = {item.page_index for item in kept}
     skipped_pages = sorted(
@@ -926,8 +1007,8 @@ def estimate_dewatermark_template(
     template = DewatermarkTemplate(
         template_id=uuid.uuid4().hex,
         bbox=bbox,
-        reference_width=int(validated_pages[ref_index].shape[1]),
-        reference_height=int(validated_pages[ref_index].shape[0]),
+        reference_width=int(ref_width),
+        reference_height=int(ref_height),
         alpha=alpha,
         color_weighted=color_weighted,
         ref_gx=match.gx,
@@ -945,7 +1026,7 @@ def estimate_dewatermark_template(
 
     return DewatermarkEstimateOutcome(
         template=template,
-        sample_count=len(crops),
+        sample_count=len(kept),
         coverage_ratio=round(float(active_count / max(alpha.size, 1)), 4),
         mean_alpha=round(float(alpha[active].mean()), 4),
         max_alpha=round(float(alpha[active].max()), 4),
@@ -1021,6 +1102,11 @@ def _verify_physical_inversion(
     if t_norm2 <= 1e-6:
         return True
     pgx, pgy = clipped_gradients(patch)
+    if score < 0.30:
+        reference = cv2.magnitude(template.ref_gx, template.ref_gy)
+        supported = cv2.magnitude(pgx, pgy) >= 0.25 * reference
+        if reference[supported].sum() < 0.35 * reference.sum():
+            return False
     igx, igy = clipped_gradients(restored)
     proj_before = float(
         (pgx[band] * template.ref_gx[band] + pgy[band] * template.ref_gy[band]).sum()
@@ -1129,6 +1215,10 @@ def locate_dewatermark_areas(
         relative = Occurrence(hit.x - left, hit.y - top, hit.score)
         if _restore_occurrence(patch, template, relative, verification):
             areas.append(DewatermarkRoiModel(x=left, y=top, width=right - left, height=bottom - top))
+    if not areas and options.alignment == "anywhere":
+        resized = locate_resized_area(page, template.match, options.minMatchScore)
+        if resized is not None:
+            areas.append(resized)
     return areas
 
 

@@ -4,6 +4,8 @@ export const LOCAL_IMAGE_EDIT_PREFIX = 'local_image_edit:' as const;
 
 export const QWEN_TURBO_ID = 'qwen_image_2_1_sdcpp';
 
+export const QWEN_CLEAN_TIMEOUT_MS = 125 * 60_000;
+
 export const LOCAL_IMAGE_EDIT_MODEL_IDS = [
   'instruct_pix2pix',
   'magicbrush_lcm',

@@ -31,7 +31,7 @@ class DewatermarkSampleBoxModel(DewatermarkRoiModel):
 
 class DewatermarkEstimateOptions(BaseModel):
     roi: DewatermarkRoiModel | None = None
-    boxes: list[DewatermarkSampleBoxModel] = Field(default_factory=list, max_length=64)
+    boxes: list[DewatermarkSampleBoxModel] = Field(default_factory=list, max_length=1000)
     alignment: DewatermarkEstimateAlignment = "fixed"
     searchRadius: int = Field(default=64, ge=8, le=200)
     minMatchScore: float = Field(default=DEFAULT_MIN_MATCH_SCORE, ge=0.0, le=0.9)

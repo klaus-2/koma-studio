@@ -14,7 +14,7 @@ describe('planEstimateSamples', () => {
   it('puts the first boxed page first, then other boxed pages, then selected samples', () => {
     const plan = planEstimateSamples(
       ['p1', 'p2', 'p3', 'p4'],
-      ['p1', 'p4'],
+      ['p1', 'p2', 'p3', 'p4'],
       { p3: [box(3)], p2: [box(2), box(8)] },
     );
 
@@ -24,7 +24,6 @@ describe('planEstimateSamples', () => {
       { pageIndex: 0, ...box(8) },
       { pageIndex: 1, ...box(3) },
     ]);
-    expect(plan.droppedCount).toBe(0);
   });
 
   it('uses the first selected sample when no page has a box', () => {
@@ -33,17 +32,13 @@ describe('planEstimateSamples', () => {
     expect(plan.boxes).toEqual([]);
   });
 
-  it('keeps boxed pages and drops later selected samples past the 32 page cap', () => {
-    const chapterIds = Array.from({ length: 36 }, (_, index) => `p${index + 1}`);
-    const boxesByImage = { p36: [box(1)], p35: [box(2)] };
+  it('keeps every selected page and places late references first', () => {
+    const chapterIds = Array.from({ length: 100 }, (_, index) => 'p' + (index + 1));
+    const boxesByImage = { p100: [box(1)], p99: [box(2)] };
     const plan = planEstimateSamples(chapterIds, chapterIds, boxesByImage);
-
-    expect(plan.imageIds).toHaveLength(32);
-    expect(plan.imageIds[0]).toBe('p35');
-    expect(plan.imageIds[1]).toBe('p36');
-    expect(plan.imageIds).not.toContain('p34');
-    expect(plan.droppedCount).toBe(4);
-    expect(plan.boxes[0]?.pageIndex).toBe(0);
+    expect(plan.imageIds).toEqual(['p99', 'p100', ...chapterIds.slice(0, 98)]);
+    expect(plan.boxes).toEqual([{ pageIndex: 0, ...box(2) }, { pageIndex: 1, ...box(1) }]);
+    expect(planEstimateSamples(chapterIds, ['p34', 'p99'], boxesByImage).imageIds).toEqual(['p99', 'p34']);
   });
 });
 

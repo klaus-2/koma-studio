@@ -6,7 +6,7 @@ import type {
   DewatermarkSampleBox,
 } from './dewatermarkTypes';
 
-export const MAX_ESTIMATE_PAGES = 32;
+export const SMALL_CHAPTER_SIZE = 5;
 const MAX_AUTO_SAMPLE_PAGES = 20;
 
 export const DEFAULT_RESTORE_SETTINGS: DewatermarkRestoreSettings = {
@@ -36,7 +36,6 @@ export const pickDefaultSampleIds = (imageIds: readonly string[]): string[] => {
 export interface EstimateSamplePlan {
   imageIds: string[];
   boxes: DewatermarkSampleBox[];
-  droppedCount: number;
 }
 
 const boxesOf = (
@@ -44,40 +43,27 @@ const boxesOf = (
   imageId: string,
 ): readonly DewatermarkRoi[] => boxesByImage[imageId] ?? [];
 
-const pushUnique = (ordered: string[], seen: Set<string>, imageId: string, known: ReadonlySet<string>): void => {
-  if (!known.has(imageId) || seen.has(imageId)) return;
-  seen.add(imageId);
-  ordered.push(imageId);
-};
-
 export const planEstimateSamples = (
   chapterIds: readonly string[],
   selectedSampleIds: readonly string[],
   boxesByImage: Readonly<Record<string, readonly DewatermarkRoi[]>>,
 ): EstimateSamplePlan => {
-  const known = new Set(chapterIds);
   const selected = new Set(selectedSampleIds);
-  const boxedIds = chapterIds.filter((imageId) => boxesOf(boxesByImage, imageId).length > 0);
-  const selectedIds = chapterIds.filter((imageId) => selected.has(imageId));
-  const referenceId = boxedIds[0] ?? selectedIds[0];
-  if (referenceId === undefined) {
-    return { imageIds: [], boxes: [], droppedCount: 0 };
+  const boxed: string[] = [];
+  const unboxed: string[] = [];
+  for (const imageId of chapterIds) {
+    if (!selected.delete(imageId)) continue;
+    if (boxesOf(boxesByImage, imageId).length) boxed.push(imageId);
+    else unboxed.push(imageId);
   }
-
-  const ordered: string[] = [];
-  const seen = new Set<string>();
-  pushUnique(ordered, seen, referenceId, known);
-  for (const imageId of boxedIds) pushUnique(ordered, seen, imageId, known);
-  for (const imageId of selectedIds) pushUnique(ordered, seen, imageId, known);
-
-  const imageIds = ordered.slice(0, MAX_ESTIMATE_PAGES);
+  const imageIds = [...boxed, ...unboxed];
   const boxes: DewatermarkSampleBox[] = [];
   imageIds.forEach((imageId, pageIndex) => {
     for (const box of boxesOf(boxesByImage, imageId)) {
       boxes.push({ pageIndex, x: box.x, y: box.y, width: box.width, height: box.height });
     }
   });
-  return { imageIds, boxes, droppedCount: ordered.length - imageIds.length };
+  return { imageIds, boxes };
 };
 
 export const estimateValidationKey = (

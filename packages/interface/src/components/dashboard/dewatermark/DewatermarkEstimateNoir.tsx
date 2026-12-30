@@ -28,6 +28,7 @@ export default function DewatermarkEstimateNoir({
   const {
     selectedSampleIds,
     selectAllSamples,
+    clearSamples,
     alignment,
     setAlignment,
     searchRadius,
@@ -51,14 +52,16 @@ export default function DewatermarkEstimateNoir({
 
   return (
     <NoirSection no="01" icon={ScanSearch} title={t('dewatermark.section.samples')}>
-      {alignment !== 'manual' ? (
-        <div className="flex items-center justify-between gap-2 font-mono text-[10.5px] text-paper/70">
+      {alignment !== 'manual' && (
+        <div className="flex flex-col gap-1.5 font-mono text-[10.5px] text-paper/80" data-tour="dewatermark-samples">
           <span>{t('dewatermark.samples.summary', { selected: selectedSampleIds.length, total: imagesCount })}</span>
-          <ToolBtn onClick={selectAllSamples} disabled={imagesCount === 0}>
-            {t('dewatermark.samples.selectAll')}
-          </ToolBtn>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <ToolBtn onClick={selectAllSamples} disabled={imagesCount === 0}>{t('dewatermark.samples.selectAll')}</ToolBtn>
+            <ToolBtn onClick={clearSamples} disabled={!selectedSampleIds.length}>{t('dewatermark.samples.clear')}</ToolBtn>
+          </div>
+          <p className="leading-relaxed text-paper/65">{t('dewatermark.samples.hint')}</p>
         </div>
-      ) : null}
+      )}
 
       <NoirField label={t('dewatermark.alignment.label')}>
         <NoirSelect

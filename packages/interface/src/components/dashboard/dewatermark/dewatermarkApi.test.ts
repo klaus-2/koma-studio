@@ -242,6 +242,18 @@ describe('dewatermarkApi', () => {
     });
   });
 
+  it('requests memory-bounded estimation for every page of a long chapter', async () => {
+    queueResponse(new Response(JSON.stringify(ESTIMATE_PAYLOAD), { status: 200 }));
+    const samples = Array.from({ length: 100 }, (_, index) => ({
+      blob: new Blob([String(index)], { type: 'image/png' }), name: index + '.png',
+    }));
+    await estimateDewatermark(samples, ESTIMATE_OPTIONS);
+    const body = fetchAndReadWithTimeoutAndRetryMock.mock.calls[0]?.[2]?.body;
+    if (!(body instanceof FormData)) throw new Error('Missing chapter upload');
+    expect(body.get('chapter')).toBe('true');
+    expect(body.getAll('files')).toHaveLength(100);
+  });
+
   it('rejects estimate payloads that omit skippedPages', async () => {
     const { skippedPages: _skippedPages, ...withoutSkipped } = ESTIMATE_PAYLOAD;
     queueResponse(

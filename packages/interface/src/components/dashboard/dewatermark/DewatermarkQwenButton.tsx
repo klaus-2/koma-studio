@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Download, ScanSearch, ShieldCheck, WandSparkles } from 'lucide-react';
+import { Download, ShieldCheck, WandSparkles } from 'lucide-react';
 
 import { useModelManagerLiveState } from '../../../hooks/useModelManager';
 import { useI18n } from '../../../i18n';
@@ -21,6 +21,7 @@ function InstalledQwen({ busy, hasSelection, className, controller, onInstall }:
   const { t } = useI18n();
   const [state, setState] = useState<'checking' | 'ready' | 'missing' | 'error'>('checking');
   const [attempt, setAttempt] = useState(0);
+  const repaired = controller.results.some((entry) => entry.sourceImageId === controller.activeImageId && entry.status === 'cleaned');
   useEffect(() => {
     const request = new AbortController();
     void checkQwenAvailability(QWEN_TURBO_ID, request.signal).then((ready) => {
@@ -51,21 +52,14 @@ function InstalledQwen({ busy, hasSelection, className, controller, onInstall }:
   }
   return (
     <>
-      {controller.alignment !== 'manual' && (
-        <>
-          <button type="button" className={className} disabled={busy || !controller.estimate} onClick={() => void controller.handleLocateAreas()}>
-            <ScanSearch size={13} aria-hidden="true" /> {t('dewatermark.repair.find')}
-          </button>
-          <p className="text-[11px] leading-relaxed opacity-80">{t('dewatermark.repair.findHint')}</p>
-        </>
-      )}
       <button type="button" className={className} disabled={busy || !controller.activeImageId} aria-pressed={controller.protecting} onClick={controller.toggleProtection}>
         <ShieldCheck size={13} aria-hidden="true" className="text-emerald-400" />
         {t(controller.protecting ? 'dewatermark.repair.doneProtecting' : 'dewatermark.repair.protect')}
       </button>
       {controller.protecting && <p role="status" className="text-[11px] text-emerald-400">{t('dewatermark.repair.protectHint')}</p>}
       <button type="button" className={className} disabled={busy || !hasSelection} onClick={() => void controller.handleRepairPage('qwen')}>
-        <WandSparkles size={13} aria-hidden="true" /> {t('dewatermark.repair.qwen')}
+        <WandSparkles size={13} aria-hidden="true" />
+        {t(repaired ? 'dewatermark.repair.redoPage' : 'dewatermark.repair.qwen')}
       </button>
       {controller.boxedPageCount > 1 && controller.qwenPendingPages > 0 && (
         <button

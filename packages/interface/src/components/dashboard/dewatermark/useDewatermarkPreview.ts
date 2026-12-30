@@ -8,10 +8,42 @@ interface PreviewState {
   error: string | null;
   previewBusy: boolean;
   previewUrl: string | null;
+  previewBlob: Blob | null;
   previewImageId: string | null;
   previewStatus: DewatermarkPageStatus | null;
   previewAbortRef: MutableRefObject<AbortController | null>;
   clearPreview: () => void;
+}
+
+interface PagePreview {
+  blob: Blob;
+  file: WatermarkLoadedImage['file'];
+  imageId: string;
+  status: DewatermarkPageStatus;
+  settings: DewatermarkApplySettings;
+  templateId: string;
+}
+
+function currentPreview(
+  preview: PagePreview | null, image: WatermarkLoadedImage | null,
+  templateId: string | null, settings: DewatermarkApplySettings | null,
+): PagePreview | null {
+  return preview && preview.file === image?.file && preview.imageId === image.id
+    && preview.settings === settings && preview.templateId === templateId ? preview : null;
+}
+
+function usePreviewUrl(blob: Blob | undefined) {
+  const [resource, setResource] = useState<{ blob: Blob; url: string } | null>(null);
+  useEffect(() => {
+    if (!blob) {
+      setResource(null);
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    setResource({ blob, url });
+    return () => URL.revokeObjectURL(url);
+  }, [blob]);
+  return resource && resource.blob === blob ? resource.url : null;
 }
 
 export function useDewatermarkPreview(
@@ -21,35 +53,13 @@ export function useDewatermarkPreview(
   previewFailedMessage: string,
 ): PreviewState {
   const [pendingPreviews, setPendingPreviews] = useState(0);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [previewImageId, setPreviewImageId] = useState<string | null>(null);
-  const [previewStatus, setPreviewStatus] = useState<DewatermarkPageStatus | null>(null);
+  const [preview, setPreview] = useState<PagePreview | null>(null);
   const previewAbortRef = useRef<AbortController | null>(null);
-  const previewUrlRef = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const clearPreview = useCallback(() => {
-    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
-    previewUrlRef.current = null;
-    setPreviewUrl(null);
-    setPreviewImageId(null);
-    setPreviewStatus(null);
+    setPreview(null);
     setError(null);
-  }, []);
-
-  const showPreview = useCallback((nextUrl: string, nextImageId: string, status: DewatermarkPageStatus) => {
-    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
-    previewUrlRef.current = nextUrl;
-    setPreviewUrl(nextUrl);
-    setPreviewImageId(nextImageId);
-    setPreviewStatus(status);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      previewAbortRef.current?.abort();
-      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
-    };
   }, []);
 
   const manualSkipped = Boolean(
@@ -88,7 +98,10 @@ export function useDewatermarkPreview(
           controller.signal,
         );
         if (controller.signal.aborted) return;
-        showPreview(URL.createObjectURL(applied.blob), targetImage.id, applied.status);
+        setPreview({
+          blob: applied.blob, status: applied.status, file: targetImage.file,
+          imageId: targetImage.id, settings: applySettings, templateId: activeTemplateId,
+        });
         setError(null);
       } catch (err) {
         if (controller.signal.aborted) return;
@@ -97,14 +110,18 @@ export function useDewatermarkPreview(
         setPendingPreviews((count) => Math.max(0, count - 1));
       }
     }
-  }, [activeImage, clearPreview, manualSkipped, previewFailedMessage, settings, showPreview, templateId]);
+  }, [activeImage, clearPreview, manualSkipped, previewFailedMessage, settings, templateId]);
+
+  const current = currentPreview(preview, activeImage, templateId, settings);
+  const previewUrl = usePreviewUrl(current?.blob);
 
   return {
     error,
     previewBusy: pendingPreviews > 0,
-    previewUrl: manualSkipped ? null : previewUrl,
-    previewImageId: manualSkipped && activeImage ? activeImage.id : previewImageId,
-    previewStatus: manualSkipped ? 'skipped' : previewStatus,
+    previewUrl,
+    previewBlob: current?.blob ?? null,
+    previewImageId: manualSkipped && activeImage ? activeImage.id : current?.imageId ?? null,
+    previewStatus: manualSkipped ? 'skipped' : current?.status ?? null,
     previewAbortRef,
     clearPreview,
   };

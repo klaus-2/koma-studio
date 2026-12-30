@@ -454,6 +454,32 @@ def test_encode_rejects_pages_beyond_webp_dimension_limit() -> None:
     assert png_bytes[:8] == b"\x89PNG\r\n\x1a\n"
 
 
+def test_chapter_estimate_uses_the_whole_selection_and_reports_the_last_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    app = FastAPI()
+    app.include_router(dewatermark_router)
+    client = TestClient(app)
+    _, marked, _ = _make_synthetic_chapter(count=10)
+    encoded = [_encode_png(page) for page in marked]
+    monkeypatch.setattr(dewatermark_router_mod, "MAX_TOTAL_ESTIMATE_PIXELS", marked[0].shape[0] * marked[0].shape[1] * 2)
+    area = {"x": 40, "y": 95, "width": 300, "height": 90}
+    files = [("files", (f"page-{index}.png", encoded[index % len(encoded)], "image/png")) for index in range(100)]
+    response = client.post(
+        "/dewatermark/estimate", files=files,
+        data={"chapter": "true", "options": json.dumps({"alignment": "fixed", "boxes": [{"pageIndex": 99, **area}]})},
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["sampleCount"] == 100
+    assert result["skippedPages"] == []
+    assert {offset["pageIndex"] for offset in result["offsets"]} == set(range(100))
+    assert client.delete("/dewatermark/templates/" + result["templateId"]).status_code in (200, 204)
+    invalid = client.post(
+        "/dewatermark/estimate", files=[files[0], ("files", ("bad.png", b"invalid", "image/png"))],
+        data={"chapter": "true", "options": json.dumps({"roi": area})},
+    )
+    assert invalid.status_code == 400 and "Sample 2" in invalid.text
+
+
 def test_router_endpoints_contract_error_handling_and_cors_headers() -> None:
     app = FastAPI()
     app.include_router(dewatermark_router)
@@ -499,6 +525,7 @@ def test_router_endpoints_contract_error_handling_and_cors_headers() -> None:
     )
     assert est_resp.status_code == 200
     payload = est_resp.json()
+    assert payload["sampleCount"] == len(encoded)
     assert "low_sample_count" in payload["warnings"]
     template_id = payload["templateId"]
 
@@ -742,6 +769,25 @@ def test_partial_watermarks_at_strip_edges_use_only_the_visible_template() -> No
         changed[max(0, top) : top + 90, max(0, left) : left + 300] = False
         assert not changed.any()
         assert apply_dewatermark_template(background[visible], target).status == "no_match"
+
+
+def test_review_finds_a_resized_logo_without_applying_an_unverified_matte() -> None:
+    rng = np.random.default_rng(224)
+    pages = [_page_with_logos(rng, 450, 560, [(104, 150)])[1] for _ in range(6)]
+    estimate = estimate_dewatermark_template(
+        pages, DewatermarkEstimateOptions(roi=DewatermarkRoiModel(x=104, y=150, width=300, height=90)),
+    )
+    _, marked, _ = _page_with_logos(rng, 450, 560, [(104, 150)])
+    original = np.full((720, 940, 3), 248, dtype=np.uint8)
+    target = original.copy()
+    target[50:190, 60:780] = cv2.resize(marked[150:240, 104:404], (720, 140))
+    options = DewatermarkApplyOptions(templateId=estimate.template.template_id, alignment="anywhere")
+    matches = locate_dewatermark_areas(target, options)
+    assert len(matches) == 1
+    assert abs(matches[0].x - 60) < 12 and abs(matches[0].y - 50) < 12
+    assert abs(matches[0].width - 720) < 20 and abs(matches[0].height - 140) < 12
+    assert locate_dewatermark_areas(original, options) == []
+    assert np.array_equal(apply_dewatermark_template(target, options).image_rgb, target)
 
 
 def test_three_samples_with_periodic_hatching_keep_the_logo_and_reject_plain_hatching() -> None:

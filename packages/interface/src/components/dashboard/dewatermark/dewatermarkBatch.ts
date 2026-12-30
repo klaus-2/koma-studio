@@ -97,11 +97,7 @@ const applyOnePage = async (
 ): Promise<{ entry: BatchPage; failed: boolean } | null> => {
   if (repair) {
     const name = deduplicateOutputName(buildDewatermarkOutputName(page.file.name, 'png'), usedNames);
-    const entry = entryFromBlob(page, repair.blob, name, 'cleaned', 0, 0, 0, null);
-    entry.repairSource = repair.repairSource;
-    entry.repairedBoxes = repair.repairedBoxes;
-    entry.protectedBoxes = repair.protectedBoxes;
-    return { entry, failed: false };
+    return { entry: { ...repair, name }, failed: false };
   }
   let sourceBlob: Blob;
   try {
