@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.2-beta.4] - 2026-12-30
+
+### Added
+
+- **Run another pass on one page.** In Remove Watermark, choose Save current result and then Redo this page with Qwen. The next pass uses the saved pixels and keeps your orange repair boxes and green exclusions. Undo last pass returns to the previous result. Restore original page starts over on that page. Saved copies last for the current editing session. Export or send to the workspace to keep them.
+- **Use Qwen in Clean Image.** The installed Qwen-Image 2.1 Turbo model is available in AIO and Assisted Cleaner with Automatic AI Clean off. It edits only the cleanup mask, processes pages sequentially and requires no second model download. CPU runs can be slow. The model is licensed for research and evaluation only unless separately authorized.
+
+### Changed
+
+- Chapters with more than five pages start with no samples checked in the watermark editor. Draw boxes or tick thumbnails on a few pages, then estimate the watermark. Clear samples leaves the repair boxes intact. Find matching areas searches the entire chapter regardless of the sample count and works without installing Qwen.
+- Find matching areas also checks for resized logos in Anywhere on the page. Review the suggested boxes before batch repair. The standard removal pass keeps the original template size to avoid applying a stretched opacity mask to artwork.
+
+### Fixed
+
+- Use all pages now includes the full chapter in estimation. The local backend processes matches in memory-bounded groups instead of dropping samples after page 32.
+- Improved alignment of repeated marks on light and dark panels, reduced residual color on translucent logos and rejected more false matches near page edges. Overlapping text and fine artwork still need review.
+
 ## [1.9.2-beta.3] - 2026-12-29
 
 This beta updates watermark removal in Classic and Noir. Test on copies and review faces, speech bubbles and linework before exporting. ([#69](https://github.com/klaus-2/koma-studio/issues/69))
