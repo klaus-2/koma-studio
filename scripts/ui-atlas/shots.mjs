@@ -120,9 +120,9 @@ export const UI_GUIDES = [
     id: "remove-watermarks",
     title: "Remove Watermarks Before AIO",
     summary:
-      "Load the chapter. For a repeated mark, enable removal before AIO or choose Select areas manually. Install Qwen-Image in the panel for difficult marks. In Anywhere on the page, estimate the logo, use Find matching areas and review the boxes. Protect text from Qwen adds green exclusions. Repair marked pages with Qwen processes pages in sequence. If a retry fails, keep or discard the previous result before export.",
+      "Mark a few sample pages, estimate the watermark and find matching areas across the chapter. Review the boxes and protect any text. Run Qwen on the marked pages. To repeat one page, save its result and redo that page. Review the result before sending it to the workspace.",
     keywords: ["dewatermark", "remove watermark", "remover marca d'água", "pré-AIO", "manual"],
-    shotIds: ["aio-dewatermark-entry", "mode-dewatermark-manual", "mode-dewatermark-qwen"],
+    shotIds: ["aio-dewatermark-entry", "mode-dewatermark-manual", "mode-dewatermark-samples", "mode-dewatermark-qwen", "mode-dewatermark-retry"],
   },
   {
     id: "clean-pages",
@@ -144,6 +144,7 @@ export const UI_GUIDES = [
     shotIds: [
       "topbar-navigation",
       "mode-cleaner-panel",
+      "aio-clean-qwen",
     ],
   },
   {
@@ -448,6 +449,43 @@ async function openAioModelManager(ctx, stage = "translation") {
   await manageBtn.click();
   await ctx.page.locator("#mm-title").waitFor({ state: "visible", timeout: 12_000 });
   await ctx.page.waitForTimeout(450);
+}
+
+async function showWatermarkSamples(ctx) {
+  await switchMainMode(ctx, "aio");
+  const { page } = ctx;
+  await page.getByRole("button", { name: "Select areas manually" }).click();
+  await page.locator("#koma-watermark-toolbox-host select").selectOption("anywhere");
+}
+
+async function showQwenTools(ctx) {
+  await showWatermarkSamples(ctx);
+  const { page } = ctx;
+  const install = page.getByRole("button", { name: /Install Qwen-Image/ });
+  const protect = page.getByRole("button", { name: "Protect text from Qwen" });
+  await install.or(protect).first().waitFor();
+  if (await install.isVisible()) {
+    await install.click();
+    await page.getByRole("progressbar", { name: "Qwen-Image" }).waitFor();
+    await page.evaluate((modelId) => {
+      const { __e2eDispatchModelEvent: dispatchModelEvent } = window;
+      dispatchModelEvent({ type: "completed", modelId, version: "1.1.0", installedAt: new Date().toISOString() });
+    }, "qwen_image_2_1_sdcpp");
+  }
+  await protect.waitFor();
+  if (await page.locator(".koma-dw-user-box").count()) return;
+  const thumbs = page.locator(".koma-dw-strip button[aria-label$='.png']");
+  for (const thumb of (await thumbs.all()).slice(0, 2)) {
+    await thumb.click();
+    const frame = page.locator(".koma-dw-canvas-frame:visible");
+    const rect = await frame.boundingBox();
+    if (!rect) throw new Error("Missing watermark canvas");
+    await page.mouse.move(rect.x + 20, rect.y + 40);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + 125, rect.y + 82);
+    await page.mouse.up();
+    await frame.locator(".koma-dw-user-box").first().waitFor();
+  }
 }
 
 export const UI_SHOTS = [
@@ -1325,6 +1363,21 @@ export const UI_SHOTS = [
     },
   },
   {
+    id: "mode-dewatermark-samples",
+    title: "Choose Watermark Samples",
+    category: "utilities",
+    description: "In chapters over five pages, draw boxes or tick the thumbnails of at least two sample pages. Use all pages includes the entire chapter. Clear samples keeps existing repair boxes. Find matching areas always searches every page after estimation.",
+    keywords: ["watermark samples", "use all pages", "clear samples", "32 pages", "amostras", "todas as páginas", "limpar amostras"],
+    relatedFiles: ["packages/interface/src/components/dashboard/dewatermark/dewatermarkSamples.ts"],
+    needsSamplePages: true,
+    setup: showWatermarkSamples,
+    crop: {
+      selector: '[data-tour="dewatermark-samples"]',
+      highlight: '[data-tour="dewatermark-samples"]',
+      padding: { top: 80, right: 20, bottom: 125, left: 20 },
+    },
+  },
+  {
     id: "mode-dewatermark-qwen",
     title: "Qwen-Image — Batch Repair and Text Protection",
     category: "utilities",
@@ -1334,35 +1387,60 @@ export const UI_SHOTS = [
     relatedFiles: ["packages/interface/src/components/dashboard/dewatermark/DewatermarkQwenButton.tsx"],
     needsSamplePages: true,
     setup: async (ctx) => {
-      await switchMainMode(ctx, "aio");
-      const { page } = ctx;
-      await page.getByRole("button", { name: "Select areas manually" }).click();
-      await page.locator("#koma-watermark-toolbox-host select").selectOption("anywhere");
-      await page.getByRole("button", { name: /Install Qwen-Image/ }).click();
-      await page.getByRole("progressbar", { name: "Qwen-Image" }).waitFor();
-      await page.evaluate((modelId) => {
-        const { __e2eDispatchModelEvent: dispatchModelEvent } = window;
-        dispatchModelEvent({ type: "completed", modelId, version: "1.1.0", installedAt: new Date().toISOString() });
-      }, "qwen_image_2_1_sdcpp");
-      await page.getByRole("button", { name: "Protect text from Qwen" }).waitFor();
-      const thumbs = page.locator(".koma-dw-strip button[aria-label$='.png']");
-      for (const thumb of (await thumbs.all()).slice(0, 2)) {
-        await thumb.click();
-        const frame = page.locator(".koma-dw-canvas-frame:visible");
-        const rect = await frame.boundingBox();
-        if (!rect) throw new Error("Missing watermark canvas");
-        await page.mouse.move(rect.x + 20, rect.y + 40);
-        await page.mouse.down();
-        await page.mouse.move(rect.x + 125, rect.y + 82);
-        await page.mouse.up();
-        await frame.locator(".koma-dw-user-box").first().waitFor();
-      }
-      await page.getByRole("button", { name: /Repair marked pages with Qwen/ }).scrollIntoViewIfNeeded();
+      await showQwenTools(ctx);
+      await ctx.page.getByRole("button", { name: /Repair marked pages with Qwen/ }).scrollIntoViewIfNeeded();
     },
     crop: {
       selector: '[data-tour="dewatermark-qwen"]',
       highlight: '[data-tour="dewatermark-qwen"]',
       padding: { top: 52, right: 18, bottom: 32, left: 18 },
+    },
+  },
+  {
+    id: "mode-dewatermark-retry",
+    title: "Save and Redo One Page with Qwen",
+    category: "utilities",
+    description: "Save current result keeps a working copy in the editor. Redo this page with Qwen processes its orange boxes again from that copy. Undo last pass returns to the previous result. Restore original page removes the working copy. Send to workspace or export to keep the result after leaving the editor.",
+    keywords: ["Qwen", "save current result", "redo this page", "undo last pass", "second pass", "salvar resultado", "refazer página", "segundo passe", "desfazer"],
+    relatedFiles: ["packages/interface/src/components/dashboard/dewatermark/DewatermarkEstimatePanel.tsx"],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await showQwenTools(ctx);
+      const { page } = ctx;
+      await page.getByRole("button", { name: "Repair with Qwen-Image" }).click();
+      await page.getByRole("button", { name: "Save current result" }).click();
+      await page.getByRole("button", { name: "Redo this page with Qwen" }).click();
+      await page.getByRole("button", { name: "Undo last pass" }).scrollIntoViewIfNeeded();
+    },
+    crop: {
+      selector: '[data-tour="dewatermark-page-result"]',
+      highlight: '[data-tour="dewatermark-page-result"]',
+      padding: { top: 20, right: 16, bottom: 300, left: 16 },
+    },
+  },
+  {
+    id: "aio-clean-qwen",
+    title: "Clean Image with the Installed Qwen Model",
+    category: "cleaner",
+    description: "In the AIO Clean Image tab, leave Automatic AI Clean off. Choose the installed Qwen-Image 2.1 Turbo to clean inside the segmentation or brush mask. The same choice is available in Assisted Cleaner. Qwen processes pages sequentially and is for research and evaluation only.",
+    keywords: ["Qwen", "clean image", "mask", "assisted cleaner", "limpar imagem", "máscara", "limpeza assistida"],
+    relatedFiles: ["packages/interface/src/components/dashboard/CleanImageModelSelect.tsx", "packages/interface/src/pages/dashboard/sections/AioStageConfigBody.tsx"],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await showQwenTools(ctx);
+      await revealAioModelsSection(ctx, 4);
+      const config = ctx.page.locator('[data-tour="dashboard-aio-stage-config"]');
+      const select = config.locator("select").filter({ has: ctx.page.locator("option", { hasText: "Qwen-Image 2.1 Turbo" }) });
+      const key = await select.locator("option", { hasText: "Qwen-Image 2.1 Turbo" }).getAttribute("value");
+      if (!key) throw new Error("Missing installed Qwen-Image option");
+      await select.selectOption(key);
+      await select.scrollIntoViewIfNeeded();
+    },
+    crop: {
+      selector: '[data-tour="dashboard-aio-stage-config"]',
+      highlight: '[data-tour="dashboard-aio-stage-config"] select',
+      highlightFirst: true,
+      padding: { top: 16, right: 8, bottom: 14, left: 8 },
     },
   },
   {

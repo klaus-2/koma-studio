@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "1.9.2-beta.3",
-  "generatedAt": "2026-12-29T12:05:50.723Z",
+  "version": "1.9.2-beta.4",
+  "generatedAt": "2026-12-30T02:53:53.563Z",
   "theme": "noir-dark",
   "locale": "en",
   "shots": [
@@ -646,13 +646,34 @@
       ]
     },
     {
+      "id": "mode-dewatermark-samples",
+      "title": "Choose Watermark Samples",
+      "category": "utilities",
+      "description": "In chapters over five pages, draw boxes or tick the thumbnails of at least two sample pages. Use all pages includes the entire chapter. Clear samples keeps existing repair boxes. Find matching areas always searches every page after estimation.",
+      "file": "images/mode-dewatermark-samples.png",
+      "width": 333,
+      "height": 416,
+      "keywords": [
+        "watermark samples",
+        "use all pages",
+        "clear samples",
+        "32 pages",
+        "amostras",
+        "todas as páginas",
+        "limpar amostras"
+      ],
+      "relatedFiles": [
+        "packages/interface/src/components/dashboard/dewatermark/dewatermarkSamples.ts"
+      ]
+    },
+    {
       "id": "mode-dewatermark-qwen",
       "title": "Qwen-Image — Batch Repair and Text Protection",
       "category": "utilities",
       "description": "In Anywhere on the page, estimate a logo before Find matching areas. Review the orange boxes. Protect text from Qwen draws green boxes that preserve original pixels. Repair with Qwen-Image edits one page. Repair marked pages with Qwen edits the remaining marked pages in sequence.",
       "file": "images/mode-dewatermark-qwen.png",
       "width": 370,
-      "height": 463,
+      "height": 343,
       "keywords": [
         "Qwen-Image",
         "batch",
@@ -664,6 +685,51 @@
       ],
       "relatedFiles": [
         "packages/interface/src/components/dashboard/dewatermark/DewatermarkQwenButton.tsx"
+      ]
+    },
+    {
+      "id": "mode-dewatermark-retry",
+      "title": "Save and Redo One Page with Qwen",
+      "category": "utilities",
+      "description": "Save current result keeps a working copy in the editor. Redo this page with Qwen processes its orange boxes again from that copy. Undo last pass returns to the previous result. Restore original page removes the working copy. Send to workspace or export to keep the result after leaving the editor.",
+      "file": "images/mode-dewatermark-retry.png",
+      "width": 365,
+      "height": 398,
+      "keywords": [
+        "Qwen",
+        "save current result",
+        "redo this page",
+        "undo last pass",
+        "second pass",
+        "salvar resultado",
+        "refazer página",
+        "segundo passe",
+        "desfazer"
+      ],
+      "relatedFiles": [
+        "packages/interface/src/components/dashboard/dewatermark/DewatermarkEstimatePanel.tsx"
+      ]
+    },
+    {
+      "id": "aio-clean-qwen",
+      "title": "Clean Image with the Installed Qwen Model",
+      "category": "cleaner",
+      "description": "In the AIO Clean Image tab, leave Automatic AI Clean off. Choose the installed Qwen-Image 2.1 Turbo to clean inside the segmentation or brush mask. The same choice is available in Assisted Cleaner. Qwen processes pages sequentially and is for research and evaluation only.",
+      "file": "images/aio-clean-qwen.png",
+      "width": 375,
+      "height": 908,
+      "keywords": [
+        "Qwen",
+        "clean image",
+        "mask",
+        "assisted cleaner",
+        "limpar imagem",
+        "máscara",
+        "limpeza assistida"
+      ],
+      "relatedFiles": [
+        "packages/interface/src/components/dashboard/CleanImageModelSelect.tsx",
+        "packages/interface/src/pages/dashboard/sections/AioStageConfigBody.tsx"
       ]
     },
     {
@@ -1082,7 +1148,7 @@
     {
       "id": "remove-watermarks",
       "title": "Remove Watermarks Before AIO",
-      "summary": "Load the chapter. For a repeated mark, enable removal before AIO or choose Select areas manually. Install Qwen-Image in the panel for difficult marks. In Anywhere on the page, estimate the logo, use Find matching areas and review the boxes. Protect text from Qwen adds green exclusions. Repair marked pages with Qwen processes pages in sequence. If a retry fails, keep or discard the previous result before export.",
+      "summary": "Mark a few sample pages, estimate the watermark and find matching areas across the chapter. Review the boxes and protect any text. Run Qwen on the marked pages. To repeat one page, save its result and redo that page. Review the result before sending it to the workspace.",
       "keywords": [
         "dewatermark",
         "remove watermark",
@@ -1093,7 +1159,9 @@
       "shotIds": [
         "aio-dewatermark-entry",
         "mode-dewatermark-manual",
-        "mode-dewatermark-qwen"
+        "mode-dewatermark-samples",
+        "mode-dewatermark-qwen",
+        "mode-dewatermark-retry"
       ]
     },
     {
@@ -1114,7 +1182,8 @@
       ],
       "shotIds": [
         "topbar-navigation",
-        "mode-cleaner-panel"
+        "mode-cleaner-panel",
+        "aio-clean-qwen"
       ]
     },
     {

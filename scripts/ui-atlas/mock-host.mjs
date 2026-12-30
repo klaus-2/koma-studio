@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 /**
  * Reads the current KŌMA Studio version from tauri.conf.json so captured UI
@@ -336,6 +337,12 @@ export async function installBackendApiMocks(page, localApiUrl) {
           vram_gb: 12.0,
         }),
       });
+      return;
+    }
+
+    if (pathname === "/dewatermark/repair") {
+      const fixture = new URL("../../apps/tauri/e2e/fixtures/pages/page-1.png", import.meta.url);
+      await route.fulfill({ contentType: "image/png", path: fileURLToPath(fixture) });
       return;
     }
 

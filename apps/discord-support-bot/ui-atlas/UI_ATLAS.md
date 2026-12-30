@@ -1,6 +1,6 @@
 # KŌMA Studio UI Visual Atlas (Discord Support Bot Knowledge Base)
 
-Generated from KŌMA Studio **v1.9.2-beta.3** (theme: `noir-dark`, locale: `en`).
+Generated from KŌMA Studio **v1.9.2-beta.4** (theme: `noir-dark`, locale: `en`).
 
 To regenerate after UI changes or when adding new screens, edit `scripts/ui-atlas/shots.mjs` and run:
 
@@ -47,17 +47,17 @@ Open the topbar Export menu to choose PNG/JPG/WebP, bundle format (ZIP/CBZ/CB7/P
 
 ### Remove Watermarks Before AIO (`remove-watermarks`)
 
-Load the chapter. For a repeated mark, enable removal before AIO or choose Select areas manually. Install Qwen-Image in the panel for difficult marks. In Anywhere on the page, estimate the logo, use Find matching areas and review the boxes. Protect text from Qwen adds green exclusions. Repair marked pages with Qwen processes pages in sequence. If a retry fails, keep or discard the previous result before export.
+Mark a few sample pages, estimate the watermark and find matching areas across the chapter. Review the boxes and protect any text. Run Qwen on the marked pages. To repeat one page, save its result and redo that page. Review the result before sending it to the workspace.
 
 - **Keywords:** dewatermark, remove watermark, remover marca d'água, pré-AIO, manual
-- **Steps:** 1. `aio-dewatermark-entry` -> 2. `mode-dewatermark-manual` -> 3. `mode-dewatermark-qwen`
+- **Steps:** 1. `aio-dewatermark-entry` -> 2. `mode-dewatermark-manual` -> 3. `mode-dewatermark-samples` -> 4. `mode-dewatermark-qwen` -> 5. `mode-dewatermark-retry`
 
 ### How to Use the Cleaner Mode (Auto AI Clean & Manual Brush) (`clean-pages`)
 
 Switch to Cleaner in the topbar and use automatic inpainting or manual brush/healing/eraser tools in the right sidebar.
 
 - **Keywords:** cleaner, clean, limpar, limpeza, inpaint, inpainting, redraw, brush, pincel, lama
-- **Steps:** 1. `topbar-navigation` -> 2. `mode-cleaner-panel`
+- **Steps:** 1. `topbar-navigation` -> 2. `mode-cleaner-panel` -> 3. `aio-clean-qwen`
 
 ### How to Use the Typesetter Mode (Fonts, Styles & Text Effects) (`typeset-text`)
 
@@ -325,13 +325,37 @@ Open Settings -> Integrations for Discord Rich Presence, webhooks, and publishin
 - **Keywords:** dewatermark, only my boxes, marca d'água, seleção manual, retocar, edited page, Qwen-Image, sd-cli, install Qwen, instalar Qwen, protect text, proteger texto, find matching areas, buscar áreas correspondentes, repair marked pages, em lote, discard repair, descartar retoque
 - **Related source:** `packages/interface/src/components/dashboard/dewatermark/DewatermarkEstimatePanel.tsx`, `packages/interface/src/components/dashboard/dewatermark/DewatermarkQwenButton.tsx`
 
+### Choose Watermark Samples (`mode-dewatermark-samples`)
+
+- **Category:** `utilities`
+- **File:** `apps/discord-support-bot/ui-atlas/images/mode-dewatermark-samples.png` (333x416)
+- **Description:** In chapters over five pages, draw boxes or tick the thumbnails of at least two sample pages. Use all pages includes the entire chapter. Clear samples keeps existing repair boxes. Find matching areas always searches every page after estimation.
+- **Keywords:** watermark samples, use all pages, clear samples, 32 pages, amostras, todas as páginas, limpar amostras
+- **Related source:** `packages/interface/src/components/dashboard/dewatermark/dewatermarkSamples.ts`
+
 ### Qwen-Image — Batch Repair and Text Protection (`mode-dewatermark-qwen`)
 
 - **Category:** `utilities`
-- **File:** `apps/discord-support-bot/ui-atlas/images/mode-dewatermark-qwen.png` (370x463)
+- **File:** `apps/discord-support-bot/ui-atlas/images/mode-dewatermark-qwen.png` (370x343)
 - **Description:** In Anywhere on the page, estimate a logo before Find matching areas. Review the orange boxes. Protect text from Qwen draws green boxes that preserve original pixels. Repair with Qwen-Image edits one page. Repair marked pages with Qwen edits the remaining marked pages in sequence.
 - **Keywords:** Qwen-Image, batch, anywhere on the page, protect text, lote, proteger texto, caixas verdes
 - **Related source:** `packages/interface/src/components/dashboard/dewatermark/DewatermarkQwenButton.tsx`
+
+### Save and Redo One Page with Qwen (`mode-dewatermark-retry`)
+
+- **Category:** `utilities`
+- **File:** `apps/discord-support-bot/ui-atlas/images/mode-dewatermark-retry.png` (365x398)
+- **Description:** Save current result keeps a working copy in the editor. Redo this page with Qwen processes its orange boxes again from that copy. Undo last pass returns to the previous result. Restore original page removes the working copy. Send to workspace or export to keep the result after leaving the editor.
+- **Keywords:** Qwen, save current result, redo this page, undo last pass, second pass, salvar resultado, refazer página, segundo passe, desfazer
+- **Related source:** `packages/interface/src/components/dashboard/dewatermark/DewatermarkEstimatePanel.tsx`
+
+### Clean Image with the Installed Qwen Model (`aio-clean-qwen`)
+
+- **Category:** `cleaner`
+- **File:** `apps/discord-support-bot/ui-atlas/images/aio-clean-qwen.png` (375x908)
+- **Description:** In the AIO Clean Image tab, leave Automatic AI Clean off. Choose the installed Qwen-Image 2.1 Turbo to clean inside the segmentation or brush mask. The same choice is available in Assisted Cleaner. Qwen processes pages sequentially and is for research and evaluation only.
+- **Keywords:** Qwen, clean image, mask, assisted cleaner, limpar imagem, máscara, limpeza assistida
+- **Related source:** `packages/interface/src/components/dashboard/CleanImageModelSelect.tsx`, `packages/interface/src/pages/dashboard/sections/AioStageConfigBody.tsx`
 
 ### Enhance Utility — AI Upscaler & Image Restoration (`mode-enhance-panel`)
 
