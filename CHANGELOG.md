@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.2-beta.5] - 2026-12-30
+
+This update is available through the beta channel. If you're installing KŌMA Studio for the first time or using an older build, install [1.9.2-beta.4](https://github.com/klaus-2/koma-studio/releases/tag/v1.9.2-beta.4) first, then check for updates on the beta channel.
+
+### Added
+
+- **Select a range of pages from the thumbnails.** Choose "Samples" or "Qwen batch" above the thumbnails. Ctrl-click a page (Cmd-click on Mac), then Shift-click the other end of the range. The checkboxes are larger, and a plain click still opens the page. In "Only my boxes", the checkboxes control the Qwen batch directly. ([#69](https://github.com/klaus-2/koma-studio/issues/69))
+
+### Fixed
+
+- **Qwen now repairs only the pages you include.** Drawing a repair box adds that page to the batch. "Find matching areas" still searches the entire chapter, but the other matches remain suggestions. Choose "Include all pages with boxes" to accept them all. If you cancel, you can resume with just the remaining pages. Thanks to @KudouEMA for the report. ([#69](https://github.com/klaus-2/koma-studio/issues/69))
+
+- **"Redo this page with Qwen" now starts from the latest result.** You can run a second pass without saving or sending the page back to AIO. "Undo last pass" lets you compare the result with the previous pass. ([#69](https://github.com/klaus-2/koma-studio/issues/69))
+
+- **Isolated rectangular logos on light, grainy paper can now be removed in one pass.** When the surrounding paper is clear, the repair uses its texture to fill the area. If the tool detects lines or text crossing the edges, it leaves the repair to Qwen. Use "Protect text from Qwen" to keep lettering or fine details intact. ([#69](https://github.com/klaus-2/koma-studio/issues/69))
+
 ## [1.9.2-beta.4] - 2026-12-30
 
 ### Added

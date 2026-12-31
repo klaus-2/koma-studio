@@ -75,7 +75,7 @@
     },
     "apps/tauri": {
       "name": "@koma/tauri",
-      "version": "1.9.2-beta.4",
+      "version": "1.9.2-beta.5",
       "dependencies": {
         "@koma/auth": "workspace:*",
         "@koma/interface": "workspace:*",
