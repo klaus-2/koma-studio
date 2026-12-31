@@ -57,11 +57,34 @@ function InstalledQwen({ busy, hasSelection, className, controller, onInstall }:
         {t(controller.protecting ? 'dewatermark.repair.doneProtecting' : 'dewatermark.repair.protect')}
       </button>
       {controller.protecting && <p role="status" className="text-[11px] text-emerald-400">{t('dewatermark.repair.protectHint')}</p>}
-      <button type="button" className={className} disabled={busy || !hasSelection} onClick={() => void controller.handleRepairPage('qwen')}>
+      <button type="button" className={className} disabled={busy || controller.reviewPending || !hasSelection} onClick={() => void controller.handleRepairPage('qwen')}>
         <WandSparkles size={13} aria-hidden="true" />
         {t(repaired ? 'dewatermark.repair.redoPage' : 'dewatermark.repair.qwen')}
       </button>
-      {controller.boxedPageCount > 1 && controller.qwenPendingPages > 0 && (
+      <p className="text-[11px] leading-relaxed opacity-80">
+        {t('dewatermark.qwen.summary', {
+          included: controller.qwenIncludedIds.length,
+          suggested: controller.qwenSuggestedPages,
+        })}
+      </p>
+      <button
+        type="button"
+        className={className}
+        disabled={busy || controller.boxedPageCount === 0}
+        onClick={controller.includeAllBoxedPages}
+      >
+        {t('dewatermark.qwen.includeAll')}
+      </button>
+      <button
+        type="button"
+        className={className}
+        disabled={busy || controller.qwenIncludedIds.length === 0}
+        onClick={controller.clearQwenIncluded}
+      >
+        {t('dewatermark.qwen.clearIncluded')}
+      </button>
+      <p className="text-[11px] leading-relaxed opacity-80">{t('dewatermark.qwen.hint')}</p>
+      {controller.qwenPendingPages > 0 && (
         <button
           type="button"
           className={className}

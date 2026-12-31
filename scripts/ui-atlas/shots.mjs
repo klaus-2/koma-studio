@@ -1366,8 +1366,8 @@ export const UI_SHOTS = [
     id: "mode-dewatermark-samples",
     title: "Choose Watermark Samples",
     category: "utilities",
-    description: "In chapters over five pages, draw boxes or tick the thumbnails of at least two sample pages. Use all pages includes the entire chapter. Clear samples keeps existing repair boxes. Find matching areas always searches every page after estimation.",
-    keywords: ["watermark samples", "use all pages", "clear samples", "32 pages", "amostras", "todas as páginas", "limpar amostras"],
+    description: "In chapters over five pages, draw boxes or tick the thumbnails of at least two sample pages. Choose Samples, then Ctrl-click or use the tick to change samples, and Shift-click to select a range. Use all pages only changes samples. Clear samples keeps existing repair boxes. Find matching areas always searches every page after estimation.",
+    keywords: ["watermark samples", "use all pages", "clear samples", "shift select", "amostras", "todas as páginas", "limpar amostras"],
     relatedFiles: ["packages/interface/src/components/dashboard/dewatermark/dewatermarkSamples.ts"],
     needsSamplePages: true,
     setup: showWatermarkSamples,
@@ -1382,13 +1382,13 @@ export const UI_SHOTS = [
     title: "Qwen-Image — Batch Repair and Text Protection",
     category: "utilities",
     description:
-      "In Anywhere on the page, estimate a logo before Find matching areas. Review the orange boxes. Protect text from Qwen draws green boxes that preserve original pixels. Repair with Qwen-Image edits one page. Repair marked pages with Qwen edits the remaining marked pages in sequence.",
-    keywords: ["Qwen-Image", "batch", "anywhere on the page", "protect text", "lote", "proteger texto", "caixas verdes"],
+      "In Anywhere on the page, estimate a logo before Find matching areas. Review the orange boxes. Found boxes stay suggestions until you include those pages. Only pages with boxes can join the Qwen batch; the full search does not include them automatically. Choose Qwen batch, then use the tick, Ctrl-click, or Q to include or exclude boxed pages. Protect text from Qwen draws green boxes that preserve original pixels. Repair with Qwen-Image edits one page. Repair included pages with Qwen edits the included pages in sequence.",
+    keywords: ["Qwen-Image", "batch", "anywhere on the page", "protect text", "lote", "proteger texto", "caixas verdes", "include all pages with boxes"],
     relatedFiles: ["packages/interface/src/components/dashboard/dewatermark/DewatermarkQwenButton.tsx"],
     needsSamplePages: true,
     setup: async (ctx) => {
       await showQwenTools(ctx);
-      await ctx.page.getByRole("button", { name: /Repair marked pages with Qwen/ }).scrollIntoViewIfNeeded();
+      await ctx.page.getByRole("button", { name: /Repair included pages with Qwen/ }).scrollIntoViewIfNeeded();
     },
     crop: {
       selector: '[data-tour="dewatermark-qwen"]',
@@ -1400,7 +1400,7 @@ export const UI_SHOTS = [
     id: "mode-dewatermark-retry",
     title: "Save and Redo One Page with Qwen",
     category: "utilities",
-    description: "Save current result keeps a working copy in the editor. Redo this page with Qwen processes its orange boxes again from that copy. Undo last pass returns to the previous result. Restore original page removes the working copy. Send to workspace or export to keep the result after leaving the editor.",
+    description: "Redo this page with Qwen starts from the latest result even before Save current result. Save marks the current result as kept for the page. Undo last pass returns to the previous result. Restore original page removes the working copy. Send to workspace or export to keep the result after leaving the editor.",
     keywords: ["Qwen", "save current result", "redo this page", "undo last pass", "second pass", "salvar resultado", "refazer página", "segundo passe", "desfazer"],
     relatedFiles: ["packages/interface/src/components/dashboard/dewatermark/DewatermarkEstimatePanel.tsx"],
     needsSamplePages: true,

@@ -6,6 +6,8 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Final
 
@@ -62,14 +64,7 @@ def _run_cli(arguments: list[str], directory: Path) -> None:
             )
 
 
-def edit_qwen_turbo(
-    image: Image.Image,
-    prompt: str,
-    *,
-    device_info: DeviceInfo | None = None,
-    prefer_cpu: bool = False,
-    seed: int = 42,
-) -> Image.Image:
+def require_qwen_edit_runtime() -> tuple[Path, Path]:
     spec = LOCAL_IMAGE_EDIT_SPECS[QWEN_TURBO_ID]
     directory = resolve_local_image_edit_model_dir(spec.key)
     if directory is None or not local_image_edit_runtime_ready(spec.key):
@@ -79,48 +74,68 @@ def edit_qwen_turbo(
         raise MissingDependencyError(
             "Qwen-Image 2.1 Turbo needs stable-diffusion.cpp. Install sd-cli on PATH or set KOMA_SD_CLI_BIN."
         )
+    return directory, binary
+
+
+@contextmanager
+def qwen_edit_session() -> Iterator[tuple[Path, Path]]:
+    runtime = require_qwen_edit_runtime()
     if not _EDIT_LOCK.acquire(timeout=0.75):
         raise InferenceBusyError("Another Qwen-Image edit is running.")
     try:
         raise_if_cancelled()
-        device = device_info or get_device_info()
-        profile = device.active_profile or device.acceleration_profile
-        use_cpu = prefer_cpu or profile == "cpu" or not device.has_gpu or (device.vram_gb or 0) < 12
-        denoiser, encoder, vision, vae = (str(directory / path) for path in spec.required_local_paths())
-        scale = min(1.0, spec.max_edge_px / max(image.size))
-        width, height = (max(64, round(edge * scale / 32) * 32) for edge in image.size)
-        threads = max(1, min(8, (os.cpu_count() or 2) // 2 - 1))
-        with tempfile.TemporaryDirectory(prefix="koma-qwen-") as temp:
-            folder = Path(temp)
-            reference, output = folder / "reference.png", folder / "output.png"
-            aligned = image if image.width * height == image.height * width else image.resize(
-                (width, height), Image.Resampling.LANCZOS,
-            )
-            aligned.save(reference, format="PNG")
-            arguments = [
-                str(binary),
-                "--diffusion-model", denoiser,
-                "--llm", encoder,
-                "--llm_vision", vision,
-                "--vae", vae,
-                "--threads", str(threads),
-                *(["--backend", "cpu"] if use_cpu else []),
-                "--mmap",
-                "--steps", str(spec.default_steps),
-                "--cfg-scale", str(spec.default_guidance_scale),
-                "--sampling-method", "euler",
-                "--sigmas", _TURBO_SIGMAS,
-                "--attn-type", "off,diffusion=flash",
-                "--seed", str(seed),
-                "-W", str(width), "-H", str(height),
-                "-r", str(reference), "-p", prompt, "-o", str(output),
-            ]
-            _run_cli(arguments, folder)
-            with Image.open(output) as rendered:
-                if rendered.size != (width, height):
-                    raise InferenceError("Qwen-Image returned an unexpected image size.")
-                return rendered.convert("RGB").resize(image.size, Image.Resampling.LANCZOS)
-    except OSError as exc:
-        raise InferenceError("Could not run sd-cli or read its PNG. Check the local sd.cpp installation.") from exc
+        yield runtime
     finally:
         _EDIT_LOCK.release()
+
+
+def edit_qwen_turbo(
+    image: Image.Image,
+    prompt: str,
+    *,
+    device_info: DeviceInfo | None = None,
+    prefer_cpu: bool = False,
+    seed: int = 42,
+) -> Image.Image:
+    spec = LOCAL_IMAGE_EDIT_SPECS[QWEN_TURBO_ID]
+    with qwen_edit_session() as (directory, binary):
+        try:
+            device = device_info or get_device_info()
+            profile = device.active_profile or device.acceleration_profile
+            use_cpu = prefer_cpu or profile == "cpu" or not device.has_gpu or (device.vram_gb or 0) < 12
+            denoiser, encoder, vision, vae = (str(directory / path) for path in spec.required_local_paths())
+            scale = min(1.0, spec.max_edge_px / max(image.size))
+            width, height = (max(64, round(edge * scale / 32) * 32) for edge in image.size)
+            threads = max(1, min(8, (os.cpu_count() or 2) // 2 - 1))
+            with tempfile.TemporaryDirectory(prefix="koma-qwen-") as temp:
+                folder = Path(temp)
+                reference, output = folder / "reference.png", folder / "output.png"
+                aligned = image if image.width * height == image.height * width else image.resize(
+                    (width, height), Image.Resampling.LANCZOS,
+                )
+                aligned.save(reference, format="PNG")
+                arguments = [
+                    str(binary),
+                    "--diffusion-model", denoiser,
+                    "--llm", encoder,
+                    "--llm_vision", vision,
+                    "--vae", vae,
+                    "--threads", str(threads),
+                    *(["--backend", "cpu"] if use_cpu else []),
+                    "--mmap",
+                    "--steps", str(spec.default_steps),
+                    "--cfg-scale", str(spec.default_guidance_scale),
+                    "--sampling-method", "euler",
+                    "--sigmas", _TURBO_SIGMAS,
+                    "--attn-type", "off,diffusion=flash",
+                    "--seed", str(seed),
+                    "-W", str(width), "-H", str(height),
+                    "-r", str(reference), "-p", prompt, "-o", str(output),
+                ]
+                _run_cli(arguments, folder)
+                with Image.open(output) as rendered:
+                    if rendered.size != (width, height):
+                        raise InferenceError("Qwen-Image returned an unexpected image size.")
+                    return rendered.convert("RGB").resize(image.size, Image.Resampling.LANCZOS)
+        except OSError as exc:
+            raise InferenceError("Could not run sd-cli or read its PNG. Check the local sd.cpp installation.") from exc

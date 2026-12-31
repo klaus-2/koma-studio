@@ -52,6 +52,8 @@ const makeImage = (id: string): WatermarkLoadedImage => ({
 });
 
 const images = [makeImage('page-1'), makeImage('page-2')];
+const chapterImages = Array.from({ length: 8 }, (_, index) => makeImage(`page-${index + 1}`));
+const sampleBox = { x: 4, y: 4, width: 20, height: 20 };
 
 const makeController = (overrides: Partial<DewatermarkController> = {}): DewatermarkController => ({
   activeImage: images[0] ?? null,
@@ -62,8 +64,18 @@ const makeController = (overrides: Partial<DewatermarkController> = {}): Dewater
   selectedSampleIds: ['page-1'],
   selectedSampleIdSet: new Set(['page-1']),
   toggleSampleId: vi.fn(),
+  selectSampleRange: vi.fn(),
   selectAllSamples: vi.fn(),
   clearSamples: vi.fn(),
+  qwenIncludedIds: ['page-1'],
+  qwenIncludedIdSet: new Set(['page-1']),
+  toggleQwenIncluded: vi.fn(),
+  selectQwenRange: vi.fn(),
+  includeAllBoxedPages: vi.fn(),
+  clearQwenIncluded: vi.fn(),
+  qwenSuggestedPages: 0,
+  stripSelection: 'samples',
+  setStripSelection: vi.fn(),
   boxesByImage: {},
   totalBoxCount: 0,
   boxedPageCount: 0,
@@ -132,12 +144,29 @@ const makeController = (overrides: Partial<DewatermarkController> = {}): Dewater
   ...overrides,
 });
 
-const renderStage = (controller: DewatermarkController, variant: 'classic' | 'noir' = 'classic') =>
+const renderStage = (
+  controller: DewatermarkController,
+  variant: 'classic' | 'noir' = 'classic',
+  stageImages: WatermarkLoadedImage[] = images,
+) =>
   render(
     <I18nProvider>
-      <DewatermarkCanvasStage images={images} controller={controller} processing={false} variant={variant} />
+      <DewatermarkCanvasStage images={stageImages} controller={controller} processing={false} variant={variant} />
     </I18nProvider>,
   );
+
+const rerenderStage = (
+  view: ReturnType<typeof renderStage>,
+  controller: DewatermarkController,
+  variant: 'classic' | 'noir',
+  stageImages: WatermarkLoadedImage[],
+) => {
+  view.rerender(
+    <I18nProvider>
+      <DewatermarkCanvasStage images={stageImages} controller={controller} processing={false} variant={variant} />
+    </I18nProvider>,
+  );
+};
 
 const dragOnFrame = (frame: HTMLElement, from: [number, number], to: [number, number]): void => {
   fireEvent.pointerDown(frame, { button: 0, pointerId: 1, clientX: from[0], clientY: from[1] });
@@ -303,5 +332,142 @@ describe.each(['classic', 'noir'] as const)('DewatermarkThumbStrip (%s)', (varia
       screen.getByRole('img', { name: 'Not used: the watermark was not matched on this sample' }),
     ).toBeInTheDocument();
     expect(screen.getByText('2')).toBeInTheDocument();
+  });
+
+  it('keeps simple click navigation and uses modifiers plus a larger tick for selection', () => {
+    const controller = makeController({
+      boxesByImage: { 'page-2': [{ x: 4, y: 4, width: 20, height: 20 }] },
+    });
+    renderStage(controller, variant);
+    fireEvent.click(screen.getByRole('button', { name: 'page-2.png' }));
+    expect(controller.setActiveImageId).toHaveBeenCalledWith('page-2');
+    fireEvent.click(screen.getByRole('button', { name: 'page-2.png' }), { ctrlKey: true });
+    expect(controller.toggleSampleId).toHaveBeenCalledWith('page-2');
+    const ticks = screen.getAllByRole('button', { name: 'Include or exclude page from estimation' });
+    expect(ticks).toHaveLength(2);
+    const firstTick = ticks[0];
+    const secondTick = ticks[1];
+    if (!firstTick || !secondTick) throw new Error('Missing sample tick');
+    fireEvent.click(firstTick);
+    fireEvent.click(screen.getByRole('button', { name: 'page-2.png' }), { shiftKey: true });
+    expect(controller.selectSampleRange).toHaveBeenCalledWith('page-1', 'page-2', true);
+    fireEvent.click(screen.getByRole('button', { name: 'page-2.png' }), { altKey: true });
+    expect(controller.toggleQwenIncluded).toHaveBeenCalledWith('page-2');
+    fireEvent.click(secondTick, { shiftKey: true });
+    expect(controller.selectSampleRange).toHaveBeenLastCalledWith('page-2', 'page-2', true);
+    fireEvent.keyDown(screen.getByRole('button', { name: 'page-1.png' }), { key: ' ' });
+    expect(controller.toggleSampleId).toHaveBeenCalledWith('page-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Qwen batch' }));
+    expect(controller.setStripSelection).toHaveBeenCalledWith('qwen');
+    expect(screen.getByRole('button', { name: 'page-2.png' })).not.toHaveAttribute('aria-pressed');
+    expect(screen.getByRole('group', { name: 'Select for' })).toHaveAttribute('data-tour', 'dewatermark-strip-target');
+  });
+
+  it('uses Ctrl, Shift and Space for the Qwen batch in manual mode', () => {
+    const controller = makeController({
+      alignment: 'manual',
+      stripSelection: 'qwen',
+      boxesByImage: {
+        'page-1': [{ x: 0, y: 0, width: 20, height: 20 }],
+        'page-2': [{ x: 4, y: 4, width: 20, height: 20 }],
+      },
+      qwenIncludedIds: ['page-1'],
+      qwenIncludedIdSet: new Set(['page-1']),
+    });
+    renderStage(controller, variant);
+    expect(screen.queryByRole('button', { name: 'Samples' })).toBeNull();
+    const ticks = screen.getAllByRole('button', { name: 'Include or exclude page from Qwen repair' });
+    expect(ticks).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'page-2.png' }), { ctrlKey: true });
+    expect(controller.toggleQwenIncluded).toHaveBeenCalledWith('page-2');
+    expect(controller.toggleSampleId).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'page-2.png' }), { shiftKey: true });
+    expect(controller.selectQwenRange).toHaveBeenCalledWith('page-2', 'page-2', true);
+    fireEvent.keyDown(screen.getByRole('button', { name: 'page-1.png' }), { key: ' ' });
+    expect(controller.toggleQwenIncluded).toHaveBeenCalledWith('page-1');
+    fireEvent.click(screen.getByRole('button', { name: 'page-2.png' }));
+    expect(controller.setActiveImageId).toHaveBeenCalledWith('page-2');
+    fireEvent.keyDown(screen.getByRole('button', { name: 'page-2.png' }), { key: 'q' });
+    expect(controller.toggleQwenIncluded).toHaveBeenCalledWith('page-2');
+  });
+
+  it('keeps sample and Qwen range anchors independent across lists and ignores unboxed Qwen pages', () => {
+    const boxesByImage = {
+      'page-1': [sampleBox],
+      'page-4': [sampleBox],
+      'page-8': [sampleBox],
+    };
+    const controller = makeController({
+      boxesByImage,
+      selectedSampleIds: ['page-1'],
+      selectedSampleIdSet: new Set(['page-1']),
+      qwenIncludedIds: ['page-1'],
+      qwenIncludedIdSet: new Set(['page-1']),
+    });
+    const view = renderStage(controller, variant, chapterImages);
+    fireEvent.click(screen.getByRole('button', { name: 'page-8.png' }), { ctrlKey: true });
+    expect(controller.toggleSampleId).toHaveBeenCalledWith('page-8');
+    fireEvent.click(screen.getByRole('button', { name: 'page-2.png' }), { shiftKey: true });
+    expect(controller.selectSampleRange).toHaveBeenCalledWith('page-8', 'page-2', true);
+    rerenderStage(view, { ...controller, stripSelection: 'qwen' }, variant, chapterImages);
+    fireEvent.click(screen.getByRole('button', { name: 'page-4.png' }), { shiftKey: true });
+    expect(controller.selectQwenRange).toHaveBeenCalledWith('page-4', 'page-4', true);
+    expect(controller.selectQwenRange).not.toHaveBeenCalledWith('page-8', 'page-4', true);
+    expect(controller.selectQwenRange).not.toHaveBeenCalledWith('page-2', 'page-4', true);
+    fireEvent.click(screen.getByRole('button', { name: 'page-2.png' }), { ctrlKey: true });
+    expect(controller.toggleQwenIncluded).not.toHaveBeenCalledWith('page-2');
+    fireEvent.click(screen.getByRole('button', { name: 'page-4.png' }), { shiftKey: true });
+    expect(controller.selectQwenRange).toHaveBeenLastCalledWith('page-4', 'page-4', true);
+    fireEvent.keyDown(screen.getByRole('button', { name: 'page-2.png' }), { key: 'q' });
+    expect(controller.toggleQwenIncluded).not.toHaveBeenCalledWith('page-2');
+    fireEvent.click(screen.getByRole('button', { name: 'page-8.png' }), { shiftKey: true });
+    expect(controller.selectQwenRange).toHaveBeenLastCalledWith('page-4', 'page-8', true);
+    const qwenRangeCalls = vi.mocked(controller.selectQwenRange).mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'page-2.png' }), { shiftKey: true });
+    fireEvent.keyDown(screen.getByRole('button', { name: 'page-2.png' }), { key: ' ', shiftKey: true });
+    expect(controller.selectQwenRange).toHaveBeenCalledTimes(qwenRangeCalls);
+    expect(controller.selectQwenRange).not.toHaveBeenCalledWith('page-8', 'page-2', true);
+    rerenderStage(
+      view,
+      {
+        ...controller,
+        stripSelection: 'qwen',
+        boxesByImage: { 'page-1': [sampleBox], 'page-4': [sampleBox] },
+      },
+      variant,
+      chapterImages,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'page-4.png' }), { shiftKey: true });
+    expect(controller.selectQwenRange).toHaveBeenLastCalledWith('page-4', 'page-4', true);
+    expect(controller.selectQwenRange).not.toHaveBeenCalledWith('page-8', 'page-4', true);
+  });
+
+  it('does not let Alt or Q move the sample range anchor, and ignores key repeat and Ctrl+Q', () => {
+    const controller = makeController({
+      boxesByImage: {
+        'page-1': [sampleBox],
+        'page-2': [sampleBox],
+        'page-4': [sampleBox],
+        'page-8': [sampleBox],
+      },
+    });
+    renderStage(controller, variant, chapterImages);
+    const ticks = screen.getAllByRole('button', { name: 'Include or exclude page from estimation' });
+    const firstTick = ticks[0];
+    const fourthTick = ticks[3];
+    if (!firstTick || !fourthTick) throw new Error('Missing sample tick');
+    fireEvent.click(firstTick);
+    fireEvent.click(screen.getByRole('button', { name: 'page-8.png' }), { altKey: true });
+    expect(controller.toggleQwenIncluded).toHaveBeenCalledWith('page-8');
+    fireEvent.keyDown(screen.getByRole('button', { name: 'page-2.png' }), { key: 'q' });
+    expect(controller.toggleQwenIncluded).toHaveBeenCalledWith('page-2');
+    fireEvent.click(fourthTick, { shiftKey: true });
+    expect(controller.selectSampleRange).toHaveBeenCalledWith('page-1', 'page-4', true);
+    fireEvent.keyDown(screen.getByRole('button', { name: 'page-1.png' }), { key: ' ' });
+    fireEvent.keyDown(screen.getByRole('button', { name: 'page-1.png' }), { key: ' ', repeat: true });
+    expect(controller.toggleSampleId).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(screen.getByRole('button', { name: 'page-2.png' }), { key: 'q', ctrlKey: true });
+    fireEvent.keyDown(screen.getByRole('button', { name: 'page-2.png' }), { key: 'Q', metaKey: true });
+    expect(controller.toggleQwenIncluded).toHaveBeenCalledTimes(2);
   });
 });

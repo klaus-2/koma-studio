@@ -24,6 +24,8 @@ export const DEFAULT_MIN_MATCH_SCORE = 0.18;
 
 export type DewatermarkCompareMode = 'split' | 'preview' | 'original';
 
+export type DewatermarkStripSelection = 'samples' | 'qwen';
+
 export interface DewatermarkSampleBox extends DewatermarkRoi {
   pageIndex: number;
 }
@@ -139,8 +141,18 @@ export interface DewatermarkController {
   selectedSampleIds: string[];
   selectedSampleIdSet: ReadonlySet<string>;
   toggleSampleId: (imageId: string) => void;
+  selectSampleRange: (fromId: string, toId: string, included: boolean) => void;
   selectAllSamples: () => void;
   clearSamples: () => void;
+  qwenIncludedIds: string[];
+  qwenIncludedIdSet: ReadonlySet<string>;
+  toggleQwenIncluded: (imageId: string) => void;
+  selectQwenRange: (fromId: string, toId: string, included: boolean) => void;
+  includeAllBoxedPages: () => void;
+  clearQwenIncluded: () => void;
+  qwenSuggestedPages: number;
+  stripSelection: DewatermarkStripSelection;
+  setStripSelection: (selection: DewatermarkStripSelection) => void;
 
   boxesByImage: Readonly<Record<string, readonly DewatermarkRoi[]>>;
   protection: DewatermarkBoxesState;

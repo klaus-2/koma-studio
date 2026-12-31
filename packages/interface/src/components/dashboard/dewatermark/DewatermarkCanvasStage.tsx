@@ -4,7 +4,7 @@ import { useI18n } from '../../../i18n';
 import type { WatermarkLoadedImage } from '../watermark/watermarkTypes';
 import DewatermarkCanvasFrame from './DewatermarkCanvasFrame';
 import DewatermarkThumbStrip from './DewatermarkThumbStrip';
-import type { DewatermarkController, DewatermarkRoi } from './dewatermarkTypes';
+import type { DewatermarkAlignment, DewatermarkController, DewatermarkRoi, DewatermarkStripSelection } from './dewatermarkTypes';
 
 interface DewatermarkCanvasStageProps {
   images: WatermarkLoadedImage[];
@@ -14,6 +14,55 @@ interface DewatermarkCanvasStageProps {
 }
 
 const EMPTY_BOXES: readonly DewatermarkRoi[] = [];
+
+function DewatermarkStripTarget({
+  alignment,
+  locked,
+  stripSelection,
+  variant,
+  onChange,
+}: {
+  alignment: DewatermarkAlignment;
+  locked: boolean;
+  stripSelection: DewatermarkStripSelection;
+  variant: 'classic' | 'noir';
+  onChange: (selection: DewatermarkStripSelection) => void;
+}) {
+  const { t } = useI18n();
+  if (alignment === 'manual') return null;
+  const noir = variant === 'noir';
+  const groupCls = noir
+    ? 'flex items-center gap-1.5 px-3 pt-2 font-mono text-[10px] text-paper/70'
+    : 'koma-dw-strip-target';
+  const buttonCls = (active: boolean) => (
+    noir
+      ? `inline-flex min-h-6 items-center border px-2 ${active ? 'border-mint bg-mint/15 text-mint' : 'border-paper/20 text-paper/55'}`
+      : `koma-dw-strip-target__btn${active ? ' koma-dw-strip-target__btn--active' : ''}`
+  );
+  return (
+    <div className={groupCls} data-tour="dewatermark-strip-target" role="group" aria-label={t('dewatermark.strip.target')}>
+      <span>{t('dewatermark.strip.target')}</span>
+      <button
+        type="button"
+        className={buttonCls(stripSelection === 'samples')}
+        aria-pressed={stripSelection === 'samples'}
+        disabled={locked}
+        onClick={() => onChange('samples')}
+      >
+        {t('dewatermark.strip.samples')}
+      </button>
+      <button
+        type="button"
+        className={buttonCls(stripSelection === 'qwen')}
+        aria-pressed={stripSelection === 'qwen'}
+        disabled={locked}
+        onClick={() => onChange('qwen')}
+      >
+        {t('dewatermark.strip.qwen')}
+      </button>
+    </div>
+  );
+}
 
 function DewatermarkPage({
   controller,
@@ -94,17 +143,31 @@ export default function DewatermarkCanvasStage({
         <DewatermarkPage controller={controller} variant={variant} locked={locked} />
       </div>
       {controller.activeImage && (
-        <DewatermarkThumbStrip
-          images={images}
-          activeImageId={controller.activeImage.id}
-          selectedSampleIdSet={controller.selectedSampleIdSet}
-          boxesByImage={controller.boxesByImage}
-          statusByImageId={controller.statusByImageId}
-          skippedSampleIds={controller.skippedSampleIds}
-          onSelectImage={controller.setActiveImageId}
-          onToggleSample={locked || controller.alignment === 'manual' ? undefined : controller.toggleSampleId}
-          variant={variant}
-        />
+        <>
+          <DewatermarkStripTarget
+            alignment={controller.alignment}
+            locked={locked}
+            stripSelection={controller.stripSelection}
+            variant={variant}
+            onChange={controller.setStripSelection}
+          />
+          <DewatermarkThumbStrip
+            images={images}
+            activeImageId={controller.activeImage.id}
+            selectedSampleIdSet={controller.selectedSampleIdSet}
+            qwenIncludedIdSet={controller.qwenIncludedIdSet}
+            boxesByImage={controller.boxesByImage}
+            statusByImageId={controller.statusByImageId}
+            skippedSampleIds={controller.skippedSampleIds}
+            stripSelection={controller.stripSelection}
+            onSelectImage={controller.setActiveImageId}
+            onToggleSample={locked || controller.alignment === 'manual' ? undefined : controller.toggleSampleId}
+            onSelectSampleRange={locked || controller.alignment === 'manual' ? undefined : controller.selectSampleRange}
+            onToggleQwenIncluded={locked ? undefined : controller.toggleQwenIncluded}
+            onSelectQwenRange={locked ? undefined : controller.selectQwenRange}
+            variant={variant}
+          />
+        </>
       )}
     </>
   );

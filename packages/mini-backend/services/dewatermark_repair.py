@@ -5,13 +5,20 @@ from io import BytesIO
 
 import cv2
 import numpy as np
+import numpy.typing as npt
 from PIL import Image, ImageDraw
 
 from core.cancellation import raise_if_cancelled
-from models.image_edit.qwen_turbo import edit_qwen_turbo
+from models.image_edit.qwen_turbo import edit_qwen_turbo, qwen_edit_session
 from schemas.dewatermark import DewatermarkRoiModel
 from services.dewatermark import DewatermarkError
+from services.dewatermark_paper import reconstruct_isolated_paper_mark
 from utils.image_codec import RGBImage
+
+type GrayImage = npt.NDArray[np.uint8]
+type BoolMask = npt.NDArray[np.bool_]
+type LabelImage = npt.NDArray[np.int32]
+type StatsTable = npt.NDArray[np.int32]
 
 
 def _context(original: Image.Image, bounds: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
@@ -44,33 +51,36 @@ def _prompt(
     )
 
 
-def _line_ink(gray: np.ndarray, selection: np.ndarray) -> np.ndarray:
+def _line_ink(gray: GrayImage, selection: BoolMask) -> BoolMask:
     core = (gray <= 100).astype(np.uint8)
-    _, labels, stats, _ = cv2.connectedComponentsWithStats(core)
+    _component_count, raw_labels, raw_stats, _centroids = cv2.connectedComponentsWithStats(core)
+    labels: LabelImage = np.asarray(raw_labels, dtype=np.int32)
+    stats: StatsTable = np.asarray(raw_stats, dtype=np.int32)
     candidates = (
         (stats[:, cv2.CC_STAT_AREA] >= 5)
         & (stats[:, cv2.CC_STAT_WIDTH] <= 88)
         & (stats[:, cv2.CC_STAT_HEIGHT] <= 88)
     )
     candidates[0] = False
-    if np.count_nonzero(candidates) < 4:
+    if int(np.count_nonzero(candidates)) < 4:
         return np.zeros_like(selection)
-    strokes = candidates[labels].astype(np.uint8)
-    line_mask = cv2.dilate(strokes, np.ones((5, 23), np.uint8))
-    _, _, bounds, _ = cv2.connectedComponentsWithStats(line_mask)
+    strokes = candidates[labels]
+    line_mask = cv2.dilate(strokes.astype(np.uint8), np.ones((5, 23), np.uint8))
+    _line_count, _line_labels, raw_bounds, _line_centroids = cv2.connectedComponentsWithStats(line_mask)
+    bounds: StatsTable = np.asarray(raw_bounds, dtype=np.int32)
     keep = np.zeros_like(selection)
     heights = bounds[:, cv2.CC_STAT_HEIGHT]
     rows = (heights >= 11) & (heights <= 96) & (bounds[:, cv2.CC_STAT_WIDTH] >= 2.8 * heights)
     rows[0] = False
-    for left, top, width, height, _ in bounds[rows]:
+    for left, top, width, height, _area in bounds[rows]:
         area = np.s_[top : top + height, left : left + width]
         selected = selection[area]
         if not selected.any():
             continue
-        ink = strokes[area] > 0
-        if (ink & selected).sum() < 8 or (ink & ~selected).sum() < 18:
+        ink = strokes[area]
+        if int((ink & selected).sum()) < 8 or int((ink & ~selected).sum()) < 18:
             continue
-        if not 0.04 < ink.mean() < 0.40 or (gray[area] >= 194).mean() < 0.5:
+        if not 0.04 < float(ink.mean()) < 0.40 or float((gray[area] >= 194).mean()) < 0.5:
             continue
         if np.unique(labels[area][ink]).size < 4:
             continue
@@ -154,12 +164,25 @@ def repair_with_qwen(page: RGBImage, boxes: Sequence[DewatermarkRoiModel], *, se
         brush.rectangle((left, top, left + box.width - 1, top + box.height - 1), fill=255)
     writable = _protect_ink(crop, mask)
     background = _dialogue_background(crop, mask, writable)
-    edited = edit_qwen_turbo(crop, _prompt(bounds, window, background), seed=seed)
-    raise_if_cancelled()
-    if background is not None:
-        _check_dialogue_background(crop, edited, writable, background)
-    blended = _blend_selection(crop, edited, mask)
-    original.paste(blended, window, writable)
+    paper_pixels: RGBImage | None = None
+    if background is None:
+        paper_pixels = reconstruct_isolated_paper_mark(
+            np.asarray(crop, dtype=np.uint8),
+            np.asarray(mask) > 0,
+            np.asarray(writable) > 0,
+            len(boxes),
+        )
+    if paper_pixels is not None:
+        with qwen_edit_session():
+            raise_if_cancelled()
+            original.paste(Image.fromarray(paper_pixels), window, writable)
+    else:
+        edited = edit_qwen_turbo(crop, _prompt(bounds, window, background), seed=seed)
+        raise_if_cancelled()
+        if background is not None:
+            _check_dialogue_background(crop, edited, writable, background)
+        blended = _blend_selection(crop, edited, mask)
+        original.paste(blended, window, writable)
     payload = BytesIO()
     original.save(payload, format="PNG")
     return payload.getvalue()

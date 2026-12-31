@@ -328,24 +328,24 @@ Open Settings -> Integrations for Discord Rich Presence, webhooks, and publishin
 ### Choose Watermark Samples (`mode-dewatermark-samples`)
 
 - **Category:** `utilities`
-- **File:** `apps/discord-support-bot/ui-atlas/images/mode-dewatermark-samples.png` (333x416)
-- **Description:** In chapters over five pages, draw boxes or tick the thumbnails of at least two sample pages. Use all pages includes the entire chapter. Clear samples keeps existing repair boxes. Find matching areas always searches every page after estimation.
-- **Keywords:** watermark samples, use all pages, clear samples, 32 pages, amostras, todas as páginas, limpar amostras
+- **File:** `apps/discord-support-bot/ui-atlas/images/mode-dewatermark-samples.png` (333x531)
+- **Description:** In chapters over five pages, draw boxes or tick the thumbnails of at least two sample pages. Choose Samples, then Ctrl-click or use the tick to change samples, and Shift-click to select a range. Use all pages only changes samples. Clear samples keeps existing repair boxes. Find matching areas always searches every page after estimation.
+- **Keywords:** watermark samples, use all pages, clear samples, shift select, amostras, todas as páginas, limpar amostras
 - **Related source:** `packages/interface/src/components/dashboard/dewatermark/dewatermarkSamples.ts`
 
 ### Qwen-Image — Batch Repair and Text Protection (`mode-dewatermark-qwen`)
 
 - **Category:** `utilities`
-- **File:** `apps/discord-support-bot/ui-atlas/images/mode-dewatermark-qwen.png` (370x343)
-- **Description:** In Anywhere on the page, estimate a logo before Find matching areas. Review the orange boxes. Protect text from Qwen draws green boxes that preserve original pixels. Repair with Qwen-Image edits one page. Repair marked pages with Qwen edits the remaining marked pages in sequence.
-- **Keywords:** Qwen-Image, batch, anywhere on the page, protect text, lote, proteger texto, caixas verdes
+- **File:** `apps/discord-support-bot/ui-atlas/images/mode-dewatermark-qwen.png` (370x579)
+- **Description:** In Anywhere on the page, estimate a logo before Find matching areas. Review the orange boxes. Found boxes stay suggestions until you include those pages. Only pages with boxes can join the Qwen batch; the full search does not include them automatically. Choose Qwen batch, then use the tick, Ctrl-click, or Q to include or exclude boxed pages. Protect text from Qwen draws green boxes that preserve original pixels. Repair with Qwen-Image edits one page. Repair included pages with Qwen edits the included pages in sequence.
+- **Keywords:** Qwen-Image, batch, anywhere on the page, protect text, lote, proteger texto, caixas verdes, include all pages with boxes
 - **Related source:** `packages/interface/src/components/dashboard/dewatermark/DewatermarkQwenButton.tsx`
 
 ### Save and Redo One Page with Qwen (`mode-dewatermark-retry`)
 
 - **Category:** `utilities`
-- **File:** `apps/discord-support-bot/ui-atlas/images/mode-dewatermark-retry.png` (365x398)
-- **Description:** Save current result keeps a working copy in the editor. Redo this page with Qwen processes its orange boxes again from that copy. Undo last pass returns to the previous result. Restore original page removes the working copy. Send to workspace or export to keep the result after leaving the editor.
+- **File:** `apps/discord-support-bot/ui-atlas/images/mode-dewatermark-retry.png` (365x298)
+- **Description:** Redo this page with Qwen starts from the latest result even before Save current result. Save marks the current result as kept for the page. Undo last pass returns to the previous result. Restore original page removes the working copy. Send to workspace or export to keep the result after leaving the editor.
 - **Keywords:** Qwen, save current result, redo this page, undo last pass, second pass, salvar resultado, refazer página, segundo passe, desfazer
 - **Related source:** `packages/interface/src/components/dashboard/dewatermark/DewatermarkEstimatePanel.tsx`
 

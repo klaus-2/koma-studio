@@ -52,6 +52,14 @@ def _model_fixture(root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return directory
 
 
+def _stub_qwen_runtime(root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    directory = _model_fixture(root, monkeypatch)
+    binary = root / "sd-cli"
+    binary.write_bytes(b"stub")
+    monkeypatch.setenv("KOMA_SD_CLI_BIN", str(binary))
+    return directory
+
+
 def _png(page: np.ndarray) -> bytes:
     output = io.BytesIO()
     Image.fromarray(page).save(output, format="PNG")
@@ -355,6 +363,257 @@ def test_qwen_rejects_new_artwork_inside_a_light_dialogue_area(monkeypatch: pyte
         )
     assert response.status_code == 400
     assert "text area" in response.json()["detail"]
+
+
+def _grain_paper(height: int, width: int, *, seed: int = 19, mean: float = 236.0, stdev: float = 3.0) -> np.ndarray:
+    noise = np.random.default_rng(seed).normal(mean, stdev, size=(height, width, 1))
+    return np.clip(np.rint(np.repeat(noise, 3, axis=2)), 0, 255).astype(np.uint8)
+
+
+def _colored_mark(page: np.ndarray, left: int, top: int, right: int, bottom: int) -> None:
+    cv2.rectangle(page, (left, top), (right, bottom), (78, 78, 78), -1)
+    cv2.rectangle(page, (left + 12, top + 14), (right - 12, bottom - 28), (42, 96, 198), -1)
+    cv2.circle(page, ((left + right) // 2, (top + bottom) // 2 - 6), 16, (228, 226, 220), -1)
+    cv2.rectangle(page, (left + 18, bottom - 24), (right - 18, bottom - 8), (214, 176, 64), -1)
+
+
+def _luma(pixels: np.ndarray) -> np.ndarray:
+    return pixels.astype(np.float32).mean(axis=2)
+
+
+def test_qwen_rebuilds_isolated_colored_mark_on_grained_paper(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    _stub_qwen_runtime(tmp_path, monkeypatch)
+    page = _grain_paper(420, 420)
+    _colored_mark(page, 148, 268, 268, 388)
+    box = DewatermarkRoiModel(x=140, y=260, width=136, height=136)
+    calls: list[tuple[int, int]] = []
+
+    def hallucinate(image: Image.Image, prompt: str, *, seed: int) -> Image.Image:
+        calls.append(image.size)
+        canvas = np.array(image)
+        cv2.circle(canvas, (208, 328), 28, (36, 34, 48), -1)
+        cv2.ellipse(canvas, (208, 320), (16, 9), 0, 0, 360, (210, 210, 214), -1)
+        return Image.fromarray(canvas)
+
+    monkeypatch.setattr(dewatermark_repair, "edit_qwen_turbo", hallucinate)
+    output = dewatermark_repair.repair_with_qwen(page, [box], seed=42)
+    result = np.asarray(Image.open(io.BytesIO(output)))
+    selected = np.zeros(page.shape[:2], dtype=bool)
+    selected[box.y : box.y + box.height, box.x : box.x + box.width] = True
+    mark = _luma(result[276:380, 156:260])
+    neighbor = _luma(page[220:252, 148:268])
+    assert calls == []
+    assert np.array_equal(result[~selected], page[~selected])
+    assert float(mark.mean()) > 220
+    assert abs(float(mark.mean()) - float(neighbor.mean())) < 6
+    assert 1.2 < float(mark.std()) < 7.5
+    assert float((mark < 200).mean()) < 0.01
+    assert float((_luma(result)[selected] < 80).mean()) < 0.002
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["text", "stroke", "gradient", "detail", "partial", "flat"],
+)
+def test_qwen_keeps_model_pixels_when_paper_evidence_is_weak(
+    monkeypatch: pytest.MonkeyPatch, kind: str,
+) -> None:
+    if kind == "detail":
+        page = np.random.default_rng(23).integers(30, 220, size=(360, 360, 3), dtype=np.uint8)
+    elif kind == "gradient":
+        page = np.zeros((360, 360, 3), dtype=np.uint8)
+        for row in range(360):
+            page[row] = int(208 + 42 * row / 359)
+        page = np.clip(
+            page.astype(np.float32) + np.random.default_rng(5).normal(0, 2.4, page.shape), 0, 255,
+        ).astype(np.uint8)
+    elif kind == "flat":
+        page = np.full((360, 360, 3), 255, dtype=np.uint8)
+    else:
+        page = _grain_paper(360, 360, seed=29)
+    _colored_mark(page, 118, 198, 238, 318)
+    box = DewatermarkRoiModel(x=110, y=190, width=136, height=136)
+    if kind == "text":
+        cv2.putText(page, "READ THIS", (36, 250), cv2.FONT_HERSHEY_DUPLEX, 0.9, (18, 18, 18), 2, cv2.LINE_AA)
+    elif kind == "stroke":
+        cv2.line(page, (20, 250), (340, 250), (16, 16, 16), 3)
+    elif kind == "partial":
+        box = DewatermarkRoiModel(x=150, y=230, width=48, height=48)
+
+    def identity(image: Image.Image, prompt: str, *, seed: int) -> Image.Image:
+        return image.copy()
+
+    def paint(image: Image.Image, prompt: str, *, seed: int) -> Image.Image:
+        return Image.new("RGB", image.size, (12, 220, 90))
+
+    monkeypatch.setattr(dewatermark_repair, "edit_qwen_turbo", identity if kind == "text" else paint)
+    result = np.asarray(Image.open(io.BytesIO(dewatermark_repair.repair_with_qwen(page, [box]))))
+    selected = np.zeros(page.shape[:2], dtype=bool)
+    selected[box.y : box.y + box.height, box.x : box.x + box.width] = True
+    writable = selected.copy()
+    if kind == "text":
+        letters = page[:, :, 0] == 18
+        assert np.array_equal(result[~selected], page[~selected])
+        assert np.array_equal(result[letters], page[letters])
+        return
+    assert np.array_equal(result[~selected], page[~selected])
+    assert np.all(result[writable] == (12, 220, 90))
+
+
+def test_qwen_keeps_model_pixels_for_multiple_boxes(monkeypatch: pytest.MonkeyPatch) -> None:
+    page = _grain_paper(420, 520, seed=31)
+    _colored_mark(page, 48, 268, 168, 388)
+    _colored_mark(page, 300, 268, 420, 388)
+    boxes = [
+        DewatermarkRoiModel(x=40, y=260, width=136, height=136),
+        DewatermarkRoiModel(x=292, y=260, width=136, height=136),
+    ]
+
+    def paint(image: Image.Image, prompt: str, *, seed: int) -> Image.Image:
+        return Image.new("RGB", image.size, (12, 220, 90))
+
+    monkeypatch.setattr(dewatermark_repair, "edit_qwen_turbo", paint)
+    result = np.asarray(Image.open(io.BytesIO(dewatermark_repair.repair_with_qwen(page, boxes))))
+    selected = np.zeros(page.shape[:2], dtype=bool)
+    selected[260:396, 40:176] = True
+    selected[260:396, 292:428] = True
+    assert np.array_equal(result[~selected], page[~selected])
+    assert np.all(result[selected] == (12, 220, 90))
+
+
+def test_paper_rebuild_still_requires_the_qwen_bundle(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("KOMA_MODELS_ROOT", str(tmp_path))
+    page = _grain_paper(420, 420, seed=41)
+    _colored_mark(page, 148, 268, 268, 388)
+    box = DewatermarkRoiModel(x=140, y=260, width=136, height=136)
+    with pytest.raises(ModelNotInstalledError, match="Qwen-Image"):
+        dewatermark_repair.repair_with_qwen(page, [box])
+
+
+def test_paper_rebuild_requires_sd_cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _model_fixture(tmp_path, monkeypatch)
+    monkeypatch.setenv("KOMA_SD_CLI_BIN", str(tmp_path / "missing-sd-cli"))
+    page = _grain_paper(420, 420, seed=41)
+    _colored_mark(page, 148, 268, 268, 388)
+    box = DewatermarkRoiModel(x=140, y=260, width=136, height=136)
+    with pytest.raises(MissingDependencyError, match="sd-cli"):
+        dewatermark_repair.repair_with_qwen(page, [box])
+
+
+def test_paper_rebuild_does_not_skip_busy_or_cancellation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    _stub_qwen_runtime(tmp_path, monkeypatch)
+    page = _grain_paper(420, 420, seed=43)
+    _colored_mark(page, 148, 268, 268, 388)
+    box = DewatermarkRoiModel(x=140, y=260, width=136, height=136)
+    with qwen_turbo._EDIT_LOCK, pytest.raises(InferenceBusyError, match="running"):
+        dewatermark_repair.repair_with_qwen(page, [box])
+    event = threading.Event()
+    event.set()
+    token = _current_cancel_event.set(event)
+    try:
+        with pytest.raises(ExecutionCancelledError):
+            dewatermark_repair.repair_with_qwen(page, [box])
+    finally:
+        _current_cancel_event.reset(token)
+
+
+@pytest.mark.parametrize("level", [95, 150, 190])
+def test_qwen_keeps_crossing_gray_letters_when_the_model_is_identity(
+    monkeypatch: pytest.MonkeyPatch, level: int,
+) -> None:
+    page = _grain_paper(420, 420, seed=47)
+    _colored_mark(page, 148, 268, 268, 388)
+    cv2.putText(page, "TEXT", (96, 330), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (level, level, level), 2, cv2.LINE_AA)
+    box = DewatermarkRoiModel(x=140, y=260, width=136, height=136)
+
+    def identity(image: Image.Image, prompt: str, *, seed: int) -> Image.Image:
+        return image.copy()
+
+    monkeypatch.setattr(dewatermark_repair, "edit_qwen_turbo", identity)
+    result = np.asarray(Image.open(io.BytesIO(dewatermark_repair.repair_with_qwen(page, [box]))))
+    selected = np.zeros(page.shape[:2], dtype=bool)
+    selected[box.y : box.y + box.height, box.x : box.x + box.width] = True
+    letters = np.all(page == level, axis=2)
+    assert int(letters.sum()) > 40
+    assert np.array_equal(result[~selected], page[~selected])
+    assert np.array_equal(result[letters], page[letters])
+    assert np.array_equal(result, page)
+
+
+@pytest.mark.parametrize("level", [150, 190])
+@pytest.mark.parametrize("slope", [0, 18])
+def test_qwen_keeps_tight_gray_stroke_across_isolated_paper_mark(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, level: int, slope: int,
+) -> None:
+    _stub_qwen_runtime(tmp_path, monkeypatch)
+    page = _grain_paper(420, 420, seed=47)
+    _colored_mark(page, 148, 268, 268, 388)
+    cv2.line(page, (70, 328), (350, 328 + slope), (level, level, level), 1)
+    box = DewatermarkRoiModel(x=147, y=267, width=123, height=123)
+    calls: list[tuple[int, int]] = []
+
+    def identity(image: Image.Image, prompt: str, *, seed: int) -> Image.Image:
+        calls.append(image.size)
+        return image.copy()
+
+    monkeypatch.setattr(dewatermark_repair, "edit_qwen_turbo", identity)
+    result = np.asarray(Image.open(io.BytesIO(dewatermark_repair.repair_with_qwen(page, [box]))))
+    selected = np.zeros(page.shape[:2], dtype=bool)
+    selected[box.y : box.y + box.height, box.x : box.x + box.width] = True
+    stroke = np.all(page == level, axis=2)
+    assert int(stroke.sum()) > 40
+    assert calls
+    assert np.array_equal(result[~selected], page[~selected])
+    assert np.array_equal(result[stroke], page[stroke])
+    assert np.array_equal(result, page)
+
+
+def test_paper_rebuild_does_not_copy_dark_donor_detail(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    _stub_qwen_runtime(tmp_path, monkeypatch)
+    page = _grain_paper(420, 420, seed=53)
+    _colored_mark(page, 148, 268, 268, 388)
+    page[230, 170:190] = 18
+    box = DewatermarkRoiModel(x=140, y=260, width=136, height=136)
+
+    def identity(image: Image.Image, prompt: str, *, seed: int) -> Image.Image:
+        return image.copy()
+
+    monkeypatch.setattr(dewatermark_repair, "edit_qwen_turbo", identity)
+    result = np.asarray(Image.open(io.BytesIO(dewatermark_repair.repair_with_qwen(page, [box]))))
+    selected = np.zeros(page.shape[:2], dtype=bool)
+    selected[box.y : box.y + box.height, box.x : box.x + box.width] = True
+    filled = _luma(result[276:380, 156:260])
+    assert np.array_equal(result[~selected], page[~selected])
+    assert np.array_equal(result[230, 170:190], page[230, 170:190])
+    assert float(filled.mean()) > 220
+    assert float((filled < 200).mean()) < 0.01
+    assert int(filled.min()) > 200
+
+
+def test_paper_rebuild_is_stable_when_the_next_edit_is_identity(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    _stub_qwen_runtime(tmp_path, monkeypatch)
+    page = _grain_paper(420, 420, seed=59)
+    _colored_mark(page, 148, 268, 268, 388)
+    box = DewatermarkRoiModel(x=140, y=260, width=136, height=136)
+    first = np.asarray(Image.open(io.BytesIO(dewatermark_repair.repair_with_qwen(page, [box]))))
+
+    def identity(image: Image.Image, prompt: str, *, seed: int) -> Image.Image:
+        return image.copy()
+
+    monkeypatch.setattr(dewatermark_repair, "edit_qwen_turbo", identity)
+    second = np.asarray(Image.open(io.BytesIO(dewatermark_repair.repair_with_qwen(first, [box]))))
+    selected = np.zeros(page.shape[:2], dtype=bool)
+    selected[box.y : box.y + box.height, box.x : box.x + box.width] = True
+    assert np.array_equal(first[~selected], page[~selected])
+    assert np.array_equal(second, first)
 
 
 def test_manual_repair_refuses_empty_invalid_or_outside_rectangles(monkeypatch: pytest.MonkeyPatch) -> None:

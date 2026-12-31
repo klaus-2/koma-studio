@@ -60,6 +60,7 @@ export default function DewatermarkEstimateNoir({
             <ToolBtn onClick={clearSamples} disabled={!selectedSampleIds.length}>{t('dewatermark.samples.clear')}</ToolBtn>
           </div>
           <p className="leading-relaxed text-paper/65">{t('dewatermark.samples.hint')}</p>
+          <p className="leading-relaxed text-paper/65">{t('dewatermark.samples.selectHint')}</p>
         </div>
       )}
 

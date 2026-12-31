@@ -115,11 +115,11 @@ export default function DewatermarkEstimatePanel(props: DewatermarkEstimatePanel
           <CleanerFillButton
             className={buttonClass}
             controller={props.controller}
-            disabled={props.busy || !hasSelection}
+            disabled={props.busy || props.controller.reviewPending || !hasSelection}
           />
           <button
             type="button"
-            disabled={props.busy || !hasSelection}
+            disabled={props.busy || props.controller.reviewPending || !hasSelection}
             className={buttonClass}
             onClick={() => fileInput.current?.click()}
           >

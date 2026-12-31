@@ -664,7 +664,7 @@ describe('useDewatermarkController', () => {
     expect(props.recordProcessedPages).toHaveBeenCalledTimes(3);
   });
 
-  it('reuses only the saved page for a second pass and keeps one undo without changing the chapter', async () => {
+  it('reuses the latest page result for a second pass and keeps one undo without changing the chapter', async () => {
     const pages = Array.from({ length: 100 }, (_, index) => makeLoadedImage(String(index), index + '.png', 'blob:' + index));
     const props: DewatermarkWorkspaceProps = {
       images: pages, initialAlignment: 'anywhere', outputType: 'png', outputQuality: 1,
@@ -684,7 +684,6 @@ describe('useDewatermarkController', () => {
       result.current.protection.addBox('0', textBox);
     });
     await act(async () => { await result.current.handleRepairPage('qwen'); });
-    act(() => result.current.handleSaveResult());
     act(() => result.current.setActiveImageId('99'));
     expect(result.current.previewUrl).toBeNull();
     act(() => result.current.setActiveImageId('0'));
@@ -694,10 +693,8 @@ describe('useDewatermarkController', () => {
     expect(composeBoxRepairMock).toHaveBeenLastCalledWith(first, first, [area], { source: first, boxes: [textBox] });
     expect(result.current.qwenPendingPages).toBe(99);
     expect(result.current.results[0]?.blob).toBe(second);
-    act(() => result.current.handleSaveResult());
     act(() => result.current.handleUndoRepair());
     expect(result.current.results[0]?.blob).toBe(first);
-    expect(result.current.results[0]?.savedBase).toBe(first);
     expect(result.current.results[0]?.undo).toBeUndefined();
     act(() => result.current.handleDiscardRepair());
     expect(result.current.results).toEqual([]);
@@ -726,8 +723,10 @@ describe('useDewatermarkController', () => {
     await act(async () => { await result.current.handleLocateAreas(); });
     expect(locateMock).toHaveBeenCalledTimes(4);
     expect(result.current.boxesByImage).toEqual({ p1: [first], p2: [first, second], p4: [second] });
+    expect(result.current.qwenIncludedIds).toEqual(['p1']);
     expect(qwenMock).not.toHaveBeenCalled();
     act(() => result.current.removeBox('p2', 0));
+    act(() => result.current.includeAllBoxedPages());
     const generated = new Blob(['local repair'], { type: 'image/png' });
     composeBoxRepairMock.mockResolvedValue(generated);
     qwenMock.mockResolvedValueOnce(generated).mockImplementationOnce(() => {
@@ -978,5 +977,261 @@ describe('useDewatermarkController', () => {
     rerender({ images: [firstPage] });
     expect(result.current.boxesByImage.p2).toBeUndefined();
     expect(result.current.totalBoxCount).toBe(1);
+  });
+
+  it('repairs only included pages in a 100-page chapter and never expands an empty Qwen selection', async () => {
+    const pages = Array.from({ length: 100 }, (_, index) =>
+      makeLoadedImage(`p${index + 1}`, `${index + 1}.png`, `blob:orig-${index + 1}`),
+    );
+    const props: DewatermarkWorkspaceProps = {
+      images: pages, initialAlignment: 'anywhere', outputType: 'png', outputQuality: 1,
+      processing: false, progress: 0, setProcessing: vi.fn(), setProgress: vi.fn(), setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: () => true, registerDownloads: vi.fn(), recordProcessedPages: vi.fn(),
+      triggerBlobDownload: vi.fn(),
+    };
+    const { result } = renderHook(() => useDewatermarkController(props), { wrapper });
+    const area = { x: 4, y: 17, width: 80, height: 40 };
+    const marked = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'];
+    expect(result.current.selectedSampleIds).toEqual([]);
+    expect(result.current.qwenIncludedIds).toEqual([]);
+    act(() => {
+      for (const imageId of marked) result.current.toggleSampleId(imageId);
+      result.current.addBox('p1', area);
+    });
+    expect(result.current.selectedSampleIds).toEqual(marked);
+    await act(async () => { await result.current.handleEstimate(); });
+    locateMock.mockImplementation(async (page: { name: string }) => {
+      const pageNumber = Number(page.name.replace('.png', ''));
+      return pageNumber <= 10 ? [area] : [];
+    });
+    await act(async () => { await result.current.handleLocateAreas(); });
+    expect(result.current.boxedPageCount).toBe(10);
+    expect(result.current.qwenIncludedIds).toEqual(['p1']);
+    expect(result.current.qwenSuggestedPages).toBe(9);
+    expect(result.current.qwenPendingPages).toBe(1);
+    act(() => result.current.selectQwenRange('p1', 'p7', true));
+    expect(result.current.qwenPendingPages).toBe(7);
+    expect(result.current.qwenIncludedIds).toEqual(marked);
+    const generated = new Blob(['local repair'], { type: 'image/png' });
+    qwenMock.mockResolvedValue(generated);
+    composeBoxRepairMock.mockResolvedValue(generated);
+    await act(async () => { await result.current.handleRepairPage('qwen', true); });
+    expect(qwenMock.mock.calls.map((args) => args[0].name)).toEqual(marked.map((id) => id.replace('p', '') + '.png'));
+    expect(result.current.results.map((entry) => entry.sourceImageId)).toEqual(marked);
+    expect(result.current.qwenPendingPages).toBe(0);
+    expect(result.current.qwenSuggestedPages).toBe(3);
+    act(() => result.current.toggleSampleId('p7'));
+    expect(result.current.boxesByImage.p7).toEqual([area]);
+    expect(result.current.selectedSampleIds.includes('p7')).toBe(false);
+    expect(result.current.qwenIncludedIds.includes('p7')).toBe(true);
+    act(() => result.current.toggleQwenIncluded('p7'));
+    expect(result.current.qwenIncludedIds.includes('p7')).toBe(false);
+    act(() => result.current.includeAllBoxedPages());
+    expect(result.current.qwenPendingPages).toBe(3);
+    expect(result.current.qwenIncludedIds).toEqual(['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 'p10']);
+    act(() => result.current.clearQwenIncluded());
+    expect(result.current.qwenPendingPages).toBe(0);
+    expect(result.current.boxesByImage.p8).toEqual([area]);
+    await act(async () => { await result.current.handleRepairPage('qwen', true); });
+    expect(qwenMock).toHaveBeenCalledTimes(7);
+    act(() => {
+      result.current.protection.addBox('p11', { x: 8, y: 20, width: 30, height: 12 });
+    });
+    expect(result.current.qwenPendingPages).toBe(0);
+    expect(result.current.qwenIncludedIds).toEqual([]);
+  });
+
+  it('runs three Qwen passes from the latest result without saving and can undo or restore', async () => {
+    const pages = [
+      makeLoadedImage('p1', '01.png', 'blob:orig-1'),
+      makeLoadedImage('p2', '02.png', 'blob:orig-2'),
+    ];
+    const props: DewatermarkWorkspaceProps = {
+      images: pages, initialAlignment: 'manual', outputType: 'png', outputQuality: 1,
+      processing: false, progress: 0, setProcessing: vi.fn(), setProgress: vi.fn(), setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: () => true, registerDownloads: vi.fn(), recordProcessedPages: vi.fn(),
+      triggerBlobDownload: vi.fn(),
+    };
+    const { result } = renderHook(() => useDewatermarkController(props), { wrapper });
+    const area = { x: 8, y: 16, width: 80, height: 40 };
+    const first = new Blob(['pass 1'], { type: 'image/png' });
+    const second = new Blob(['pass 2'], { type: 'image/png' });
+    const third = new Blob(['pass 3'], { type: 'image/png' });
+    qwenMock.mockResolvedValueOnce(first).mockResolvedValueOnce(second).mockResolvedValueOnce(third);
+    composeBoxRepairMock.mockResolvedValueOnce(first).mockResolvedValueOnce(second).mockResolvedValueOnce(third);
+    act(() => result.current.addBox('p1', area));
+    await act(async () => { await result.current.handleRepairPage('qwen'); });
+    await act(async () => { await result.current.handleRepairPage('qwen'); });
+    await act(async () => { await result.current.handleRepairPage('qwen'); });
+    expect(qwenMock.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ name: '01.png' }));
+    expect(qwenMock.mock.calls[1]?.[0]).toEqual({ name: '01.png', blob: first });
+    expect(qwenMock.mock.calls[2]?.[0]).toEqual({ name: '01.png', blob: second });
+    expect(result.current.results[0]?.blob).toBe(third);
+    expect(result.current.results).toHaveLength(1);
+    act(() => result.current.handleUndoRepair());
+    expect(result.current.results[0]?.blob).toBe(second);
+    act(() => result.current.handleDiscardRepair());
+    expect(result.current.results).toEqual([]);
+    expect(result.current.activeImageUrl).toBe('blob:orig-1');
+    act(() => result.current.setActiveImageId('p2'));
+    expect(result.current.previewUrl).toBeNull();
+  });
+
+  it('keeps samples and the Qwen batch separate on a four-page chapter', async () => {
+    const pages = ['p1', 'p2', 'p3', 'p4'].map((id) => makeLoadedImage(id, id + '.png', 'blob:' + id));
+    const props: DewatermarkWorkspaceProps = {
+      images: pages, initialAlignment: 'anywhere', outputType: 'png', outputQuality: 1,
+      processing: false, progress: 0, setProcessing: vi.fn(), setProgress: vi.fn(), setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: () => true, registerDownloads: vi.fn(), recordProcessedPages: vi.fn(),
+      triggerBlobDownload: vi.fn(),
+    };
+    const { result } = renderHook(() => useDewatermarkController(props), { wrapper });
+    const area = { x: 4, y: 17, width: 80, height: 40 };
+    expect(result.current.selectedSampleIds).toEqual(['p1', 'p2', 'p3', 'p4']);
+    expect(result.current.qwenIncludedIds).toEqual([]);
+    expect(result.current.qwenPendingPages).toBe(0);
+    act(() => {
+      result.current.addBox('p1', area);
+      result.current.addBox('p4', area);
+    });
+    expect(result.current.qwenIncludedIds).toEqual(['p1', 'p4']);
+    await act(async () => { await result.current.handleEstimate(); });
+    locateMock.mockResolvedValue([area]);
+    await act(async () => { await result.current.handleLocateAreas(); });
+    expect(result.current.boxedPageCount).toBe(4);
+    expect(result.current.qwenIncludedIds).toEqual(['p1', 'p4']);
+    expect(result.current.qwenSuggestedPages).toBe(2);
+    expect(result.current.qwenPendingPages).toBe(2);
+    act(() => result.current.clearQwenIncluded());
+    expect(result.current.qwenIncludedIds).toEqual([]);
+    act(() => result.current.selectAllSamples());
+    expect(result.current.selectedSampleIds).toEqual(['p1', 'p2', 'p3', 'p4']);
+    expect(result.current.qwenIncludedIds).toEqual([]);
+    act(() => result.current.clearSamples());
+    expect(result.current.selectedSampleIds).toEqual([]);
+    expect(result.current.qwenIncludedIds).toEqual([]);
+    act(() => result.current.includeAllBoxedPages());
+    expect(result.current.qwenIncludedIds).toEqual(['p1', 'p2', 'p3', 'p4']);
+    act(() => {
+      result.current.removeBox('p2', 0);
+    });
+    expect(result.current.qwenIncludedIds.includes('p2')).toBe(false);
+    locateMock.mockResolvedValue([area]);
+    await act(async () => { await result.current.handleLocateAreas(); });
+    expect(result.current.boxesByImage.p2).toEqual([area]);
+    expect(result.current.qwenIncludedIds.includes('p2')).toBe(false);
+    act(() => {
+      result.current.clearPageBoxes('p3');
+      result.current.protection.addBox('p3', { x: 8, y: 20, width: 30, height: 12 });
+      result.current.toggleQwenIncluded('p3');
+    });
+    expect(result.current.qwenIncludedIds.includes('p3')).toBe(false);
+    const generated = new Blob(['local repair'], { type: 'image/png' });
+    qwenMock.mockResolvedValue(generated);
+    composeBoxRepairMock.mockResolvedValue(generated);
+    act(() => result.current.setActiveImageId('p2'));
+    const includedBefore = [...result.current.qwenIncludedIds];
+    await act(async () => { await result.current.handleRepairPage('qwen'); });
+    expect(result.current.qwenIncludedIds).toEqual(includedBefore);
+  });
+
+  it('resumes only the last remaining Qwen page after cancelling a four-page batch', async () => {
+    const pages = ['p1', 'p2', 'p3', 'p4'].map((id) => makeLoadedImage(id, id + '.png', 'blob:' + id));
+    const props: DewatermarkWorkspaceProps = {
+      images: pages, initialAlignment: 'manual', outputType: 'png', outputQuality: 1,
+      processing: false, progress: 0, setProcessing: vi.fn(), setProgress: vi.fn(), setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: () => true, registerDownloads: vi.fn(), recordProcessedPages: vi.fn(),
+      triggerBlobDownload: vi.fn(),
+    };
+    const { result } = renderHook(() => useDewatermarkController(props), { wrapper });
+    const area = { x: 8, y: 16, width: 80, height: 40 };
+    const generated = new Blob(['local repair'], { type: 'image/png' });
+    composeBoxRepairMock.mockResolvedValue(generated);
+    act(() => {
+      for (const page of pages) result.current.addBox(page.id, area);
+    });
+    qwenMock.mockResolvedValueOnce(generated).mockResolvedValueOnce(generated).mockResolvedValueOnce(generated)
+      .mockImplementationOnce(() => {
+        result.current.handleCancel();
+        return Promise.resolve(generated);
+      });
+    await act(async () => { await result.current.handleRepairPage('qwen', true); });
+    expect(qwenMock.mock.calls.map((args) => args[0].name)).toEqual(['p1.png', 'p2.png', 'p3.png', 'p4.png']);
+    expect(result.current.results.map((entry) => entry.sourceImageId)).toEqual(['p1', 'p2', 'p3']);
+    expect(result.current.qwenPendingPages).toBe(1);
+    expect(result.current.qwenSuggestedPages).toBe(0);
+    qwenMock.mockResolvedValue(generated);
+    await act(async () => { await result.current.handleRepairPage('qwen', true); });
+    expect(qwenMock.mock.calls.map((args) => args[0].name)).toEqual(['p1.png', 'p2.png', 'p3.png', 'p4.png', 'p4.png']);
+    expect(result.current.results.map((entry) => entry.sourceImageId)).toEqual(['p1', 'p2', 'p3', 'p4']);
+    expect(result.current.qwenPendingPages).toBe(0);
+  });
+
+  it('saves the current Qwen result before redo and undo, then restores the original', async () => {
+    const pages = [
+      makeLoadedImage('p1', '01.png', 'blob:orig-1'),
+      makeLoadedImage('p2', '02.png', 'blob:orig-2'),
+    ];
+    const props: DewatermarkWorkspaceProps = {
+      images: pages, initialAlignment: 'manual', outputType: 'png', outputQuality: 1,
+      processing: false, progress: 0, setProcessing: vi.fn(), setProgress: vi.fn(), setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: () => true, registerDownloads: vi.fn(), recordProcessedPages: vi.fn(),
+      triggerBlobDownload: vi.fn(),
+    };
+    const { result } = renderHook(() => useDewatermarkController(props), { wrapper });
+    const area = { x: 8, y: 16, width: 80, height: 40 };
+    const textBox = { x: 10, y: 20, width: 40, height: 12 };
+    const first = new Blob(['pass 1'], { type: 'image/png' });
+    const second = new Blob(['pass 2'], { type: 'image/png' });
+    qwenMock.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    composeBoxRepairMock.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    act(() => {
+      result.current.addBox('p1', area);
+      result.current.protection.addBox('p1', textBox);
+    });
+    await act(async () => { await result.current.handleRepairPage('qwen'); });
+    act(() => result.current.handleSaveResult());
+    expect(result.current.results[0]?.savedBase).toBe(first);
+    await act(async () => { await result.current.handleRepairPage('qwen'); });
+    expect(qwenMock).toHaveBeenLastCalledWith({ name: '01.png', blob: first }, [area], expect.any(AbortSignal), 43);
+    expect(result.current.results[0]?.blob).toBe(second);
+    expect(result.current.results[0]?.savedBase).toBe(first);
+    act(() => result.current.handleUndoRepair());
+    expect(result.current.results[0]?.blob).toBe(first);
+    expect(result.current.protection.boxesByImage.p1).toEqual([textBox]);
+    act(() => result.current.handleDiscardRepair());
+    expect(result.current.results).toEqual([]);
+    expect(result.current.activeImageUrl).toBe('blob:orig-1');
+    act(() => result.current.setActiveImageId('p2'));
+    expect(result.current.previewUrl).toBeNull();
+  });
+
+  it('keeps the last Qwen result for review when a later pass fails', async () => {
+    const page = makeLoadedImage('p1', '01.png', 'blob:orig-1');
+    const props: DewatermarkWorkspaceProps = {
+      images: [page], initialAlignment: 'manual', outputType: 'png', outputQuality: 1,
+      processing: false, progress: 0, setProcessing: vi.fn(), setProgress: vi.fn(), setStatusMessage: vi.fn(),
+      ensureVerifiedEmailOrNotify: () => true, registerDownloads: vi.fn(), recordProcessedPages: vi.fn(),
+      triggerBlobDownload: vi.fn(),
+    };
+    const { result } = renderHook(() => useDewatermarkController(props), { wrapper });
+    const area = { x: 8, y: 16, width: 80, height: 40 };
+    const first = new Blob(['pass 1'], { type: 'image/png' });
+    qwenMock.mockResolvedValueOnce(first);
+    composeBoxRepairMock.mockResolvedValueOnce(first);
+    act(() => result.current.addBox('p1', area));
+    await act(async () => { await result.current.handleRepairPage('qwen'); });
+    qwenMock.mockRejectedValueOnce(new Error('Qwen failed'));
+    await act(async () => { await result.current.handleRepairPage('qwen'); });
+    expect(result.current.reviewPending).toBe(true);
+    expect(result.current.results[0]).toMatchObject({ previousResult: true, blob: first });
+    expect(result.current.previewUrl).toBe('blob:test-1');
+    qwenMock.mockResolvedValueOnce(new Blob(['should not run'], { type: 'image/png' }));
+    await act(async () => { await result.current.handleRepairPage('qwen'); });
+    expect(qwenMock).toHaveBeenCalledTimes(2);
+    expect(result.current.results[0]?.blob).toBe(first);
+    act(() => result.current.resolvePrevious('p1', true));
+    expect(result.current.reviewPending).toBe(false);
+    expect(result.current.results[0]?.blob).toBe(first);
   });
 });

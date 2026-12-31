@@ -61,6 +61,7 @@ export default function DewatermarkEstimateClassic({
             </button>
           </div>
           <p className="text-[11px] leading-relaxed opacity-75">{t('dewatermark.samples.hint')}</p>
+          <p className="text-[11px] leading-relaxed opacity-75">{t('dewatermark.samples.selectHint')}</p>
         </div>
       )}
 

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "version": "1.9.2-beta.4",
-  "generatedAt": "2026-12-30T02:53:53.563Z",
+  "generatedAt": "2026-12-30T21:09:42.615Z",
   "theme": "noir-dark",
   "locale": "en",
   "shots": [
@@ -649,15 +649,15 @@
       "id": "mode-dewatermark-samples",
       "title": "Choose Watermark Samples",
       "category": "utilities",
-      "description": "In chapters over five pages, draw boxes or tick the thumbnails of at least two sample pages. Use all pages includes the entire chapter. Clear samples keeps existing repair boxes. Find matching areas always searches every page after estimation.",
+      "description": "In chapters over five pages, draw boxes or tick the thumbnails of at least two sample pages. Choose Samples, then Ctrl-click or use the tick to change samples, and Shift-click to select a range. Use all pages only changes samples. Clear samples keeps existing repair boxes. Find matching areas always searches every page after estimation.",
       "file": "images/mode-dewatermark-samples.png",
       "width": 333,
-      "height": 416,
+      "height": 531,
       "keywords": [
         "watermark samples",
         "use all pages",
         "clear samples",
-        "32 pages",
+        "shift select",
         "amostras",
         "todas as páginas",
         "limpar amostras"
@@ -670,10 +670,10 @@
       "id": "mode-dewatermark-qwen",
       "title": "Qwen-Image — Batch Repair and Text Protection",
       "category": "utilities",
-      "description": "In Anywhere on the page, estimate a logo before Find matching areas. Review the orange boxes. Protect text from Qwen draws green boxes that preserve original pixels. Repair with Qwen-Image edits one page. Repair marked pages with Qwen edits the remaining marked pages in sequence.",
+      "description": "In Anywhere on the page, estimate a logo before Find matching areas. Review the orange boxes. Found boxes stay suggestions until you include those pages. Only pages with boxes can join the Qwen batch; the full search does not include them automatically. Choose Qwen batch, then use the tick, Ctrl-click, or Q to include or exclude boxed pages. Protect text from Qwen draws green boxes that preserve original pixels. Repair with Qwen-Image edits one page. Repair included pages with Qwen edits the included pages in sequence.",
       "file": "images/mode-dewatermark-qwen.png",
       "width": 370,
-      "height": 343,
+      "height": 579,
       "keywords": [
         "Qwen-Image",
         "batch",
@@ -681,7 +681,8 @@
         "protect text",
         "lote",
         "proteger texto",
-        "caixas verdes"
+        "caixas verdes",
+        "include all pages with boxes"
       ],
       "relatedFiles": [
         "packages/interface/src/components/dashboard/dewatermark/DewatermarkQwenButton.tsx"
@@ -691,10 +692,10 @@
       "id": "mode-dewatermark-retry",
       "title": "Save and Redo One Page with Qwen",
       "category": "utilities",
-      "description": "Save current result keeps a working copy in the editor. Redo this page with Qwen processes its orange boxes again from that copy. Undo last pass returns to the previous result. Restore original page removes the working copy. Send to workspace or export to keep the result after leaving the editor.",
+      "description": "Redo this page with Qwen starts from the latest result even before Save current result. Save marks the current result as kept for the page. Undo last pass returns to the previous result. Restore original page removes the working copy. Send to workspace or export to keep the result after leaving the editor.",
       "file": "images/mode-dewatermark-retry.png",
       "width": 365,
-      "height": 398,
+      "height": 298,
       "keywords": [
         "Qwen",
         "save current result",

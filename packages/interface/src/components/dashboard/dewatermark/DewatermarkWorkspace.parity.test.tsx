@@ -116,8 +116,18 @@ const createController = (
     selectedSampleIds: ['page-1', 'page-2'],
     selectedSampleIdSet: new Set(['page-1', 'page-2']),
     toggleSampleId: vi.fn(),
+    selectSampleRange: vi.fn(),
     selectAllSamples: vi.fn(),
     clearSamples: vi.fn(),
+    qwenIncludedIds: ['page-1', 'page-2'],
+    qwenIncludedIdSet: new Set(['page-1', 'page-2']),
+    toggleQwenIncluded: vi.fn(),
+    selectQwenRange: vi.fn(),
+    includeAllBoxedPages: vi.fn(),
+    clearQwenIncluded: vi.fn(),
+    qwenSuggestedPages: 0,
+    stripSelection: 'samples',
+    setStripSelection: vi.fn(),
     boxesByImage: { 'page-1': [{ x: 1, y: 2, width: 30, height: 20 }] },
     totalBoxCount: 2,
     boxedPageCount: 2,
@@ -381,9 +391,29 @@ describe('DewatermarkWorkspace Classic/Noir parity', () => {
     const scope = within(view.host);
     fireEvent.click(await scope.findByRole('button', { name: 'Find matching areas' }));
     expect(controllerRef.current.handleLocateAreas).toHaveBeenCalledOnce();
-    fireEvent.click(scope.getByRole('button', { name: 'Repair marked pages with Qwen (2)' }));
+    fireEvent.click(scope.getByRole('button', { name: 'Repair included pages with Qwen (2)' }));
     expect(controllerRef.current.handleRepairPage).toHaveBeenCalledWith('qwen', true);
+    expect(scope.getByRole('button', { name: 'Include all pages with boxes' })).toBeTruthy();
+    expect(scope.getByText('Click a thumbnail to open the page. Choose Samples or Qwen batch, then Ctrl-click or the tick to change that list. Shift-click selects a range.')).toBeTruthy();
     expect(scope.getByRole('button', { name: 'Repair with Qwen-Image' })).toBeTruthy();
+    view.cleanup();
+  });
+
+  it.each(skins)('%s keeps the Qwen resume action when one included page remains', async (skin, Component) => {
+    const entry = modelStore.getState().entries[QWEN_TURBO_ID];
+    if (!entry) throw new Error('Missing Qwen registry entry');
+    modelStore.setState({ entries: { [QWEN_TURBO_ID]: { ...entry, status: 'installed' } } });
+    controllerRef.current = createController({
+      alignment: 'anywhere',
+      estimate: estimateFixture(),
+      boxedPageCount: 4,
+      qwenPendingPages: 1,
+      qwenSuggestedPages: 0,
+    });
+    const view = renderSkin(Component, 'resume-' + skin);
+    const scope = within(view.host);
+    fireEvent.click(await scope.findByRole('button', { name: 'Repair included pages with Qwen (1)' }));
+    expect(controllerRef.current.handleRepairPage).toHaveBeenCalledWith('qwen', true);
     view.cleanup();
   });
 
@@ -403,6 +433,29 @@ describe('DewatermarkWorkspace Classic/Noir parity', () => {
     expect(controllerRef.current.handleRepairPage).not.toHaveBeenCalled();
     fireEvent.click(scope.getByRole('button', { name: 'Fill anyway' }));
     expect(controllerRef.current.handleRepairPage).toHaveBeenCalledWith('cleaner');
+    view.cleanup();
+  });
+
+  it.each(skins)('%s disables repair actions until the previous result is kept or discarded', async (skin, Component) => {
+    const entry = modelStore.getState().entries[QWEN_TURBO_ID];
+    if (!entry) throw new Error('Missing Qwen registry entry');
+    modelStore.setState({ entries: { [QWEN_TURBO_ID]: { ...entry, status: 'installed' } } });
+    controllerRef.current = createController({
+      alignment: 'manual',
+      reviewPending: true,
+      qwenPendingPages: 1,
+      results: [{ ...resultEntry('page-1', 'cleaned', 0), matchScore: null, previousResult: true, repairSource: 'qwen' }],
+    });
+    const view = renderSkin(Component, 'review-repair-' + skin);
+    const toolbox = within(view.host);
+    const output = within(view.rendered.container);
+    expect(await toolbox.findByRole('button', { name: 'Redo this page with Qwen' })).toHaveProperty('disabled', true);
+    expect(toolbox.getByRole('button', { name: 'Repair included pages with Qwen (1)' })).toHaveProperty('disabled', true);
+    expect(toolbox.getByRole('button', { name: 'Fill selected areas with Cleaner' })).toHaveProperty('disabled', true);
+    expect(toolbox.getByRole('button', { name: 'Import edited page' })).toHaveProperty('disabled', true);
+    expect(output.getByRole('button', { name: 'Keep previous result' })).toHaveProperty('disabled', false);
+    fireEvent.click(output.getByRole('button', { name: 'Keep previous result' }));
+    expect(controllerRef.current.resolvePrevious).toHaveBeenCalledWith('page-1', true);
     view.cleanup();
   });
 
