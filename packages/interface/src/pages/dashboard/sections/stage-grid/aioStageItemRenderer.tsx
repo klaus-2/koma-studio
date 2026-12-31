@@ -1,4 +1,6 @@
-import type { LazyExoticComponent, ReactNode } from 'react';
+import { lazy, type LazyExoticComponent, type ReactNode } from 'react';
+import { ensureDirectPageUrl } from '../../hooks/image-collection';
+import type { AioReview } from '../../stores/ui-shell-store';
 
 import CompareReviewStageButton from './CompareReviewStageButton';
 import PageClipboardActions from './PageClipboardActions';
@@ -13,6 +15,8 @@ import type { useRegionEditorStore } from '../../stores/region-editor-store';
 import type { useManualToolsStore } from '../../stores/manual-tools-store';
 import type { DashboardStageSectionProps } from './stageSectionProps';
 
+const AioChapterPage = lazy(() => import('./AioChapterPage'));
+
 type AioPipelineState = ReturnType<typeof useAioPipelineStore.getState>;
 type RegionEditorState = ReturnType<typeof useRegionEditorStore.getState>;
 type ManualToolsState = ReturnType<typeof useManualToolsStore.getState>;
@@ -20,6 +24,7 @@ type AioImageSnapshotMeta = ReturnType<DashboardStageSectionProps['getAioImageSn
 type TextFillSwatches = ReturnType<typeof listTextFillSwatches>;
 
 export interface AioStageItemDeps {
+  review: AioReview;
   RenderTextPreview: LazyExoticComponent<
     typeof import('../../../../components/dashboard/RenderTextPreview')['default']
   >;
@@ -28,7 +33,6 @@ export interface AioStageItemDeps {
   >;
   subMode: DashboardStageSectionProps['subMode'];
   areaSelectionToolActive: boolean;
-  aioSteps: AioPipelineState['aioSteps'];
   aioAiBakedImageIds?: AioPipelineState['aioAiBakedImageIds'];
   manualImageBrushBlur: ManualToolsState['manualImageBrushBlur'];
   manualImageBrushOpacity: ManualToolsState['manualImageBrushOpacity'];
@@ -73,9 +77,9 @@ export function renderAioStageItemBody(
   {
     RenderTextPreview,
     TextDetectionPreview,
+    review,
     subMode,
     areaSelectionToolActive,
-    aioSteps,
     aioAiBakedImageIds,
     manualImageBrushBlur,
     manualImageBrushOpacity,
@@ -122,24 +126,31 @@ export function renderAioStageItemBody(
   imageStageBadgeLabel: string,
   imageHistoryHint: string | null,
 ): ReactNode {
+  const original = review.layer === 'original';
+  const translated = review.layer === 'translated';
   const imageAllowsAreaSelection =
-    subMode === 'manual' &&
+    translated && subMode === 'manual' &&
     areaSelectionToolActive &&
     (imageStageKey === 'detectText' || imageStageKey === 'render');
   const imageAllowsSegmentBrush =
     subMode === 'manual' && imageStageKey === 'segmentText';
-  const isEarlyPipelineStage =
-    imageStageKey === 'detectText' ||
-    imageStageKey === 'recognizeText' ||
-    imageStageKey === 'getTranslations' ||
-    imageStageKey === 'segmentText';
   const isAioAiBaked = Boolean(aioAiBakedImageIds?.[img.id]);
-  const shouldUseRenderPreview =
-    isAioAiBaked ||
-    imageStageKey === 'render' ||
-    (!isEarlyPipelineStage && aioSteps.render);
-
-  if (shouldUseRenderPreview) {
+  const previewSrc = original ? ensureDirectPageUrl(img) || img.thumbnailUrl : getPreviewSrc(img);
+  const regions = isAioAiBaked ? EMPTY_REGIONS : aioDetectionsByImage[img.id] ?? EMPTY_REGIONS;
+  const manual = getAioManualImageEditState(img.id);
+  const renderText = translated && imageStageKey === 'render' && !isAioAiBaked;
+  if (review.chapter) {
+    return (
+      <AioChapterPage image={img} index={index} src={previewSrc} paint={original ? null : manual.paintLayerDataUrl}
+        regions={renderText ? regions : EMPTY_REGIONS} fallbackStyle={renderDefaultStyle}
+        fontRefreshToken={renderFontRefreshToken} translationNotesEnabled={translationNotesEnabled}
+        onSelect={() => setActiveId(img.id)} />
+    );
+  }
+  const canRetouch = !original && (imageStageKey === 'render' || imageStageKey === 'cleanImage');
+  const healing = canRetouch && manualImageTool === 'healing_brush';
+  const editable = !original && (subMode === 'manual' || healing);
+  if (isAioAiBaked || canRetouch || original) {
     return (
       <div className="koma-compare-host">
         <div className="koma-compare-host__actions">
@@ -150,15 +161,12 @@ export function renderAioStageItemBody(
           key={`${img.id}-snapshot-${imageHistoryMeta.index}`}
           label={`#${index + 1} — ${img.file.name}`}
           image={img}
-          previewSrc={getPreviewSrc(img)}
+          previewSrc={previewSrc || ''}
           viewMode={viewMode}
           active={resolvedActiveId === img.id}
-          regions={
-            isAioAiBaked
-              ? EMPTY_REGIONS
-              : aioDetectionsByImage[img.id] ?? EMPTY_REGIONS
-          }
-          selectedRegionId={aioSelectedRegionByImage[img.id] ?? null}
+          regions={translated ? regions : EMPTY_REGIONS}
+          showRegionOverlays={translated && !healing}
+          selectedRegionId={translated && !healing ? aioSelectedRegionByImage[img.id] ?? null : null}
           onCardSelect={() => setActiveId(img.id)}
           onSelectRegion={(regionId) =>
             selectAioRegionForImage(img.id, regionId)
@@ -170,7 +178,7 @@ export function renderAioStageItemBody(
               selectedRegionIdOverride,
             )
           }
-          editable={subMode === 'manual'}
+          editable={editable}
           areaSelectionEnabled={imageAllowsAreaSelection}
           newRegionShapeKind={resolvedAioAreaSelectionShapeKind}
           fallbackStyle={renderDefaultStyle}
@@ -184,7 +192,7 @@ export function renderAioStageItemBody(
           onRewind={() => rewindAioPipelineForImage(img.id)}
           onForward={() => forwardAioPipelineForImage(img.id)}
           historyHint={imageHistoryHint}
-          renderStageActive={imageStageKey === 'render'}
+          renderStageActive={renderText}
           onRequestRefineRegion={() => void refineActiveTypographerShape()}
           onRequestAutoShapeRegion={applyAutoDetectedShapeToActiveRegion}
           availableTypographyPresets={typographyPresetList}
@@ -199,32 +207,23 @@ export function renderAioStageItemBody(
             }
             convertRegionShapeById(img.id, regionId, kind);
           }}
-          manualEditEnabled={subMode === 'manual'}
-          manualImageTool={manualImageTool}
+          manualEditEnabled={canRetouch && editable}
+          enableManualImageTools={canRetouch}
+          manualImageTool={canRetouch ? manualImageTool : 'none'}
           manualPaintColor={manualImagePaintColor}
           manualBrushSize={manualImageBrushSize}
           manualBrushOpacity={manualImageBrushOpacity}
           manualBrushBlur={manualImageBrushBlur}
-          manualPaintLayerDataUrl={
-            getAioManualImageEditState(img.id).paintLayerDataUrl
-          }
-          manualWandMaskDataUrl={
-            getAioManualImageEditState(img.id).wandMaskDataUrl
-          }
+          manualPaintLayerDataUrl={original ? null : manual.paintLayerDataUrl}
+          manualWandMaskDataUrl={original ? null : manual.wandMaskDataUrl}
           manualHealingPending={Boolean(aioManualHealingBusyByImage[img.id])}
           textFillSwatches={textFillSwatches}
           segmentEditEnabled={imageAllowsSegmentBrush}
           segmentEditTool={segmentEditTool}
           segmentBrushSize={segmentBrushSize}
-          segmentBrushDataUrl={
-            getAioManualImageEditState(img.id).segmentBrushDataUrl
-          }
-          onSegmentBrushChange={(nextUrl) =>
-            patchAioManualImageEditState(img.id, {
-              segmentBrushDataUrl: nextUrl,
-            })
-          }
-          inlineEditorRequestKey={inlineEditorShortcutRequestKey}
+          segmentBrushDataUrl={manual.segmentBrushDataUrl}
+          onSegmentBrushChange={(segmentBrushDataUrl) => patchAioManualImageEditState(img.id, { segmentBrushDataUrl })}
+          inlineEditorRequestKey={translated && !healing ? inlineEditorShortcutRequestKey : null}
           onManualPaintLayerChange={(nextLayer) => {
             patchAioManualImageEditState(img.id, {
               paintLayerDataUrl: nextLayer,
@@ -235,12 +234,8 @@ export function renderAioStageItemBody(
               wandMaskDataUrl: nextMask,
             });
           }}
-          onManualWandRequest={async (x, y) => {
-            await runAioMagicWandForImage(img.id, x, y);
-          }}
-          onManualHealingMaskCommit={async (maskDataUrl) => {
-            await applyAioHealingMaskForImage(img.id, maskDataUrl);
-          }}
+          onManualWandRequest={(left, top) => runAioMagicWandForImage(img.id, left, top)}
+          onManualHealingMaskCommit={(mask) => applyAioHealingMaskForImage(img.id, mask)}
           translationNotesEnabled={translationNotesEnabled}
         />
       </div>
@@ -252,7 +247,7 @@ export function renderAioStageItemBody(
       key={`${img.id}-snapshot-${imageHistoryMeta.index}`}
       label={`#${index + 1} — ${img.file.name}`}
       image={img}
-      previewSrc={getPreviewSrc(img)}
+      previewSrc={previewSrc || ''}
       viewMode={viewMode}
       active={resolvedActiveId === img.id}
       regions={aioDetectionsByImage[img.id] ?? EMPTY_REGIONS}
@@ -275,14 +270,8 @@ export function renderAioStageItemBody(
       segmentEditEnabled={imageAllowsSegmentBrush}
       segmentEditTool={segmentEditTool}
       segmentBrushSize={segmentBrushSize}
-      segmentBrushDataUrl={
-        getAioManualImageEditState(img.id).segmentBrushDataUrl
-      }
-      onSegmentBrushChange={(nextUrl) =>
-        patchAioManualImageEditState(img.id, {
-          segmentBrushDataUrl: nextUrl,
-        })
-      }
+      segmentBrushDataUrl={manual.segmentBrushDataUrl}
+      onSegmentBrushChange={(segmentBrushDataUrl) => patchAioManualImageEditState(img.id, { segmentBrushDataUrl })}
       stageBadgeKey={imageStageKey}
       stageBadgeLabel={imageStageBadgeLabel}
       canRewind={imageHistoryMeta.canRewind}

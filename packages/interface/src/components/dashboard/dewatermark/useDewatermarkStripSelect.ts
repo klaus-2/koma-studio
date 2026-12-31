@@ -6,7 +6,7 @@ export interface DewatermarkStripPage {
   id: string;
   hasBoxes: boolean;
   isSample: boolean;
-  isQwenIncluded: boolean;
+  isBatchIncluded: boolean;
 }
 
 export interface DewatermarkStripSelect {
@@ -22,8 +22,8 @@ interface UseDewatermarkStripSelectArgs {
   onSelectImage: (imageId: string) => void;
   onToggleSample: ((imageId: string) => void) | undefined;
   onSelectSampleRange: ((fromId: string, toId: string, included: boolean) => void) | undefined;
-  onToggleQwenIncluded: ((imageId: string) => void) | undefined;
-  onSelectQwenRange: ((fromId: string, toId: string, included: boolean) => void) | undefined;
+  onToggleBatchIncluded: ((imageId: string) => void) | undefined;
+  onSelectBatchRange: ((fromId: string, toId: string, included: boolean) => void) | undefined;
 }
 
 const hasBrowserModifier = (event: { ctrlKey: boolean; metaKey: boolean; altKey: boolean }): boolean =>
@@ -36,40 +36,40 @@ export function useDewatermarkStripSelect({
   onSelectImage,
   onToggleSample,
   onSelectSampleRange,
-  onToggleQwenIncluded,
-  onSelectQwenRange,
+  onToggleBatchIncluded,
+  onSelectBatchRange,
 }: UseDewatermarkStripSelectArgs): DewatermarkStripSelect {
   const sampleAnchorRef = useRef<string | null>(null);
-  const qwenAnchorRef = useRef<string | null>(null);
-  const qwenMode = stripSelection === 'qwen';
+  const batchAnchorRef = useRef<string | null>(null);
+  const batchMode = stripSelection === 'batch';
 
   const idHasBoxes = (imageId: string): boolean => (boxesByImage[imageId]?.length ?? 0) > 0;
 
   const resolveAnchor = (pageId: string): string => {
-    const stored = qwenMode ? qwenAnchorRef.current : sampleAnchorRef.current;
+    const stored = batchMode ? batchAnchorRef.current : sampleAnchorRef.current;
     if (stored === null || !pageIds.includes(stored)) return pageId;
-    if (qwenMode && !idHasBoxes(stored)) return pageId;
+    if (batchMode && !idHasBoxes(stored)) return pageId;
     return stored;
   };
 
   const armAnchor = (page: DewatermarkStripPage, list: DewatermarkStripSelection): void => {
-    if (list === 'qwen') {
+    if (list === 'batch') {
       if (!page.hasBoxes) return;
-      qwenAnchorRef.current = page.id;
+      batchAnchorRef.current = page.id;
       return;
     }
     sampleAnchorRef.current = page.id;
   };
 
-  const toggleQwen = (page: DewatermarkStripPage): void => {
-    if (!page.hasBoxes || !onToggleQwenIncluded) return;
-    onToggleQwenIncluded(page.id);
-    armAnchor(page, 'qwen');
+  const toggleBatch = (page: DewatermarkStripPage): void => {
+    if (!page.hasBoxes || !onToggleBatchIncluded) return;
+    onToggleBatchIncluded(page.id);
+    armAnchor(page, 'batch');
   };
 
   const toggleActive = (page: DewatermarkStripPage): void => {
-    if (qwenMode) {
-      toggleQwen(page);
+    if (batchMode) {
+      toggleBatch(page);
       return;
     }
     if (!onToggleSample) return;
@@ -78,11 +78,11 @@ export function useDewatermarkStripSelect({
   };
 
   const rangeActive = (page: DewatermarkStripPage): void => {
-    if (qwenMode) {
-      if (!page.hasBoxes || !onSelectQwenRange) return;
+    if (batchMode) {
+      if (!page.hasBoxes || !onSelectBatchRange) return;
       const fromId = resolveAnchor(page.id);
-      onSelectQwenRange(fromId, page.id, !page.isQwenIncluded);
-      armAnchor(page, 'qwen');
+      onSelectBatchRange(fromId, page.id, !page.isBatchIncluded);
+      armAnchor(page, 'batch');
       return;
     }
     const fromId = resolveAnchor(page.id);
@@ -93,17 +93,17 @@ export function useDewatermarkStripSelect({
 
   return {
     onPreviewClick: (event, page) => {
-      if (event.altKey && onToggleQwenIncluded) {
+      if (event.altKey && onToggleBatchIncluded) {
         event.preventDefault();
-        toggleQwen(page);
+        toggleBatch(page);
         return;
       }
-      if ((event.ctrlKey || event.metaKey) && (qwenMode ? onToggleQwenIncluded : onToggleSample)) {
+      if ((event.ctrlKey || event.metaKey) && (batchMode ? onToggleBatchIncluded : onToggleSample)) {
         event.preventDefault();
         toggleActive(page);
         return;
       }
-      if (event.shiftKey && (qwenMode ? onSelectQwenRange : onSelectSampleRange)) {
+      if (event.shiftKey && (batchMode ? onSelectBatchRange : onSelectSampleRange)) {
         event.preventDefault();
         rangeActive(page);
         return;
@@ -116,15 +116,15 @@ export function useDewatermarkStripSelect({
     },
     onPreviewKeyDown: (event, page) => {
       if (event.repeat) return;
-      if (event.key === ' ' && (qwenMode ? onToggleQwenIncluded : onToggleSample)) {
+      if (event.key === ' ' && (batchMode ? onToggleBatchIncluded : onToggleSample)) {
         event.preventDefault();
         if (event.shiftKey) rangeActive(page);
         else toggleActive(page);
         return;
       }
-      if ((event.key === 'q' || event.key === 'Q') && !hasBrowserModifier(event) && onToggleQwenIncluded) {
+      if ((event.key === 'q' || event.key === 'Q') && !hasBrowserModifier(event) && onToggleBatchIncluded) {
         event.preventDefault();
-        toggleQwen(page);
+        toggleBatch(page);
       }
     },
   };

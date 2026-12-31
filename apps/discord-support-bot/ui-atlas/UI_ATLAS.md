@@ -1,6 +1,6 @@
 # KŌMA Studio UI Visual Atlas (Discord Support Bot Knowledge Base)
 
-Generated from KŌMA Studio **v1.9.2-beta.4** (theme: `noir-dark`, locale: `en`).
+Generated from KŌMA Studio **v1.9.2-beta.5** (theme: `noir-dark`, locale: `en`).
 
 To regenerate after UI changes or when adding new screens, edit `scripts/ui-atlas/shots.mjs` and run:
 
@@ -181,6 +181,14 @@ Open Settings -> Integrations for Discord Rich Presence, webhooks, and publishin
 - **Keywords:** link pages, link page, merge pages, join pages, page link, page group, linked pages, unlink pages, aio page linking, same chapter, contiguous pages, vertical strip, vincular paginas, vincular pagina, unir paginas, juntar paginas, agrupar paginas, grupo de paginas, desvincular paginas, paginas vinculadas
 - **Related source:** `packages/interface/src/components/dashboard/noir/DashboardLeftSidebarNoir.tsx`, `packages/interface/src/components/dashboard/DashboardLeftSidebarClassic.tsx`, `packages/interface/src/pages/dashboard/lib/aio-page-links.ts`
 
+### Review translations and retouch pages (`aio-review-tools`)
+
+- **Category:** `aio`
+- **File:** `apps/discord-support-bot/ui-atlas/images/aio-review-tools.png` (834x188)
+- **Description:** Use Original, Cleaned and Translated above the AIO preview to compare layers. Inpaint brushes away leftover marks on the background. Use Ctrl+Z to undo a stroke. Text labels toggles the dark captions. Chapter preview displays pages edge to edge for review without changing exports.
+- **Keywords:** inpaint, undo, ctrl z, chapter preview, text labels, original, cleaned, retocar, desfazer, ver capítulo, rótulos, tira contínua
+- **Related source:** `packages/interface/src/pages/dashboard/sections/stage-grid/AioReviewBar.tsx`
+
 ### AIO Right Sidebar — Languages, Presets & Pipeline Stages (`aio-panel-overview`)
 
 - **Category:** `aio`
@@ -320,7 +328,7 @@ Open Settings -> Integrations for Discord Rich Presence, webhooks, and publishin
 ### Remove Watermark — Manual Selection and Repair (`mode-dewatermark-manual`)
 
 - **Category:** `utilities`
-- **File:** `apps/discord-support-bot/ui-atlas/images/mode-dewatermark-manual.png` (395x1144)
+- **File:** `apps/discord-support-bot/ui-atlas/images/mode-dewatermark-manual.png` (395x1250)
 - **Description:** Install Qwen-Image 2.1 Turbo directly in any position mode. The optional download includes sd-cli. Mark areas in orange and protect text in green before using Qwen. To repair repeated marks, estimate them, find matching areas and review the boxes before starting the batch. Cleaner fills the entire selection and can erase details.
 - **Keywords:** dewatermark, only my boxes, marca d'água, seleção manual, retocar, edited page, Qwen-Image, sd-cli, install Qwen, instalar Qwen, protect text, proteger texto, find matching areas, buscar áreas correspondentes, repair marked pages, em lote, discard repair, descartar retoque
 - **Related source:** `packages/interface/src/components/dashboard/dewatermark/DewatermarkEstimatePanel.tsx`, `packages/interface/src/components/dashboard/dewatermark/DewatermarkQwenButton.tsx`
@@ -328,23 +336,23 @@ Open Settings -> Integrations for Discord Rich Presence, webhooks, and publishin
 ### Choose Watermark Samples (`mode-dewatermark-samples`)
 
 - **Category:** `utilities`
-- **File:** `apps/discord-support-bot/ui-atlas/images/mode-dewatermark-samples.png` (333x531)
-- **Description:** In chapters over five pages, draw boxes or tick the thumbnails of at least two sample pages. Choose Samples, then Ctrl-click or use the tick to change samples, and Shift-click to select a range. Use all pages only changes samples. Clear samples keeps existing repair boxes. Find matching areas always searches every page after estimation.
+- **File:** `apps/discord-support-bot/ui-atlas/images/mode-dewatermark-samples.png` (333x489)
+- **Description:** In chapters over five pages, draw boxes or tick the thumbnails of at least two sample pages. Choose Samples, then Ctrl-click a thumbnail or Shift-click to select a range. Use all pages only changes samples. Clear samples keeps existing repair boxes. Find matching areas always searches every page after estimation.
 - **Keywords:** watermark samples, use all pages, clear samples, shift select, amostras, todas as páginas, limpar amostras
 - **Related source:** `packages/interface/src/components/dashboard/dewatermark/dewatermarkSamples.ts`
 
 ### Qwen-Image — Batch Repair and Text Protection (`mode-dewatermark-qwen`)
 
 - **Category:** `utilities`
-- **File:** `apps/discord-support-bot/ui-atlas/images/mode-dewatermark-qwen.png` (370x579)
-- **Description:** In Anywhere on the page, estimate a logo before Find matching areas. Review the orange boxes. Found boxes stay suggestions until you include those pages. Only pages with boxes can join the Qwen batch; the full search does not include them automatically. Choose Qwen batch, then use the tick, Ctrl-click, or Q to include or exclude boxed pages. Protect text from Qwen draws green boxes that preserve original pixels. Repair with Qwen-Image edits one page. Repair included pages with Qwen edits the included pages in sequence.
+- **File:** `apps/discord-support-bot/ui-atlas/images/mode-dewatermark-qwen.png` (370x496)
+- **Description:** Estimate a logo, then use Find matching areas to suggest boxes throughout the chapter. Select Cleaner or Qwen-Image under Repair model. In Repair batch, tick pages or turn on Include all pages with boxes. The count on the batch button shows the remaining pages. Protect text keeps pixels inside green boxes. Redo this page uses the selected model.
 - **Keywords:** Qwen-Image, batch, anywhere on the page, protect text, lote, proteger texto, caixas verdes, include all pages with boxes
 - **Related source:** `packages/interface/src/components/dashboard/dewatermark/DewatermarkQwenButton.tsx`
 
 ### Save and Redo One Page with Qwen (`mode-dewatermark-retry`)
 
 - **Category:** `utilities`
-- **File:** `apps/discord-support-bot/ui-atlas/images/mode-dewatermark-retry.png` (365x298)
+- **File:** `apps/discord-support-bot/ui-atlas/images/mode-dewatermark-retry.png` (365x424)
 - **Description:** Redo this page with Qwen starts from the latest result even before Save current result. Save marks the current result as kept for the page. Undo last pass returns to the previous result. Restore original page removes the working copy. Send to workspace or export to keep the result after leaving the editor.
 - **Keywords:** Qwen, save current result, redo this page, undo last pass, second pass, salvar resultado, refazer página, segundo passe, desfazer
 - **Related source:** `packages/interface/src/components/dashboard/dewatermark/DewatermarkEstimatePanel.tsx`

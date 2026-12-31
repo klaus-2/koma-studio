@@ -41,3 +41,12 @@ export const idsWithBoxes = (
   imageIds: readonly string[],
   boxesByImage: Readonly<Record<string, readonly DewatermarkRoi[] | undefined>>,
 ): string[] => imageIds.filter((imageId) => (boxesByImage[imageId]?.length ?? 0) > 0);
+
+
+export function isLargeFill(
+  page: { width: number; height: number },
+  boxes: readonly DewatermarkRoi[] = [],
+): boolean {
+  const area = boxes.reduce((total, box) => total + box.width * box.height, 0);
+  return area >= Math.min(page.width * page.height * 0.1, 32_768);
+}

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "1.9.2-beta.4",
-  "generatedAt": "2026-12-30T21:09:42.615Z",
+  "version": "1.9.2-beta.5",
+  "generatedAt": "2026-12-31T13:46:19.016Z",
   "theme": "noir-dark",
   "locale": "en",
   "shots": [
@@ -210,6 +210,32 @@
         "packages/interface/src/components/dashboard/noir/DashboardLeftSidebarNoir.tsx",
         "packages/interface/src/components/dashboard/DashboardLeftSidebarClassic.tsx",
         "packages/interface/src/pages/dashboard/lib/aio-page-links.ts"
+      ]
+    },
+    {
+      "id": "aio-review-tools",
+      "title": "Review translations and retouch pages",
+      "category": "aio",
+      "description": "Use Original, Cleaned and Translated above the AIO preview to compare layers. Inpaint brushes away leftover marks on the background. Use Ctrl+Z to undo a stroke. Text labels toggles the dark captions. Chapter preview displays pages edge to edge for review without changing exports.",
+      "file": "images/aio-review-tools.png",
+      "width": 834,
+      "height": 188,
+      "keywords": [
+        "inpaint",
+        "undo",
+        "ctrl z",
+        "chapter preview",
+        "text labels",
+        "original",
+        "cleaned",
+        "retocar",
+        "desfazer",
+        "ver capítulo",
+        "rótulos",
+        "tira contínua"
+      ],
+      "relatedFiles": [
+        "packages/interface/src/pages/dashboard/sections/stage-grid/AioReviewBar.tsx"
       ]
     },
     {
@@ -619,7 +645,7 @@
       "description": "Install Qwen-Image 2.1 Turbo directly in any position mode. The optional download includes sd-cli. Mark areas in orange and protect text in green before using Qwen. To repair repeated marks, estimate them, find matching areas and review the boxes before starting the batch. Cleaner fills the entire selection and can erase details.",
       "file": "images/mode-dewatermark-manual.png",
       "width": 395,
-      "height": 1144,
+      "height": 1250,
       "keywords": [
         "dewatermark",
         "only my boxes",
@@ -649,10 +675,10 @@
       "id": "mode-dewatermark-samples",
       "title": "Choose Watermark Samples",
       "category": "utilities",
-      "description": "In chapters over five pages, draw boxes or tick the thumbnails of at least two sample pages. Choose Samples, then Ctrl-click or use the tick to change samples, and Shift-click to select a range. Use all pages only changes samples. Clear samples keeps existing repair boxes. Find matching areas always searches every page after estimation.",
+      "description": "In chapters over five pages, draw boxes or tick the thumbnails of at least two sample pages. Choose Samples, then Ctrl-click a thumbnail or Shift-click to select a range. Use all pages only changes samples. Clear samples keeps existing repair boxes. Find matching areas always searches every page after estimation.",
       "file": "images/mode-dewatermark-samples.png",
       "width": 333,
-      "height": 531,
+      "height": 489,
       "keywords": [
         "watermark samples",
         "use all pages",
@@ -670,10 +696,10 @@
       "id": "mode-dewatermark-qwen",
       "title": "Qwen-Image — Batch Repair and Text Protection",
       "category": "utilities",
-      "description": "In Anywhere on the page, estimate a logo before Find matching areas. Review the orange boxes. Found boxes stay suggestions until you include those pages. Only pages with boxes can join the Qwen batch; the full search does not include them automatically. Choose Qwen batch, then use the tick, Ctrl-click, or Q to include or exclude boxed pages. Protect text from Qwen draws green boxes that preserve original pixels. Repair with Qwen-Image edits one page. Repair included pages with Qwen edits the included pages in sequence.",
+      "description": "Estimate a logo, then use Find matching areas to suggest boxes throughout the chapter. Select Cleaner or Qwen-Image under Repair model. In Repair batch, tick pages or turn on Include all pages with boxes. The count on the batch button shows the remaining pages. Protect text keeps pixels inside green boxes. Redo this page uses the selected model.",
       "file": "images/mode-dewatermark-qwen.png",
       "width": 370,
-      "height": 579,
+      "height": 496,
       "keywords": [
         "Qwen-Image",
         "batch",
@@ -695,7 +721,7 @@
       "description": "Redo this page with Qwen starts from the latest result even before Save current result. Save marks the current result as kept for the page. Undo last pass returns to the previous result. Restore original page removes the working copy. Send to workspace or export to keep the result after leaving the editor.",
       "file": "images/mode-dewatermark-retry.png",
       "width": 365,
-      "height": 298,
+      "height": 424,
       "keywords": [
         "Qwen",
         "save current result",

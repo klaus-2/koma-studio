@@ -53,10 +53,10 @@ function DewatermarkStripTarget({
       </button>
       <button
         type="button"
-        className={buttonCls(stripSelection === 'qwen')}
-        aria-pressed={stripSelection === 'qwen'}
+        className={buttonCls(stripSelection === 'batch')}
+        aria-pressed={stripSelection === 'batch'}
         disabled={locked}
-        onClick={() => onChange('qwen')}
+        onClick={() => onChange('batch')}
       >
         {t('dewatermark.strip.qwen')}
       </button>
@@ -155,7 +155,7 @@ export default function DewatermarkCanvasStage({
             images={images}
             activeImageId={controller.activeImage.id}
             selectedSampleIdSet={controller.selectedSampleIdSet}
-            qwenIncludedIdSet={controller.qwenIncludedIdSet}
+            batchIncludedIdSet={controller.batchIncludedIdSet}
             boxesByImage={controller.boxesByImage}
             statusByImageId={controller.statusByImageId}
             skippedSampleIds={controller.skippedSampleIds}
@@ -163,8 +163,8 @@ export default function DewatermarkCanvasStage({
             onSelectImage={controller.setActiveImageId}
             onToggleSample={locked || controller.alignment === 'manual' ? undefined : controller.toggleSampleId}
             onSelectSampleRange={locked || controller.alignment === 'manual' ? undefined : controller.selectSampleRange}
-            onToggleQwenIncluded={locked ? undefined : controller.toggleQwenIncluded}
-            onSelectQwenRange={locked ? undefined : controller.selectQwenRange}
+            onToggleBatchIncluded={locked ? undefined : controller.toggleBatchIncluded}
+            onSelectBatchRange={locked ? undefined : controller.selectBatchRange}
             variant={variant}
           />
         </>

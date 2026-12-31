@@ -14,7 +14,7 @@ interface DewatermarkThumbStripProps {
   images: WatermarkLoadedImage[];
   activeImageId: string;
   selectedSampleIdSet: ReadonlySet<string>;
-  qwenIncludedIdSet: ReadonlySet<string>;
+  batchIncludedIdSet: ReadonlySet<string>;
   boxesByImage: Readonly<Record<string, readonly DewatermarkRoi[]>>;
   statusByImageId: Readonly<Record<string, DewatermarkPageStatus>>;
   skippedSampleIds: readonly string[];
@@ -22,8 +22,8 @@ interface DewatermarkThumbStripProps {
   onSelectImage: (imageId: string) => void;
   onToggleSample: ((imageId: string) => void) | undefined;
   onSelectSampleRange: ((fromId: string, toId: string, included: boolean) => void) | undefined;
-  onToggleQwenIncluded: ((imageId: string) => void) | undefined;
-  onSelectQwenRange: ((fromId: string, toId: string, included: boolean) => void) | undefined;
+  onToggleBatchIncluded: ((imageId: string) => void) | undefined;
+  onSelectBatchRange: ((fromId: string, toId: string, included: boolean) => void) | undefined;
   variant: 'classic' | 'noir';
 }
 
@@ -33,10 +33,10 @@ interface ThumbItemProps {
   isActive: boolean;
   isSkippedSample: boolean;
   selectedSampleIdSet: ReadonlySet<string>;
-  qwenIncludedIdSet: ReadonlySet<string>;
+  batchIncludedIdSet: ReadonlySet<string>;
   boxesByImage: Readonly<Record<string, readonly DewatermarkRoi[]>>;
   statusByImageId: Readonly<Record<string, DewatermarkPageStatus>>;
-  tickMode: 'hidden' | 'samples' | 'qwen';
+  tickMode: 'hidden' | 'samples' | 'batch';
   select: DewatermarkStripSelect;
   variant: 'classic' | 'noir';
 }
@@ -127,20 +127,20 @@ function DewatermarkThumbTick({
   isNoir,
 }: {
   page: DewatermarkStripPage;
-  tickMode: 'samples' | 'qwen';
+  tickMode: 'samples' | 'batch';
   select: DewatermarkStripSelect;
   isNoir: boolean;
 }) {
   const { t } = useI18n();
-  const qwenMode = tickMode === 'qwen';
-  const tickIncluded = qwenMode ? page.isQwenIncluded : page.isSample;
-  const tickEnabled = qwenMode ? page.hasBoxes : true;
-  const toggleLabel = t(qwenMode ? 'dewatermark.qwen.togglePage' : 'dewatermark.samples.togglePage');
+  const batchMode = tickMode === 'batch';
+  const tickIncluded = batchMode ? page.isBatchIncluded : page.isSample;
+  const tickEnabled = batchMode ? page.hasBoxes : true;
+  const toggleLabel = t(batchMode ? 'dewatermark.qwen.togglePage' : 'dewatermark.samples.togglePage');
   const sampleBtnCls = isNoir
     ? `inline-flex h-6 min-w-6 items-center justify-center border text-[9px] ${
-        tickIncluded ? (qwenMode ? 'border-mint bg-mint/20 text-mint' : 'border-azure bg-azure/20 text-azure') : 'border-paper/20 text-paper/35'
+        tickIncluded ? (batchMode ? 'border-mint bg-mint/20 text-mint' : 'border-azure bg-azure/20 text-azure') : 'border-paper/20 text-paper/35'
       }`
-    : `koma-dw-thumb__sample${tickIncluded ? (qwenMode ? ' koma-dw-thumb__sample--qwen' : ' koma-dw-thumb__sample--on') : ''}`;
+    : `koma-dw-thumb__sample${tickIncluded ? (batchMode ? ' koma-dw-thumb__sample--qwen' : ' koma-dw-thumb__sample--on') : ''}`;
 
   return (
     <button
@@ -176,7 +176,7 @@ function DewatermarkThumbItem({
   isActive,
   isSkippedSample,
   selectedSampleIdSet,
-  qwenIncludedIdSet,
+  batchIncludedIdSet,
   boxesByImage,
   statusByImageId,
   tickMode,
@@ -185,20 +185,20 @@ function DewatermarkThumbItem({
 }: ThumbItemProps) {
   const isNoir = variant === 'noir';
   const isSample = selectedSampleIdSet.has(item.id);
-  const isQwenIncluded = qwenIncludedIdSet.has(item.id);
+  const isBatchIncluded = batchIncludedIdSet.has(item.id);
   const boxCount = boxesByImage[item.id]?.length ?? 0;
   const hasBoxes = boxCount > 0;
-  const isSuggested = hasBoxes && !isQwenIncluded;
+  const isSuggested = hasBoxes && !isBatchIncluded;
   const status = statusByImageId[item.id];
-  const page = { id: item.id, hasBoxes, isSample, isQwenIncluded };
+  const page = { id: item.id, hasBoxes, isSample, isBatchIncluded };
   const thumbSrc = item.thumbnailUrl || item.url;
   const cardCls = isNoir
     ? `panel-cut-sm relative flex w-[4.5rem] shrink-0 flex-col gap-1 border p-1 ${
-        isActive ? 'border-crimson bg-crimson/10' : isQwenIncluded ? 'border-mint/50 bg-ink/60' : 'border-paper/12 bg-ink/60'
+        isActive ? 'border-crimson bg-crimson/10' : isBatchIncluded ? 'border-mint/50 bg-ink/60' : 'border-paper/12 bg-ink/60'
       }`
     : cn('koma-dw-thumb', {
         'koma-dw-thumb--active': isActive,
-        'koma-dw-thumb--qwen': isQwenIncluded,
+        'koma-dw-thumb--qwen': isBatchIncluded,
         'koma-dw-thumb--suggested': isSuggested,
       });
   const styles = THUMB_STYLES[variant];
@@ -240,7 +240,7 @@ export default function DewatermarkThumbStrip({
   images,
   activeImageId,
   selectedSampleIdSet,
-  qwenIncludedIdSet,
+  batchIncludedIdSet,
   boxesByImage,
   statusByImageId,
   skippedSampleIds,
@@ -248,8 +248,8 @@ export default function DewatermarkThumbStrip({
   onSelectImage,
   onToggleSample,
   onSelectSampleRange,
-  onToggleQwenIncluded,
-  onSelectQwenRange,
+  onToggleBatchIncluded,
+  onSelectBatchRange,
   variant,
 }: DewatermarkThumbStripProps) {
   const isNoir = variant === 'noir';
@@ -261,11 +261,11 @@ export default function DewatermarkThumbStrip({
     onSelectImage,
     onToggleSample,
     onSelectSampleRange,
-    onToggleQwenIncluded,
-    onSelectQwenRange,
+    onToggleBatchIncluded,
+    onSelectBatchRange,
   });
-  const tickMode = stripSelection === 'qwen'
-    ? (onToggleQwenIncluded ? 'qwen' : 'hidden')
+  const tickMode = stripSelection === 'batch'
+    ? (onToggleBatchIncluded ? 'batch' : 'hidden')
     : (onToggleSample ? 'samples' : 'hidden');
 
   return (
@@ -278,7 +278,7 @@ export default function DewatermarkThumbStrip({
           isActive={item.id === activeImageId}
           isSkippedSample={skippedSampleIdSet.has(item.id)}
           selectedSampleIdSet={selectedSampleIdSet}
-          qwenIncludedIdSet={qwenIncludedIdSet}
+          batchIncludedIdSet={batchIncludedIdSet}
           boxesByImage={boxesByImage}
           statusByImageId={statusByImageId}
           tickMode={tickMode}

@@ -19,6 +19,7 @@ import {
   dataUrlToBlob,
   loadImageFromSource,
 } from '../../../utils/dashboard.utils';
+import { QWEN_CLEAN_TIMEOUT_MS, QWEN_TURBO_ID } from '../../../utils/imageEditLocalModels';
 import { fetchWithTimeoutAndRetry } from '../../../utils/http';
 import { parseApiError } from '../helpers';
 import { ensureDirectPageUrl } from './image-collection';
@@ -28,6 +29,7 @@ import { useImageCollectionStore } from '../stores/image-collection-store';
 import { useManualToolsStore } from '../stores/manual-tools-store';
 import { useStatusStore } from '../stores/status-store';
 import { useUiShellStore } from '../stores/ui-shell-store';
+import { useWorkspacePersistenceStore } from '../stores/workspace-persistence-store';
 
 interface UseAioManualEditsArgs {
   /* Cross-domain value (export-download T10) */
@@ -62,6 +64,8 @@ export function useAioManualEdits({
 
   const patchAioManualImageEditState = useCallback(
     (imageId: string, patch: Partial<AioManualImageEditState>) => {
+      const checkpoint = useWorkspacePersistenceStore.getState().checkpointAioEdit;
+      checkpoint?.();
       setAioManualImageEditsByImage((prev) => {
         const current = prev[imageId] ?? EMPTY_AIO_MANUAL_EDIT_STATE;
         const nextValue: AioManualImageEditState = {
@@ -104,6 +108,7 @@ export function useAioManualEdits({
         releaseReplaced();
         return { ...prev, [imageId]: nextValue };
       });
+      checkpoint?.();
     },
     [setAioManualImageEditsByImage],
   );
@@ -153,7 +158,7 @@ export function useAioManualEdits({
       }
       return canvas;
     },
-    [getAioDownloadItemForImage, getAioManualImageEditState],
+    [getAioDownloadItemForImage, getAioManualImageEditState, t],
   );
 
   const clearAioManualPaintForImage = useCallback(
@@ -288,18 +293,21 @@ export function useAioWandHealing({
       patchAioManualImageEditState,
       resolveAioEditableBaseSourceForImage,
       setTonedStatus,
+      t,
     ],
   );
 
   const applyAioHealingMaskForImage = useCallback(
     async (imageId: string, maskDataUrl: string) => {
       const imgData = images.find((item) => item.id === imageId);
-      if (!imgData) return;
+      if (!imgData || useManualToolsStore.getState().aioManualHealingBusyByImage[imageId]) return;
+      const originalBase = resolveAioEditableBaseSourceForImage(imgData);
+      const restoreToken = useWorkspacePersistenceStore.getState().workspaceRestoreToken;
       setAioManualHealingBusyByImage((prev) => ({ ...prev, [imageId]: true }));
       try {
         const sourceCanvas = await composeAioEditableCanvas(
           imgData,
-          resolveAioEditableBaseSourceForImage(imgData),
+          originalBase,
           { includePaintLayer: false },
         );
         const sourceBlob = await canvasToBlob(sourceCanvas, 'image/png', 1);
@@ -329,7 +337,7 @@ export function useAioWandHealing({
         const response = await fetchWithTimeoutAndRetry(
           `${localApiUrl}/inpaint-mask`,
           { method: 'POST', body: formData },
-          { timeoutMs: 180_000, retryCount: 0 },
+          { timeoutMs: aioStageSelection.cleanImage === QWEN_TURBO_ID ? QWEN_CLEAN_TIMEOUT_MS : 180_000, retryCount: 0 },
         );
         if (!response.ok) {
           const apiMessage = await parseApiError(response);
@@ -339,14 +347,15 @@ export function useAioWandHealing({
         if (!outputBlob.type.startsWith('image/')) {
           throw new Error(t('dashboard.status.healingInvalidResponse'));
         }
+        const current = useImageCollectionStore.getState().images.find((page) => page.id === imageId);
+        if (!current || current.file !== imgData.file || restoreToken !== useWorkspacePersistenceStore.getState().workspaceRestoreToken ||
+          originalBase !== resolveAioEditableBaseSourceForImage(current)) return;
         const nextBaseDataUrl = registerManagedBlobUrl(outputBlob);
         patchAioManualImageEditState(imageId, {
           baseImageDataUrl: nextBaseDataUrl,
           wandMaskDataUrl: null,
         });
-        setTonedStatus(`Healing aplicado em "${imgData.file.name}".`,
-          'success',
-        );
+        setTonedStatus(t('aio.review.repaired', { name: imgData.file.name }), 'success');
       } catch (error) {
         if (
           error instanceof TypeError &&
@@ -382,11 +391,11 @@ export function useAioWandHealing({
       localApiUrl,
       composeAioEditableCanvas,
       images,
-      parseApiError,
       patchAioManualImageEditState,
       resolveAioEditableBaseSourceForImage,
       setAioManualHealingBusyByImage,
       setTonedStatus,
+      t,
     ],
   );
 
@@ -413,6 +422,7 @@ export function useAioWandHealing({
     getCleanerManualImageEditState,
     mode,
     setTonedStatus,
+    t,
   ]);
 
   return {
@@ -462,17 +472,10 @@ export function useManualToolToggles({
       isCleanerToolMode,
     ],
   );
-  const activeStageAllowsManualImageTools = useMemo(
-    () =>
-      (isAioManualMode && activeAioStageKey === 'render') ||
-      (isCleanerToolMode && Boolean(resolvedActiveId)),
-    [
-      activeAioStageKey,
-      isAioManualMode,
-      isCleanerToolMode,
-      resolvedActiveId,
-    ],
-  );
+  const review = useUiShellStore((state) => state.aioReview);
+  const activeStageAllowsManualImageTools = (mode === 'aio' && !review.chapter && review.layer !== 'original' &&
+    (activeAioStageKey === 'render' || activeAioStageKey === 'cleanImage')) ||
+    (isCleanerToolMode && Boolean(resolvedActiveId));
   const setSegmentEditTool = useManualToolsStore((s) => s.setSegmentEditTool);
   const setManualImageTool = useManualToolsStore((s) => s.setManualImageTool);
   const setManualToolsConfigOpen = useManualToolsStore(

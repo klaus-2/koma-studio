@@ -455,14 +455,15 @@ async function showWatermarkSamples(ctx) {
   await switchMainMode(ctx, "aio");
   const { page } = ctx;
   await page.getByRole("button", { name: "Select areas manually" }).click();
-  await page.locator("#koma-watermark-toolbox-host select").selectOption("anywhere");
+  await page.getByLabel("Watermark position").selectOption("anywhere");
 }
 
 async function showQwenTools(ctx) {
   await showWatermarkSamples(ctx);
   const { page } = ctx;
+  await page.getByLabel("Repair model").selectOption("qwen");
   const install = page.getByRole("button", { name: /Install Qwen-Image/ });
-  const protect = page.getByRole("button", { name: "Protect text from Qwen" });
+  const protect = page.getByRole("button", { name: "Protect text" });
   await install.or(protect).first().waitFor();
   if (await install.isVisible()) {
     await install.click();
@@ -770,6 +771,24 @@ export const UI_SHOTS = [
       padding: { top: 42, right: 14, bottom: 78, left: 14 },
       highlight: '[data-tour="dashboard-sidebar"] li button[data-aio-link]',
       highlightFirst: true,
+    },
+  },
+  {
+    id: "aio-review-tools",
+    title: "Review translations and retouch pages",
+    category: "aio",
+    description: "Use Original, Cleaned and Translated above the AIO preview to compare layers. Inpaint brushes away leftover marks on the background. Use Ctrl+Z to undo a stroke. Text labels toggles the dark captions. Chapter preview displays pages edge to edge for review without changing exports.",
+    keywords: ["inpaint", "undo", "ctrl z", "chapter preview", "text labels", "original", "cleaned", "retocar", "desfazer", "ver capítulo", "rótulos", "tira contínua"],
+    relatedFiles: ["packages/interface/src/pages/dashboard/sections/stage-grid/AioReviewBar.tsx"],
+    needsSamplePages: true,
+    setup: async (ctx) => {
+      await switchMainMode(ctx, "aio");
+      await ctx.page.locator('[data-tour="aio-review-tools"]').waitFor();
+    },
+    crop: {
+      selector: '[data-tour="aio-review-tools"]',
+      highlight: '[data-tour="aio-review-tools"]',
+      padding: { top: 30, right: 20, bottom: 80, left: 20 },
     },
   },
   {
@@ -1351,14 +1370,14 @@ export const UI_SHOTS = [
     setup: async (ctx) => {
       await switchMainMode(ctx, "aio");
       await ctx.page.getByRole("button", { name: "Select areas manually" }).click();
-      const choice = ctx.page.locator("#koma-watermark-toolbox-host select");
+      const choice = ctx.page.getByLabel("Watermark position");
       await choice.selectOption("manual");
-      await ctx.page.getByRole("button", { name: /Install Qwen-Image/ }).waitFor();
+      await ctx.page.getByLabel("Repair model").selectOption("cleaner");
       await ctx.page.getByRole("button", { name: "Import edited page" }).scrollIntoViewIfNeeded();
     },
     crop: {
       selector: "#koma-watermark-toolbox-host",
-      highlight: '[data-tour="dewatermark-qwen"]',
+      highlight: '[data-tour="dewatermark-repair"]',
       padding: { top: 48, right: 0, bottom: 0, left: 32 },
     },
   },
@@ -1366,7 +1385,7 @@ export const UI_SHOTS = [
     id: "mode-dewatermark-samples",
     title: "Choose Watermark Samples",
     category: "utilities",
-    description: "In chapters over five pages, draw boxes or tick the thumbnails of at least two sample pages. Choose Samples, then Ctrl-click or use the tick to change samples, and Shift-click to select a range. Use all pages only changes samples. Clear samples keeps existing repair boxes. Find matching areas always searches every page after estimation.",
+    description: "In chapters over five pages, draw boxes or tick the thumbnails of at least two sample pages. Choose Samples, then Ctrl-click a thumbnail or Shift-click to select a range. Use all pages only changes samples. Clear samples keeps existing repair boxes. Find matching areas always searches every page after estimation.",
     keywords: ["watermark samples", "use all pages", "clear samples", "shift select", "amostras", "todas as páginas", "limpar amostras"],
     relatedFiles: ["packages/interface/src/components/dashboard/dewatermark/dewatermarkSamples.ts"],
     needsSamplePages: true,
@@ -1382,13 +1401,13 @@ export const UI_SHOTS = [
     title: "Qwen-Image — Batch Repair and Text Protection",
     category: "utilities",
     description:
-      "In Anywhere on the page, estimate a logo before Find matching areas. Review the orange boxes. Found boxes stay suggestions until you include those pages. Only pages with boxes can join the Qwen batch; the full search does not include them automatically. Choose Qwen batch, then use the tick, Ctrl-click, or Q to include or exclude boxed pages. Protect text from Qwen draws green boxes that preserve original pixels. Repair with Qwen-Image edits one page. Repair included pages with Qwen edits the included pages in sequence.",
+      "Estimate a logo, then use Find matching areas to suggest boxes throughout the chapter. Select Cleaner or Qwen-Image under Repair model. In Repair batch, tick pages or turn on Include all pages with boxes. The count on the batch button shows the remaining pages. Protect text keeps pixels inside green boxes. Redo this page uses the selected model.",
     keywords: ["Qwen-Image", "batch", "anywhere on the page", "protect text", "lote", "proteger texto", "caixas verdes", "include all pages with boxes"],
     relatedFiles: ["packages/interface/src/components/dashboard/dewatermark/DewatermarkQwenButton.tsx"],
     needsSamplePages: true,
     setup: async (ctx) => {
       await showQwenTools(ctx);
-      await ctx.page.getByRole("button", { name: /Repair included pages with Qwen/ }).scrollIntoViewIfNeeded();
+      await ctx.page.getByRole("button", { name: /Repair pending pages with Qwen/ }).scrollIntoViewIfNeeded();
     },
     crop: {
       selector: '[data-tour="dewatermark-qwen"]',

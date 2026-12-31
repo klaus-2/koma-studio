@@ -101,6 +101,7 @@ export function areRenderTextPreviewPropsEqual(
     prev.viewMode === next.viewMode &&
     prev.renderStageActive === next.renderStageActive &&
     prev.manualEditEnabled === next.manualEditEnabled &&
+    prev.enableManualImageTools === next.enableManualImageTools &&
     prev.manualImageTool === next.manualImageTool &&
     prev.manualPaintColor === next.manualPaintColor &&
     prev.manualBrushSize === next.manualBrushSize &&

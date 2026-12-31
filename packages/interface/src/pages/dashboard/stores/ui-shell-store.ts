@@ -18,7 +18,17 @@ import type {
 
 export type WatermarkSubMode = 'apply' | 'remove';
 
+export interface AioReview {
+  layer: 'original' | 'cleaned' | 'translated';
+  labels: boolean;
+  chapter: boolean;
+}
+
+const defaultReview: AioReview = { layer: 'translated', labels: false, chapter: false };
+
 interface UiShellStore {
+  aioReview: AioReview;
+  setAioReview: (patch: Partial<AioReview>) => void;
   mode: ToolMode;
   subMode: SubMode;
 
@@ -108,11 +118,13 @@ export const useUiShellStore = create<UiShellStore>()(
       emptyPreviewTipIndex: 0,
       inlineEditorShortcutRequestKey: null,
       holdOriginalActive: false,
+      aioReview: defaultReview,
+      setAioReview: (patch) => set((state) => ({ aioReview: { ...state.aioReview, ...patch } })),
 
       setMode: (mode) => set((state) =>
         state.mode === 'watermark' && mode !== 'watermark'
           ? { mode, dewatermarkReturnMode: null }
-          : { mode },
+          : { mode, aioReview: mode === 'aio' ? state.aioReview : defaultReview },
       ),
       setSubMode: (subMode) => set({ subMode }),
       setWatermarkSubMode: (watermarkSubMode) => set({ watermarkSubMode }),

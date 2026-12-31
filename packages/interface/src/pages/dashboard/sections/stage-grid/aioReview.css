@@ -1,0 +1,117 @@
+.koma-stage[data-aio-labels="false"] :is(.koma-render-box__meta, [data-render-label]) {
+  display: none;
+}
+
+.koma-aio-review {
+  --review-accent: #a78bfa;
+  --review-bg: #101223;
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto 16px;
+  padding: 4px;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: 12px;
+  background: var(--review-bg);
+  color: #d5d8ef;
+  box-shadow: 0 4px 15px #07081526;
+  font-size: 12px;
+  line-height: 1.3;
+  accent-color: var(--review-accent);
+}
+
+[data-theme="light"] .koma-aio-review {
+  --review-accent: #6d28d9;
+  --review-bg: #fff;
+  color: #344056;
+}
+
+.koma-aio-review.koma-aio-review--noir {
+  --review-accent: var(--color-crimson, #ff335b);
+  --review-bg: var(--color-ink, #101016);
+  border-radius: 2px;
+  color: var(--color-paper, #f3eee8);
+  font: 600 11px/1.4 var(--font-mono, monospace);
+}
+
+.koma-aio-review button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 4px 7px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  cursor: pointer;
+  color: inherit;
+  background: transparent;
+}
+
+.koma-aio-review--noir button { border-radius: 1px; }
+.koma-aio-review button:disabled { opacity: 0.4; cursor: default; }
+.koma-aio-review button:enabled:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+.koma-aio-review button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--review-accent) 16%, transparent);
+  color: var(--review-accent);
+  border-color: color-mix(in srgb, var(--review-accent) 55%, transparent);
+}
+
+.koma-aio-review__divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: currentColor;
+  opacity: 0.2;
+}
+
+.koma-stage__grid.koma-aio-chapter {
+  display: block;
+  width: 100%;
+  line-height: 0;
+}
+
+.koma-aio-chapter .koma-aio-leaf {
+  position: relative;
+  margin: 0 auto;
+  left: 15px;
+  flex: none;
+}
+
+.koma-aio-leaf > button {
+  position: absolute;
+  right: 100%;
+  top: 0;
+  max-height: 100%;
+  width: 30px;
+  padding: 7px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  writing-mode: vertical-rl;
+  font: 500 11px/1.5 var(--font-mono, monospace);
+  color: inherit;
+  opacity: 0.72;
+  cursor: pointer;
+}
+
+.koma-aio-leaf__frame { position: relative; width: 100%; overflow: hidden; }
+.koma-aio-leaf__layers { position: absolute; top: 50%; left: 50%; }
+.koma-aio-leaf__layers > :is(img, canvas) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  display: block;
+  pointer-events: none;
+}

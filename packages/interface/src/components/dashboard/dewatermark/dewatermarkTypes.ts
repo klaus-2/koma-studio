@@ -24,7 +24,8 @@ export const DEFAULT_MIN_MATCH_SCORE = 0.18;
 
 export type DewatermarkCompareMode = 'split' | 'preview' | 'original';
 
-export type DewatermarkStripSelection = 'samples' | 'qwen';
+export type DewatermarkStripSelection = 'samples' | 'batch';
+export type RepairModel = 'cleaner' | 'qwen';
 
 export interface DewatermarkSampleBox extends DewatermarkRoi {
   pageIndex: number;
@@ -144,13 +145,15 @@ export interface DewatermarkController {
   selectSampleRange: (fromId: string, toId: string, included: boolean) => void;
   selectAllSamples: () => void;
   clearSamples: () => void;
-  qwenIncludedIds: string[];
-  qwenIncludedIdSet: ReadonlySet<string>;
-  toggleQwenIncluded: (imageId: string) => void;
-  selectQwenRange: (fromId: string, toId: string, included: boolean) => void;
-  includeAllBoxedPages: () => void;
-  clearQwenIncluded: () => void;
-  qwenSuggestedPages: number;
+  batchIncludedIds: string[];
+  batchIncludedIdSet: ReadonlySet<string>;
+  toggleBatchIncluded: (imageId: string) => void;
+  selectBatchRange: (fromId: string, toId: string, included: boolean) => void;
+  allBoxed: boolean;
+  largeCleanerBatch: boolean;
+  toggleAllBoxedPages: () => void;
+  clearBatchIncluded: () => void;
+  batchSuggestedPages: number;
   stripSelection: DewatermarkStripSelection;
   setStripSelection: (selection: DewatermarkStripSelection) => void;
 
@@ -201,9 +204,9 @@ export interface DewatermarkController {
   errorMessage: string | null;
 
   handleEstimate: () => Promise<void>;
-  handleRepairPage: (edit: File | 'cleaner' | 'qwen', batch?: boolean) => Promise<void>;
+  handleRepairPage: (edit: File | RepairModel, batch?: boolean) => Promise<void>;
   handleLocateAreas: () => Promise<void>;
-  qwenPendingPages: number;
+  pendingByModel: Record<RepairModel, number>;
   handleSaveResult: () => void;
   handleUndoRepair: () => void;
   handleDiscardRepair: () => void;

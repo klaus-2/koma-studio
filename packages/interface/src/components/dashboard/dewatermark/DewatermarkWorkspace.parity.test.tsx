@@ -119,13 +119,13 @@ const createController = (
     selectSampleRange: vi.fn(),
     selectAllSamples: vi.fn(),
     clearSamples: vi.fn(),
-    qwenIncludedIds: ['page-1', 'page-2'],
-    qwenIncludedIdSet: new Set(['page-1', 'page-2']),
-    toggleQwenIncluded: vi.fn(),
-    selectQwenRange: vi.fn(),
-    includeAllBoxedPages: vi.fn(),
-    clearQwenIncluded: vi.fn(),
-    qwenSuggestedPages: 0,
+    batchIncludedIds: ['page-1', 'page-2'],
+    batchIncludedIdSet: new Set(['page-1', 'page-2']),
+    toggleBatchIncluded: vi.fn(),
+    selectBatchRange: vi.fn(),
+    allBoxed: false, largeCleanerBatch: false, toggleAllBoxedPages: vi.fn(),
+    clearBatchIncluded: vi.fn(),
+    batchSuggestedPages: 0,
     stripSelection: 'samples',
     setStripSelection: vi.fn(),
     boxesByImage: { 'page-1': [{ x: 1, y: 2, width: 30, height: 20 }] },
@@ -178,7 +178,7 @@ const createController = (
       boxesByImage: {}, totalBoxCount: 0, boxedPageCount: 0, addBox: vi.fn(), addMatches: vi.fn(),
       removeBox: vi.fn(), undoLastBox: vi.fn(), clearPageBoxes: vi.fn(), clearAllBoxes: vi.fn(),
     },
-    qwenPendingPages: 0,
+    pendingByModel: { cleaner: 0, qwen: 0 },
     handleLocateAreas: vi.fn(),
     resolvePrevious: vi.fn(),
     handleApplyBatch: vi.fn(async () => undefined),
@@ -278,6 +278,8 @@ describe('DewatermarkWorkspace Classic/Noir parity', () => {
       expect(fill).toHaveProperty('disabled', false);
       fireEvent.click(fill);
       expect(controllerRef.current.handleRepairPage).toHaveBeenCalledWith('cleaner');
+      expect(within(manual.host).getByRole('button', { name: 'Find matching areas' })).toBeDisabled();
+      fireEvent.change(within(manual.host).getByLabelText('Repair model'), { target: { value: 'qwen' } });
       const qwen = within(manual.host).getByRole('button', { name: /Install Qwen-Image/ });
       expect(qwen).toHaveProperty('disabled', false);
       expect(within(manual.host).queryByText('Manage models')).toBeNull();
@@ -355,6 +357,7 @@ describe('DewatermarkWorkspace Classic/Noir parity', () => {
     const scope = within(view.host);
     const entry = modelStore.getState().entries[QWEN_TURBO_ID];
     if (!entry) throw new Error('Missing Qwen registry entry');
+    fireEvent.change(scope.getByLabelText('Repair model'), { target: { value: 'qwen' } });
     await act(async () => { fireEvent.click(scope.getByRole('button', { name: /Install Qwen-Image/ })); });
     expect(install.mock.calls).toEqual([[QWEN_TURBO_ID]]);
     expect(controllerRef.current.handleRepairPage).not.toHaveBeenCalled();
@@ -385,16 +388,19 @@ describe('DewatermarkWorkspace Classic/Noir parity', () => {
     if (!entry) throw new Error('Missing Qwen registry entry');
     modelStore.setState({ entries: { [QWEN_TURBO_ID]: { ...entry, status: 'installed' } } });
     controllerRef.current = createController({
-      alignment: 'anywhere', estimate: estimateFixture(), boxedPageCount: 3, qwenPendingPages: 2,
+      alignment: 'anywhere', estimate: estimateFixture(), boxedPageCount: 3, pendingByModel: { cleaner: 2, qwen: 2 },
     });
     const view = renderSkin(Component, 'anywhere-' + skin);
     const scope = within(view.host);
     fireEvent.click(await scope.findByRole('button', { name: 'Find matching areas' }));
     expect(controllerRef.current.handleLocateAreas).toHaveBeenCalledOnce();
-    fireEvent.click(scope.getByRole('button', { name: 'Repair included pages with Qwen (2)' }));
+    fireEvent.click(scope.getByRole('button', { name: 'Repair pending pages with Cleaner (2)' }));
+    expect(controllerRef.current.handleRepairPage).toHaveBeenCalledWith('cleaner', true);
+    fireEvent.change(scope.getByLabelText('Repair model'), { target: { value: 'qwen' } });
+    fireEvent.click(await scope.findByRole('button', { name: 'Repair pending pages with Qwen (2)' }));
     expect(controllerRef.current.handleRepairPage).toHaveBeenCalledWith('qwen', true);
-    expect(scope.getByRole('button', { name: 'Include all pages with boxes' })).toBeTruthy();
-    expect(scope.getByText('Click a thumbnail to open the page. Choose Samples or Qwen batch, then Ctrl-click or the tick to change that list. Shift-click selects a range.')).toBeTruthy();
+    expect(scope.getByRole('checkbox', { name: 'Include all pages with boxes' })).toBeTruthy();
+    expect(scope.getByText('Ctrl-click a thumbnail to toggle it in the active list. Shift-click to select a range.')).toBeTruthy();
     expect(scope.getByRole('button', { name: 'Repair with Qwen-Image' })).toBeTruthy();
     view.cleanup();
   });
@@ -406,13 +412,16 @@ describe('DewatermarkWorkspace Classic/Noir parity', () => {
     controllerRef.current = createController({
       alignment: 'anywhere',
       estimate: estimateFixture(),
-      boxedPageCount: 4,
-      qwenPendingPages: 1,
-      qwenSuggestedPages: 0,
+      boxedPageCount: 5,
+      batchIncludedIds: ['page-1', 'page-2', 'page-3', 'page-4', 'page-5'],
+      pendingByModel: { cleaner: 1, qwen: 1 },
+      batchSuggestedPages: 0,
     });
     const view = renderSkin(Component, 'resume-' + skin);
     const scope = within(view.host);
-    fireEvent.click(await scope.findByRole('button', { name: 'Repair included pages with Qwen (1)' }));
+    fireEvent.change(scope.getByLabelText('Repair model'), { target: { value: 'qwen' } });
+    fireEvent.click(await scope.findByRole('button', { name: 'Repair pending pages with Qwen (1)' }));
+    expect(scope.getByText('5 included · 4 done · 1 pending')).toBeTruthy();
     expect(controllerRef.current.handleRepairPage).toHaveBeenCalledWith('qwen', true);
     view.cleanup();
   });
@@ -443,15 +452,17 @@ describe('DewatermarkWorkspace Classic/Noir parity', () => {
     controllerRef.current = createController({
       alignment: 'manual',
       reviewPending: true,
-      qwenPendingPages: 1,
+      pendingByModel: { cleaner: 1, qwen: 1 },
       results: [{ ...resultEntry('page-1', 'cleaned', 0), matchScore: null, previousResult: true, repairSource: 'qwen' }],
     });
     const view = renderSkin(Component, 'review-repair-' + skin);
     const toolbox = within(view.host);
     const output = within(view.rendered.container);
+    expect(toolbox.getByRole('button', { name: 'Redo this page with Cleaner' })).toBeDisabled();
+    fireEvent.change(toolbox.getByLabelText('Repair model'), { target: { value: 'qwen' } });
     expect(await toolbox.findByRole('button', { name: 'Redo this page with Qwen' })).toHaveProperty('disabled', true);
-    expect(toolbox.getByRole('button', { name: 'Repair included pages with Qwen (1)' })).toHaveProperty('disabled', true);
-    expect(toolbox.getByRole('button', { name: 'Fill selected areas with Cleaner' })).toHaveProperty('disabled', true);
+    expect(toolbox.getByRole('button', { name: 'Repair pending pages with Qwen (1)' })).toHaveProperty('disabled', true);
+    expect(toolbox.queryByRole('button', { name: 'Fill selected areas with Cleaner' })).toBeNull();
     expect(toolbox.getByRole('button', { name: 'Import edited page' })).toHaveProperty('disabled', true);
     expect(output.getByRole('button', { name: 'Keep previous result' })).toHaveProperty('disabled', false);
     fireEvent.click(output.getByRole('button', { name: 'Keep previous result' }));

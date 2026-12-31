@@ -55,14 +55,13 @@ const regionsWithDefaultsCaches = new WeakMap<
   RegionsWithDefaultsCache
 >();
 
-export const useRenderTextPreviewRegionModel = ({
+export const useDisplayRegions = ({
   regions,
   fallbackStyle,
   imageWidth,
   imageHeight,
   translationNotesEnabled,
-  onRegionsChange,
-}: UseRenderTextPreviewRegionModelParams) => {
+}: Omit<UseRenderTextPreviewRegionModelParams, 'onRegionsChange'>) => {
   const regionsWithDefaultsRef = useRef<AioTextRegion[]>([]);
   const regionsWithDefaultsPrevRef = useRef<AioTextRegion[]>([]);
 
@@ -123,6 +122,12 @@ export const useRenderTextPreviewRegionModel = ({
     () => [...regionsWithDefaults, ...noteOverlayRegions],
     [noteOverlayRegions, regionsWithDefaults],
   );
+  return { regionsWithDefaultsRef, displayRegionsWithDefaults, regionsWithDefaults, noteOverlayRegions };
+};
+
+export const useRenderTextPreviewRegionModel = (params: UseRenderTextPreviewRegionModelParams) => {
+  const { fallbackStyle, imageWidth, imageHeight, onRegionsChange } = params;
+  const { regionsWithDefaultsRef, displayRegionsWithDefaults, regionsWithDefaults, noteOverlayRegions } = useDisplayRegions(params);
   const regionsWithDefaultsById = useMemo(() => {
     const next = new Map<string, AioTextRegion>();
     regionsWithDefaults.forEach((region) => {
@@ -197,7 +202,7 @@ export const useRenderTextPreviewRegionModel = ({
     (updater: (region: AioTextRegion) => AioTextRegion) => {
       onRegionsChange(regionsWithDefaultsRef.current.map(updater));
     },
-    [onRegionsChange],
+    [onRegionsChange, regionsWithDefaultsRef],
   );
 
   return {

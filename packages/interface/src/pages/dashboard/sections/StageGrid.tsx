@@ -1,7 +1,7 @@
 import { Suspense, lazy, memo, useCallback, useMemo, useRef } from 'react';
 import { useShallowStableObject } from '../../../utils/shallowStable';
 
-import { memoLoad } from '../../../utils/lazyModule';
+import { loadRenderTextPreview, loadTextDetectionPreview, loadTranslatorTextStage } from './stage-grid/stageLoaders';
 
 import DashboardLazyFallback from '../../../components/dashboard/DashboardLazyFallback';
 import DashboardInfoModeStage from '../../../components/dashboard/DashboardInfoModeStage';
@@ -10,18 +10,9 @@ import DashboardStageGrid from '../../../components/dashboard/DashboardStageGrid
 import DashboardEmptyStage from '../../../components/dashboard/DashboardEmptyStage';
 import { PanelBoundary } from '../../../components/dashboard/PanelBoundary';
 
-const loadRenderTextPreview = memoLoad(() => import('../../../components/dashboard/RenderTextPreview'));
-const loadTextDetectionPreview = memoLoad(() => import('../../../components/dashboard/TextDetectionPreview'));
-const loadTranslatorTextStage = memoLoad(() => import('./TranslatorTextStage'));
 const RenderTextPreview = lazy(loadRenderTextPreview);
 const TextDetectionPreview = lazy(loadTextDetectionPreview);
 const TranslatorTextStage = lazy(loadTranslatorTextStage);
-
-export function preloadStageHeavyModules() {
-  void loadRenderTextPreview().catch(() => { });
-  void loadTextDetectionPreview().catch(() => { });
-  void loadTranslatorTextStage().catch(() => { });
-}
 
 import type { DashboardStageSectionProps } from './stage-grid/stageSectionProps';
 import { renderAioStageItemBody } from './stage-grid/aioStageItemRenderer';
@@ -38,6 +29,9 @@ import {
   needsTranslatorRegionMaps,
 } from '../../../utils/regionMapGating';
 import { useRegionEditorStore } from '../stores/region-editor-store';
+import { useUiShellStore } from '../stores/ui-shell-store';
+import AioReviewBar from './stage-grid/AioReviewBar';
+import './stage-grid/aioReview.css';
 import { useAioPipelineStore } from '../stores/aio-pipeline-store';
 import { useManualToolsStore } from '../stores/manual-tools-store';
 import { useTypographerStore } from '../stores/typographer-store';
@@ -104,6 +98,9 @@ function DashboardStageSection({
 }: DashboardStageSectionProps) {
   const { t } = useI18n();
 
+  const review = useUiShellStore((state) => state.aioReview);
+  const processing = useUiShellStore((state) => state.processing);
+  const chapter = mode === 'aio' && review.chapter;
   const stageRef = useRef<HTMLElement>(null);
   useNonPassiveWheel(stageRef, handleStageWheelZoom, true);
 
@@ -151,22 +148,16 @@ function DashboardStageSection({
     () => listTextFillSwatches(textFillSwatchState),
     [textFillSwatchState],
   );
-  const typographyPresetList = useMemo(
-    () =>
-      [...typographyPresetState.presets].sort((left, right) =>
-        left.name.localeCompare(right.name, 'pt-BR'),
-      ),
-    [typographyPresetState.presets],
-  );
-  const typographyFolderList = useMemo(
-    () =>
-      [...typographyPresetState.folders].sort(
-        (left, right) =>
-          left.order - right.order ||
-          left.name.localeCompare(right.name, 'pt-BR'),
-      ),
-    [typographyPresetState.folders],
-  );
+  const typographyPresetList = useMemo(() => {
+    const presets = [...typographyPresetState.presets];
+    presets.sort((left, right) => left.name.localeCompare(right.name, 'pt-BR'));
+    return presets;
+  }, [typographyPresetState.presets]);
+  const typographyFolderList = useMemo(() => {
+    const folders = [...typographyPresetState.folders];
+    folders.sort((left, right) => left.order - right.order || left.name.localeCompare(right.name, 'pt-BR'));
+    return folders;
+  }, [typographyPresetState.folders]);
   const aioSteps = useAioPipelineStore((s) => s.aioSteps);
   const aioAiBakedImageIds = useAioPipelineStore(
     (s) => s.aioAiBakedImageIds,
@@ -263,12 +254,13 @@ function DashboardStageSection({
   const downloadItems = useExportStore((s) => s.downloadItems);
 
   const stageItemRenderDeps = useShallowStableObject({
+    review,
+    aioSteps,
     aioAiBakedImageIds,
     aioDetectionsByImage,
     aioManualHealingBusyByImage,
     aioManualImageEditsByImage,
     aioSelectedRegionByImage,
-    aioStepsRender: aioSteps.render,
     applyAioHealingMaskForImage,
     applyAutoDetectedShapeToActiveRegion,
     applyAutoDetectedShapeToRegionById,
@@ -318,51 +310,7 @@ function DashboardStageSection({
       imageHistoryHint: string | null,
     ) =>
       renderAioStageItemBody(
-        {
-          RenderTextPreview,
-          TextDetectionPreview,
-          subMode,
-          areaSelectionToolActive,
-          aioSteps,
-          aioAiBakedImageIds,
-          manualImageBrushBlur,
-          manualImageBrushOpacity,
-          manualImageBrushSize,
-          manualImagePaintColor,
-          manualImageTool,
-          getPreviewSrc,
-          viewMode,
-          resolvedActiveId,
-          aioDetectionsByImage,
-          aioSelectedRegionByImage,
-          setActiveId,
-          selectAioRegionForImage,
-          updateAioRegionsForImage,
-          resolvedAioAreaSelectionShapeKind,
-          renderDefaultStyle,
-          renderFontRefreshToken,
-          availableRenderFonts,
-          isCompactViewport,
-          rewindAioPipelineForImage,
-          forwardAioPipelineForImage,
-          refineActiveTypographerShape,
-          applyAutoDetectedShapeToActiveRegion,
-          typographyPresetList,
-          typographyFolderList,
-          applyTypographyPresetToRegionById,
-          applyAutoDetectedShapeToRegionById,
-          convertRegionShapeById,
-          getAioManualImageEditState,
-          patchAioManualImageEditState,
-          aioManualHealingBusyByImage,
-          textFillSwatches,
-          segmentEditTool,
-          segmentBrushSize,
-          inlineEditorShortcutRequestKey,
-          runAioMagicWandForImage,
-          applyAioHealingMaskForImage,
-          translationNotesEnabled,
-        },
+        { ...stageItemRenderDeps, RenderTextPreview, TextDetectionPreview },
         img,
         index,
         imageHistoryMeta,
@@ -588,12 +536,30 @@ function DashboardStageSection({
     [stageItemBodyDeps],
   );
 
+  const deselect = () => {
+    for (const [imageId, regionId] of Object.entries(aioSelectedRegionByImage)) {
+      if (regionId) selectAioRegionForImage(imageId, null);
+    }
+  };
+
   return (
     <section
       ref={stageRef}
+      data-aio-labels={mode === 'aio' ? review.labels : undefined}
+      onPointerDown={(event) => {
+        if (mode !== 'aio' || event.button !== 0 || !(event.target instanceof Element)) return;
+        if (!event.currentTarget.contains(event.target) || event.target.closest(
+          'button, a, label, input, select, textarea, [contenteditable], [role="dialog"], .koma-render-overlay, .koma-detect-overlay, [data-tour="aio-review-tools"]',
+        )) return;
+        deselect();
+      }}
       className="koma-stage custom-scrollbar"
       data-tour="dashboard-stage"
     >
+      {mode === 'aio' && images.length > 0 && (
+        <AioReviewBar busy={processing || Object.values(aioManualHealingBusyByImage).some(Boolean)}
+          baked={Boolean(resolvedActiveId && aioAiBakedImageIds[resolvedActiveId])} onDeselect={deselect} />
+      )}
       <PanelBoundary label={t('dashboard.tour.stage.withImagesTitle')} resetKey={mode}>
       {mode === 'guides' ||
         mode === 'resources' ||
@@ -630,7 +596,7 @@ function DashboardStageSection({
         <div
           className={cn(
             'koma-stage__grid',
-            viewMode === 'paginated'
+            chapter ? 'koma-aio-chapter' : viewMode === 'paginated'
               ? 'koma-stage__grid--pages'
               : 'koma-stage__grid--strip',
           )}
@@ -638,7 +604,7 @@ function DashboardStageSection({
         >
           <Suspense fallback={<DashboardLazyFallback />}>
             <DashboardStageGrid
-              viewMode={viewMode}
+              viewMode={chapter ? 'long_strip' : viewMode}
               itemCount={images.length}
               itemKey={stageItemKey}
               renderStageItem={renderStageItem}

@@ -87,7 +87,7 @@ const RenderRegionOverlayBoxNoir = ({
         </span>
       )}
       {!editor && (
-        <span className={cn(
+        <span data-render-label="true" className={cn(
           'panel-cut-sm absolute left-0 top-0 max-w-full truncate px-1 py-0.5 font-mono text-[8px] font-bold uppercase tracking-wider',
           selected ? 'bg-crimson text-ink' : isNoteOverlay ? 'bg-mint text-ink' : 'bg-ink/85 text-paper',
         )}>

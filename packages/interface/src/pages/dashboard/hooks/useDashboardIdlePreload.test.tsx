@@ -14,7 +14,7 @@ const idle = vi.hoisted(() => ({
   callbacks: [] as Array<() => void>,
 }));
 
-vi.mock('../sections/StageGrid', () => ({
+vi.mock('../sections/stage-grid/stageLoaders', () => ({
   preloadStageHeavyModules: preloads.stageHeavy,
 }));
 vi.mock('../../../components/dashboard/DashboardSpecialModeStage', () => ({

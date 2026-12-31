@@ -29,6 +29,7 @@ interface WorkspacePersistenceStore {
   /* Internal persistence machinery (non-reactive; mirrors the old page refs).
      Mutated in place via getState() — same non-notifying semantics the refs
      had; nobody subscribes to these fields. */
+  checkpointAioEdit?: () => void;
   workspaceHistoryReady: boolean;
   workspaceHistorySignature: string | null;
   workspaceAutosaveSignature: string | null;

@@ -147,9 +147,8 @@ export default function ManualToolsDockSection({
     (s) => s.typographyPresetState,
   );
   const mode = useUiShellStore((s) => s.mode);
-  const keyboardShortcutConfig = useUiShellStore(
-    (s) => s.keyboardShortcutConfig,
-  );
+  const reviewing = useUiShellStore((state) => state.aioReview.chapter || state.aioReview.layer === 'original');
+  const keyboardShortcutConfig = useUiShellStore((state) => state.keyboardShortcutConfig);
   const aioStageSelection = useAioPipelineStore((s) => s.aioStageSelection);
 
   useManualToolGatingEffects({
@@ -244,7 +243,7 @@ export default function ManualToolsDockSection({
 
   return (
     <>
-      {manualDockVisible && (
+      {manualDockVisible && !(mode === 'aio' && reviewing) && (
         <DashboardManualDock
           manualDockRightOffset={manualDockRightOffset}
           manualToolsConfigVisible={manualToolsConfigVisible}

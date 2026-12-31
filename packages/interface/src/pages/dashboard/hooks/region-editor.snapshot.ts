@@ -19,6 +19,7 @@ import type { useTypographerWorkspace } from './typographer';
 import { useRegionEditorStore } from '../stores/region-editor-store';
 import { useAioPipelineStore } from '../stores/aio-pipeline-store';
 import { useUiShellStore } from '../stores/ui-shell-store';
+import { useWorkspacePersistenceStore } from '../stores/workspace-persistence-store';
 
 type TypographerWorkspaceApi = ReturnType<typeof useTypographerWorkspace>;
 
@@ -158,7 +159,7 @@ export function useAioRegionSnapshotSync({
         return changed ? nextSnapshots : prev;
       });
     },
-    [getAioImageSnapshotIndex, resolveSelectedRegionForRegions, setAioPipelineSnapshots],
+    [getAioImageSnapshotIndex, setAioPipelineSnapshots],
   );
 
   const patchAioSnapshotSelectionForImage = useCallback(
@@ -217,6 +218,8 @@ export function useAioRegionSnapshotSync({
 
       const selectedChanged = currentSelected !== resolvedSelected;
       if (!regionsChanged && !selectedChanged) return;
+      const checkpoint = regionsChanged ? useWorkspacePersistenceStore.getState().checkpointAioEdit : undefined;
+      checkpoint?.();
 
       setAioDetectionsByImage((prev) => ({
         ...prev,
@@ -227,10 +230,10 @@ export function useAioRegionSnapshotSync({
         [imageId]: resolvedSelected,
       }));
       patchAioSnapshotsForImageEdit(imageId, clonedRegions, resolvedSelected);
+      checkpoint?.();
     },
     [
       patchAioSnapshotsForImageEdit,
-      resolveSelectedRegionForRegions,
       setAioDetectionsByImage,
       setAioSelectedRegionByImage,
     ],
