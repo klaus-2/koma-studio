@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.2-beta.6] - 2026-12-31
+
+This update is available through the beta channel. If you are installing KŌMA Studio for the first time or using an older build, install [1.9.2-beta.4](https://github.com/klaus-2/koma-studio/releases/tag/v1.9.2-beta.4) first, then check for updates on the beta channel.
+
+### Added
+
+- **Review bar above the AIO canvas.** Switch between Original, Cleaned, and Translated layers, retouch leftover background marks with the Inpaint brush without disturbing rendered text, toggle box text labels, and open Chapter preview to read pages edge to edge with page names moved to the left margin. Exporting stays unchanged. ([#69](https://github.com/klaus-2/koma-studio/issues/69))
+
+- **Unified Cleaner and Qwen repair controls in Remove Watermark.** Pick Cleaner or Qwen-Image under Repair model, toggle Include all pages with boxes on or off (turning it off restores your previous selection), and run single-page or batch repairs with the selected model. Protect text now applies to both Cleaner and Qwen. ([#69](https://github.com/klaus-2/koma-studio/issues/69))
+
+### Fixed
+
+- **Watermark actions stay visible across modes.** Find matching areas and repair controls no longer disappear when switching watermark position modes or re-adding pages; they stay in place and enable once prerequisites are met. The batch summary now splits included, done, and pending counts per model so the batch button number matches the remaining work. ([#69](https://github.com/klaus-2/koma-studio/issues/69))
+
+- **Step-by-step Ctrl+Z undo and margin deselect in AIO.** Consecutive text edits and inpaint brush strokes now record separate undo steps immediately, including in guest sessions, while native Ctrl+Z remains intact while typing. Clicking the blank margins beside a page saves inline text edits and deselects the active box. Text overlay labels now start hidden so they do not cover translated lettering. ([#69](https://github.com/klaus-2/koma-studio/issues/69))
+
 ## [1.9.2-beta.5] - 2026-12-30
 
 This update is available through the beta channel. If you're installing KŌMA Studio for the first time or using an older build, install [1.9.2-beta.4](https://github.com/klaus-2/koma-studio/releases/tag/v1.9.2-beta.4) first, then check for updates on the beta channel.
