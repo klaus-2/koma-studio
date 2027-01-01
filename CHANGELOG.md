@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.2-beta.7] - 2026-12-31
+
+This prerelease includes native desktop updates (with small binary deltas for existing beta testers) alongside frontend and Python backend improvements.
+
+### Added
+
+- **Match original lettering in AIO.** Right-click any text box in Manual mode and choose **Match original lettering** to sample the original bubble's text color, stroke weight, contrasting outline, and size without changing the translated text. The change is undoable with Ctrl+Z. ([#69](https://github.com/klaus-2/koma-studio/issues/69))
+
+- **Global fixed font size up to 512px.** Raised the font size cap from 160px to 512px across the floating dock and presets, and added a **Global fixed font size** setting under **Settings -> Presets** so new AIO boxes start at your chosen size while keeping manual and locked edits untouched. ([#69](https://github.com/klaus-2/koma-studio/issues/69))
+
+- **Glossary library in Settings and preset selector in Translation.** Manage your Global glossary and separate per-series glossaries under **Settings -> Presets**, then pick **Automatic by chapter**, **Global only**, or a specific series preset under **Models & Config -> Translation** (and the standalone Translator panel). Series terms take priority over global terms. ([#69](https://github.com/klaus-2/koma-studio/issues/69))
+
+- **WildWords font search helper.** Typing `CCWildWords` or `CCWildWoods` in the font picker matches locally installed or imported WildWords variants and points to the font import option when none is installed (the commercial font itself cannot be bundled). ([#69](https://github.com/klaus-2/koma-studio/issues/69))
+
+### Fixed
+
+- **OS drag-and-drop onto Files and upload dropzone.** Dropping image files from Explorer or Finder onto the left Files sidebar or the drag-and-drop area now imports them properly, including after Alt+Tabbing back into KŌMA Studio. ([#69](https://github.com/klaus-2/koma-studio/issues/69))
+
+- **Clicking a page under Files jumps to that page.** Selecting an image in the Files list now scrolls the main canvas directly to that page in short lists, virtualized multi-page lists, and Chapter preview, accounting for the sticky AIO review bar. ([#69](https://github.com/klaus-2/koma-studio/issues/69))
+
+- **Page dialogue context for Index-Translate 9B.** Local GGUF Index-Translate runs now pass nearby dialogue from the same page (matching how page-level context resolves omitted Korean/Japanese subjects) with separate context-scoped cache keys, while keeping reasoning disabled per the model's recommendation. ([#69](https://github.com/klaus-2/koma-studio/issues/69))
+
+- **Lower CPU spike at the end of multi-page AIO batches.** Removed redundant region cloning across every finished page and deduplicated identical cleaned PNG blobs during workspace serialization (3x down to 1x). ([#69](https://github.com/klaus-2/koma-studio/issues/69))
+
 ## [1.9.2-beta.6] - 2026-12-31
 
 This update is available through the beta channel. If you are installing KŌMA Studio for the first time or using an older build, install [1.9.2-beta.4](https://github.com/klaus-2/koma-studio/releases/tag/v1.9.2-beta.4) first, then check for updates on the beta channel.
