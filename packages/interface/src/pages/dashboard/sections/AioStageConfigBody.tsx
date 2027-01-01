@@ -9,6 +9,7 @@ import type {
 
 import AioLlmSettingsPanel from './AioLlmSettingsPanel';
 import { AioGlossaryControl } from './GlossarySelector';
+import { FitTextToBubbleToggle } from '../../settings/GlobalFontSize';
 import FieldInfoTooltip from '../../../components/dashboard/FieldInfoTooltip';
 import ImageEditCompatibilityBanner from '../../../components/dashboard/ImageEditCompatibilityBanner';
 import ImageEditModelConfigFields from '../../../components/dashboard/ImageEditModelConfigFields';
@@ -19,10 +20,7 @@ import StageModelSelect from '../../../components/AioStageModelControls/StageMod
 import TranslationModelControl from '../../../components/AioStageModelControls/TranslationModelControl.tsx';
 import { useI18n } from '../../../i18n';
 import { translateOrFallback } from '../../../i18n/messages';
-import {
-  RENDER_TEXT_MODE_LABELS,
-  type RenderTextMode,
-} from '../../../utils/renderModes';
+import { RENDER_TEXT_MODE_LABELS, type RenderTextMode } from '../../../utils/renderModes';
 import { getCustomLlmProviderNotice, type CustomLlmProfile } from '../../../utils/customLlm';
 import type { SubMode } from '../../../types/dashboard.types';
 import { DEFAULT_AIO_STAGE_OPTIONS } from '../../../models/aioStageCatalog';
@@ -744,7 +742,7 @@ export default memo(function AioStageConfigBody({
                 : t('dashboard.status.selectBoxInPreview')}
             </p>
           </div>
-
+          <FitTextToBubbleToggle noir={noir} compact />
           <hr className="koma-aio-divider" />
           <div className="koma-aio-font-row">
             <button

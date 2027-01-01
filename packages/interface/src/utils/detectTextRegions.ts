@@ -75,9 +75,22 @@ function detectionToRegion(
       ? 'rounded'
       : 'square';
 
+  let bubbleBbox: [number, number, number, number] | undefined;
+  if (item.bubble_bbox && item.bubble_bbox.length === 4) {
+    const [bbx1, bby1, bbx2, bby2] = item.bubble_bbox;
+    const sbX1 = Math.round(clamp(clamp(Math.min(bbx1, bbx2), 0, source.width) * scaleX, 0, target.width));
+    const sbY1 = Math.round(clamp(clamp(Math.min(bby1, bby2), 0, source.height) * scaleY, 0, target.height));
+    const sbX2 = Math.round(clamp(clamp(Math.max(bbx1, bbx2), 0, source.width) * scaleX, 0, target.width));
+    const sbY2 = Math.round(clamp(clamp(Math.max(bby1, bby2), 0, source.height) * scaleY, 0, target.height));
+    if (sbX2 - sbX1 >= boxWidth && sbY2 - sbY1 >= boxHeight) {
+      bubbleBbox = [sbX1, sbY1, sbX2, sbY2];
+    }
+  }
+
   return {
     id: item.id,
     bbox: [x1, y1, x2, y2],
+    ...(bubbleBbox ? { bubbleBbox, textBbox: [x1, y1, x2, y2] as [number, number, number, number] } : {}),
     score: item.score,
     source: item.source,
     modelKey: item.model_key,

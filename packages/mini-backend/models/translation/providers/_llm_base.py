@@ -140,6 +140,7 @@ class LLMTranslatorBase(BaseTranslator):
                 request.extra_context,
                 request.translation_notes_enabled,
                 request.translation_mode,
+                target_language=request.target_language,
             )
             split_chunks = split_regions_by_token_budget(
                 prepared,
@@ -161,6 +162,7 @@ class LLMTranslatorBase(BaseTranslator):
                 request.extra_context,
                 request.translation_notes_enabled,
                 request.translation_mode,
+                target_language=request.target_language,
             )
             http_request = self._build_http_request(system_prompt, user_prompt)
             response = await http_mod.post_json(
@@ -170,11 +172,19 @@ class LLMTranslatorBase(BaseTranslator):
                 headers=http_request.headers,
                 timeout=self.timeout_seconds,
             )
-            translated.update(self._parse_response(response, chunk))
+            translated.update(
+                self._parse_response(
+                    response, chunk, target_language=request.target_language
+                )
+            )
         return self._build_results(request, translated)
 
     def _parse_response(
-        self, response: JsonValue, regions: list[TranslationInputRegion]
+        self,
+        response: JsonValue,
+        regions: list[TranslationInputRegion],
+        *,
+        target_language: str | None = None,
     ) -> TranslationMap:
         raw_text = self._extract_text(response)
         if raw_text is None:
@@ -184,7 +194,10 @@ class LLMTranslatorBase(BaseTranslator):
             )
             return {}
         raw_map = dedupe_translation_notes_across_regions(
-            _parse_llm_translation_map(raw_text, regions)
+            _parse_llm_translation_map(
+                raw_text, regions, target_language=target_language
+            ),
+            target_language=target_language,
         )
         translated = {
             region_id: payload_from_parsed(payload) for region_id, payload in raw_map.items()

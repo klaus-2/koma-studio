@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 
 from core.config import GlossaryTerm
 
 INDEX_KEY = "index_translate_9b"
+INDEX_CONTEXT_VERSION = "json-v2"
 
 _TARGETS = {
     "ar": "阿拉伯语", "bg": "保加利亚语", "cs": "捷克语", "da": "丹麦语",
@@ -18,6 +20,9 @@ _TARGETS = {
     "zh": "中文", "zh-cn": "简体中文", "zh-tw": "繁体中文",
 }
 INDEX_LANGUAGES = frozenset(_TARGETS)
+
+_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_SPACE_RE = re.compile(r"\s+")
 
 
 def _matches_glossary_source(folded_text: str, source: str) -> bool:
@@ -71,9 +76,28 @@ def _clean_context_lines(block: str, protected: list[str]) -> list[str]:
     return result
 
 
+def index_user_notes(
+    extra: str, glossary: tuple[GlossaryTerm, ...] = ()
+) -> tuple[str, ...]:
+    """Extract only explicit user-written instructions (never neighboring dialogue lines)."""
+    protected = [term.source.casefold() for term in glossary if term.never_translate or term.enforce]
+    notes: list[str] = []
+    for raw in extra.splitlines():
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("[note] "):
+            stripped = stripped.removeprefix("[note] ").strip()
+        cleaned = " ".join(stripped.split())
+        if cleaned and not any(term in cleaned.casefold() for term in protected):
+            notes.append(cleaned[:160])
+    return tuple(notes[:4])
+
+
 def index_page_context(
     texts: Iterable[str], glossary: tuple[GlossaryTerm, ...], extra: str = "", neighbor: str = ""
 ) -> str:
+    """Deterministic page-context fingerprint for cache/TM isolation."""
     protected = [term.source.casefold() for term in glossary if term.never_translate or term.enforce]
     extra_lines = [f"[note] {line}" for line in _clean_context_lines(extra, protected)]
     balloons = [" ".join(text.split()) for text in texts if text.strip()]
@@ -83,38 +107,154 @@ def index_page_context(
         else []
     )
     neighbor_lines = _clean_context_lines(neighbor, protected)
-    return "\n".join([*extra_lines, *balloon_lines, *neighbor_lines])
+    body = [*extra_lines, *balloon_lines, *neighbor_lines]
+    if not body:
+        return ""
+    return "\n".join([f"[version] {INDEX_CONTEXT_VERSION}", *body])
+
+
+def _extract_notes_from_context(context: str) -> tuple[str, ...]:
+    if not context:
+        return ()
+    notes: list[str] = []
+    for line in context.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("[note] "):
+            note = stripped.removeprefix("[note] ").strip()
+            if note:
+                notes.append(note[:160])
+    return tuple(notes[:4])
+
+
+def _matched_glossary_terms(
+    folded_text: str, glossary: tuple[GlossaryTerm, ...]
+) -> list[str]:
+    return [
+        f"{term.source}→{term.target}"
+        for term in glossary
+        if not term.never_translate and _matches_glossary_source(folded_text, term.source)
+    ]
 
 
 def index_prompt(
     text: str, target: str, glossary: tuple[GlossaryTerm, ...], context: str = ""
 ) -> str:
+    """Official Bilibili Index-Translate single-text / instTrans prompt.
+
+    Never embeds neighboring dialogue lines in an invented tag block because
+    Index-Translate 9B treats extra source-language blocks as text to translate.
+    """
     language = _TARGETS[target.lower()]
-    folded = text.casefold()
-    terms = [
-        f"{term.source}→{term.target}" for term in glossary
-        if not term.never_translate and _matches_glossary_source(folded, term.source)
-    ]
-    if context:
-        raw_lines = context.splitlines()
-        notes = [line.removeprefix("[note] ").strip() for line in raw_lines if line.startswith("[note] ")]
-        dialogue = [line for line in raw_lines if not line.startswith("[note] ")]
-        current = " ".join(text.split())
-        if current in dialogue:
-            position = dialogue.index(current)
-            dialogue = dialogue[max(0, position - 2):position] + dialogue[position + 1:position + 3]
-        lines = [*notes, *(line for line in dialogue if line != current)]
-        nearby = "\n".join(line[:96] for line in lines)[:320]
-        if nearby:
-            mapping = f"\n【硬性要求】术语映射：{'，'.join(terms)}" if terms else ""
-            return (
-                f"请将【源文】翻译成{language}。参考漫画对话上下文判断省略的主语、人称和语气。"
-                f"只输出【源文】的译文，不要翻译上下文或添加解释。{mapping}\n\n"
-                f"【上下文】\n{nearby}\n\n【源文】\n{text}"
-            )
-    if not terms:
+    terms = _matched_glossary_terms(text.casefold(), glossary)
+    notes = _extract_notes_from_context(context)
+    if not terms and not notes:
         return f"请将以下文本翻译为{language}，直接输出翻译结果，不要进行任何解释。\n\n{text}"
+    constraints: list[str] = []
+    if terms:
+        constraints.append(f"{len(constraints) + 1}. 【硬性要求】术语映射：{'，'.join(terms)}")
+    if notes:
+        joined_notes = "；".join(notes)[:240]
+        constraints.append(f"{len(constraints) + 1}. 【注意】{joined_notes}")
+    constraint_block = "\n".join(constraints)
     return (
         f"请将以下文本翻译成{language}，并且严格遵循所有约束要求。\n\n【源文】\n{text}\n\n"
-        f"【约束要求】\n1. 【硬性要求】术语映射：{'，'.join(terms)}\n\n只输出译文，不要有任何额外说明。"
+        f"【约束要求】\n{constraint_block}\n\n只输出译文，不要有任何额外说明。"
     )
+
+
+def index_batch_prompt(
+    items: Sequence[tuple[str, str]],
+    target: str,
+    glossary: tuple[GlossaryTerm, ...],
+    notes: Sequence[str] = (),
+) -> str:
+    """Official structured JSON batch prompt for page-level dialogue context.
+
+    Maps each bubble to an immutable sequential key (``"01"``, ``"02"``, ...) so
+    Index-Translate 9B sees surrounding page dialogue in reading order without
+    merging neighboring bubbles into a single entry.
+    """
+    language = _TARGETS[target.lower()]
+    payload = {key: text for key, text in items}
+    serialized = json.dumps(payload, ensure_ascii=False, indent=2)
+    combined_folded = "\n".join(text for _, text in items).casefold()
+    terms = _matched_glossary_terms(combined_folded, glossary)
+    constraints = [
+        "1. 【硬性要求】仅翻译JSON的字符串值，严格保留合法JSON语法和所有原始键名，不得增删或合并键。",
+        "2. 【硬性要求】每个键只输出对应那一句的译文，严禁把其他键的内容合并或重复写进当前键。",
+    ]
+    if terms:
+        constraints.append(f"{len(constraints) + 1}. 【硬性要求】术语映射：{'，'.join(terms)}")
+    cleaned_notes = [note.strip()[:160] for note in notes if note.strip()][:4]
+    if cleaned_notes:
+        constraints.append(f"{len(constraints) + 1}. 【注意】{'；'.join(cleaned_notes)[:240]}")
+    constraint_block = "\n".join(constraints)
+    return (
+        f"请将以下JSON中的漫画对话逐条翻译成{language}，并且严格遵循所有约束要求。\n\n"
+        f"【源文】\n{serialized}\n\n"
+        f"【约束要求】\n{constraint_block}\n\n只输出合法JSON，不要有任何额外说明。"
+    )
+
+
+def parse_index_batch_json(
+    raw: str, expected_keys: Sequence[str]
+) -> dict[str, str]:
+    """Parse JSON key->translation output strictly, returning only valid expected keys."""
+    cleaned = _THINK_RE.sub("", raw or "").strip()
+    if cleaned.startswith("```"):
+        lines = cleaned.splitlines()
+        if len(lines) >= 2:
+            if lines[0].startswith("```"):
+                lines = lines[1:]
+            if lines and lines[-1].strip().startswith("```"):
+                lines = lines[:-1]
+            cleaned = "\n".join(lines).strip()
+    parsed: object = None
+    try:
+        parsed = json.loads(cleaned)
+    except Exception:
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start >= 0 and end > start:
+            try:
+                parsed = json.loads(cleaned[start : end + 1])
+            except Exception:
+                parsed = None
+    if not isinstance(parsed, dict):
+        return {}
+    result: dict[str, str] = {}
+    for key in expected_keys:
+        val = parsed.get(key)
+        if isinstance(val, str):
+            text = _THINK_RE.sub("", val).strip()
+            if text:
+                result[key] = text
+    return result
+
+
+def is_suspect_batch_translation(
+    source: str,
+    translated: str,
+    peer_sources: Sequence[str],
+    peer_translations: Sequence[str],
+) -> bool:
+    """Detect cross-bubble leakage or runaway expansion in a JSON batch slot."""
+    src = _SPACE_RE.sub(" ", source).strip()
+    tgt = _SPACE_RE.sub(" ", translated).strip()
+    if not tgt:
+        return True
+    if not peer_translations:
+        return False
+    # Suspicious runaway expansion when translating a short bubble in a multi-bubble batch
+    if len(tgt) > max(120, len(src) * 6):
+        return True
+    tgt_folded = tgt.casefold()
+    src_folded = src.casefold()
+    for peer_src, peer_tgt in zip(peer_sources, peer_translations, strict=False):
+        if _SPACE_RE.sub(" ", peer_src).strip().casefold() == src_folded:
+            continue
+        p_clean = _SPACE_RE.sub(" ", peer_tgt).strip()
+        p_folded = p_clean.casefold()
+        if len(p_folded) >= 16 and p_folded in tgt_folded and len(tgt_folded) > len(p_folded) + 6:
+            return True
+    return False

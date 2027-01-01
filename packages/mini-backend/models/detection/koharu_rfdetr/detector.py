@@ -12,6 +12,7 @@ from PIL import Image
 from core.cancellation import raise_if_cancelled
 from core.device import OnnxProviderSpec
 from models.detection.base_detector import BaseDetector, TextDetection
+from models.detection.bubble.contour_extractor import compute_safe_bubble_interior_bbox
 from models.detection.reading_order import panel_first_reading_order
 from models.detection.storage import resolve_detection_model_dir
 from models.errors import ModelNotInstalledError
@@ -145,6 +146,65 @@ def decode_koharu_layout_outputs(
     bubble_keep = _nms_boxes(by_class_boxes["bubble"], by_class_scores["bubble"], nms_threshold)
     bubble_bboxes = [by_class_boxes["bubble"][i] for i in bubble_keep]
     bubble_masks = [by_class_masks["bubble"][i] for i in bubble_keep]
+
+    if kept_text and bubble_bboxes:
+        all_text_boxes = [d.bbox for d in kept_text]
+        enriched: list[TextDetection] = []
+        for idx, det in enumerate(kept_text):
+            tx1, ty1, tx2, ty2 = det.bbox
+            best_bubble: tuple[int, int, int, int] | None = None
+            best_mask: NDArray[np.uint8] | None = None
+            best_iou = 0.0
+            for b_box, b_mask in zip(bubble_bboxes, bubble_masks, strict=True):
+                bx1, by1, bx2, by2 = b_box
+                if tx1 >= bx1 and ty1 >= by1 and tx2 <= bx2 and ty2 <= by2:
+                    best_bubble = b_box
+                    best_mask = (
+                        b_mask[by1:by2, bx1:bx2]
+                        if b_mask.shape[0] >= by2 and b_mask.shape[1] >= bx2
+                        else None
+                    )
+                    break
+                inter = max(0, min(tx2, bx2) - max(tx1, bx1)) * max(
+                    0, min(ty2, by2) - max(ty1, by1)
+                )
+                union = max(
+                    1,
+                    (tx2 - tx1) * (ty2 - ty1) + (bx2 - bx1) * (by2 - by1) - inter,
+                )
+                iou = inter / union
+                if iou >= 0.2 and iou > best_iou:
+                    best_iou = iou
+                    best_bubble = b_box
+                    best_mask = (
+                        b_mask[by1:by2, bx1:bx2]
+                        if b_mask.shape[0] >= by2 and b_mask.shape[1] >= bx2
+                        else None
+                    )
+            if best_bubble is not None:
+                peers = [box for j, box in enumerate(all_text_boxes) if j != idx]
+                safe_bubble = compute_safe_bubble_interior_bbox(
+                    best_bubble, det.bbox, best_mask, peer_text_boxes=peers
+                )
+                if safe_bubble is not None:
+                    enriched.append(
+                        TextDetection(
+                            bbox=det.bbox,
+                            score=det.score,
+                            label="text_bubble" if det.label == "text" else det.label,
+                            source=det.source,
+                            model_key=det.model_key,
+                            foreground_rgb=det.foreground_rgb,
+                            structural_type=det.structural_type,
+                            structural_confidence=det.structural_confidence,
+                            structural_source=det.structural_source,
+                            matched_reference_image=det.matched_reference_image,
+                            bubble_bbox=safe_bubble,
+                        )
+                    )
+                    continue
+            enriched.append(det)
+        kept_text = enriched
 
     panel_keep = _nms_boxes(by_class_boxes["panel"], by_class_scores["panel"], nms_threshold)
     panel_bboxes = [by_class_boxes["panel"][i] for i in panel_keep]

@@ -6,7 +6,14 @@ import pytest
 from core.config import GlossaryTerm, LLMRequestSettings
 from core.device import DeviceInfo
 from models.translation import local_gguf, local_storage
-from models.translation.index_translate import INDEX_KEY, index_page_context, index_prompt
+from models.translation.index_translate import (
+    INDEX_KEY,
+    index_batch_prompt,
+    index_page_context,
+    index_prompt,
+    is_suspect_batch_translation,
+    parse_index_batch_json,
+)
 from models.translation.json_types import JsonValue
 from pipelines.batch.records import OCRRecord
 from pipelines.batch.stages import run_translation_stage
@@ -176,7 +183,7 @@ async def test_batch_preserves_ids_and_never_translate_and_invalidates_glossary(
     assert len(prompts) == 2
 
 
-def test_index_page_context_passes_surrounding_dialogue_and_keeps_extra_notes() -> None:
+def test_index_single_prompt_never_embeds_neighbor_dialogue_and_keeps_extra_notes() -> None:
     context = index_page_context(
         ("아 XX, 빨리 안 나와?!", "안 나오면 뒤진다"),
         (),
@@ -184,13 +191,12 @@ def test_index_page_context_passes_surrounding_dialogue_and_keeps_extra_notes() 
         neighbor="Previous line\nSecretTerm line",
     )
     prompt = index_prompt("안 나오면 뒤진다", "en", (), context)
-    assert "【上下文】" in prompt
+    assert "【上下文】" not in prompt
+    assert "아 XX, 빨리 안 나와?!" not in prompt
     assert "Keep angry tone." in prompt
-    assert "아 XX, 빨리 안 나와?!" in prompt
     assert "【源文】\n안 나오면 뒤진다" in prompt
-    assert "안 나오면 뒤진다" not in prompt.split("【源文】", 1)[0]
 
-    # Multiline neighbor drops only the line carrying a protected term.
+    # Multiline neighbor drops only the line carrying a protected term in the fingerprint.
     filtered = index_page_context(
         ("b1", "b2", "b3", "b4", "b5", "b6"),
         (GlossaryTerm("SecretTerm", "SecretTerm", True),),
@@ -199,12 +205,45 @@ def test_index_page_context_passes_surrounding_dialogue_and_keeps_extra_notes() 
     )
     assert "SecretTerm" not in filtered
     assert "Safe neighbor" in filtered
-    # Custom instruction stays present even for later bubbles (> 4).
     late_prompt = index_prompt("b6", "en", (), filtered)
     assert "Custom instruction" in late_prompt
 
 
-async def test_index_dialogue_context_separates_cache_and_strips_think(tmp_path: Path) -> None:
+def test_index_batch_json_prompt_parser_and_leakage_guard() -> None:
+    prompt = index_batch_prompt(
+        [("01", "야XX 빨리 안 나와?!"), ("02", "안 나오면 뒤진다"), ("03", "에휴 쟤는 사람 구실을 언제 할련지..")],
+        "en",
+        (GlossaryTerm("선배", "Sunbae"),),
+        notes=("Keep casual tone",),
+    )
+    assert '"01": "야XX 빨리 안 나와?!"' in prompt
+    assert '"02": "안 나오면 뒤진다"' in prompt
+    assert "仅翻译JSON的字符串值" in prompt
+    assert "Keep casual tone" in prompt
+
+    parsed = parse_index_batch_json(
+        '<think>ok</think>```json\n{"01": "Hey XX, aren\'t you coming out soon?!", "02": "If you don\'t come out, you\'re done for."}\n```',
+        ["01", "02", "03"],
+    )
+    assert parsed == {
+        "01": "Hey XX, aren't you coming out soon?!",
+        "02": "If you don't come out, you're done for.",
+    }
+    assert is_suspect_batch_translation(
+        "안 나오면 뒤진다",
+        "Hey XX, aren't you coming out soon?! If you don't come out, you're done for.",
+        ["야XX 빨리 안 나와?!"],
+        ["Hey XX, aren't you coming out soon?!"],
+    )
+    assert not is_suspect_batch_translation(
+        "안 나오면 뒤진다",
+        "If you don't come out, you're done for.",
+        ["야XX 빨리 안 나와?!"],
+        ["Hey XX, aren't you coming out soon?!"],
+    )
+
+
+async def test_index_dialogue_batch_json_separates_cache_and_falls_back_on_leak(tmp_path: Path) -> None:
     prompts: list[str] = []
 
     class Chat:
@@ -213,8 +252,19 @@ async def test_index_dialogue_context_separates_cache_and_strips_think(tmp_path:
         ) -> JsonValue:
             content = str(messages[0]["content"])
             prompts.append(content)
-            if "빨리 안 나와" in content:
-                return {"choices": [{"message": {"content": "<think>context</think>If you don't come out, you're done for."}}]}
+            if '"01"' in content and '"02"' in content:
+                return {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": (
+                                    '<think>ctx</think>{"01": "Hey XX, aren\'t you coming out soon?!", '
+                                    '"02": "If you don\'t come out, you\'re done for."}'
+                                )
+                            }
+                        }
+                    ]
+                }
             return {"choices": [{"message": {"content": "If it doesn't come out, you're screwed."}}]}
 
     engine = local_gguf.GGUFLocalTranslator(INDEX_KEY, tmp_path, prefer_cpu=True)
@@ -224,7 +274,7 @@ async def test_index_dialogue_context_separates_cache_and_strips_think(tmp_path:
         source="manual", detector_model_key="", ocr_model_key="",
     )
     bubble_a = OCRRecord(
-        id="0", text="아 XX, 빨리 안 나와?!", score=1, bbox=[0, 0, 1, 1],
+        id="0", text="야XX 빨리 안 나와?!", score=1, bbox=[0, 0, 1, 1],
         source="manual", detector_model_key="", ocr_model_key="",
     )
     with patch("pipelines.translation_stage.get_translation_engine", return_value=engine):
@@ -239,6 +289,51 @@ async def test_index_dialogue_context_separates_cache_and_strips_think(tmp_path:
             ocr_regions=[bubble_a, bubble_b], custom_llm=None, neighbor_context="", prefer_cpu=True,
         )
     assert alone.regions[0]["translated_text"] == "If it doesn't come out, you're screwed."
+    assert with_context.regions[0]["translated_text"] == "Hey XX, aren't you coming out soon?!"
     assert with_context.regions[1]["translated_text"] == "If you don't come out, you're done for."
-    assert any("빨리 안 나와" in prompt and "【上下文】" in prompt for prompt in prompts)
+    assert any('"01"' in prompt and '"02"' in prompt for prompt in prompts)
+
+
+async def test_index_batch_leak_retranslates_only_contaminated_slot(tmp_path: Path) -> None:
+    calls: list[str] = []
+
+    class LeakyBatchChat:
+        def create_chat_completion(
+            self, *, messages: list[dict[str, object]], temperature: float, max_tokens: int
+        ) -> JsonValue:
+            content = str(messages[0]["content"])
+            calls.append(content)
+            if '"01"' in content:
+                return {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": (
+                                    '{"01": "Hey XX, aren\'t you coming out soon?!", '
+                                    '"02": "Hey XX, aren\'t you coming out soon?! If you don\'t come out, you\'re screwed."}'
+                                )
+                            }
+                        }
+                    ]
+                }
+            return {"choices": [{"message": {"content": "If you don't come out, you're dead."}}]}
+
+    from models.translation.base_translator import TranslationInputRegion, TranslationRequest
+
+    engine = local_gguf.GGUFLocalTranslator(INDEX_KEY, tmp_path, prefer_cpu=True)
+    engine._llm = LeakyBatchChat()
+    results = engine._infer(
+        TranslationRequest(
+            regions=(
+                TranslationInputRegion(id="r1", text="야XX 빨리 안 나와?!"),
+                TranslationInputRegion(id="r2", text="안 나오면 뒤진다"),
+            ),
+            source_language="ko",
+            target_language="en",
+        )
+    )
+    assert results[0].translated_text == "Hey XX, aren't you coming out soon?!"
+    assert results[1].translated_text == "If you don't come out, you're dead."
+    assert len(calls) == 2
+    assert "【上下文】" not in calls[1]
 

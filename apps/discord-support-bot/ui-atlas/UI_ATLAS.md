@@ -1,6 +1,6 @@
 # KŌMA Studio UI Visual Atlas (Discord Support Bot Knowledge Base)
 
-Generated from KŌMA Studio **v1.9.2-beta.6** (theme: `noir-dark`, locale: `en`).
+Generated from KŌMA Studio **v1.9.2-beta.7** (theme: `noir-dark`, locale: `en`).
 
 To regenerate after UI changes or when adding new screens, edit `scripts/ui-atlas/shots.mjs` and run:
 
@@ -397,11 +397,11 @@ Open Settings -> Integrations for Discord Rich Presence, webhooks, and publishin
 - **Keywords:** settings general, language, idioma, theme, tema, noir, classic, accent, cor, ui scale, escala, tool tips, reset settings, backups
 - **Related source:** `packages/interface/src/pages/settings/noir/SettingsGeneralTabNoir.tsx`, `packages/interface/src/pages/settings/noir/NoirAccentSectionNoir.tsx`
 
-### Settings -> Presets (AIO Presets, Glossaries & Fixed Global Font Size) (`settings-presets`)
+### Settings -> Presets (AIO Presets, Glossaries, Bubble Fit & Fixed Font Size) (`settings-presets`)
 
 - **Category:** `settings`
 - **File:** `apps/discord-support-bot/ui-atlas/images/settings-presets.png` (2300x1250)
-- **Description:** Settings Presets tab for creating AIO pipeline presets per language, managing Global and per-work comic Glossaries, setting a custom Fixed global font size (up to 512px) for new AIO text, and customizing Render Mode presets.
+- **Description:** Settings Presets tab for creating AIO pipeline presets per language, managing Global and per-work comic Glossaries, toggling Fit text to speech bubble, setting a custom Fixed global font size (up to 512px) for new AIO text, and customizing Render Mode presets.
 - **Keywords:** presets, predefinicoes, aio presets, default models, modelos padrao, salvar configuracao, glossary, glossario, comic glossary, global font size, tamanho fixo, font size 160
 - **Related source:** `packages/interface/src/pages/settings/noir/SettingsPresetsTabNoir.tsx`
 

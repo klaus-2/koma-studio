@@ -34,8 +34,11 @@ from models.translation.gguf_manifests import (
 from models.translation.index_translate import (
     INDEX_KEY,
     INDEX_LANGUAGES,
-    index_page_context,
+    index_batch_prompt,
     index_prompt,
+    index_user_notes,
+    is_suspect_batch_translation,
+    parse_index_batch_json,
     split_index_text,
 )
 from models.translation.json_types import JsonValue
@@ -603,6 +606,132 @@ class GGUFLocalTranslator(LocalTranslatorBase):
             translations[region.id] = match.group(2).strip() if match else raw
         return [self._result(region, translations.get(region.id, "")) for region in request.regions]
 
+    def _infer_index_single(
+        self,
+        region: TranslationInputRegion,
+        request: TranslationRequest,
+        *,
+        effective_n_ctx: int,
+        output_budget: int,
+        note_context: str,
+    ) -> str:
+        input_budget = max(128, (effective_n_ctx - 192) // 2)
+        pieces = split_index_text(region.text.strip(), input_budget, estimate_tokens)
+        translated_pieces: list[str] = []
+        for piece in pieces:
+            raise_if_cancelled()
+            prompt = index_prompt(piece, request.target_language, request.glossary, note_context)
+            if note_context and estimate_tokens(prompt) + 288 > effective_n_ctx:
+                prompt = index_prompt(piece, request.target_language, request.glossary)
+            available = max(64, effective_n_ctx - estimate_tokens(prompt) - 32)
+            piece_max_tokens = min(
+                output_budget,
+                available,
+                max(256, estimate_tokens(piece) * 2),
+            )
+            raw_piece = _run_chat_completion_cancellable(
+                self._llm,  # type: ignore[arg-type]
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.0,
+                max_tokens=piece_max_tokens,
+                disable_thinking=True,
+            )
+            translated_pieces.append(_THINK_PATTERN.sub("", raw_piece).strip())
+        return "\n".join(translated_pieces)
+
+    def _infer_index_translate(
+        self,
+        request: TranslationRequest,
+        non_empty: tuple[TranslationInputRegion, ...],
+        *,
+        effective_n_ctx: int,
+        output_budget: int,
+    ) -> list[TranslationTextResult]:
+        user_notes = index_user_notes(request.extra_context, request.glossary)
+        note_context = "\n".join(f"[note] {note}" for note in user_notes)
+        index_results: dict[str, str] = {}
+
+        if len(non_empty) == 1:
+            only = non_empty[0]
+            index_results[only.id] = self._infer_index_single(
+                only,
+                request,
+                effective_n_ctx=effective_n_ctx,
+                output_budget=output_budget,
+                note_context=note_context,
+            )
+            return [self._result(region, index_results.get(region.id, "")) for region in request.regions]
+
+        batch_chunks = split_regions_by_token_budget(
+            non_empty,
+            context_window=effective_n_ctx,
+            max_output_tokens=min(output_budget, max(256, effective_n_ctx // 2)),
+            system_tokens=160,
+            safety_margin=128,
+            region_text_fn=lambda region: f'  "00": "{region.text.strip()}",\n',
+        )
+        for chunk in batch_chunks:
+            raise_if_cancelled()
+            if len(chunk.regions) == 1:
+                only = chunk.regions[0]
+                index_results[only.id] = self._infer_index_single(
+                    only,
+                    request,
+                    effective_n_ctx=effective_n_ctx,
+                    output_budget=output_budget,
+                    note_context=note_context,
+                )
+                continue
+            keyed_items = [
+                (f"{idx:02d}", region.text.strip())
+                for idx, region in enumerate(chunk.regions, start=1)
+            ]
+            expected_keys = [key for key, _ in keyed_items]
+            prompt = index_batch_prompt(
+                keyed_items,
+                request.target_language,
+                request.glossary,
+                user_notes,
+            )
+            available = max(128, effective_n_ctx - estimate_tokens(prompt) - 32)
+            batch_max_tokens = min(
+                output_budget,
+                available,
+                max(256, sum(estimate_tokens(text) for _, text in keyed_items) * 3 + 96),
+            )
+            raw_batch = _run_chat_completion_cancellable(
+                self._llm,  # type: ignore[arg-type]
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.0,
+                max_tokens=batch_max_tokens,
+                disable_thinking=True,
+            )
+            parsed = parse_index_batch_json(raw_batch, expected_keys)
+            for idx, (key, region) in enumerate(zip(expected_keys, chunk.regions, strict=True)):
+                candidate = parsed.get(key)
+                peer_sources = [
+                    r.text.strip() for j, r in enumerate(chunk.regions) if j != idx
+                ]
+                peer_translations = [
+                    parsed[k] for j, k in enumerate(expected_keys) if j != idx and k in parsed
+                ]
+                if candidate is not None and not is_suspect_batch_translation(
+                    region.text.strip(),
+                    candidate,
+                    peer_sources,
+                    peer_translations,
+                ):
+                    index_results[region.id] = candidate
+                else:
+                    index_results[region.id] = self._infer_index_single(
+                        region,
+                        request,
+                        effective_n_ctx=effective_n_ctx,
+                        output_budget=output_budget,
+                        note_context=note_context,
+                    )
+        return [self._result(region, index_results.get(region.id, "")) for region in request.regions]
+
     def _infer(self, request: TranslationRequest) -> list[TranslationTextResult]:
         if self._llm is None:
             raise LocalModelError(f"{self.key} runtime is not loaded.")
@@ -612,35 +741,12 @@ class GGUFLocalTranslator(LocalTranslatorBase):
         effective_n_ctx = self._effective_n_ctx()
         output_budget = min(_MAX_TOKENS, max(128, effective_n_ctx // 2))
         if self.key == INDEX_KEY:
-            index_results: dict[str, str] = {}
-            context = request.extra_context or index_page_context(
-                (region.text for region in non_empty), request.glossary
+            return self._infer_index_translate(
+                request,
+                non_empty,
+                effective_n_ctx=effective_n_ctx,
+                output_budget=output_budget,
             )
-            input_budget = max(128, (effective_n_ctx - 192) // 2)
-            for region in non_empty:
-                pieces = split_index_text(region.text.strip(), input_budget, estimate_tokens)
-                translated_pieces: list[str] = []
-                for piece in pieces:
-                    raise_if_cancelled()
-                    prompt = index_prompt(piece, request.target_language, request.glossary, context)
-                    if context and estimate_tokens(prompt) + 288 > effective_n_ctx:
-                        prompt = index_prompt(piece, request.target_language, request.glossary)
-                    available = max(64, effective_n_ctx - estimate_tokens(prompt) - 32)
-                    piece_max_tokens = min(
-                        output_budget,
-                        available,
-                        max(256, estimate_tokens(piece) * 2),
-                    )
-                    raw_piece = _run_chat_completion_cancellable(
-                        self._llm,
-                        messages=[{"role": "user", "content": prompt}],
-                        temperature=0.0,
-                        max_tokens=piece_max_tokens,
-                        disable_thinking=True,
-                    )
-                    translated_pieces.append(_THINK_PATTERN.sub("", raw_piece).strip())
-                index_results[region.id] = "\n".join(translated_pieces)
-            return [self._result(region, index_results.get(region.id, "")) for region in request.regions]
         if self.key in {"lfm2_350m_enjp_mt", "hunyuan_7b_mt_v1_0"}:
             return self._infer_simple_per_region(request, non_empty, output_budget)
         system_prompt = _SYSTEM_PROMPT.format(

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from models.detection.bubble.contour_extractor import (
+    compute_safe_bubble_interior_bbox,
     extract_bubble_mask_in_crop,
     find_enclosed_bubble_around_text,
 )
@@ -22,6 +23,7 @@ class ClassifiedTextRegion:
     bbox: tuple[int, int, int, int]
     label: str
     bubble_bbox: tuple[int, int, int, int] | None = None
+    render_bubble_bbox: tuple[int, int, int, int] | None = None
     foreground_rgb: tuple[int, int, int] | None = None
     structural_type: str | None = None
     structural_confidence: float | None = None
@@ -181,9 +183,12 @@ def classify_text_regions(
 
     regions: list[ClassifiedTextRegion] = []
     img_h, img_w = image.shape[:2]
+    all_text_boxes: list[tuple[int, int, int, int]] = [
+        (int(raw[0]), int(raw[1]), int(raw[2]), int(raw[3]))
+        for raw in np.asarray(text_boxes)
+    ]
 
-    for idx, raw_text_box in enumerate(np.asarray(text_boxes)):
-        text_box = tuple(int(value) for value in raw_text_box[:4])
+    for idx, text_box in enumerate(all_text_boxes):
         x1, y1, x2, y2 = text_box
         is_explicit_free = bool(text_is_free is not None and idx < len(text_is_free) and text_is_free[idx])
 
@@ -276,11 +281,22 @@ def classify_text_regions(
             structural_confidence = 1.0
             structural_source = "heuristic"
 
+        render_bubble_bbox: tuple[int, int, int, int] | None = None
+        if bubble_bbox is not None:
+            peer_boxes = [box for j, box in enumerate(all_text_boxes) if j != idx]
+            render_bubble_bbox = compute_safe_bubble_interior_bbox(
+                bubble_bbox,
+                text_box,
+                matched_mask,
+                peer_text_boxes=peer_boxes,
+            )
+
         regions.append(
             ClassifiedTextRegion(
                 bbox=text_box,
                 label=label,
                 bubble_bbox=bubble_bbox,
+                render_bubble_bbox=render_bubble_bbox,
                 foreground_rgb=foreground_rgb,
                 structural_type=structural_type,
                 structural_confidence=structural_confidence,

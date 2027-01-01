@@ -268,6 +268,8 @@ const sanitizeState = (value: unknown): TypographyPresetStateV1 => {
     ...(typeof value.fixedFontSize === "number" && Number.isInteger(value.fixedFontSize)
       && value.fixedFontSize >= RENDER_SIZE_MIN && value.fixedFontSize <= FONT_SIZE_LIMIT
       ? { fixedFontSize: value.fixedFontSize } : {}),
+    ...(typeof value.fitTextToBubble === "boolean"
+      ? { fitTextToBubble: value.fitTextToBubble } : {}),
     defaultPresetId: value.defaultPresetId && presetIds.has(String(value.defaultPresetId))
       ? String(value.defaultPresetId)
       : (presets[0]?.id ?? null),

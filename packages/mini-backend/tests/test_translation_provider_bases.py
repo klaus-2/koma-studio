@@ -80,9 +80,10 @@ class LLMBaseTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(http_mod, "post_json", side_effect=fake_post_json):
             results = await _FakeLLM().translate(_regions(), "ja", "en")
 
-        # Blank region passes through empty; duplicate note kept only on its first occurrence.
+        # Blank region passes through empty; duplicate note kept only on its first occurrence,
+        # normalized with the target language prefix (TN: for English).
         self.assertEqual([r.translated_text for r in results], ["Hello", "", "Thanks"])
-        self.assertEqual(results[0].translation_notes, ["NT: greeting"])
+        self.assertEqual(results[0].translation_notes, ["TN: greeting"])
         self.assertEqual(results[2].translation_notes, [])
         self.assertEqual(captured["url"], "https://fake/chat")
 

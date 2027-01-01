@@ -10,6 +10,7 @@ from schemas.base import SchemaModel
 class DetectionBox(SchemaModel):
     id: str
     bbox: list[int] = Field(..., min_length=4, max_length=4)
+    bubble_bbox: list[int] | None = Field(default=None, min_length=4, max_length=4)
     score: float = Field(..., ge=0.0, le=1.0)
     label: str = "text"
     source: Literal["model", "manual"] = "model"

@@ -56,7 +56,11 @@ from pipelines.translation_masking import (
     plan_masked_segment,
     reassemble_masked,
 )
-from pipelines.translation_qa import glossary_missing, run_translation_qa
+from pipelines.translation_qa import (
+    glossary_missing,
+    is_qa_diagnostic_note,
+    run_translation_qa,
+)
 from pipelines.translation_store import (
     CacheRow,
     TMEntry,
@@ -418,7 +422,11 @@ async def _consult_persistent_cache(
             id=seed["id"],
             source_text=seed["text"].strip(),
             translated_text=row.translated_text,
-            translation_notes=list(row.notes),
+            translation_notes=(
+                [note for note in row.notes if not is_qa_diagnostic_note(note)]
+                if settings.translation_notes_enabled
+                else []
+            ),
             source=seed["source"],
             detector_model_key=seed["detector_model_key"],
             ocr_model_key=seed["ocr_model_key"],
@@ -659,8 +667,11 @@ async def run_cached_translation(
         )
         if index_context:
             context_id = hashlib.sha256(index_context.encode("utf-8")).hexdigest()
-            cache_key_model = f"{cache_key_model}:dialogue:{context_id}"
-            memory_prefix = f"{memory_prefix}dialogue:{context_id}:"
+            cache_key_model = f"{cache_key_model}:dialogue-v2:{context_id}"
+            memory_prefix = f"{memory_prefix}dialogue-v2:{context_id}:"
+        else:
+            cache_key_model = f"{cache_key_model}:json-v2"
+            memory_prefix = f"{memory_prefix}json-v2:"
     if request.prefer_cpu and not request_scoped:
         cache_key_model = f"cpu:{cache_key_model}"
     engine_key = provisional_engine_key
@@ -818,7 +829,7 @@ async def run_cached_translation(
 
         results_by_id: dict[str, TranslationTextResult] = {}
         glossary = settings.glossary if translator.key == INDEX_KEY else ()
-        context = index_context if translator.key == INDEX_KEY else effective_context
+        context = settings.extra_context if translator.key == INDEX_KEY else effective_context
         for eff_src, grp_reps in grouped_reps.items():
             if masking_plans:
                 grp_results = await _translate_masked(
@@ -905,7 +916,12 @@ async def run_cached_translation(
             glossary_notes: tuple[str, ...] = ()
             if answered_local and not sfx_mode and settings.glossary:
                 glossary_notes = tuple(
-                    glossary_missing(item.source_text, outcome.text, settings.glossary)
+                    glossary_missing(
+                        item.source_text,
+                        outcome.text,
+                        settings.glossary,
+                        target_language=request.target_language,
+                    )
                 )
             if (
                 not sfx_mode
@@ -930,24 +946,27 @@ async def run_cached_translation(
                         model_key=item.translator_model_key or engine_key,
                     )
                 )
+            qa_warnings = [*outcome.notes, *glossary_notes]
+            reader_notes = (
+                list(item.translation_notes)
+                if settings.translation_notes_enabled and not sfx_mode
+                else []
+            )
             for member in dedup_members.get(item.id, ()):
-                fresh.append(
-                    TranslationRecord(
-                        id=member["id"],
-                        source_text=member["text"].strip(),
-                        translated_text=outcome.text,
-                        translation_notes=[
-                            *item.translation_notes,
-                            *outcome.notes,
-                            *glossary_notes,
-                        ],
-                        source=normalize_stage_source(member["source"]),
-                        detector_model_key=member["detector_model_key"],
-                        ocr_model_key=member["ocr_model_key"],
-                        translator_model_key=item.translator_model_key or engine_key,
-                        translation_source="engine",
-                    )
+                record = TranslationRecord(
+                    id=member["id"],
+                    source_text=member["text"].strip(),
+                    translated_text=outcome.text,
+                    translation_notes=reader_notes,
+                    source=normalize_stage_source(member["source"]),
+                    detector_model_key=member["detector_model_key"],
+                    ocr_model_key=member["ocr_model_key"],
+                    translator_model_key=item.translator_model_key or engine_key,
+                    translation_source="engine",
                 )
+                if qa_warnings:
+                    record["qa_warnings"] = list(qa_warnings)
+                fresh.append(record)
         await asyncio.to_thread(_store_put_tm, translation_store, tm_writes)
         if tm_writes:
             logger.info(

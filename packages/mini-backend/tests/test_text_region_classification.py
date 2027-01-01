@@ -142,6 +142,31 @@ class TextRegionClassificationTests(unittest.TestCase):
         self.assertGreaterEqual(bx2, 94)
         self.assertGreaterEqual(by2, 90)
         self.assertEqual(regions[0].structural_type, "speech")
+        self.assertIsNotNone(regions[0].render_bubble_bbox)
+        assert regions[0].render_bubble_bbox is not None
+        rx1, ry1, rx2, ry2 = regions[0].render_bubble_bbox
+        self.assertLessEqual(rx1, 66)
+        self.assertGreaterEqual(rx2, 94)
+        self.assertGreaterEqual(rx1, bx1)
+        self.assertLessEqual(rx2, bx2)
+
+    def test_safe_bubble_interior_avoids_sibling_text_collision(self) -> None:
+        from models.detection.bubble.contour_extractor import compute_safe_bubble_interior_bbox
+
+        bubble = (20, 20, 320, 180)
+        left_text = (50, 70, 130, 120)
+        right_text = (190, 70, 270, 120)
+        mask = np.full((160, 300), 255, dtype=np.uint8)
+        left_inner = compute_safe_bubble_interior_bbox(
+            bubble, left_text, mask, peer_text_boxes=[right_text]
+        )
+        right_inner = compute_safe_bubble_interior_bbox(
+            bubble, right_text, mask, peer_text_boxes=[left_text]
+        )
+        self.assertIsNotNone(left_inner)
+        self.assertIsNotNone(right_inner)
+        assert left_inner is not None and right_inner is not None
+        self.assertLessEqual(left_inner[2], right_inner[0])
 
 
 if __name__ == "__main__":

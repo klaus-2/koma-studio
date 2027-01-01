@@ -165,6 +165,7 @@ export interface DetectApiResponse {
   detections: Array<{
     id: string;
     bbox: [number, number, number, number];
+    bubble_bbox?: [number, number, number, number] | null;
     score: number;
     label: string;
     source: "model" | "manual";
@@ -264,6 +265,7 @@ export interface PipelineBatchDetectResult {
   detections?: Array<{
     id: string;
     bbox: [number, number, number, number];
+    bubble_bbox?: [number, number, number, number] | null;
     score: number;
     label?: string;
     source: "model" | "manual";
@@ -395,6 +397,8 @@ export interface TranslationNoteOverlayConfig {
 }
 
 export interface AioTextRegion extends TypographyRegion {
+  bubbleBbox?: TypographyBounds;
+  textBbox?: TypographyBounds;
   detectedRenderMode?: DetectedRenderTextMode;
   renderMode?: RenderTextMode;
   translationNoteOverlay?: TranslationNoteOverlayConfig;

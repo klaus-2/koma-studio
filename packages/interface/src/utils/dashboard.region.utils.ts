@@ -37,12 +37,17 @@ export const areDockAnchorsEqual = (
   return left.x === right.x && left.y === right.y && left.placement === right.placement;
 };
 
+const LEGACY_QA_DIAGNOSTIC_NOTE_RE =
+  /^(?:NT\s*:\s*)?(?:Comprimento suspeito\s*\(|Poss[íi]vel eco do modelo:|Eco do modelo reparado|Gloss[áa]rio:\s*termo\s+'|Res[íi]duo do idioma de origem na tradu[çc][ãa]o:|Tradu[çc][ãa]o vazia para uma fala|Sa[íi]da igual [àa] origem|Quebras de linha divergentes\s*\(|Pontua[çc][ãa]o terminal divergente\s*\()/i;
+
 export const normalizeTranslationNotes = (notes?: string[] | null): string[] | undefined => {
   if (!Array.isArray(notes)) return undefined;
   const normalized: string[] = [];
   for (const item of notes) {
     const value = String(item ?? "").trim();
-    if (value.length > 0) normalized.push(value);
+    if (value.length > 0 && !LEGACY_QA_DIAGNOSTIC_NOTE_RE.test(value)) {
+      normalized.push(value);
+    }
   }
   return normalized.length > 0 ? normalized : undefined;
 };
@@ -436,6 +441,12 @@ export const cloneAioRegion = (
 ): AioTextRegion => ({
   ...region,
   bbox: [...region.bbox] as [number, number, number, number],
+  bubbleBbox: region.bubbleBbox
+    ? [...region.bubbleBbox] as [number, number, number, number]
+    : undefined,
+  textBbox: region.textBbox
+    ? [...region.textBbox] as [number, number, number, number]
+    : undefined,
   detectedForegroundRgb: region.detectedForegroundRgb
     ? [...region.detectedForegroundRgb] as [number, number, number]
     : undefined,
@@ -620,6 +631,8 @@ export const areAioRegionsEqual = (
     if (a.score !== b.score) return false;
     if (a.modelKey !== b.modelKey) return false;
     if (a.detectorModelKey !== b.detectorModelKey) return false;
+    if (!areBboxesEqual(a.bubbleBbox ?? null, b.bubbleBbox ?? null)) return false;
+    if (!areBboxesEqual(a.textBbox ?? null, b.textBbox ?? null)) return false;
     if (!areRgbTripletsEqual(a.detectedForegroundRgb, b.detectedForegroundRgb)) return false;
     if (!areGradientsEqual(a.detectedGradient, b.detectedGradient)) return false;
     if (a.structuralType !== b.structuralType) return false;

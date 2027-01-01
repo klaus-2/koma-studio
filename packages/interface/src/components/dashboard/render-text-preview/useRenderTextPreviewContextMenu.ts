@@ -264,7 +264,13 @@ export const useRenderTextPreviewContextMenu = ({
       return null;
     });
     if (!overlayRef.current || !regionsWithDefaultsRef.current.includes(target)) return;
-    updateRegions((region) => region === target ? matchOriginalStyle(region, sample) : region);
+    const imageBounds =
+      image.width > 0 && image.height > 0
+        ? { width: image.width, height: image.height }
+        : undefined;
+    updateRegions((region) =>
+      region === target ? matchOriginalStyle(region, sample, imageBounds) : region,
+    );
   };
 
   const handleContextApplyPresetById = useCallback(

@@ -65,7 +65,14 @@ class EchoCollapseTests(unittest.TestCase):
         self.assertFalse(outcome.repaired)
         self.assertEqual(outcome.text, "ALPHA ALPHA BETA ALPHA ALPHA BETA")
         self.assertIn("repeated_word", outcome.flags)
-        self.assertIn("NT: ", outcome.notes[0])
+        self.assertFalse(outcome.notes[0].startswith("NT: "))
+        self.assertIn("alpha", outcome.notes[0].casefold())
+
+        outcome_en = _qa(
+            "テスト", "ALPHA ALPHA BETA ALPHA ALPHA BETA", target_language="en"
+        )
+        self.assertIn("Possible model echo", outcome_en.notes[0])
+        self.assertFalse(outcome_en.notes[0].startswith("NT: "))
 
     def test_source_repetition_is_not_echo(self) -> None:
         outcome = _qa("no no no", "não não não")
@@ -103,7 +110,11 @@ class DetectorTests(unittest.TestCase):
     def test_empty_target_is_flagged(self) -> None:
         outcome = _qa("こんにちは", "   ")
         self.assertIn("empty", outcome.flags)
-        self.assertTrue(all(note.startswith("NT: ") for note in outcome.notes))
+        self.assertTrue(len(outcome.notes) > 0)
+        self.assertFalse(any(note.startswith("NT: ") for note in outcome.notes))
+
+        outcome_en = _qa("こんにちは", "   ", target_language="en")
+        self.assertIn("Empty translation", outcome_en.notes[0])
 
     def test_fullwidth_identity_is_flagged_as_identical(self) -> None:
         outcome = _qa("Ｔｈａｔ'ｓ　ｒｉｇｈｔ", "That's right")
@@ -241,23 +252,39 @@ class StageQaIntegrationTests(unittest.TestCase):
         self.assertEqual(engine.calls, 1)
         record = result.records[0]
         self.assertEqual(record["translated_text"], "안녕하세요 hello")
-        self.assertIn("NT: nota do motor", record["translation_notes"])
-        self.assertTrue(
-            any("Resíduo" in note for note in record["translation_notes"]),
+        self.assertEqual(record["translation_notes"], ["NT: nota do motor"])
+        self.assertFalse(
+            any("Resíduo" in note or "residue" in note.lower() for note in record["translation_notes"]),
             record["translation_notes"],
+        )
+        qa_warnings = record.get("qa_warnings", [])
+        self.assertTrue(
+            any("residue" in note.lower() for note in qa_warnings),
+            qa_warnings,
         )
 
 
 class GlossaryMissingTests(unittest.TestCase):
     def test_term_in_source_absent_from_target_is_reported(self) -> None:
-        notes = glossary_missing(
+        notes_en = glossary_missing(
             "Kaito fala com o time",
             "O time conversa",
             [GlossaryTerm("Kaito", "Kaito")],
+            target_language="en",
         )
         self.assertEqual(
-            notes,
-            ["NT: Glossário: termo 'Kaito' ausente (esperado 'Kaito')"],
+            notes_en,
+            ["Glossary: term 'Kaito' missing (expected 'Kaito')."],
+        )
+        notes_pt = glossary_missing(
+            "Kaito fala com o time",
+            "O time conversa",
+            [GlossaryTerm("Kaito", "Kaito")],
+            target_language="pt-br",
+        )
+        self.assertEqual(
+            notes_pt,
+            ["Glossário: termo 'Kaito' ausente (esperado 'Kaito')."],
         )
 
     def test_term_present_in_target_passes(self) -> None:
@@ -394,10 +421,11 @@ class GlossaryStageWiringTests(unittest.TestCase):
         result = self._run(self._request(settings), engine)
 
         self.assertEqual(engine.calls, 1)
-        notes = result.records[0]["translation_notes"]
+        self.assertEqual(result.records[0]["translation_notes"], [])
+        warnings = result.records[0].get("qa_warnings", [])
         self.assertTrue(
-            any("Glossário: termo 'Kaito' ausente" in note for note in notes),
-            notes,
+            any("Glossário: termo 'Kaito' ausente" in note for note in warnings),
+            warnings,
         )
 
     def test_cloud_engine_is_not_checked(self) -> None:
@@ -408,8 +436,9 @@ class GlossaryStageWiringTests(unittest.TestCase):
 
         result = self._run(self._request(settings), engine)
 
-        notes = result.records[0]["translation_notes"]
-        self.assertFalse(any("Glossário" in note for note in notes), notes)
+        self.assertEqual(result.records[0]["translation_notes"], [])
+        warnings = result.records[0].get("qa_warnings", [])
+        self.assertFalse(any("Glossário" in note for note in warnings), warnings)
 
     def test_sfx_mode_skips_the_check(self) -> None:
         settings = clamp_llm_request_settings(
@@ -419,8 +448,9 @@ class GlossaryStageWiringTests(unittest.TestCase):
 
         result = self._run(self._request(settings, mode="sfx"), engine)
 
-        notes = result.records[0]["translation_notes"]
-        self.assertFalse(any("Glossário" in note for note in notes), notes)
+        self.assertEqual(result.records[0]["translation_notes"], [])
+        warnings = result.records[0].get("qa_warnings", [])
+        self.assertFalse(any("Glossário" in note for note in warnings), warnings)
 
 
 if __name__ == "__main__":

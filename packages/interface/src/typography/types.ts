@@ -122,6 +122,7 @@ export interface TypographyStylePreset {
 export interface TypographyPresetStateV1 {
   version: 1;
   fixedFontSize?: number;
+  fitTextToBubble?: boolean;
   folders: TypographyStyleFolder[];
   presets: TypographyStylePreset[];
   modeBindings: Record<string, string>;

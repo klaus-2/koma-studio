@@ -1,6 +1,8 @@
 export const aioMessages: Readonly<Record<string, string>> = {
   "renderPreview.context.matchOriginal": "Imitar o estilo original",
   "renderPreview.globalSize": "Tamanho fixo para novos textos no AIO",
+  "renderPreview.fitToBubble": "Ajustar texto ao balão de fala",
+  "renderPreview.fitToBubbleHint": "Expande a caixa para o interior do balão detetado para que a tradução escale melhor.",
   "fontPicker.wildWords": "Instale ou importe a sua cópia licenciada da WildWords da Comicraft.",
   "dashboard.aio.glossary.manage": "Glossários global e por obra",
   "dashboard.aio.glossary.preset": "Predefinição de glossário",

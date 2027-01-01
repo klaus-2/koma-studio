@@ -93,6 +93,9 @@ async def detect_text(
         DetectionBox(
             id=f"det-{index}",
             bbox=[int(v) for v in det.bbox],
+            bubble_bbox=(
+                None if det.bubble_bbox is None else [int(v) for v in det.bubble_bbox]
+            ),
             score=round(float(det.score), 4),
             label=det.label,
             source="model",

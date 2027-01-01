@@ -24,6 +24,7 @@ _FILENAME_SANITIZER = re.compile(r"[^a-zA-Z0-9._-]+")
 class DetectionRecord(TypedDict):
     id: str
     bbox: list[int]
+    bubble_bbox: NotRequired[list[int] | None]
     score: float
     label: str
     source: StageSource
@@ -66,6 +67,7 @@ class TranslationRecord(TypedDict):
     source_text: str
     translated_text: str
     translation_notes: list[str]
+    qa_warnings: NotRequired[list[str]]
     source: StageSource
     detector_model_key: str
     ocr_model_key: str

@@ -229,6 +229,7 @@ class PPDocLayoutV3Detector(BaseDetector):
                 structural_confidence=region.structural_confidence,
                 structural_source=region.structural_source,
                 matched_reference_image=region.matched_reference_image,
+                bubble_bbox=region.render_bubble_bbox,
             )
             for det, region in zip(kept_detections, classified, strict=True)
         ]

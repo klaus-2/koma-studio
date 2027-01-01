@@ -1,6 +1,8 @@
 export const aioMessages: Readonly<Record<string, string>> = {
   "renderPreview.context.matchOriginal": "मूल अक्षर शैली अपनाएँ",
   "renderPreview.globalSize": "नए AIO पाठ का आकार तय करें",
+  "renderPreview.fitToBubble": "स्पीच बबल के अनुसार टेक्स्ट फ़िट करें",
+  "renderPreview.fitToBubbleHint": "अनुवादित टेक्स्ट को स्वाभाविक रूप से बड़ा दिखाने के लिए बॉक्स को बबल के अंदर तक फैलाता है।",
   "fontPicker.wildWords": "Comicraft WildWords की अपनी लाइसेंस वाली कॉपी इंस्टॉल या इंपोर्ट करें।",
   "dashboard.aio.glossary.manage": "वैश्विक और कृति के अनुसार शब्दावलियाँ",
   "dashboard.aio.glossary.preset": "शब्दावली प्रीसेट",

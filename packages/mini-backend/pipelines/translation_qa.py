@@ -19,7 +19,147 @@ _CJK_HANGUL_RUN_RE = re.compile(
 
 _CJK_SCRIPT_TAGS = frozenset({"CJK", "HIRAGANA", "KATAKANA", "HANGUL"})
 
-NOTE_ECHO_REPAIRED = "NT: Eco do modelo reparado (colapso de duplicatas)"
+NOTE_ECHO_REPAIRED = "Model echo repaired (duplicate collapse)"
+
+_QA_MESSAGES: Final[dict[str, dict[str, str]]] = {
+    "en": {
+        "echo_repaired": "Model echo repaired (duplicate collapse).",
+        "empty": "Empty translation for non-empty source text.",
+        "identical": "Output matches the source text (nothing translated).",
+        "foreign_residue": "Source-language residue left in translation: '{residue}'.",
+        "repeated_word": "Possible model echo: '{echo}' repeated.",
+        "length_ratio": "Suspicious length ({ratio:.2f}x original).",
+        "line_count": "Line break mismatch ({src} source vs {tgt} translation).",
+        "punctuation": "Terminal punctuation mismatch ({pm}).",
+        "glossary_missing": "Glossary: term '{source}' missing (expected '{target}').",
+    },
+    "pt": {
+        "echo_repaired": "Eco do modelo reparado (colapso de duplicatas).",
+        "empty": "Tradução vazia para uma fala de origem não vazia.",
+        "identical": "Saída igual à origem trocando apenas a escrita (nada foi traduzido).",
+        "foreign_residue": "Resíduo do idioma de origem na tradução: '{residue}'.",
+        "repeated_word": "Possível eco do modelo: '{echo}' repetido.",
+        "length_ratio": "Comprimento suspeito ({ratio:.2f}x o original).",
+        "line_count": "Quebras de linha divergentes ({src} origem vs {tgt} tradução).",
+        "punctuation": "Pontuação terminal divergente ({pm}).",
+        "glossary_missing": "Glossário: termo '{source}' ausente (esperado '{target}').",
+    },
+    "es": {
+        "echo_repaired": "Eco del modelo reparado (colapso de duplicados).",
+        "empty": "Traducción vacía para un texto de origen no vacío.",
+        "identical": "La salida coincide con el origen (no se tradujo).",
+        "foreign_residue": "Residuo del idioma de origen en la traducción: '{residue}'.",
+        "repeated_word": "Posible eco del modelo: '{echo}' repetido.",
+        "length_ratio": "Longitud sospechosa ({ratio:.2f}x del original).",
+        "line_count": "Saltos de línea divergentes ({src} origen vs {tgt} traducción).",
+        "punctuation": "Puntuación final divergente ({pm}).",
+        "glossary_missing": "Glosario: término '{source}' ausente (esperado '{target}').",
+    },
+    "fr": {
+        "echo_repaired": "Écho du modèle corrigé (doublons supprimés).",
+        "empty": "Traduction vide pour un texte source non vide.",
+        "identical": "Sortie identique à la source (rien n'a été traduit).",
+        "foreign_residue": "Résidu de la langue source dans la traduction : '{residue}'.",
+        "repeated_word": "Écho possible du modèle : '{echo}' répété.",
+        "length_ratio": "Longueur suspecte ({ratio:.2f}x l'original).",
+        "line_count": "Sauts de ligne divergents ({src} source vs {tgt} traduction).",
+        "punctuation": "Ponctuation finale divergente ({pm}).",
+        "glossary_missing": "Glossaire : terme '{source}' manquant (attendu '{target}').",
+    },
+    "de": {
+        "echo_repaired": "Modell-Echo behoben (Duplikate entfernt).",
+        "empty": "Leere Übersetzung für nicht leeren Quelltext.",
+        "identical": "Ausgabe entspricht dem Quelltext (nicht übersetzt).",
+        "foreign_residue": "Rest der Ausgangssprache in der Übersetzung: '{residue}'.",
+        "repeated_word": "Mögliches Modell-Echo: '{echo}' wiederholt.",
+        "length_ratio": "Verdächtige Länge ({ratio:.2f}x des Originals).",
+        "line_count": "Zeilenumbruch-Abweichung ({src} Quelle vs. {tgt} Übersetzung).",
+        "punctuation": "Abweichende Satzendzeichen ({pm}).",
+        "glossary_missing": "Glossar: Begriff '{source}' fehlt (erwartet '{target}').",
+    },
+    "it": {
+        "echo_repaired": "Eco del modello corretto (duplicati rimossi).",
+        "empty": "Traduzione vuota per un testo di origine non vuoto.",
+        "identical": "Output uguale all'origine (nessuna traduzione).",
+        "foreign_residue": "Residuo della lingua di origine nella traduzione: '{residue}'.",
+        "repeated_word": "Possibile eco del modello: '{echo}' ripetuto.",
+        "length_ratio": "Lunghezza sospetta ({ratio:.2f}x l'originale).",
+        "line_count": "Interruzioni di riga divergenti ({src} origine vs {tgt} traduzione).",
+        "punctuation": "Punteggiatura finale divergente ({pm}).",
+        "glossary_missing": "Glossario: termine '{source}' mancante (atteso '{target}').",
+    },
+    "ja": {
+        "echo_repaired": "モデルの反復出力を修復しました。",
+        "empty": "原文が空ではないのに翻訳結果が空です。",
+        "identical": "出力が原文と同じです（翻訳されていません）。",
+        "foreign_residue": "翻訳に原文言語の文字列が残っています: '{residue}'。",
+        "repeated_word": "モデルの反復出力の可能性: '{echo}'。",
+        "length_ratio": "翻訳の長さが不自然です（原文の{ratio:.2f}倍）。",
+        "line_count": "改行数が一致しません（原文{src} vs 翻訳{tgt}）。",
+        "punctuation": "文末の句読点が一致しません（{pm}）。",
+        "glossary_missing": "用語集: '{source}' が未適用です（期待値 '{target}'）。",
+    },
+    "ko": {
+        "echo_repaired": "모델 반복 출력이 복구되었습니다.",
+        "empty": "원문이 비어 있지 않지만 번역이 비어 있습니다.",
+        "identical": "출력이 원문과 동일합니다(번역되지 않음).",
+        "foreign_residue": "번역에 원문 언어가 남아 있습니다: '{residue}'.",
+        "repeated_word": "모델 반복 의심: '{echo}' 반복됨.",
+        "length_ratio": "번역 길이가 비정상적입니다(원문의 {ratio:.2f}배).",
+        "line_count": "줄바꿈 불일치(원문 {src} vs 번역 {tgt}).",
+        "punctuation": "문장 부호 불일치({pm}).",
+        "glossary_missing": "용어집: '{source}' 누락(기대값 '{target}').",
+    },
+    "zh": {
+        "echo_repaired": "已修复模型重复输出。",
+        "empty": "原文非空但译文为空。",
+        "identical": "输出与原文相同（未翻译）。",
+        "foreign_residue": "译文中残留源语言字符：'{residue}'。",
+        "repeated_word": "疑似模型重复输出：'{echo}' 重复。",
+        "length_ratio": "译文长度异常（原文的 {ratio:.2f} 倍）。",
+        "line_count": "换行数量不一致（原文 {src} vs 译文 {tgt}）。",
+        "punctuation": "句末标点不一致（{pm}）。",
+        "glossary_missing": "术语表：缺少术语 '{source}'（应为 '{target}'）。",
+    },
+    "ru": {
+        "echo_repaired": "Повтор модели исправлен.",
+        "empty": "Пустой перевод для непустого исходного текста.",
+        "identical": "Вывод совпадает с оригиналом (перевод не выполнен).",
+        "foreign_residue": "Остаток исходного языка в переводе: '{residue}'.",
+        "repeated_word": "Возможный повтор модели: '{echo}'.",
+        "length_ratio": "Подозрительная длина ({ratio:.2f}x оригинала).",
+        "line_count": "Несовпадение переносов строк ({src} оригинал vs {tgt} перевод).",
+        "punctuation": "Несовпадение конечной пунктуации ({pm}).",
+        "glossary_missing": "Глоссарий: термин '{source}' отсутствует (ожидалось '{target}').",
+    },
+}
+
+
+def _qa_msg(target_language: str, key: str, **kwargs: object) -> str:
+    prefix = (target_language or "en").strip().lower().split("-")[0]
+    table = _QA_MESSAGES.get(prefix, _QA_MESSAGES["en"])
+    return table[key].format(**kwargs)
+
+
+_LEGACY_QA_NOTE_RE = re.compile(
+    r"^(?:NT\s*:\s*)?(?:"
+    r"Comprimento suspeito\s*\(|"
+    r"Poss[íi]vel eco do modelo:|"
+    r"Eco do modelo reparado|"
+    r"Gloss[áa]rio:\s*termo\s+'|"
+    r"Res[íi]duo do idioma de origem na tradu[çc][ãa]o:|"
+    r"Tradu[çc][ãa]o vazia para uma fala|"
+    r"Sa[íi]da igual [àa] origem|"
+    r"Quebras de linha divergentes\s*\(|"
+    r"Pontua[çc][ãa]o terminal divergente\s*\("
+    r")",
+    re.IGNORECASE,
+)
+
+
+def is_qa_diagnostic_note(note: str) -> bool:
+    """Detect legacy QA warnings previously persisted inside translation_notes."""
+    return bool(_LEGACY_QA_NOTE_RE.match((note or "").strip()))
 
 _EN_CONTRACTIONS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bwon['’]t\b", re.IGNORECASE), "will not"),
@@ -183,7 +323,11 @@ def _identical_to_source(
 
 
 def glossary_missing(
-    source: str, target: str, terms: Sequence[GlossaryTerm]
+    source: str,
+    target: str,
+    terms: Sequence[GlossaryTerm],
+    *,
+    target_language: str = "en",
 ) -> list[str]:
     notes: list[str] = []
     for term in terms:
@@ -197,8 +341,12 @@ def glossary_missing(
         )
         if source_pattern.search(source) and not target_pattern.search(target):
             notes.append(
-                f"NT: Glossário: termo '{term.source}' ausente"
-                f" (esperado '{term.target}')"
+                _qa_msg(
+                    target_language,
+                    "glossary_missing",
+                    source=term.source,
+                    target=term.target,
+                )
             )
     return notes
 
@@ -280,26 +428,26 @@ def run_translation_qa(
         if candidate is not None:
             text = candidate
             repaired = True
-            notes.append(NOTE_ECHO_REPAIRED)
+            notes.append(_qa_msg(target_language, "echo_repaired"))
 
     if not text.strip() and source.strip():
         flags.add("empty")
-        notes.append("NT: Tradução vazia para uma fala de origem não vazia.")
+        notes.append(_qa_msg(target_language, "empty"))
 
     if not sfx and _identical_to_source(source, text, target_language=target_language):
         flags.add("identical")
-        notes.append("NT: Saída igual à origem trocando apenas a escrita (nada foi traduzido).")
+        notes.append(_qa_msg(target_language, "identical"))
 
     residue = foreign_residue(text, target_language)
     if residue is not None:
         flags.add("foreign_residue")
-        notes.append(f"NT: Resíduo do idioma de origem na tradução: '{residue}'.")
+        notes.append(_qa_msg(target_language, "foreign_residue", residue=residue))
 
     if not sfx:
         echo = None if repaired else repeated_word_echo(source, text)
         if echo is not None:
             flags.add("repeated_word")
-            notes.append(f"NT: Possível eco do modelo: '{echo}' repetido.")
+            notes.append(_qa_msg(target_language, "repeated_word", echo=echo))
         ratio = (
             role_length_ratio_flag(source, text, region_role)
             if region_role is not None
@@ -307,17 +455,17 @@ def run_translation_qa(
         )
         if ratio is not None:
             flags.add("length_ratio")
-            notes.append(f"NT: Comprimento suspeito ({ratio:.2f}x o original).")
+            notes.append(_qa_msg(target_language, "length_ratio", ratio=ratio))
 
     if check_structure:
         lm = line_count_mismatch(source, text)
         if lm is not None:
             flags.add("LINE_COUNT_MISMATCH")
-            notes.append(f"NT: Quebras de linha divergentes ({lm[0]} origem vs {lm[1]} tradução).")
+            notes.append(_qa_msg(target_language, "line_count", src=lm[0], tgt=lm[1]))
         pm = punctuation_mismatch(source, text)
         if pm is not None:
             flags.add("PUNCTUATION_MISMATCH")
-            notes.append(f"NT: Pontuação terminal divergente ({pm}).")
+            notes.append(_qa_msg(target_language, "punctuation", pm=pm))
 
     return QAOutcome(
         text=text,

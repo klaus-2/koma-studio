@@ -1586,10 +1586,10 @@ export const UI_SHOTS = [
   },
   {
     id: "settings-presets",
-    title: "Settings -> Presets (AIO Presets, Glossaries & Fixed Global Font Size)",
+    title: "Settings -> Presets (AIO Presets, Glossaries, Bubble Fit & Fixed Font Size)",
     category: "settings",
     description:
-      "Settings Presets tab for creating AIO pipeline presets per language, managing Global and per-work comic Glossaries, setting a custom Fixed global font size (up to 512px) for new AIO text, and customizing Render Mode presets.",
+      "Settings Presets tab for creating AIO pipeline presets per language, managing Global and per-work comic Glossaries, toggling Fit text to speech bubble, setting a custom Fixed global font size (up to 512px) for new AIO text, and customizing Render Mode presets.",
     keywords: [
       "presets",
       "predefinicoes",

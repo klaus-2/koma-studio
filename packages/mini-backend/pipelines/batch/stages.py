@@ -158,7 +158,8 @@ def detection_to_record(det: object, index: int, fallback_model: str) -> Detecti
     if fields is None:
         raise InvalidImageError(f"Detector returned an invalid bbox for region {index}")
     score = optional_float(getattr(det, "score", None))
-    return DetectionRecord(
+    raw_bubble = normalize_bbox(getattr(det, "bubble_bbox", None))
+    record = DetectionRecord(
         id=f"det-{index}",
         bbox=fields.bbox,
         score=round(1.0 if score is None else score, 4),
@@ -175,6 +176,9 @@ def detection_to_record(det: object, index: int, fallback_model: str) -> Detecti
             getattr(det, "matched_reference_image", None)
         ),
     )
+    if raw_bubble is not None:
+        record["bubble_bbox"] = list(raw_bubble)
+    return record
 
 
 async def _detect_plain(
@@ -197,7 +201,8 @@ def _cached_detection_record(raw: Mapping[str, object]) -> DetectionRecord | Non
     if bbox is None or record_id is None or model_key is None:
         return None
     score = optional_float(raw.get("score"))
-    return DetectionRecord(
+    raw_bubble = normalize_bbox(raw.get("bubble_bbox"))
+    record = DetectionRecord(
         id=record_id,
         bbox=list(bbox),
         score=round(1.0 if score is None else score, 4),
@@ -210,6 +215,9 @@ def _cached_detection_record(raw: Mapping[str, object]) -> DetectionRecord | Non
         structural_source=optional_str(raw.get("structural_source")),
         matched_reference_image=optional_str(raw.get("matched_reference_image")),
     )
+    if raw_bubble is not None:
+        record["bubble_bbox"] = list(raw_bubble)
+    return record
 
 
 def _detect_image_hash(image: Image.Image) -> str:

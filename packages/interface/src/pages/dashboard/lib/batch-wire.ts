@@ -201,6 +201,7 @@ const parseDetectDetection = (
   return {
     id,
     bbox,
+    bubble_bbox: readBbox(value.bubble_bbox),
     score,
     label: readString(value, 'label') ?? undefined,
     source,

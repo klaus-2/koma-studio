@@ -214,4 +214,38 @@ describe('applyModePresetBindingsToRegions', () => {
     expect(matched?.renderStyle?.autoFontSize).toBe(false);
     expect(manual?.renderStyle?.fontSize).toBe(42);
   });
+
+  it('expands speech bubble regions to bubbleBbox by default while preserving textBbox, and respects fitTextToBubble=false', () => {
+    const { state } = preset('p-sfx', 'text_sfx');
+    const bubbleRegion = region({
+      bbox: [447, 722, 564, 802],
+      bubbleBbox: [393, 671, 631, 861],
+      detectedRenderMode: 'text_bubble',
+    });
+    const freeRegion = region({
+      id: 'r-free',
+      bbox: [10, 10, 90, 60],
+      bubbleBbox: [0, 0, 150, 120],
+      detectedRenderMode: 'text_free',
+    });
+
+    const [expanded, free] = applyModePresetBindingsToRegions({
+      regions: [bubbleRegion, freeRegion],
+      renderDefaultStyle: DEFAULT_RENDER_STYLE,
+      typographyPresetState: state,
+      applyDetectedGradientToStyle: applyDetectedGradient,
+    });
+    expect(expanded?.bbox).toEqual([393, 671, 631, 861]);
+    expect(expanded?.textBbox).toEqual([447, 722, 564, 802]);
+    expect(expanded?.shape?.kind).toBe('rounded');
+    expect(free?.bbox).toEqual([10, 10, 90, 60]);
+
+    const [disabled] = applyModePresetBindingsToRegions({
+      regions: [bubbleRegion],
+      renderDefaultStyle: DEFAULT_RENDER_STYLE,
+      typographyPresetState: { ...state, fitTextToBubble: false },
+      applyDetectedGradientToStyle: applyDetectedGradient,
+    });
+    expect(disabled?.bbox).toEqual([447, 722, 564, 802]);
+  });
 });

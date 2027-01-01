@@ -5,6 +5,7 @@ import json
 from core.config import GlossaryTerm
 from core.languages import get_language_label, normalize_language_code
 from models.translation.base_translator import TranslationInputRegion
+from models.translation.parsing import translation_note_prefix
 
 
 def _language_label(language: str, *, allow_auto: bool) -> str:
@@ -65,6 +66,7 @@ def _llm_system_prompt(
 
     source_label = _language_label(source_language, allow_auto=True)
     target_label = _language_label(target_language, allow_auto=False)
+    note_prefix = translation_note_prefix(target_language)
     return (
         f"You are a specialist translator of Asian comics (manga, manhwa, webtoons) working for a scanlation team "
         f"that publishes in {target_label}. Your job is to translate and adapt the provided text into natural, fluent "
@@ -88,7 +90,7 @@ def _llm_system_prompt(
         "- Do not repeat the same translator note in multiple balloons of the same response unless a later balloon adds genuinely new nuance.\n"
         "- Prefer placing a translator note only on the first balloon where it is actually necessary.\n\n"
         "4. Output format.\n"
-        '- Return JSON with this exact shape:\n{"translations":[{"id":"<id>","text":"<translated_text>","notes":["NT: <note 1>","NT: <note 2>"]}]}\n'
+        f'- Return JSON with this exact shape:\n{{"translations":[{{"id":"<id>","text":"<translated_text>","notes":["{note_prefix} <note 1>","{note_prefix} <note 2>"]}}]}}\n'
         "- Never translate JSON keys.\n"
         "- Return exactly one item for each input item.\n"
         "- Never omit an input id.\n"
@@ -96,8 +98,8 @@ def _llm_system_prompt(
         "- Never place translator notes inside `text`.\n\n"
         "5. Translator notes.\n"
         f"- {_notes_mode_instruction(target_language, translation_notes_enabled)}\n"
-        f"- Notes must be concise, useful, reader-facing, and written entirely in {target_label}.\n"
-        "- Every note must start with `NT: `.\n"
+        f"- Notes must be concise, useful, reader-facing, and written entirely in {target_label} (never in Portuguese or another language unless {target_label} is that language).\n"
+        f"- Every note must start with `{note_prefix} `.\n"
         f"- Add notes only when they are genuinely relevant to the reader's understanding of the translated content, never for editor-facing commentary.\n"
         f"- Only add notes for cultural references, honorifics, wordplay, food, customs, historical references, social context, location context, or money that an average reader of {target_label} may miss.\n"
         "- Never add notes just to explain the literal meaning of a source-language word or phrase, basic emotions, obvious sound effects, OCR uncertainty, truncation, or generic paraphrases of the line.\n"
@@ -120,6 +122,7 @@ def _llm_user_prompt(
     extra_context: str,
     translation_notes_enabled: bool,
     translation_mode: str = "default",
+    target_language: str = "en",
 ) -> str:
     payload = []
     for region in regions:
@@ -134,6 +137,8 @@ def _llm_user_prompt(
         translation_notes_enabled
         and str(translation_mode or "").strip().lower() != "sfx"
     )
+    note_prefix = translation_note_prefix(target_language)
+    notes_shape = f'{{"translations":[{{"id":"<id>","text":"<translated_text>","notes":["{note_prefix} <note 1>"]}}]}}'
     if context:
         custom_prompt_note = (
             "If the custom instructions imply translator notes, keep them only in the `notes` array and never inside `text`."
@@ -152,7 +157,7 @@ def _llm_user_prompt(
             f"User custom instructions / context:\n{context}\n\n"
             f"{custom_prompt_note}\n\n"
             "Translate the following items and return JSON with this exact format:\n"
-            '{"translations":[{"id":"<id>","text":"<translated_text>","notes":["NT: <note 1>"]}]}\n\n'
+            f"{notes_shape}\n\n"
             f"Input:\n{json.dumps(payload, ensure_ascii=False)}"
         )
     if str(translation_mode or "").strip().lower() == "sfx":
@@ -163,7 +168,7 @@ def _llm_user_prompt(
         )
     return (
         "Translate the following items and return JSON with this exact format:\n"
-        '{"translations":[{"id":"<id>","text":"<translated_text>","notes":["NT: <note 1>"]}]}\n\n'
+        f"{notes_shape}\n\n"
         f"Input:\n{json.dumps(payload, ensure_ascii=False)}"
     )
 

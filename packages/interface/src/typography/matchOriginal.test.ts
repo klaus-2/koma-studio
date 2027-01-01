@@ -87,21 +87,94 @@ describe('sampleLettering', () => {
     expect(sample?.foreground[0]).toBeGreaterThan(235);
     expect(sample?.outlineColor).toBeNull();
   });
+  it('detects tilted text rotation and unrotated ink span for angled lettering', () => {
+    const width = 140;
+    const height = 120;
+    const angleDeg = -25;
+    const rad = (angleDeg * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const cx = width / 2;
+    const cy = height / 2;
+    const img = makeImageData(width, height, [15, 15, 18], (setPixel) => {
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const dx = x - cx;
+          const dy = y - cy;
+          // Rotate back by -angleDeg to draw two horizontal bands in rotated space
+          const u = dx * cos + dy * sin;
+          const v = -dx * sin + dy * cos;
+          const inLine1 = u >= -48 && u <= 48 && v >= -26 && v <= -10;
+          const inLine2 = u >= -42 && u <= 42 && v >= 8 && v <= 22;
+          if (inLine1 || inLine2) setPixel(x, y, [245, 245, 245]);
+        }
+      }
+    });
+    const sample = sampleLettering(img);
+    expect(sample).not.toBeNull();
+    expect(sample?.rotation).toBeLessThan(-20);
+    expect(sample?.rotation).toBeGreaterThan(-30);
+    expect(sample?.lines).toBe(2);
+    expect(sample?.inkWidth).toBeGreaterThan(80);
+    expect(sample?.inkHeight).toBeLessThan(65);
+  });
 });
 
 describe('matchOriginalStyle', () => {
-  it('applies detected white halo outline even inside a normal text_bubble classification', () => {
-    const next = matchOriginalStyle(baseRegion(), {
+  it('applies detected white halo outline and fits size from measured line height', () => {
+    const next = matchOriginalStyle(baseRegion({ bubbleBbox: [0, 0, 200, 160] }), {
       foreground: [15, 15, 15],
       lines: 2,
       bold: true,
       outlineColor: [255, 255, 255],
+      rotation: 0,
+      inkWidth: 110,
+      inkHeight: 80,
+      avgLineHeight: 36,
+      centerOffsetX: 0,
+      centerOffsetY: 0,
+      cropWidth: 140,
+      cropHeight: 100,
     });
     expect(next.renderStyle?.bold).toBe(true);
     expect(next.renderStyle?.color).toBe('#0f0f0f');
     expect(next.renderStyle?.outlineWidth).toBeGreaterThan(0);
     expect(next.renderStyle?.outlineColor).toBe('#ffffff');
-    expect(next.renderStyle?.fontSize).toBe(50);
+    expect(next.renderStyle?.fontSize).toBe(40);
+    expect(next.renderStyle?.rotation).toBe(0);
+    expect(next.bbox).toEqual([10, 20, 150, 120]);
+  });
+
+  it('rotates and auto-fits box geometry to angled original lettering without manual resizing', () => {
+    const region = baseRegion({
+      bbox: [190, 352, 339, 477],
+      detectedRenderMode: 'text_free',
+    });
+    const next = matchOriginalStyle(
+      region,
+      {
+        foreground: [248, 248, 248],
+        lines: 2,
+        bold: false,
+        outlineColor: null,
+        rotation: -25.5,
+        inkWidth: 117,
+        inkHeight: 67,
+        avgLineHeight: 27,
+        centerOffsetX: 0,
+        centerOffsetY: 0,
+        cropWidth: 149,
+        cropHeight: 125,
+      },
+      { width: 763, height: 873 },
+    );
+    expect(next.renderStyle?.rotation).toBe(-25);
+    expect(next.renderStyle?.fontSize).toBe(30);
+    expect(next.renderStyle?.autoFontSize).toBe(true);
+    expect(next.shape?.kind).toBe('square');
+    // Unrotated height should be tighter than the diagonal 125px box
+    expect(next.bbox[3] - next.bbox[1]).toBeLessThan(125);
+    expect(next.bbox[2] - next.bbox[0]).toBeGreaterThan(120);
   });
 
   it('keeps style untouched when the style field is locked', () => {

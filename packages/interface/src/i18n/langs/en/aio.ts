@@ -1,6 +1,8 @@
 export const aioMessages = {
   "renderPreview.context.matchOriginal": "Match original lettering",
   "renderPreview.globalSize": "Fixed size for new AIO text",
+  "renderPreview.fitToBubble": "Fit text to speech bubble",
+  "renderPreview.fitToBubbleHint": "Expand detected bubble boxes to the speech bubble interior so translated text scales naturally.",
   "fontPicker.wildWords": "Install or import your licensed copy of Comicraft WildWords.",
   "dashboard.aio.glossary.manage": "Global and work glossaries",
   "dashboard.aio.glossary.preset": "Glossary preset",

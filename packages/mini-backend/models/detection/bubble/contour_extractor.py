@@ -323,3 +323,111 @@ def find_enclosed_bubble_around_text(
     page_bbox = (wx1 + bx1, wy1 + by1, wx1 + bx2, wy1 + by2)
     cropped_mask = mask[by1:by2, bx1:bx2].copy()
     return page_bbox, cropped_mask
+
+
+def compute_safe_bubble_interior_bbox(
+    bubble_bbox: BBox,
+    text_bbox: BBox,
+    bubble_mask: MaskImage | None = None,
+    *,
+    peer_text_boxes: Sequence[BBox] = (),
+) -> BBox | None:
+    """Compute a safe inscribed interior box inside a speech bubble for typesetting.
+
+    Uses the bubble mask's Euclidean distance transform to trim spiky borders and
+    speech tails while guaranteeing the result contains ``text_bbox`` (clipped to
+    ``bubble_bbox``) and does not collide with sibling text boxes inside the same
+    bubble. Returns ``None`` if expanding would not meaningfully enlarge ``text_bbox``.
+    """
+    bx1, by1, bx2, by2 = (int(v) for v in bubble_bbox)
+    tx1, ty1, tx2, ty2 = (int(v) for v in text_bbox)
+    bw = bx2 - bx1
+    bh = by2 - by1
+    if bw < 16 or bh < 16:
+        return None
+
+    if (
+        bubble_mask is None
+        or bubble_mask.size == 0
+        or bubble_mask.ndim < 2
+        or bubble_mask.shape[0] < 8
+        or bubble_mask.shape[1] < 8
+    ):
+        pad_x = int(round(bw * 0.12))
+        pad_y = int(round(bh * 0.12))
+        ix1, iy1, ix2, iy2 = bx1 + pad_x, by1 + pad_y, bx2 - pad_x, by2 - pad_y
+    else:
+        binary = (bubble_mask > 0).astype(np.uint8)
+        dist = cv2.distanceTransform(binary, cv2.DIST_L2, 5)
+        max_d = float(dist.max())
+        if max_d < 4.0:
+            pad_x = int(round(bw * 0.12))
+            pad_y = int(round(bh * 0.12))
+            ix1, iy1, ix2, iy2 = bx1 + pad_x, by1 + pad_y, bx2 - pad_x, by2 - pad_y
+        else:
+            margin = max(4.0, max_d * 0.18)
+            core = dist >= margin
+            ys, xs = np.nonzero(core)
+            if xs.size == 0:
+                ix1, iy1, ix2, iy2 = bx1, by1, bx2, by2
+            else:
+                mh, mw = binary.shape[:2]
+                ccx = float(np.median(xs))
+                ccy = float(np.median(ys))
+                safe_inner = dist >= max(3.0, max_d * 0.08)
+                yy, xx = np.ogrid[:mh, :mw]
+                rx = max(1.0, float(xs.max() - xs.min()) / 2.0)
+                ry = max(1.0, float(ys.max() - ys.min()) / 2.0)
+                for _ in range(12):
+                    ell = (
+                        ((xx - ccx) / max(1.0, rx)) ** 2
+                        + ((yy - ccy) / max(1.0, ry)) ** 2
+                    ) <= 1.0
+                    area = int(np.count_nonzero(ell))
+                    if area == 0:
+                        break
+                    cov = float(np.count_nonzero(ell & safe_inner)) / float(area)
+                    if cov >= 0.94:
+                        break
+                    rx *= 0.95
+                    ry *= 0.95
+                scale_x = float(bw) / float(max(1, mw))
+                scale_y = float(bh) / float(max(1, mh))
+                ix1 = bx1 + int(round((ccx - rx) * scale_x))
+                iy1 = by1 + int(round((ccy - ry) * scale_y))
+                ix2 = bx1 + int(round((ccx + rx) * scale_x))
+                iy2 = by1 + int(round((ccy + ry) * scale_y))
+
+    # Clip away from sibling text regions sharing this speech bubble.
+    tcx = 0.5 * (tx1 + tx2)
+    tcy = 0.5 * (ty1 + ty2)
+    for px1, py1, px2, py2 in peer_text_boxes:
+        if px2 <= bx1 or px1 >= bx2 or py2 <= by1 or py1 >= by2:
+            continue
+        if px2 <= ix1 or px1 >= ix2 or py2 <= iy1 or py1 >= iy2:
+            continue
+        pcx = 0.5 * (px1 + px2)
+        pcy = 0.5 * (py1 + py2)
+        dx = pcx - tcx
+        dy = pcy - tcy
+        if abs(dx) >= abs(dy):
+            if dx > 0 and px1 > tx2:
+                ix2 = min(ix2, int((tx2 + px1) // 2))
+            elif dx < 0 and px2 < tx1:
+                ix1 = max(ix1, int((px2 + tx1) // 2))
+        else:
+            if dy > 0 and py1 > ty2:
+                iy2 = min(iy2, int((ty2 + py1) // 2))
+            elif dy < 0 and py2 < ty1:
+                iy1 = max(iy1, int((py2 + ty1) // 2))
+
+    # Never shrink smaller than the original detected text bbox (clipped to bubble).
+    ix1 = max(bx1, min(ix1, tx1))
+    iy1 = max(by1, min(iy1, ty1))
+    ix2 = min(bx2, max(ix2, tx2))
+    iy2 = min(by2, max(iy2, ty2))
+    if ix2 - ix1 < max(8, tx2 - tx1) or iy2 - iy1 < max(8, ty2 - ty1):
+        return None
+    if (ix2 - ix1) <= (tx2 - tx1) + 4 and (iy2 - iy1) <= (ty2 - ty1) + 4:
+        return None
+    return (ix1, iy1, ix2, iy2)

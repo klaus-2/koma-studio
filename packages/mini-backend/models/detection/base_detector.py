@@ -30,6 +30,7 @@ class TextDetection:
     structural_confidence: float | None = None
     structural_source: str | None = None
     matched_reference_image: str | None = None
+    bubble_bbox: Bbox | None = None
 
 
 class BaseDetector(ABC):
@@ -61,17 +62,26 @@ class BaseDetector(ABC):
                 working.close()
             scale_x = plan.width / plan.working_width
             scale_y = plan.height / plan.working_height
+
+            def _remap_box(box: Bbox) -> Bbox:
+                x1, y1, x2, y2 = box
+                return (
+                    min(plan.width, max(0, round(x1 * scale_x))),
+                    min(plan.height, max(0, round(y1 * scale_y))),
+                    min(plan.width, max(0, round(x2 * scale_x))),
+                    min(plan.height, max(0, round(y2 * scale_y))),
+                )
+
             remapped: list[TextDetection] = []
             for detection in scaled:
-                x1, y1, x2, y2 = detection.bbox
                 remapped.append(
                     replace(
                         detection,
-                        bbox=(
-                            min(plan.width, max(0, round(x1 * scale_x))),
-                            min(plan.height, max(0, round(y1 * scale_y))),
-                            min(plan.width, max(0, round(x2 * scale_x))),
-                            min(plan.height, max(0, round(y2 * scale_y))),
+                        bbox=_remap_box(detection.bbox),
+                        bubble_bbox=(
+                            None
+                            if detection.bubble_bbox is None
+                            else _remap_box(detection.bubble_bbox)
                         ),
                     )
                 )

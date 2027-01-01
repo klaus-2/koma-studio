@@ -28,6 +28,30 @@ class TranslationPreprocessingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("never for editor-facing commentary", prompt)
         self.assertIn("written entirely in Brazilian Portuguese", prompt)
 
+    def test_system_prompt_uses_english_tn_prefix_and_language_for_english_target(self) -> None:
+        prompt = providers._llm_system_prompt("ko", "en", True)
+        user_prompt = providers._llm_user_prompt(
+            [TranslationInputRegion(id="r1", text="안녕")],
+            "",
+            True,
+            target_language="en",
+        )
+        self.assertIn('"notes":["TN: <note 1>"', prompt)
+        self.assertIn("Every note must start with `TN: `.", prompt)
+        self.assertIn("written entirely in English", prompt)
+        self.assertIn('"notes":["TN: <note 1>"]', user_prompt)
+
+        mapping = providers._parse_llm_translation_map(
+            '{"translations":[{"id":"r1","text":"Hey! (TN: Informal greeting)","notes":["TL: Korean casual speech"]}]}',
+            [TranslationInputRegion(id="r1", text="안녕")],
+            target_language="en",
+        )
+        self.assertEqual(mapping["r1"]["text"], "Hey!")
+        self.assertEqual(
+            mapping["r1"]["notes"],
+            ["TN: Korean casual speech", "TN: Informal greeting"],
+        )
+
     def test_user_prompt_applies_notes_rules_to_custom_instructions(self) -> None:
         prompt = providers._llm_user_prompt(
             [TranslationInputRegion(id="r1", text="안녕")],

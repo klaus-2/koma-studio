@@ -86,7 +86,7 @@ const RenderRegionOverlayBox = ({
       {!editor && (
         <span className="koma-render-box__meta">
           {isNoteOverlay
-            ? 'NT'
+            ? (previewText.match(/^([^:\s：]{1,6})\s*[:：]/)?.[1] ?? 'TN')
             : previewText.trim().length > 0
               ? previewText.slice(0, 32)
               : renderStageActive

@@ -222,7 +222,7 @@ def fingerprint_detect_settings(
 ) -> str:
     """sha256 over the canonical JSON of the resolved detection settings."""
     payload: dict[str, object] = {
-        "version": 1,
+        "version": 2,
         "settings": {
             "conf_threshold": conf_threshold,
             "nms_threshold": nms_threshold,

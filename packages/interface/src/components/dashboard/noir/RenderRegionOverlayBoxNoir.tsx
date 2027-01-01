@@ -92,7 +92,7 @@ const RenderRegionOverlayBoxNoir = ({
           selected ? 'bg-crimson text-ink' : isNoteOverlay ? 'bg-mint text-ink' : 'bg-ink/85 text-paper',
         )}>
           {isNoteOverlay
-            ? 'NT'
+            ? (previewText.match(/^([^:\s：]{1,6})\s*[:：]/)?.[1] ?? 'TN')
             : previewText.trim().length > 0
               ? previewText.slice(0, 32)
               : renderStageActive

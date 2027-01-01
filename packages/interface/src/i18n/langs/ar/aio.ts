@@ -1,6 +1,8 @@
 export const aioMessages: Readonly<Record<string, string>> = {
   "renderPreview.context.matchOriginal": "محاكاة نمط النص الأصلي",
   "renderPreview.globalSize": "حجم ثابت لنصوص AIO الجديدة",
+  "renderPreview.fitToBubble": "ملاءمة النص لفقاعة الحوار",
+  "renderPreview.fitToBubbleHint": "يوسّع الإطار إلى داخل الفقاعة المكتشفة ليتناسب حجم النص المترجم بشكل طبيعي.",
   "fontPicker.wildWords": "ثبّت نسختك المرخّصة من Comicraft WildWords أو استوردها.",
   "dashboard.aio.glossary.manage": "المسرد العام ومسارد الأعمال",
   "dashboard.aio.glossary.preset": "إعداد المسرد",

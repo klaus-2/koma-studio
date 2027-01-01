@@ -1,6 +1,8 @@
 export const aioMessages: Readonly<Record<string, string>> = {
   "renderPreview.context.matchOriginal": "匹配原文样式",
   "renderPreview.globalSize": "固定新 AIO 文本的字号",
+  "renderPreview.fitToBubble": "自动适配气泡范围",
+  "renderPreview.fitToBubbleHint": "将检测框扩展到气泡内部，让译文按气泡大小自然缩放。",
   "fontPicker.wildWords": "请安装或导入已获授权的 Comicraft WildWords 字体。",
   "dashboard.aio.glossary.manage": "全局和作品术语表",
   "dashboard.aio.glossary.preset": "术语表预设",

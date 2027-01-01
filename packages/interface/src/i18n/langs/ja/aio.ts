@@ -1,6 +1,8 @@
 export const aioMessages: Readonly<Record<string, string>> = {
   "renderPreview.context.matchOriginal": "原文の書式に合わせる",
   "renderPreview.globalSize": "新しい AIO テキストのサイズを固定",
+  "renderPreview.fitToBubble": "吹き出しに合わせてテキストを拡大",
+  "renderPreview.fitToBubbleHint": "検出された吹き出しの内側まで枠を広げ、翻訳テキストを見やすく自動調整します。",
   "fontPicker.wildWords": "ライセンスをお持ちの Comicraft WildWords をインストールまたはインポートしてください。",
   "dashboard.aio.glossary.manage": "共通・作品別用語集",
   "dashboard.aio.glossary.preset": "用語集プリセット",

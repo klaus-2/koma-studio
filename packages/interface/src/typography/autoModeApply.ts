@@ -1,6 +1,10 @@
 import type { AioTextRegion } from "../types/dashboard.types";
 import type { RenderTextStyle } from "./renderStyle";
-import type { TypographyPresetStateV1, TypographyStylePreset } from "./types";
+import {
+  createDefaultTypographyShape,
+  type TypographyPresetStateV1,
+  type TypographyStylePreset,
+} from "./types";
 import { createTypographyStyleFromPreset, getTypographyPresetById } from "./presets";
 import { isRegionFieldLocked } from "../utils/region-lock";
 import { resolveRenderTextMode } from "../utils/renderModes";
@@ -31,11 +35,35 @@ export const resolveBoundTypographyPresetForMode = (
   return boundId ? getTypographyPresetById(boundId, state) : null;
 };
 
+const applyBubbleBoundsIfEnabled = (
+  region: AioTextRegion,
+  fitTextToBubble: boolean,
+): AioTextRegion => {
+  if (!fitTextToBubble || isRegionFieldLocked(region, "geometry")) return region;
+  const bubble = region.bubbleBbox;
+  if (!bubble) return region;
+  const mode = resolveRenderTextMode(region);
+  if (mode === "text_free" || mode === "text_narration") return region;
+  const bw = bubble[2] - bubble[0];
+  const bh = bubble[3] - bubble[1];
+  const tw = region.bbox[2] - region.bbox[0];
+  const th = region.bbox[3] - region.bbox[1];
+  if (bw <= tw && bh <= th) return region;
+  return {
+    ...region,
+    textBbox: region.textBbox ?? ([...region.bbox] as [number, number, number, number]),
+    bbox: [...bubble] as [number, number, number, number],
+    shape: createDefaultTypographyShape(bw, bh, "rounded", "detected"),
+  };
+};
+
 export const applyModePresetBindingsToRegions = (
   input: ApplyModePresetBindingsInput,
-): AioTextRegion[] =>
-  input.regions.map((region) => {
-    const manual = hasRegionManualStyleEdits(region);
+): AioTextRegion[] => {
+  const fitTextToBubble = input.typographyPresetState.fitTextToBubble !== false;
+  return input.regions.map((rawRegion) => {
+    const manual = hasRegionManualStyleEdits(rawRegion);
+    const region = manual ? rawRegion : applyBubbleBoundsIfEnabled(rawRegion, fitTextToBubble);
     const preset = manual
       ? null
       : resolveBoundTypographyPresetForMode(
@@ -70,3 +98,4 @@ export const applyModePresetBindingsToRegions = (
     }
     return enriched;
   });
+};
