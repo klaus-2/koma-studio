@@ -4,6 +4,7 @@ import { devtools } from 'zustand/middleware';
 
 import { clampGlossary, type GlossaryTerm } from '../../../utils/glossary';
 import { isRecord } from '../../../utils/guards';
+import { useImageCollectionStore } from './image-collection-store';
 
 export type CharacterRegister = 'formal' | 'informal' | 'neutral';
 
@@ -33,8 +34,19 @@ export interface WorkRecord {
   pendingGlossary?: PendingGlossaryCandidate[];
 }
 
+export type GlossarySelection = 'auto' | 'global' | { workId: string };
+
+export function resolveGlossaryWork(works: readonly WorkRecord[], selection: GlossarySelection, label: string) {
+  if (selection === 'global') return undefined;
+  return selection === 'auto'
+    ? works.find((work) => work.chapterLabels.includes(label))
+    : works.find((work) => work.id === selection.workId);
+}
+
 export interface WorksStore {
   works: WorkRecord[];
+  glossarySelection: GlossarySelection;
+  setGlossarySelection: (selection: GlossarySelection) => void;
 
   createWork: (name: string) => string | null;
   renameWork: (workId: string, name: string) => void;
@@ -107,6 +119,8 @@ export const useWorksStore = create<WorksStore>()(
   devtools(
     (set) => ({
       works: loadPersistedWorks(),
+      glossarySelection: 'auto',
+      setGlossarySelection: (glossarySelection) => set({ glossarySelection }),
 
       createWork: (name) => {
         const trimmed = name.trim();
@@ -136,6 +150,8 @@ export const useWorksStore = create<WorksStore>()(
         }),
       deleteWork: (workId) =>
         set((state) => ({
+          glossarySelection: typeof state.glossarySelection === 'object' && state.glossarySelection.workId === workId
+            ? 'auto' : state.glossarySelection,
           works: state.works.filter((work) => work.id !== workId),
         })),
       assignChapterToWork: (chapterLabel, workId) =>
@@ -224,6 +240,12 @@ export const useWorksStore = create<WorksStore>()(
 );
 
 export function useWorksPersistence(): void {
+  useEffect(() => useImageCollectionStore.subscribe((state, previous) => {
+    if (previous.images.length > 0 && state.images.length === 0) {
+      useWorksStore.getState().setGlossarySelection('auto');
+    }
+  }), []);
+
   useEffect(() => {
     persistWorks(useWorksStore.getState().works);
     return useWorksStore.subscribe((state, prevState) => {

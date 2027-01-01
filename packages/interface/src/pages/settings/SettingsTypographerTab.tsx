@@ -1,6 +1,6 @@
+import { FONT_SIZE_LIMIT } from '@/utils/renderSizeDefaults';
 import type { JSX } from "react";
 import { BookOpen, Check, ChevronDown, Copy, FolderPlus, Pencil, Plus, Star, Trash2, X } from "lucide-react";
-
 import { FillStylePopover } from "../../components/color/FillStylePopover";
 import { HexColorPopover } from "../../components/color/HexColorPopover";
 import { FontFamilySelect } from "../../components/fonts/FontFamilySelect";
@@ -208,7 +208,7 @@ export const renderSettingsTypographerTab = ({
           <div className="koma-fine-field">
             <span className="koma-fine-field__label">{t("renderPreview.fontSize")}</span>
             <div className="koma-fine-field__control">
-              <input type="range" className="koma-fine-field__range" min={6} max={160} step={1} value={typographyPresetForm.style.fontSize} onChange={(e) => handleTypographyPresetStyleChange("fontSize", Math.max(6, Number(e.target.value)))} />
+              <input type="range" className="koma-fine-field__range" min={6} max={FONT_SIZE_LIMIT} step={1} value={typographyPresetForm.style.fontSize} onChange={(e) => handleTypographyPresetStyleChange("fontSize", Math.max(6, Number(e.target.value)))} />
               <span className="koma-fine-field__value">{Math.round(typographyPresetForm.style.fontSize)}px</span>
             </div>
           </div>

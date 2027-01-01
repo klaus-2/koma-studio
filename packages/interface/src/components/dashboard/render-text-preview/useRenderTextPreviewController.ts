@@ -136,6 +136,7 @@ export function useRenderTextPreviewController(props: RenderTextPreviewInnerProp
   });
 
   const contextMenuCtrl = useRenderTextPreviewContextMenu({
+    image,
     overlayRef, segBrushDataUrlRef, redrawSegBrushCanvas: manualCanvas.redrawSegBrushCanvas,
     segmentBrushDataUrl, contextMenu, setContextMenu, setContextSubmenu,
     setHoveredRegionId, setInlineEditor,

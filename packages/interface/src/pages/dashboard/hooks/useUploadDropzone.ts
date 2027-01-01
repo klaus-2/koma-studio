@@ -21,7 +21,7 @@ interface NativeDropzoneOptions {
 }
 
 interface NativeDropzoneApi {
-  getRootProps: () => Record<string, unknown>;
+  getRootProps: (target?: 'sidebar') => Record<string, unknown>;
   getInputProps: () => Record<string, unknown>;
   isDragActive: boolean;
 }
@@ -179,7 +179,19 @@ export function useUploadDropzone({
   );
 
   const getRootProps = useCallback(
-    (): Record<string, unknown> => ({
+    (target?: 'sidebar'): Record<string, unknown> => target === 'sidebar' ? {
+      'aria-busy': disabled,
+      onDragOverCapture: (event: DragEvent<HTMLElement>) => {
+        if (!event.dataTransfer.types.includes('Files')) return;
+        event.stopPropagation();
+        handleDragOver(event);
+      },
+      onDropCapture: (event: DragEvent<HTMLElement>) => {
+        if (!event.dataTransfer.types.includes('Files')) return;
+        event.stopPropagation();
+        handleDrop(event);
+      },
+    } : ({
       onClick: handleClick,
       onKeyDown: handleKeyDown,
       onDragEnter: handleDragEnter,

@@ -1,4 +1,12 @@
 export const aioMessages: Readonly<Record<string, string>> = {
+  "renderPreview.context.matchOriginal": "मूल अक्षर शैली अपनाएँ",
+  "renderPreview.globalSize": "नए AIO पाठ का आकार तय करें",
+  "fontPicker.wildWords": "Comicraft WildWords की अपनी लाइसेंस वाली कॉपी इंस्टॉल या इंपोर्ट करें।",
+  "dashboard.aio.glossary.manage": "वैश्विक और कृति के अनुसार शब्दावलियाँ",
+  "dashboard.aio.glossary.preset": "शब्दावली प्रीसेट",
+  "dashboard.aio.glossary.auto": "अध्याय के अनुसार स्वतः",
+  "dashboard.aio.glossary.globalOnly": "केवल वैश्विक",
+  "dashboard.aio.glossary.priority": "चुनी गई कृति पूरे बैच पर लागू होती है। उसके शब्दों को वैश्विक शब्दों से प्राथमिकता मिलती है।",
   "aio.review.title": "पृष्ठ समीक्षा",
   "aio.review.inpaint": "इनपेंट",
   "aio.review.inpaintHint": "साफ़ पृष्ठभूमि पर बचे निशानों पर ब्रश चलाएँ। अनुवाद अलग परत पर रहेगा।",

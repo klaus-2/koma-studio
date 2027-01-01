@@ -139,6 +139,44 @@ describe('forwarded-files subscription', () => {
     mod.setForwardedFilesIngestion((paths) => drained.push(paths));
     expect(drained).toEqual([]);
   });
+
+  it('routes OS drops with dropPosition only onto an idle dashboard sidebar', async () => {
+    const harness = makeBridgeHarness();
+    const mod = await loadModule(harness.bridge);
+
+    let sidebarBusy = false;
+    const filesTarget = {
+      closest: (selector: string) =>
+        selector === '[data-tour="dashboard-sidebar"]:not([aria-busy="true"])' && !sidebarBusy
+          ? {}
+          : null,
+    };
+    const outsideTarget = { closest: () => null };
+    const elementFromPoint = vi.fn((x: number, y: number) =>
+      x === 100 && y === 150 ? filesTarget : outsideTarget,
+    );
+    vi.stubGlobal('window', { devicePixelRatio: 2 });
+    vi.stubGlobal('document', { elementFromPoint });
+
+    try {
+      const received: string[][] = [];
+      mod.installForwardedFilesSubscription();
+      mod.setForwardedFilesIngestion((paths) => received.push(paths));
+
+      harness.emitForwardedFiles({ paths: ['C:\\p1.png'], dropPosition: [200, 300] });
+      expect(elementFromPoint).toHaveBeenCalledWith(100, 150);
+      expect(received).toEqual([['C:\\p1.png']]);
+
+      harness.emitForwardedFiles({ paths: ['C:\\outside.png'], dropPosition: [900, 300] });
+      expect(received).toEqual([['C:\\p1.png']]);
+
+      sidebarBusy = true;
+      harness.emitForwardedFiles({ paths: ['C:\\busy.png'], dropPosition: [200, 300] });
+      expect(received).toEqual([['C:\\p1.png']]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('ingestForwardedFilePaths', () => {

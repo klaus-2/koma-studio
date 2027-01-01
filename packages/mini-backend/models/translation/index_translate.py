@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from core.config import GlossaryTerm
 
@@ -62,13 +62,56 @@ def split_index_text(
     return chunks or [text]
 
 
-def index_prompt(text: str, target: str, glossary: tuple[GlossaryTerm, ...]) -> str:
+def _clean_context_lines(block: str, protected: list[str]) -> list[str]:
+    result: list[str] = []
+    for raw in block.splitlines():
+        cleaned = " ".join(raw.split())
+        if cleaned and not any(term in cleaned.casefold() for term in protected):
+            result.append(cleaned)
+    return result
+
+
+def index_page_context(
+    texts: Iterable[str], glossary: tuple[GlossaryTerm, ...], extra: str = "", neighbor: str = ""
+) -> str:
+    protected = [term.source.casefold() for term in glossary if term.never_translate or term.enforce]
+    extra_lines = [f"[note] {line}" for line in _clean_context_lines(extra, protected)]
+    balloons = [" ".join(text.split()) for text in texts if text.strip()]
+    balloon_lines = (
+        [line for line in balloons if not any(term in line.casefold() for term in protected)]
+        if len(balloons) > 1
+        else []
+    )
+    neighbor_lines = _clean_context_lines(neighbor, protected)
+    return "\n".join([*extra_lines, *balloon_lines, *neighbor_lines])
+
+
+def index_prompt(
+    text: str, target: str, glossary: tuple[GlossaryTerm, ...], context: str = ""
+) -> str:
     language = _TARGETS[target.lower()]
     folded = text.casefold()
     terms = [
         f"{term.source}→{term.target}" for term in glossary
         if not term.never_translate and _matches_glossary_source(folded, term.source)
     ]
+    if context:
+        raw_lines = context.splitlines()
+        notes = [line.removeprefix("[note] ").strip() for line in raw_lines if line.startswith("[note] ")]
+        dialogue = [line for line in raw_lines if not line.startswith("[note] ")]
+        current = " ".join(text.split())
+        if current in dialogue:
+            position = dialogue.index(current)
+            dialogue = dialogue[max(0, position - 2):position] + dialogue[position + 1:position + 3]
+        lines = [*notes, *(line for line in dialogue if line != current)]
+        nearby = "\n".join(line[:96] for line in lines)[:320]
+        if nearby:
+            mapping = f"\n【硬性要求】术语映射：{'，'.join(terms)}" if terms else ""
+            return (
+                f"请将【源文】翻译成{language}。参考漫画对话上下文判断省略的主语、人称和语气。"
+                f"只输出【源文】的译文，不要翻译上下文或添加解释。{mapping}\n\n"
+                f"【上下文】\n{nearby}\n\n【源文】\n{text}"
+            )
     if not terms:
         return f"请将以下文本翻译为{language}，直接输出翻译结果，不要进行任何解释。\n\n{text}"
     return (

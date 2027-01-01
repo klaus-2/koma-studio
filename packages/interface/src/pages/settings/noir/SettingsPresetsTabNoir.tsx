@@ -1,7 +1,7 @@
-import {
-  Layout, Palette,
-  Pencil, Plus, RotateCcw, Sliders, Trash2,
-} from "lucide-react";
+import { FONT_SIZE_LIMIT } from '@/utils/renderSizeDefaults';
+import { GlobalFontSize } from '../GlobalFontSize';
+import { GlossaryLibrary } from '../GlossaryLibrary';
+import { Layout, Palette, Pencil, Plus, RotateCcw, Sliders, Trash2 } from "lucide-react";
 import { FillStylePopover } from "../../../components/color/FillStylePopover";
 import { HexColorPopover } from "../../../components/color/HexColorPopover";
 import { FontFamilySelect } from "../../../components/fonts/FontFamilySelect";
@@ -312,9 +312,8 @@ export const renderSettingsPresetsTabNoir = ({ t, aio, textFill, renderMode }: S
         )}
       </Sec>
 
-      {/* ═══════════ 02 · TEXT FILL PALETTE ═══════════ */}
-      <Sec icon={<Palette size={14} />} title={t("settings.pickerPalette.title")}
-        desc={t("settings.pickerPalette.description")}>
+      <GlossaryLibrary noir />
+      <Sec icon={<Palette size={14} />} title={t("settings.pickerPalette.title")} desc={t("settings.pickerPalette.description")}>
         <div className="space-y-2">
           {textFill.textFillFeedback && <Alert tone="success">{textFill.textFillFeedback}</Alert>}
           {textFill.textFillError && <Alert tone="warn">{textFill.textFillError}</Alert>}
@@ -368,9 +367,7 @@ export const renderSettingsPresetsTabNoir = ({ t, aio, textFill, renderMode }: S
         </div>
       </Sec>
 
-      {/* ═══════════ 03 · RENDER MODE PRESETS ═══════════ */}
-      <Sec icon={<Layout size={14} />} title={t("settings.modePresets.title")}
-        desc={t("settings.modePresets.description")}>
+      <Sec icon={<Layout size={14} />} title={t("settings.modePresets.title")} desc={t("settings.modePresets.description")}>
         <div className="space-y-2">
           {renderMode.renderModePresetFeedback && <Alert tone="success">{renderMode.renderModePresetFeedback}</Alert>}
           {renderMode.renderModePresetError && <Alert tone="error">{renderMode.renderModePresetError}</Alert>}
@@ -378,6 +375,7 @@ export const renderSettingsPresetsTabNoir = ({ t, aio, textFill, renderMode }: S
 
         <div className="mt-3 space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
+            <div className="sm:col-span-2"><GlobalFontSize noir /></div>
             <Field label={t("settings.modePresets.targetMode")}>
               <select className={selectCls} value={rf.mode}
                 onChange={(e) => renderMode.handleRenderModePresetModeChange(e.target.value as RenderModePresetMode)}>
@@ -404,7 +402,7 @@ export const renderSettingsPresetsTabNoir = ({ t, aio, textFill, renderMode }: S
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <RangeField label={t("renderPreview.fontSize")} min={6} max={160} step={1}
+            <RangeField label={t("renderPreview.fontSize")} min={6} max={FONT_SIZE_LIMIT} step={1}
               value={rf.style.fontSize} display={`${Math.round(rf.style.fontSize)}px`}
               onChange={(v) => renderMode.handleRenderModePresetFieldChange("fontSize", Math.max(6, v))} />
             <RangeField label={t("settings.modePresets.outlineWidth")} min={0} max={10} step={0.25}

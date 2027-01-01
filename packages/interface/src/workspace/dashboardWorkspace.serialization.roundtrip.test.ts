@@ -838,4 +838,31 @@ describe('workspace document round trip', () => {
     expect(restored.aio.manualImageEditsByImage['img-1']?.segmentBrushDataUrl).toBeNull();
     await expectUrlBytes(restored.aio.manualImageEditsByImage['img-1']?.paintLayerDataUrl, DATA_URL_PNG_HEADER);
   });
+
+  it('deduplicates identical download Blobs shared across AIO snapshots and downloads', async () => {
+    const state = buildCaptureState();
+    const firstSnapshot = state.aio.pipelineSnapshots[0];
+    const sharedBlob = firstSnapshot?.aioDownloads[0]?.blob;
+    if (!firstSnapshot || !sharedBlob) throw new Error('expected shared download blob');
+    state.downloadItems = [
+      ...state.downloadItems,
+      { name: 'page-clean.png', blob: sharedBlob, scope: 'aio', sourceImageId: 'img-1', previewUrl: '' },
+    ];
+    state.aio.pipelineSnapshots = [
+      ...state.aio.pipelineSnapshots,
+      {
+        ...firstSnapshot,
+        key: 'render',
+        label: 'Render',
+        aioDownloads: [{ fileName: 'page-clean.png', blob: sharedBlob, sourceImageId: 'img-1' }],
+      },
+    ];
+    const payload = await captureWorkspaceDocument(state);
+    const snap0Id = payload.manifest.document.aio.pipelineSnapshots[0]?.aioDownloads[0]?.blob.assetId;
+    const snap1Id = payload.manifest.document.aio.pipelineSnapshots[1]?.aioDownloads[0]?.blob.assetId;
+    const dlId = payload.manifest.document.downloadItems.at(-1)?.blob.assetId;
+    expect(snap0Id).toBeDefined();
+    expect(snap1Id).toBe(snap0Id);
+    expect(dlId).toBe(snap0Id);
+  });
 });

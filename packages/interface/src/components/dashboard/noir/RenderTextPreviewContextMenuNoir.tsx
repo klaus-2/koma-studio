@@ -8,6 +8,7 @@ import {
   Lock,
   LockOpen,
   Pencil,
+  ScanText,
   Square,
   Trash2,
   Type,
@@ -46,6 +47,7 @@ interface RenderTextPreviewContextMenuNoirProps {
   onCopyRecognized: () => void;
   onCopyTranslated: () => void;
   onEditRendered: () => void;
+  onMatchOriginal?: () => void;
   onApplyPresetById: (presetId: string) => void;
   onConvertShape: (kind: 'auto' | TypographyShapeKind) => void;
   onToggleRegionLock: (field: RegionLockField) => void;
@@ -105,6 +107,7 @@ const RenderTextPreviewContextMenuNoir = ({
   onCopyRecognized,
   onCopyTranslated,
   onEditRendered,
+  onMatchOriginal,
   onApplyPresetById,
   onConvertShape,
   onToggleRegionLock,
@@ -176,6 +179,9 @@ const RenderTextPreviewContextMenuNoir = ({
       <CtxItem icon={Languages} label={t('renderPreview.context.copyTranslated')} onClick={onCopyTranslated} disabled={!hasTl} />
       <CtxItem icon={Pencil} label={t('renderPreview.context.editRendered')} onClick={onEditRendered} disabled={!editable}
         title={editable ? t('renderPreview.context.editRenderedHint') : t('renderPreview.context.manualModeHint')} />
+      {onMatchOriginal && <CtxItem icon={ScanText} label={t('renderPreview.context.matchOriginal')} onClick={onMatchOriginal}
+        disabled={!editable || isRegionFieldLocked(targetRegion, 'style')}
+        title={editable ? t('renderPreview.context.matchOriginal') : t('renderPreview.context.manualModeHint')} />}
 
       <div className="relative my-1 border-t border-paper/10" aria-hidden="true" />
       <span className="kicker relative mb-1 block px-1.5 !text-[9px] !text-gold">// {t('renderPreview.shape')}</span>

@@ -34,6 +34,7 @@ from models.translation.gguf_manifests import (
 from models.translation.index_translate import (
     INDEX_KEY,
     INDEX_LANGUAGES,
+    index_page_context,
     index_prompt,
     split_index_text,
 )
@@ -612,28 +613,32 @@ class GGUFLocalTranslator(LocalTranslatorBase):
         output_budget = min(_MAX_TOKENS, max(128, effective_n_ctx // 2))
         if self.key == INDEX_KEY:
             index_results: dict[str, str] = {}
+            context = request.extra_context or index_page_context(
+                (region.text for region in non_empty), request.glossary
+            )
             input_budget = max(128, (effective_n_ctx - 192) // 2)
             for region in non_empty:
                 pieces = split_index_text(region.text.strip(), input_budget, estimate_tokens)
                 translated_pieces: list[str] = []
                 for piece in pieces:
                     raise_if_cancelled()
-                    prompt = index_prompt(piece, request.target_language, request.glossary)
+                    prompt = index_prompt(piece, request.target_language, request.glossary, context)
+                    if context and estimate_tokens(prompt) + 288 > effective_n_ctx:
+                        prompt = index_prompt(piece, request.target_language, request.glossary)
                     available = max(64, effective_n_ctx - estimate_tokens(prompt) - 32)
                     piece_max_tokens = min(
                         output_budget,
                         available,
                         max(256, estimate_tokens(piece) * 2),
                     )
-                    translated_pieces.append(
-                        _run_chat_completion_cancellable(
-                            self._llm,
-                            messages=[{"role": "user", "content": prompt}],
-                            temperature=0.0,
-                            max_tokens=piece_max_tokens,
-                            disable_thinking=True,
-                        )
+                    raw_piece = _run_chat_completion_cancellable(
+                        self._llm,
+                        messages=[{"role": "user", "content": prompt}],
+                        temperature=0.0,
+                        max_tokens=piece_max_tokens,
+                        disable_thinking=True,
                     )
+                    translated_pieces.append(_THINK_PATTERN.sub("", raw_piece).strip())
                 index_results[region.id] = "\n".join(translated_pieces)
             return [self._result(region, index_results.get(region.id, "")) for region in request.regions]
         if self.key in {"lfm2_350m_enjp_mt", "hunyuan_7b_mt_v1_0"}:

@@ -1,4 +1,12 @@
 export const aioMessages: Readonly<Record<string, string>> = {
+  "renderPreview.context.matchOriginal": "匹配原文样式",
+  "renderPreview.globalSize": "固定新 AIO 文本的字号",
+  "fontPicker.wildWords": "请安装或导入已获授权的 Comicraft WildWords 字体。",
+  "dashboard.aio.glossary.manage": "全局和作品术语表",
+  "dashboard.aio.glossary.preset": "术语表预设",
+  "dashboard.aio.glossary.auto": "按章节自动选择",
+  "dashboard.aio.glossary.globalOnly": "仅全局",
+  "dashboard.aio.glossary.priority": "所选作品应用于整个批次。作品术语优先于全局术语。",
   "aio.review.title": "页面检查",
   "aio.review.inpaint": "修补",
   "aio.review.inpaintHint": "用画笔涂抹清理后背景上的残留痕迹。译文保留在单独的图层中。",

@@ -8,7 +8,6 @@ import {
   cloneAioDetectionsMap,
   cloneAioDownloadEntries,
   cloneAioRegions,
-  cloneAioRegionsCoW,
   cloneRenderStyle,
 } from '../utils/dashboard.utils';
 import type {
@@ -64,7 +63,7 @@ export function useAioResultConsolidation({
     ) => {
     const skipImageIds = options?.skipImageIds ?? null;
     const writeSnapshots = options?.writeSnapshots ?? true;
-    const nextDetections: Record<string, AioTextRegion[]> = {};
+    let totalDetections = 0;
     const detectStageDetections: Record<string, AioTextRegion[]> = {};
     const ocrStageDetections: Record<string, AioTextRegion[]> = {};
     const translationStageDetections: Record<string, AioTextRegion[]> = {};
@@ -97,50 +96,28 @@ export function useAioResultConsolidation({
       // (fresh backend ids differ each run, so matching is spatial).
       const previousRegions =
         useRegionEditorStore.getState().aioDetectionsByImage[result.imageId] ?? [];
-      const preservedRegions = skipped
-        ? cloneAioRegionsCoW(previousRegions, previousRegions, cloneRenderStyle).regions
-        : [];
       const needStage = (key: StageBucketKey): boolean =>
         writeSnapshots || finalStageKey === key;
-
       if (needStage('detect')) {
         detectStageDetections[result.imageId] = skipped
-          ? preservedRegions
-          : carryOverLockedRegions(
-              previousRegions,
-              cloneAioRegions(result.detectDetections, cloneRenderStyle),
-            );
+          ? previousRegions
+          : carryOverLockedRegions(previousRegions, result.detectDetections);
       }
       if (needStage('ocr')) {
-        ocrStageDetections[result.imageId] = skipped
-          ? preservedRegions
-          : cloneAioRegions(result.ocrDetections, cloneRenderStyle);
+        ocrStageDetections[result.imageId] = skipped ? previousRegions : result.ocrDetections;
       }
       if (needStage('translate')) {
-        translationStageDetections[result.imageId] = skipped
-          ? preservedRegions
-          : cloneAioRegions(result.translationDetections, cloneRenderStyle);
+        translationStageDetections[result.imageId] = skipped ? previousRegions : result.translationDetections;
       }
       if (needStage('segment')) {
-        segmentStageDetections[result.imageId] = skipped
-          ? preservedRegions
-          : cloneAioRegions(result.segmentDetections, cloneRenderStyle);
+        segmentStageDetections[result.imageId] = skipped ? previousRegions : result.segmentDetections;
       }
       if (needStage('clean')) {
-        cleanStageDetections[result.imageId] = skipped
-          ? preservedRegions
-          : cloneAioRegions(result.cleanDetections, cloneRenderStyle);
+        cleanStageDetections[result.imageId] = skipped ? previousRegions : result.cleanDetections;
       }
-      const clonedRenderDetections =
-        !skipped && (needStage('render') || true)
-          ? cloneAioRegions(result.renderDetections, cloneRenderStyle)
-          : preservedRegions;
       if (needStage('render')) {
-        renderStageDetections[result.imageId] = clonedRenderDetections;
+        renderStageDetections[result.imageId] = skipped ? previousRegions : result.renderDetections;
       }
-      nextDetections[result.imageId] = skipped
-        ? preservedRegions
-        : carryOverLockedRegions(previousRegions, clonedRenderDetections);
 
       if (aioSteps.recognizeText) {
         totalRecognized += result.ocrDetections.filter((region) => (region.recognizedText ?? '').trim().length > 0).length;
@@ -232,93 +209,42 @@ export function useAioResultConsolidation({
       });
     }
 
-    const stagesToMaterialize = writeSnapshots
-      ? timelineDraft
-      : timelineDraft.slice(-1);
-    const timelineSnapshots: AioPipelineSnapshot[] = stagesToMaterialize.map((stage) => {
-      const detectionsByImage = cloneAioDetectionsMap(stage.detections, cloneRenderStyle);
-      return {
+    const latest = timelineDraft.at(-1);
+    if (!latest) throw new Error('No AIO stage to consolidate.');
+    const { aioDetectionsByImage, aioSelectedRegionByImage } = useRegionEditorStore.getState();
+    const editorRegions: Record<string, AioTextRegion[]> = writeSnapshots ? {} : { ...aioDetectionsByImage };
+    const selection: Record<string, string | null> = writeSnapshots ? {} : { ...aioSelectedRegionByImage };
+    for (const [imageId, regions] of Object.entries(latest.detections)) {
+      const previous = aioDetectionsByImage[imageId] ?? [];
+      if (skipImageIds?.has(imageId)) {
+        editorRegions[imageId] = previous;
+        selection[imageId] = aioSelectedRegionByImage[imageId] ?? null;
+        totalDetections += previous.length;
+        continue;
+      }
+      const carried = latest.key === 'detectText' ? regions : carryOverLockedRegions(previous, regions);
+      editorRegions[imageId] = cloneAioRegions(carried, cloneRenderStyle);
+      selection[imageId] = carried[0]?.id ?? null;
+      totalDetections += carried.length;
+    }
+    setAioDetectionsByImage(editorRegions);
+    setAioSelectedRegionByImage(selection);
+    if (writeSnapshots) {
+      const timelineSnapshots: AioPipelineSnapshot[] = timelineDraft.map((stage) => ({
         key: stage.key,
         label: stage.label,
-        detectionsByImage,
-        selectedRegionByImage: buildAioSelectionMapFromDetections(detectionsByImage),
+        detectionsByImage: cloneAioDetectionsMap(stage.detections, cloneRenderStyle),
+        selectedRegionByImage: buildAioSelectionMapFromDetections(stage.detections),
         aioDownloads: cloneAioDownloadEntries(stage.aioDownloads),
-      };
-    });
-
-    const latestSnapshot = timelineSnapshots[timelineSnapshots.length - 1] ?? null;
-    if (latestSnapshot) {
-      // The snapshot write REPLACES the editor store per image: whatever
-      // stage snapshot lands as latest, carry the locked regions of the
-      // current store state over its fresh detections.
-      const previousByImage = useRegionEditorStore.getState().aioDetectionsByImage;
-      const incoming = cloneAioDetectionsMap(
-        latestSnapshot.detectionsByImage,
-        cloneRenderStyle,
-      );
-      const carriedByImage: Record<string, AioTextRegion[]> = {};
-      for (const [imageId, incomingRegions] of Object.entries(incoming)) {
-        const previousForImage = previousByImage[imageId] ?? [];
-        carriedByImage[imageId] =
-          skipImageIds?.has(imageId) ?? false
-            ? cloneAioRegionsCoW(previousForImage, previousForImage, cloneRenderStyle).regions
-            : carryOverLockedRegions(
-                previousForImage,
-                incomingRegions,
-              );
-      }
-      const previousDetections =
-        useRegionEditorStore.getState().aioDetectionsByImage;
-      const baseDetections = writeSnapshots
-        ? Object.fromEntries(
-            Object.entries(previousDetections).filter(
-              ([imageId]) => imageId in carriedByImage,
-            ),
-          )
-        : previousDetections;
-      setAioDetectionsByImage({ ...baseDetections, ...carriedByImage });
-      const previousSelection =
-        useRegionEditorStore.getState().aioSelectedRegionByImage;
-      const selectionByImage: Record<string, string | null> = {
-        ...latestSnapshot.selectedRegionByImage,
-      };
-      for (const imageId of skipImageIds ?? []) {
-        if (imageId in selectionByImage) {
-          selectionByImage[imageId] = previousSelection[imageId] ?? null;
-        }
-      }
-      const baseSelection = writeSnapshots
-        ? Object.fromEntries(
-            Object.entries(previousSelection).filter(
-              ([imageId]) => imageId in selectionByImage,
-            ),
-          )
-        : previousSelection;
-      setAioSelectedRegionByImage({
-        ...baseSelection,
-        ...selectionByImage,
-      });
-    } else {
-      const previousDetections =
-        useRegionEditorStore.getState().aioDetectionsByImage;
-      const previousSelection =
-        useRegionEditorStore.getState().aioSelectedRegionByImage;
-      setAioDetectionsByImage({ ...previousDetections, ...nextDetections });
-      setAioSelectedRegionByImage({
-        ...previousSelection,
-        ...buildAioSelectionMapFromDetections(nextDetections),
-      });
-    }
-    if (writeSnapshots) {
+      }));
       setAioPipelineSnapshots(timelineSnapshots);
       const latestTimelineIndex = timelineSnapshots.length > 0 ? timelineSnapshots.length - 1 : -1;
       setAioPipelineSnapshotIndex(latestTimelineIndex);
       setAioImageSnapshotIndexById(buildAioImageSnapshotIndexMap(latestTimelineIndex));
       setAioAutoHistoryAvailable(timelineSnapshots.length > 0);
     }
-    setAioDownloadItems(latestSnapshot?.aioDownloads ?? []);
+    setAioDownloadItems(latest.aioDownloads);
 
-    const totalDetections = Object.values(nextDetections).reduce((sum, entries) => sum + entries.length, 0);
     const finalParts = [t('aio.status.summary.detected', { count: totalDetections })];
     if (aioSteps.recognizeText) {
       finalParts.push(t('aio.status.summary.recognized', { count: totalRecognized }));

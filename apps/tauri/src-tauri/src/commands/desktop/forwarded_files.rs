@@ -20,10 +20,12 @@ static STAGED_FIRST_LAUNCH_PATHS: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
 static SESSION_FORWARDED_PATHS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ForwardedFilesPayload {
     paths: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    drop_position: Option<[f64; 2]>,
 }
 
 pub(crate) fn stage_first_launch_paths(args: impl IntoIterator<Item = String>) {
@@ -47,7 +49,7 @@ pub(crate) fn flush_staged_paths<R: Runtime>(app: &AppHandle<R>) {
         .ok()
         .and_then(|mut staged| staged.take());
     if let Some(paths) = staged {
-        forward_paths(app, paths);
+        forward_paths(app, paths, None);
     }
 }
 
@@ -59,26 +61,39 @@ pub(crate) fn forward_launch_args<R: Runtime>(
         args.into_iter()
             .filter_map(|arg| candidate_path_from_launch_arg(&arg)),
     );
-    forward_paths(app, paths);
+    forward_paths(app, paths, None);
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
 pub(crate) fn forward_opened_urls<R: Runtime>(app: &AppHandle<R>, urls: &[Url]) {
     let paths = collect_container_paths(urls.iter().filter_map(candidate_path_from_url));
-    forward_paths(app, paths);
+    forward_paths(app, paths, None);
 }
 
-fn forward_paths<R: Runtime>(app: &AppHandle<R>, paths: Vec<String>) {
+pub(crate) fn forward_drop<R: Runtime>(app: &AppHandle<R>, paths: &[PathBuf], position: [f64; 2]) {
+    let paths = collect_paths(paths.iter().cloned(), true);
+    forward_paths(app, paths, Some(position));
+}
+
+fn forward_paths<R: Runtime>(
+    app: &AppHandle<R>,
+    paths: Vec<String>,
+    drop_position: Option<[f64; 2]>,
+) {
     if paths.is_empty() {
         return;
     }
     stage_session_forwarded_paths(&paths);
     let count = paths.len();
-    if let Err(error) = app.emit(FORWARDED_FILES_EVENT, ForwardedFilesPayload { paths }) {
+    let payload = ForwardedFilesPayload {
+        paths,
+        drop_position,
+    };
+    if let Err(error) = app.emit(FORWARDED_FILES_EVENT, payload) {
         log::warn!("failed to forward file paths to the webview: {error}");
         return;
     }
-    tracing::info!(count, "forwarded OS-launched files to the webview");
+    tracing::info!(count, "forwarded OS files to the webview");
 }
 
 fn normalize_forwarded_path(path: &str) -> String {
@@ -143,12 +158,21 @@ fn collect_container_paths<I>(candidates: I) -> Vec<String>
 where
     I: IntoIterator<Item = PathBuf>,
 {
+    collect_paths(candidates, false)
+}
+
+fn collect_paths(
+    candidates: impl IntoIterator<Item = PathBuf>,
+    include_images: bool,
+) -> Vec<String> {
     let mut seen = HashSet::new();
     candidates
         .into_iter()
         .filter_map(|path| {
             let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-            if !CONTAINER_FILE_EXTENSIONS.contains(&extension.as_str()) {
+            let image = include_images
+                && crate::commands::images::IMAGE_EXTENSIONS.contains(&extension.as_str());
+            if !image && !CONTAINER_FILE_EXTENSIONS.contains(&extension.as_str()) {
                 return None;
             }
             if !path.is_file() {
@@ -168,6 +192,16 @@ mod tests {
         let path = dir.join(name);
         std::fs::write(&path, b"koma").expect("failed to create the fixture file");
         path
+    }
+
+    #[test]
+    fn drops_accept_images_but_launch_args_remain_container_only() {
+        let dir = tempfile::tempdir().expect("temp directory");
+        let page = temp_container_file(dir.path(), "page 1.PNG");
+        let other = temp_container_file(dir.path(), "notes.txt");
+        let paths = [page.clone(), other, page.clone()];
+        assert!(collect_container_paths(paths.clone()).is_empty());
+        assert_eq!(collect_paths(paths, true), [page.to_string_lossy()]);
     }
 
     #[test]

@@ -9,6 +9,8 @@ import './FontFamilySelect.css';
 
 const FONT_LIST_MAX_ROWS = 100;
 
+const isWildWordsQuery = (query: string) => /^(cc)?wild(woods|words)/i.test(query.replace(/[\s_-]/g, ''));
+
 export interface FontFamilySelectProps {
   value: string;
   onChange: (family: string) => void;
@@ -55,7 +57,9 @@ export function FontFamilySelect({
 
   const { rows, hiddenFamilyCount } = useMemo<FontPickerRows>(() => {
     const normalizedQuery = query.trim().toLowerCase();
-    const matchesQuery = (label: string): boolean => label.toLowerCase().includes(normalizedQuery);
+    const wildWords = isWildWordsQuery(normalizedQuery);
+    const matchesQuery = (label: string): boolean => label.toLowerCase().includes(normalizedQuery)
+      || (wildWords && /wild[\s_-]*words/i.test(label));
 
     const pinnedRows: FontPickerRow[] = [];
     if (defaultOptionLabel && matchesQuery(defaultOptionLabel)) {
@@ -222,7 +226,9 @@ export function FontFamilySelect({
               </button>
             ))}
             {rows.length === 0 && (
-              <div className="koma-font-select__empty">{t('fontPicker.noMatches')}</div>
+              <div className="koma-font-select__empty">
+                {isWildWordsQuery(query) ? t('fontPicker.wildWords') : t('fontPicker.noMatches')}
+              </div>
             )}
             {hiddenFamilyCount > 0 && (
               <div className="koma-font-select__more">

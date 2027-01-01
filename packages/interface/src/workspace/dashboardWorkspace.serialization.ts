@@ -156,6 +156,7 @@ const sanitizeAssetFileName = (fileName: string): string =>
 
 class WorkspaceAssetCollector {
   private readonly assets: WorkspaceBinaryAssetPayload[] = [];
+  private readonly downloads = new WeakMap<Blob, Promise<{ assetId: string }>>();
   private readonly ownedBuffers = new Set<ArrayBuffer>();
   private consumed = false;
 
@@ -191,6 +192,15 @@ class WorkspaceAssetCollector {
       buffer,
     });
     return { assetId };
+  }
+
+  addDownload(namespace: string, name: string, blob: Blob) {
+    if (!(blob instanceof Blob)) return this.addBlob(namespace, name, blob);
+    const pending = this.downloads.get(blob);
+    if (pending) return pending;
+    const asset = this.addBlob(namespace, name, blob);
+    this.downloads.set(blob, asset);
+    return asset;
   }
 
   async addBlob(
@@ -308,7 +318,7 @@ const toDownloadItemDocument = async (
 ): Promise<WorkspaceDownloadItemDocument> => {
   const blob = await (async () => {
     try {
-      return await collector.addBlob("downloads", item.name, item.blob);
+      return await collector.addDownload("downloads", item.name, item.blob);
     } catch {
       return collector.add("downloads", {
         fileName: item.name,
@@ -332,7 +342,7 @@ const toAioDownloadDocument = async (
 ): Promise<WorkspaceAioDownloadEntryDocument> => {
   const blob = await (async () => {
     try {
-      return await collector.addBlob("aio-downloads", item.fileName, item.blob);
+      return await collector.addDownload("aio-downloads", item.fileName, item.blob);
     } catch {
       if (!fallbackPreviewUrl) {
         throw new Error(

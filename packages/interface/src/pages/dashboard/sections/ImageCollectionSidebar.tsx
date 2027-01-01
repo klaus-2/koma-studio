@@ -7,6 +7,7 @@ import { SIDEBAR_RESIZE_STEP } from '../../../constants/dashboard.constants';
 import { getRotatedDims } from '../../../utils/dashboard.utils';
 import { useAuthAccountProcessingStats } from '../hooks/auth-account';
 import { useSidebarChapterSelection } from '../hooks/use-sidebar-chapter-selection';
+import { focusSidebarPage } from '../hooks/useRegionFocusScroll';
 import { useImageCollectionStore } from '../stores/image-collection-store';
 import { useStatusStore } from '../stores/status-store';
 import { useUiShellStore } from '../stores/ui-shell-store';
@@ -23,7 +24,7 @@ interface ImageCollectionSidebarProps {
   resetLeftSidebarWidth: () => void;
   resizeLeftSidebarBy: (delta: number) => void;
 
-  getRootProps: () => Record<string, unknown>;
+  getRootProps: (target?: 'sidebar') => Record<string, unknown>;
   getInputProps: () => Record<string, unknown>;
   isDragActive: boolean;
 
@@ -59,7 +60,6 @@ export default function ImageCollectionSidebar({
     (s) => s.isExtractingUploads,
   );
   const setImages = useImageCollectionStore((s) => s.setImages);
-  const setActiveId = useImageCollectionStore((s) => s.setActiveId);
   const moveImage = useImageCollectionStore((s) => s.moveImage);
   const rotateImage = useImageCollectionStore((s) => s.rotateImage);
   const chapterSelection = useSidebarChapterSelection();
@@ -95,7 +95,7 @@ export default function ImageCollectionSidebar({
         getInputProps={getInputProps}
         isDragActive={isDragActive}
         setImages={setImages}
-        setActiveId={setActiveId}
+        setActiveId={focusSidebarPage}
         invalidateAioPipelineHistory={invalidateAioPipelineHistory}
         setStatusMessage={setStatusMessage}
         toggleDesktopSidebar={toggleDesktopSidebar}

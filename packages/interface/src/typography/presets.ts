@@ -16,7 +16,7 @@ import {
   normalizeNativeTextEffectPresetId,
   type RenderTextEffectBaseSnapshot,
 } from "./textEffects";
-import { migrateRenderSizeCatalog } from "../utils/renderSizeDefaults";
+import { FONT_SIZE_LIMIT, migrateRenderSizeCatalog, RENDER_SIZE_MIN } from "../utils/renderSizeDefaults";
 import { normalizeTextDirection } from "../utils/renderText.direction";
 import {
   buildDefaultTypographyPresetState,
@@ -265,6 +265,9 @@ const sanitizeState = (value: unknown): TypographyPresetStateV1 => {
     folders,
     presets,
     modeBindings,
+    ...(typeof value.fixedFontSize === "number" && Number.isInteger(value.fixedFontSize)
+      && value.fixedFontSize >= RENDER_SIZE_MIN && value.fixedFontSize <= FONT_SIZE_LIMIT
+      ? { fixedFontSize: value.fixedFontSize } : {}),
     defaultPresetId: value.defaultPresetId && presetIds.has(String(value.defaultPresetId))
       ? String(value.defaultPresetId)
       : (presets[0]?.id ?? null),

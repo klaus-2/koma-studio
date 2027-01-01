@@ -202,4 +202,34 @@ describe("resolveWorkGlossaryForChapter", () => {
 
     expect(resolved).toBe(settings);
   });
+
+  it("honors explicit global-only and comic work preset overrides and resets on delete", () => {
+    useWorksStore.setState({
+      works: [
+        {
+          id: "work-a",
+          name: "Comic A",
+          chapterLabels: ["Chapter 01"],
+          terms: [term("Senpai", "Senior A"), term("Guild", "Hunters Guild")],
+        },
+        {
+          id: "work-b",
+          name: "Comic B",
+          chapterLabels: ["Chapter 02"],
+          terms: [term("Senpai", "Senior B")],
+        },
+      ],
+      glossarySelection: "global",
+    });
+    const settings = baseSettings();
+
+    expect(resolveWorkGlossaryForChapter("Chapter 01", settings)).toBe(settings);
+
+    useWorksStore.getState().setGlossarySelection({ workId: "work-b" });
+    const forced = resolveWorkGlossaryForChapter("Chapter 01", settings);
+    expect(forced.glossary.find((entry) => entry.source === "Senpai")?.target).toBe("Senior B");
+
+    useWorksStore.getState().deleteWork("work-b");
+    expect(useWorksStore.getState().glossarySelection).toBe("auto");
+  });
 });

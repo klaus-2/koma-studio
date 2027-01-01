@@ -24,7 +24,7 @@ import type {
   TypographyShapeKind,
 } from '../../../typography/types';
 import type { RenderTextStyle } from '../../../utils/renderText';
-import { DEFAULT_RENDER_STYLE } from '../../../constants/dashboard.constants';
+import { FONT_SIZE_LIMIT } from '../../../utils/renderSizeDefaults';
 import { useDeferredRange } from './useDeferredRange';
 import {
   applyNativeTextEffectPreset,
@@ -527,8 +527,6 @@ const RenderTextPreviewTypeDock = ({
                     updateSelectedRegionStyle((s) => ({
                       ...s,
                       autoFontSize: e.target.checked,
-                      fontSize: DEFAULT_RENDER_STYLE.fontSize,
-                      minFontSize: DEFAULT_RENDER_STYLE.minFontSize,
                     }))
                   }
                 />
@@ -565,11 +563,11 @@ const RenderTextPreviewTypeDock = ({
 
             <div className="koma-type-dock__fine-field">
               <span className="koma-type-dock__fine-label">
-                {t('renderPreview.maxSize')}
+                {t(selectedRegionStyle.autoFontSize ? 'renderPreview.maxSize' : 'renderPreview.fontSize')}
               </span>
               <ClassicDeferredRange
                 min={8}
-                max={160}
+                max={FONT_SIZE_LIMIT}
                 step={1}
                 value={Math.round(selectedRegionStyle.fontSize)}
                 unit="px"

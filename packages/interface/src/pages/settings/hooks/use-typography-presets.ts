@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
+import { useRegionEditorStore } from '../../dashboard/stores/region-editor-store';
 
 import type { useI18n } from '../../../i18n';
 import {
@@ -8,13 +9,11 @@ import {
   deleteTypographyFolder,
   deleteTypographyPreset,
   duplicateTypographyPreset,
-  loadTypographyPresetState,
   renameTypographyFolder,
   setDefaultTypographyPreset,
   updateTypographyPreset,
 } from '../../../typography/presets';
 import type {
-  TypographyPresetStateV1,
   TypographyStyleFolder,
   TypographyStylePreset,
 } from '../../../typography/types';
@@ -29,7 +28,8 @@ export interface UseTypographyPresetsArgs {
 }
 
 export const useTypographyPresets = ({ t }: UseTypographyPresetsArgs) => {
-  const [typographyPresetState, setTypographyPresetState] = useState<TypographyPresetStateV1>(() => loadTypographyPresetState());
+  const typographyPresetState = useRegionEditorStore((state) => state.typographyPresetState);
+  const setTypographyPresetState = useRegionEditorStore((state) => state.setTypographyPresetState);
   const [typographyPresetForm, setTypographyPresetForm] = useState<TypographyPresetFormData | null>(null);
   const [typographyPresetFeedback, setTypographyPresetFeedback] = useState<string | null>(null);
   const [typographyPresetError, setTypographyPresetError] = useState<string | null>(null);
@@ -115,7 +115,7 @@ export const useTypographyPresets = ({ t }: UseTypographyPresetsArgs) => {
     }
     setTypographyPresetForm(null);
     setTypographyPresetError(null);
-  }, [typographyPresetForm, typographyPresetState, t]);
+  }, [setTypographyPresetState, typographyPresetForm, typographyPresetState, t]);
 
   const handleDeleteTypographyPreset = useCallback((preset: TypographyStylePreset) => {
     const confirmed = window.confirm(t("settings.presets.typo.title") + ` "${preset.name}"?`);
@@ -125,7 +125,7 @@ export const useTypographyPresets = ({ t }: UseTypographyPresetsArgs) => {
     setTypographyPresetFeedback(t("settings.presets.typo.title"));
     setTypographyPresetError(null);
     setTypographyPresetForm((prev) => (prev?.presetId === preset.id ? null : prev));
-  }, [typographyPresetState, t]);
+  }, [setTypographyPresetState, typographyPresetState, t]);
 
   const handleDuplicateTypographyPreset = useCallback((preset: TypographyStylePreset) => {
     const duplicated = duplicateTypographyPreset(preset.id, typographyPresetState);
@@ -133,7 +133,7 @@ export const useTypographyPresets = ({ t }: UseTypographyPresetsArgs) => {
     setTypographyPresetState(duplicated.state);
     setTypographyPresetFeedback(t("settings.presets.typo.title"));
     setTypographyPresetError(null);
-  }, [typographyPresetState, t]);
+  }, [setTypographyPresetState, typographyPresetState, t]);
 
   const handleCreateTypographyFolder = useCallback(() => {
     const trimmedName = typographyNewFolderName.trim();
@@ -144,7 +144,7 @@ export const useTypographyPresets = ({ t }: UseTypographyPresetsArgs) => {
     setTypographyNewFolderParentId(null);
     setTypographyPresetFeedback(t("settings.typographerLibrary.newFolder"));
     setTypographyPresetError(null);
-  }, [typographyNewFolderName, typographyNewFolderParentId, typographyPresetState, t]);
+  }, [setTypographyPresetState, typographyNewFolderName, typographyNewFolderParentId, typographyPresetState, t]);
 
   const handleDeleteTypographyFolder = useCallback((folder: TypographyStyleFolder) => {
     const childCount = typographyPresetState.folders.filter((f) => f.parentId === folder.id).length;
@@ -159,7 +159,7 @@ export const useTypographyPresets = ({ t }: UseTypographyPresetsArgs) => {
     setCollapsedFolderIds((prev) => { const next = new Set(prev); next.delete(folder.id); return next; });
     setTypographyPresetFeedback(t("settings.typographerLibrary.newFolder"));
     setTypographyPresetError(null);
-  }, [typographyPresetState, t]);
+  }, [setTypographyPresetState, typographyPresetState, t]);
 
   const handleStartFolderRename = useCallback((folder: TypographyStyleFolder) => {
     setFolderRenameId(folder.id);
@@ -174,7 +174,7 @@ export const useTypographyPresets = ({ t }: UseTypographyPresetsArgs) => {
     }
     setFolderRenameId(null);
     setFolderRenameName("");
-  }, [folderRenameName, typographyPresetState]);
+  }, [folderRenameName, setTypographyPresetState, typographyPresetState]);
 
   const handleToggleFolderCollapse = useCallback((folderId: string) => {
     setCollapsedFolderIds((prev) => {
@@ -190,14 +190,14 @@ export const useTypographyPresets = ({ t }: UseTypographyPresetsArgs) => {
     setTypographyPresetState(nextState);
     setTypographyPresetFeedback(t("settings.typography.bindingsTitle"));
     setTypographyPresetError(null);
-  }, [typographyPresetState, t]);
+  }, [setTypographyPresetState, typographyPresetState, t]);
 
   const handleSetDefaultTypographyPreset = useCallback((presetId: string | null) => {
     const nextState = setDefaultTypographyPreset(presetId, typographyPresetState);
     setTypographyPresetState(nextState);
     setTypographyPresetFeedback(t("settings.typographerLibrary.defaultPreset"));
     setTypographyPresetError(null);
-  }, [typographyPresetState, t]);
+  }, [setTypographyPresetState, typographyPresetState, t]);
 
   return {
     typographyPresetState,

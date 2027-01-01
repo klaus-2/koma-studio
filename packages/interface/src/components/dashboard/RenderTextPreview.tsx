@@ -203,6 +203,8 @@ function RenderTextPreviewInnerBase(props: RenderTextPreviewInnerProps): ReactEl
                 onCopyRecognized={ctrl.contextMenuCtrl.handleContextCopyRecognized}
                 onCopyTranslated={ctrl.contextMenuCtrl.handleContextCopyTranslated}
                 onEditRendered={ctrl.contextMenuCtrl.handleContextEditRendered}
+                onMatchOriginal={renderStageActive && onRequestConvertShapeRegion
+                  ? ctrl.contextMenuCtrl.handleContextMatchOriginal : undefined}
                 onApplyPresetById={ctrl.contextMenuCtrl.handleContextApplyPresetById}
                 onConvertShape={ctrl.contextMenuCtrl.handleContextConvertShape}
                 onToggleRegionLock={ctrl.contextMenuCtrl.toggleRegionLockField}

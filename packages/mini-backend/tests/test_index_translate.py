@@ -6,7 +6,7 @@ import pytest
 from core.config import GlossaryTerm, LLMRequestSettings
 from core.device import DeviceInfo
 from models.translation import local_gguf, local_storage
-from models.translation.index_translate import INDEX_KEY, index_prompt
+from models.translation.index_translate import INDEX_KEY, index_page_context, index_prompt
 from models.translation.json_types import JsonValue
 from pipelines.batch.records import OCRRecord
 from pipelines.batch.stages import run_translation_stage
@@ -174,3 +174,71 @@ async def test_batch_preserves_ids_and_never_translate_and_invalidates_glossary(
                 ("0", f"KOMA {target}!"), ("1", ""), ("2", f"{target}!"),
             ]
     assert len(prompts) == 2
+
+
+def test_index_page_context_passes_surrounding_dialogue_and_keeps_extra_notes() -> None:
+    context = index_page_context(
+        ("아 XX, 빨리 안 나와?!", "안 나오면 뒤진다"),
+        (),
+        extra="Keep angry tone.",
+        neighbor="Previous line\nSecretTerm line",
+    )
+    prompt = index_prompt("안 나오면 뒤진다", "en", (), context)
+    assert "【上下文】" in prompt
+    assert "Keep angry tone." in prompt
+    assert "아 XX, 빨리 안 나와?!" in prompt
+    assert "【源文】\n안 나오면 뒤진다" in prompt
+    assert "안 나오면 뒤진다" not in prompt.split("【源文】", 1)[0]
+
+    # Multiline neighbor drops only the line carrying a protected term.
+    filtered = index_page_context(
+        ("b1", "b2", "b3", "b4", "b5", "b6"),
+        (GlossaryTerm("SecretTerm", "SecretTerm", True),),
+        extra="Custom instruction",
+        neighbor="Safe neighbor\nSecretTerm leak",
+    )
+    assert "SecretTerm" not in filtered
+    assert "Safe neighbor" in filtered
+    # Custom instruction stays present even for later bubbles (> 4).
+    late_prompt = index_prompt("b6", "en", (), filtered)
+    assert "Custom instruction" in late_prompt
+
+
+async def test_index_dialogue_context_separates_cache_and_strips_think(tmp_path: Path) -> None:
+    prompts: list[str] = []
+
+    class Chat:
+        def create_chat_completion(
+            self, *, messages: list[dict[str, object]], temperature: float, max_tokens: int
+        ) -> JsonValue:
+            content = str(messages[0]["content"])
+            prompts.append(content)
+            if "빨리 안 나와" in content:
+                return {"choices": [{"message": {"content": "<think>context</think>If you don't come out, you're done for."}}]}
+            return {"choices": [{"message": {"content": "If it doesn't come out, you're screwed."}}]}
+
+    engine = local_gguf.GGUFLocalTranslator(INDEX_KEY, tmp_path, prefer_cpu=True)
+    engine._llm = Chat()
+    bubble_b = OCRRecord(
+        id="1", text="안 나오면 뒤진다", score=1, bbox=[0, 0, 1, 1],
+        source="manual", detector_model_key="", ocr_model_key="",
+    )
+    bubble_a = OCRRecord(
+        id="0", text="아 XX, 빨리 안 나와?!", score=1, bbox=[0, 0, 1, 1],
+        source="manual", detector_model_key="", ocr_model_key="",
+    )
+    with patch("pipelines.translation_stage.get_translation_engine", return_value=engine):
+        alone = await run_translation_stage(
+            model_key=INDEX_KEY, source_language="ko", target_language="en",
+            extra_context="", settings=LLMRequestSettings(),
+            ocr_regions=[bubble_b], custom_llm=None, neighbor_context="", prefer_cpu=True,
+        )
+        with_context = await run_translation_stage(
+            model_key=INDEX_KEY, source_language="ko", target_language="en",
+            extra_context="", settings=LLMRequestSettings(),
+            ocr_regions=[bubble_a, bubble_b], custom_llm=None, neighbor_context="", prefer_cpu=True,
+        )
+    assert alone.regions[0]["translated_text"] == "If it doesn't come out, you're screwed."
+    assert with_context.regions[1]["translated_text"] == "If you don't come out, you're done for."
+    assert any("빨리 안 나와" in prompt and "【上下文】" in prompt for prompt in prompts)
+

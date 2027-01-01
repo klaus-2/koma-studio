@@ -8,7 +8,7 @@ import type {
 } from '../utils/render-style-projection';
 
 import AioLlmSettingsPanel from './AioLlmSettingsPanel';
-import GlossarySettingsPanel from './GlossarySettingsPanel';
+import { AioGlossaryControl } from './GlossarySelector';
 import FieldInfoTooltip from '../../../components/dashboard/FieldInfoTooltip';
 import ImageEditCompatibilityBanner from '../../../components/dashboard/ImageEditCompatibilityBanner';
 import ImageEditModelConfigFields from '../../../components/dashboard/ImageEditModelConfigFields';
@@ -391,7 +391,7 @@ export default memo(function AioStageConfigBody({
             supportSummary={t('dashboard.status.localModelDownloadHint')}
           />
 
-          <GlossarySettingsPanel noir={noir} />
+          <AioGlossaryControl noir={noir} />
           {showLlmSettingsPanel && <AioLlmSettingsPanel supportSummary={llmSettingsSupportSummary} />}
         </>
       )}

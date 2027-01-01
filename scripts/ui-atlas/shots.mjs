@@ -1586,10 +1586,10 @@ export const UI_SHOTS = [
   },
   {
     id: "settings-presets",
-    title: "Settings -> Presets (AIO Pipeline Model Presets by Language)",
+    title: "Settings -> Presets (AIO Presets, Glossaries & Fixed Global Font Size)",
     category: "settings",
     description:
-      "Settings Presets tab for creating, editing, and activating AIO pipeline presets that bind Detect, OCR, Translate, Segment, and Clean models per source language.",
+      "Settings Presets tab for creating AIO pipeline presets per language, managing Global and per-work comic Glossaries, setting a custom Fixed global font size (up to 512px) for new AIO text, and customizing Render Mode presets.",
     keywords: [
       "presets",
       "predefinicoes",
@@ -1597,6 +1597,12 @@ export const UI_SHOTS = [
       "default models",
       "modelos padrao",
       "salvar configuracao",
+      "glossary",
+      "glossario",
+      "comic glossary",
+      "global font size",
+      "tamanho fixo",
+      "font size 160",
     ],
     relatedFiles: [
       "packages/interface/src/pages/settings/noir/SettingsPresetsTabNoir.tsx",

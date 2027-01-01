@@ -193,4 +193,25 @@ describe('applyModePresetBindingsToRegions', () => {
     expect(next?.renderStyle).toBeDefined();
     expect(next?.renderStyle?.fontFamily).toBe('Times New Roman');
   });
+
+  it('applies fixedFontSize (> 160px) to unbound and bound auto regions while preserving manual edits', () => {
+    const { preset: bound, state } = preset('p-sfx', 'text_sfx', { fontSize: 30 });
+    const withFixed = { ...withPresets(state, [bound]), fixedFontSize: 220 };
+    const manualStyle = { ...DEFAULT_RENDER_STYLE, fontSize: 42, autoFontSize: false };
+    const [unbound, matched, manual] = applyModePresetBindingsToRegions({
+      regions: [
+        region({ detectedRenderMode: 'text_narration' }),
+        region({ detectedRenderMode: 'text_sfx' }),
+        region({ detectedRenderMode: 'text_sfx', renderStyle: manualStyle }),
+      ],
+      renderDefaultStyle: DEFAULT_RENDER_STYLE,
+      typographyPresetState: withFixed,
+      applyDetectedGradientToStyle: applyDetectedGradient,
+    });
+    expect(unbound?.renderStyle?.fontSize).toBe(220);
+    expect(unbound?.renderStyle?.autoFontSize).toBe(false);
+    expect(matched?.renderStyle?.fontSize).toBe(220);
+    expect(matched?.renderStyle?.autoFontSize).toBe(false);
+    expect(manual?.renderStyle?.fontSize).toBe(42);
+  });
 });

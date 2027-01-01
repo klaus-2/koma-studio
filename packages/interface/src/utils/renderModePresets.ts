@@ -1,4 +1,4 @@
-import { migrateRenderSizeCatalog } from "./renderSizeDefaults";
+import { FONT_SIZE_LIMIT, migrateRenderSizeCatalog } from "./renderSizeDefaults";
 
 export type RenderModePresetMode =
   | "text_bubble"
@@ -86,7 +86,7 @@ const sanitizePreset = (value: unknown, fallback?: RenderModeStylePreset): Rende
   };
   return {
     fontFamily: sanitizeText(value.fontFamily, nextFallback.fontFamily),
-    fontSize: clamp(Number.isFinite(Number(value.fontSize)) ? Number(value.fontSize) : nextFallback.fontSize, 6, 160),
+    fontSize: clamp(Number.isFinite(Number(value.fontSize)) ? Number(value.fontSize) : nextFallback.fontSize, 6, FONT_SIZE_LIMIT),
     bold: typeof value.bold === "boolean" ? value.bold : nextFallback.bold,
     italic: typeof value.italic === "boolean" ? value.italic : nextFallback.italic,
     color: sanitizeColor(value.color, nextFallback.color),

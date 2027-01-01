@@ -29,7 +29,7 @@ import { useAioPipelineStore } from '../stores/aio-pipeline-store';
 import { useCleanerStore } from '../stores/cleaner-store';
 import { useImageCollectionStore } from '../stores/image-collection-store';
 import { useLlmProvidersStore } from '../stores/llm-providers-store';
-import { useWorksStore } from '../stores/works-store';
+import { resolveGlossaryWork, useWorksStore } from '../stores/works-store';
 import { AioChecklistOption, aioPanelClasses } from './AioRightPanel.skin';
 import styles from './AioAiConfigPanel.module.css';
 
@@ -135,6 +135,7 @@ export default function AioAiConfigPanel({
   );
   const globalGlossary = useLlmProvidersStore((s) => s.llmSettings.glossary);
   const works = useWorksStore((s) => s.works);
+  const glossarySelection = useWorksStore((state) => state.glossarySelection);
   const images = useImageCollectionStore((s) => s.images);
   const activeId = useImageCollectionStore((s) => s.activeId);
 
@@ -190,15 +191,13 @@ export default function AioAiConfigPanel({
       images.find((img) => img.id === activeId) ?? images[0] ?? null;
     const chapterLabel =
       activeImage?.chapterLabel?.trim() || DIRECT_IMAGES_CHAPTER_ID;
-    const activeWork = works.find((work) =>
-      work.chapterLabels.includes(chapterLabel),
-    );
+    const activeWork = resolveGlossaryWork(works, glossarySelection, chapterLabel);
     return mergeWorkGlossary(
       globalGlossary ?? [],
       activeWork?.terms ?? [],
       GLOSSARY_MAX_TERMS,
     ).length;
-  }, [activeId, globalGlossary, images, works]);
+  }, [activeId, globalGlossary, glossarySelection, images, works]);
 
   const appendInstructionSnippet = (snippet: string): void => {
     const normalized = snippet.trim();

@@ -48,6 +48,12 @@ export const installForwardedFilesSubscription = (): void => {
   }
   subscriptionInstalled = true;
   bridge.onForwardedFiles((payload) => {
+    if (payload.dropPosition) {
+      const [left, top] = payload.dropPosition;
+      const scale = window.devicePixelRatio || 1;
+      const target = document.elementFromPoint(left / scale, top / scale);
+      if (!ingestion || !target?.closest('[data-tour="dashboard-sidebar"]:not([aria-busy="true"])')) return;
+    }
     dispatchForwardedPaths(sanitizeForwardedPaths(payload.paths));
   });
 };
@@ -95,6 +101,9 @@ const FORWARDABLE_IMAGE_EXTENSIONS = new Set([
   ".webp",
   ".gif",
   ".bmp",
+  ".tif",
+  ".tiff",
+  ".avif",
 ]);
 
 const allowlistForwardedPath = async (

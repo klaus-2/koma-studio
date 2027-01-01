@@ -25,7 +25,7 @@ const normalizeDetectedGradientAngleValue = (value: unknown): number => {
   return Math.round(normalized * 10) / 10;
 };
 
-const rgbTripletToHexValue = (value: [number, number, number]): string =>
+export const rgbTripletToHexValue = (value: [number, number, number]): string =>
   `#${value
     .map((channel) => Math.max(0, Math.min(255, Math.round(channel))).toString(16).padStart(2, "0"))
     .join("")}`;

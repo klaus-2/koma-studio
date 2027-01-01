@@ -9,6 +9,7 @@ import { getEffectiveCssRootZoom } from '@koma/ui/utils/applyUiScale';
 export interface FocusIndexSignal {
   readonly index: number;
   readonly nonce: number;
+  readonly align?: 'start';
 }
 
 export interface RegionFocusScrollArgs {
@@ -61,6 +62,17 @@ const useRegionFocusStore = create<RegionFocusStoreState>()((set) => ({
 
 export const useRegionFocusSignal = (): FocusIndexSignal | null =>
   useRegionFocusStore((s) => s.focusIndexSignal);
+
+export function focusSidebarPage(imageId: string | null): void {
+  const { images, setActiveId } = useImageCollectionStore.getState();
+  setActiveId(imageId);
+  if (imageId === null) return;
+  const index = images.findIndex((image) => image.id === imageId);
+  if (index < 0) return;
+  useRegionFocusStore.setState(({ focusIndexSignal }) => ({
+    focusIndexSignal: { index, nonce: (focusIndexSignal?.nonce ?? 0) + 1, align: 'start' },
+  }));
+}
 
 const waitFrames = (frames: number): Promise<void> => {
   let remaining = frames;

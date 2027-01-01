@@ -6,6 +6,7 @@ import {
   Lock,
   LockOpen,
   Pencil,
+  ScanText,
   Square,
   Trash2,
 } from 'lucide-react';
@@ -46,6 +47,7 @@ interface RenderTextPreviewContextMenuProps {
   onCopyRecognized: () => void;
   onCopyTranslated: () => void;
   onEditRendered: () => void;
+  onMatchOriginal?: () => void;
   onApplyPresetById: (presetId: string) => void;
   onConvertShape: (kind: 'auto' | TypographyShapeKind) => void;
   onToggleRegionLock: (field: RegionLockField) => void;
@@ -72,6 +74,7 @@ const RenderTextPreviewContextMenu = ({
   onCopyRecognized,
   onCopyTranslated,
   onEditRendered,
+  onMatchOriginal,
   onApplyPresetById,
   onConvertShape,
   onToggleRegionLock,
@@ -154,6 +157,19 @@ const RenderTextPreviewContextMenu = ({
           {t('renderPreview.context.editRendered')}
         </span>
       </button>
+      {onMatchOriginal && (
+        <button
+          className="koma-ctx__item"
+          type="button"
+          role="menuitem"
+          onClick={onMatchOriginal}
+          disabled={!editable || isRegionFieldLocked(targetRegion, 'style')}
+          title={editable ? t('renderPreview.context.matchOriginal') : t('renderPreview.context.manualModeHint')}
+        >
+          <span className="koma-ctx__item-icon" aria-hidden="true"><ScanText size={11} /></span>
+          <span className="koma-ctx__item-label">{t('renderPreview.context.matchOriginal')}</span>
+        </button>
+      )}
 
       <div className="koma-ctx__sep" aria-hidden="true" />
 

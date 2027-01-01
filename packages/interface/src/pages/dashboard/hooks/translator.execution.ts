@@ -46,16 +46,15 @@ import { useLlmProvidersStore } from '../stores/llm-providers-store';
 import { useStatusStore } from '../stores/status-store';
 import { useTranslatorStore } from '../stores/translator-store';
 import { useUiShellStore } from '../stores/ui-shell-store';
-import { useWorksStore } from '../stores/works-store';
+import { resolveGlossaryWork, useWorksStore } from '../stores/works-store';
 
 export const resolveWorkGlossaryForChapter = (
   chapterLabel: string,
   llmSettings: LlmRequestSettings,
 ): LlmRequestSettings => {
   const label = chapterLabel.trim() || DIRECT_IMAGES_CHAPTER_ID;
-  const work = useWorksStore
-    .getState()
-    .works.find((candidate) => candidate.chapterLabels.includes(label));
+  const { works, glossarySelection } = useWorksStore.getState();
+  const work = resolveGlossaryWork(works, glossarySelection, label);
   if (!work) {
     return llmSettings;
   }
@@ -263,7 +262,9 @@ export function useTranslatorTextActions({
       setStatusMessage('Paste or import some text before translating.');
       return;
     }
-    const llmSettings = useLlmProvidersStore.getState().llmSettings;
+    const globalSettings = useLlmProvidersStore.getState().llmSettings;
+    const llmSettings = useWorksStore.getState().glossarySelection === 'auto'
+      ? globalSettings : resolveWorkGlossaryForChapter('', globalSettings);
 
     setProcessing(true);
     setTranslatorTextRunning(true);

@@ -33,6 +33,7 @@ import type { SheetExportFormat } from '../../pages/dashboard/hooks/exportSheetW
 import type { TranslationAutoResolved } from '../../utils/translationAutoResolution';
 import SheetConflictReport from '../../pages/dashboard/sections/SheetConflictReport';
 import GlossarySettingsPanel from '../../pages/dashboard/sections/GlossarySettingsPanel';
+import { GlossarySelector } from '../../pages/dashboard/sections/GlossarySelector';
 
 interface TranslatorToolsPanelProps {
   translatorWorkspaceMode: 'text' | 'visual';
@@ -401,6 +402,7 @@ export default function TranslatorToolsPanelClassic({
         title={t('dashboard.aio.glossary.title')}
         defaultOpen={false}
       >
+        <GlossarySelector noir={false} />
         <GlossarySettingsPanel noir={false} />
       </AioSection>
 

@@ -18,7 +18,7 @@ export default memo(function GlossarySettingsPanel({
   const setLlmSettings = useLlmProvidersStore((s) => s.setLlmSettings);
 
   return (
-    <div className="koma-aio-translation-extras">
+    <div className="koma-aio-translation-extras" data-tour="glossary-library">
       <p className={noir ? 'font-mono text-[9px] leading-relaxed text-paper-dim' : 'koma-aio-hint'}>
         {t('dashboard.aio.glossary.enforceHelp')}
       </p>

@@ -1,3 +1,4 @@
+import { FONT_SIZE_LIMIT } from '../../utils/renderSizeDefaults';
 import type {
   RenderTextAlign,
   RenderTextDirection,
@@ -96,7 +97,7 @@ export const RENDER_MODE_ADVANCED_FIELD_GROUPS: readonly AdvancedFieldGroup[] = 
       },
       { kind: "range", key: "lineSpacing", labelKeys: ["renderPreview.lineSpacing"], min: 0.65, max: 2.2, step: 0.05, digits: 2 },
       { kind: "toggle", key: "autoFontSize", labelKeys: ["renderPreview.autoFontSize"] },
-      { kind: "range", key: "minFontSize", labelKeys: ["renderPreview.minSize"], min: 6, max: 160, step: 1, digits: 0, suffix: "px", enabledWhen: hasAutoSize },
+      { kind: "range", key: "minFontSize", labelKeys: ["renderPreview.minSize"], min: 6, max: FONT_SIZE_LIMIT, step: 1, digits: 0, suffix: "px", enabledWhen: hasAutoSize },
       { kind: "toggle", key: "underline", labelKeys: ["renderPreview.underline"] },
       { kind: "toggle", key: "hyphenationEnabled", labelKeys: ["renderPreview.hyphenation"] },
     ],

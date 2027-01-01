@@ -37,7 +37,7 @@ from models.translation.fallback import (
     validate_translation_chain_keys,
 )
 from models.translation.local_base import LocalTranslatorBase
-from models.translation.index_translate import INDEX_KEY
+from models.translation.index_translate import INDEX_KEY, index_page_context
 from models.translation.providers import (
     build_current_image_translation_context,
     build_request_scoped_custom_translation_engine,
@@ -652,6 +652,15 @@ async def run_cached_translation(
         else (engine.key if engine is not None else (requested_key or DEFAULT_TRANSLATION_MODEL))
     )
     cache_key_model = requested_key or provisional_engine_key
+    index_context = ""
+    if INDEX_KEY in (provisional_engine_key, *chain_keys):
+        index_context = index_page_context(
+            (seed["text"] for seed in seeds), settings.glossary, settings.extra_context, request.neighbor_context
+        )
+        if index_context:
+            context_id = hashlib.sha256(index_context.encode("utf-8")).hexdigest()
+            cache_key_model = f"{cache_key_model}:dialogue:{context_id}"
+            memory_prefix = f"{memory_prefix}dialogue:{context_id}:"
     if request.prefer_cpu and not request_scoped:
         cache_key_model = f"cpu:{cache_key_model}"
     engine_key = provisional_engine_key
@@ -809,6 +818,7 @@ async def run_cached_translation(
 
         results_by_id: dict[str, TranslationTextResult] = {}
         glossary = settings.glossary if translator.key == INDEX_KEY else ()
+        context = index_context if translator.key == INDEX_KEY else effective_context
         for eff_src, grp_reps in grouped_reps.items():
             if masking_plans:
                 grp_results = await _translate_masked(
@@ -817,7 +827,7 @@ async def run_cached_translation(
                     grp_reps,
                     source_language=eff_src,
                     target_language=request.target_language,
-                    extra_context=effective_context,
+                    extra_context=context,
                     translation_notes_enabled=settings.translation_notes_enabled,
                     translation_mode=request.translation_mode,
                     glossary=glossary,
@@ -827,7 +837,7 @@ async def run_cached_translation(
                     regions=[to_input_region(seed) for seed in grp_reps],
                     source_language=eff_src,
                     target_language=request.target_language,
-                    extra_context=effective_context,
+                    extra_context=context,
                     translation_notes_enabled=settings.translation_notes_enabled,
                     translation_mode=request.translation_mode,
                     **({"glossary": glossary} if glossary else {}),

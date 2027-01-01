@@ -1,4 +1,12 @@
 export const aioMessages: Readonly<Record<string, string>> = {
+  "renderPreview.context.matchOriginal": "원문 글자 스타일 맞추기",
+  "renderPreview.globalSize": "새 AIO 텍스트 크기 고정",
+  "fontPicker.wildWords": "라이선스를 보유한 Comicraft WildWords를 설치하거나 가져오세요.",
+  "dashboard.aio.glossary.manage": "공통 및 작품별 용어집",
+  "dashboard.aio.glossary.preset": "용어집 프리셋",
+  "dashboard.aio.glossary.auto": "챕터별 자동 선택",
+  "dashboard.aio.glossary.globalOnly": "공통만 사용",
+  "dashboard.aio.glossary.priority": "선택한 작품이 전체 일괄 작업에 적용됩니다. 작품별 용어가 공통 용어보다 우선합니다.",
   "aio.review.title": "페이지 검토",
   "aio.review.inpaint": "인페인트",
   "aio.review.inpaintHint": "정리한 배경에 남은 흔적을 브러시로 칠하세요. 번역문은 별도 레이어에 유지됩니다.",

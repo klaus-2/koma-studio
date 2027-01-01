@@ -1,4 +1,12 @@
 export const aioMessages = {
+  "renderPreview.context.matchOriginal": "Match original lettering",
+  "renderPreview.globalSize": "Fixed size for new AIO text",
+  "fontPicker.wildWords": "Install or import your licensed copy of Comicraft WildWords.",
+  "dashboard.aio.glossary.manage": "Global and work glossaries",
+  "dashboard.aio.glossary.preset": "Glossary preset",
+  "dashboard.aio.glossary.auto": "Automatic by chapter",
+  "dashboard.aio.glossary.globalOnly": "Global only",
+  "dashboard.aio.glossary.priority": "A selected work applies to this batch. Its terms take priority over global terms.",
   "aio.review.title": "Page review",
   "aio.review.inpaint": "Inpaint",
   "aio.review.inpaintHint": "Brush over artifacts on the cleaned background. The translated text stays on its own layer.",

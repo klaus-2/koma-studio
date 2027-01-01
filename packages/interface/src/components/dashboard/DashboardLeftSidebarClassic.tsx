@@ -59,7 +59,7 @@ interface DashboardLeftSidebarProps {
   mode: string;
   processing: boolean;
   isExtractingUploads: boolean;
-  getRootProps: () => Record<string, unknown>;
+  getRootProps: (target?: 'sidebar') => Record<string, unknown>;
   getInputProps: () => Record<string, unknown>;
   isDragActive: boolean;
   setImages: (images: LoadedImage[]) => void;
@@ -335,6 +335,7 @@ export default function DashboardLeftSidebarClassic({
         !isCompactViewport && desktopSidebarCollapsed && 'koma-dash__sidebar--collapsed',
       )}
       data-tour="dashboard-sidebar"
+      {...getRootProps('sidebar')}
       aria-hidden={!isCompactViewport && desktopSidebarCollapsed}
       style={!isCompactViewport && !desktopSidebarCollapsed ? { width: leftSidebarWidth } : undefined}
     >

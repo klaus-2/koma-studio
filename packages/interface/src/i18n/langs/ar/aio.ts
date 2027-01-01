@@ -1,4 +1,12 @@
 export const aioMessages: Readonly<Record<string, string>> = {
+  "renderPreview.context.matchOriginal": "محاكاة نمط النص الأصلي",
+  "renderPreview.globalSize": "حجم ثابت لنصوص AIO الجديدة",
+  "fontPicker.wildWords": "ثبّت نسختك المرخّصة من Comicraft WildWords أو استوردها.",
+  "dashboard.aio.glossary.manage": "المسرد العام ومسارد الأعمال",
+  "dashboard.aio.glossary.preset": "إعداد المسرد",
+  "dashboard.aio.glossary.auto": "تلقائي حسب الفصل",
+  "dashboard.aio.glossary.globalOnly": "العام فقط",
+  "dashboard.aio.glossary.priority": "يسري العمل المختار على الدفعة بأكملها. لمصطلحاته الأولوية على المصطلحات العامة.",
   "aio.review.title": "مراجعة الصفحات",
   "aio.review.inpaint": "ترميم",
   "aio.review.inpaintHint": "مرّر الفرشاة على آثار النص في الخلفية المنظفة. تبقى الترجمة في طبقة منفصلة.",

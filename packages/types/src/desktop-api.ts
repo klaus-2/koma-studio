@@ -375,6 +375,7 @@ export interface DesktopImageThumbnailResult {
 
 export interface DesktopForwardedFilesPayload {
   paths: string[];
+  dropPosition?: readonly [number, number];
 }
 
 export type DesktopBatchPhase = "idle" | "running" | "paused" | "error";

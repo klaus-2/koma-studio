@@ -192,7 +192,7 @@ pub fn init_static_roots<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError>
 }
 
 pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
-    let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event else {
+    let WindowEvent::DragDrop(DragDropEvent::Drop { paths, position }) = event else {
         return;
     };
     let Some(scopes) = window.try_state::<MediaScopes>() else {
@@ -202,6 +202,13 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
         if let Err(error) = scopes.images.allow_path(path) {
             log::warn!("koma-image: dropped path not registered: {error}");
         }
+    }
+    if window.label() == "main" {
+        crate::commands::desktop::forwarded_files::forward_drop(
+            window.app_handle(),
+            paths,
+            [position.x, position.y],
+        );
     }
 }
 

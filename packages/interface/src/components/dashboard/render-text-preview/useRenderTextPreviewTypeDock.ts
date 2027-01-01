@@ -1,3 +1,4 @@
+import { FONT_SIZE_LIMIT } from '../../../utils/renderSizeDefaults';
 import { useCallback, useEffect, useState } from 'react';
 import type React from 'react';
 import { getEffectiveCssRootZoom } from '@koma/ui/utils/applyUiScale';
@@ -318,7 +319,7 @@ export const useRenderTextPreviewTypeDock = ({
   const adjustSelectedFontSize = useCallback(
     (delta: number) => {
       updateSelectedRegionStyle((style) => {
-        const nextFontSize = clamp(Math.round(style.fontSize + delta), 8, 160);
+        const nextFontSize = clamp(Math.round(style.fontSize + delta), 8, FONT_SIZE_LIMIT);
         return {
           ...style,
           fontSize: nextFontSize,

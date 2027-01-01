@@ -1,7 +1,8 @@
-import React, { memo } from 'react';
+import React, { memo, useLayoutEffect } from 'react';
 
 import type { ViewMode } from '../../types/dashboard.types';
 import { VirtualizedLongStrip } from './VirtualizedLongStrip';
+import type { FocusIndexSignal } from './virtualized-long-strip/VirtualizedLongStripBase';
 
 interface DashboardStageGridProps {
   viewMode: ViewMode;
@@ -9,7 +10,7 @@ interface DashboardStageGridProps {
   renderStageItem: (index: number) => React.ReactNode;
   itemKey: (index: number) => string;
   onVisibleRangeChange?: (range: { start: number; end: number }) => void;
-  focusIndexSignal?: { index: number; nonce: number } | null;
+  focusIndexSignal?: FocusIndexSignal | null;
   scrollElementRef?: React.RefObject<HTMLElement | null>;
 }
 
@@ -22,6 +23,18 @@ const DashboardStageGrid = ({
   focusIndexSignal,
   scrollElementRef,
 }: DashboardStageGridProps) => {
+  useLayoutEffect(() => {
+    const stage = scrollElementRef?.current;
+    if (!stage || focusIndexSignal?.align !== 'start') return;
+    const page = stage.querySelector<HTMLElement>(
+      `[data-stage-index="${focusIndexSignal.index}"]`,
+    );
+    if (!page) return;
+    const bar = stage.querySelector('[data-tour="aio-review-tools"]');
+    const top = bar?.getBoundingClientRect().bottom ?? stage.getBoundingClientRect().top;
+    stage.scrollTop += page.getBoundingClientRect().top - top;
+  }, [focusIndexSignal, scrollElementRef]);
+
   if (itemCount === 0) return null;
 
   // Use virtualized rendering for ALL view modes when there are many items
@@ -49,7 +62,7 @@ const DashboardStageGrid = ({
   const items: React.ReactNode[] = [];
   for (let i = 0; i < itemCount; i++) {
     items.push(
-      <div key={itemKey(i)} style={{ contain: 'layout style paint' }}>
+      <div key={itemKey(i)} data-stage-index={i} style={{ contain: 'layout style paint' }}>
         {renderStageItem(i)}
       </div>,
     );

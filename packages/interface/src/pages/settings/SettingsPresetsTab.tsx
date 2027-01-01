@@ -1,5 +1,8 @@
 import type { JSX } from "react";
 import { AlertTriangle, CheckCircle2, Info, Layout, Palette, Pencil, Plus, RotateCcw, Sliders, Trash2 } from "lucide-react";
+import { FONT_SIZE_LIMIT } from '@/utils/renderSizeDefaults';
+import { GlobalFontSize } from './GlobalFontSize';
+import { GlossaryLibrary } from './GlossaryLibrary';
 
 import { FillStylePopover } from "../../components/color/FillStylePopover";
 import { HexColorPopover } from "../../components/color/HexColorPopover";
@@ -9,10 +12,7 @@ import { RenderModeAdvancedSection } from "./RenderModeAdvancedSection";
 import { RenderModePresetPreview } from "./RenderModePresetPreview";
 import type { AdvancedFieldChange } from "./renderModeAdvancedFields";
 import { AIO_STAGE_KEYS, AIO_STAGE_LABELS, RENDER_MODE_PRESET_OPTIONS, normalizeLanguageCode } from "./settings.constants";
-import type {
-  PresetFormData,
-  RenderModePresetFormData,
-} from "./settings.types";
+import type { PresetFormData, RenderModePresetFormData } from "./settings.types";
 import type { AioLanguageOption, AioStageOptionMap } from "../../models/aioStageCatalog";
 import type { AioLanguageModelPreset } from "../../types/aioModelPresets";
 import type { RenderModePresetMode, RenderModeStylePreset } from "../../utils/renderModePresets";
@@ -282,15 +282,14 @@ export const renderSettingsPresetsTab = ({
     )}
   </section>
 
-  {/* ═══ Text Fill Palette ═══ */}
+  <GlossaryLibrary noir={false} />
+
   <section className="koma-preset-sec">
     <div className="koma-preset-sec__head">
       <span className="koma-preset-sec__icon" aria-hidden="true"><Palette size={14} /></span>
       <h3 className="koma-preset-sec__title">{t("settings.pickerPalette.title")}</h3>
     </div>
-    <p className="koma-preset-sec__desc">
-      {t("settings.pickerPalette.description")}
-    </p>
+    <p className="koma-preset-sec__desc">{t("settings.pickerPalette.description")}</p>
 
     {textFillFeedback && <div className="koma-preset-alert koma-preset-alert--success" role="status"><span>{textFillFeedback}</span></div>}
     {textFillError && <div className="koma-preset-alert koma-preset-alert--warn" role="alert"><span>{textFillError}</span></div>}
@@ -357,9 +356,8 @@ export const renderSettingsPresetsTab = ({
       <span className="koma-preset-sec__icon" aria-hidden="true"><Layout size={14} /></span>
       <h3 className="koma-preset-sec__title">{t("settings.modePresets.title")}</h3>
     </div>
-    <p className="koma-preset-sec__desc">
-      {t("settings.modePresets.description")}
-    </p>
+    <p className="koma-preset-sec__desc">{t("settings.modePresets.description")}</p>
+    <GlobalFontSize />
 
     {renderModePresetFeedback && <div className="koma-preset-alert koma-preset-alert--success" role="status"><CheckCircle2 size={11} className="koma-preset-alert__icon" /><span>{renderModePresetFeedback}</span></div>}
     {renderModePresetError && <div className="koma-preset-alert koma-preset-alert--warn" role="alert"><AlertTriangle size={11} className="koma-preset-alert__icon" /><span>{renderModePresetError}</span></div>}
@@ -395,7 +393,7 @@ export const renderSettingsPresetsTab = ({
         <div className="koma-fine-field">
           <span className="koma-fine-field__label">{t("renderPreview.fontSize")}</span>
           <div className="koma-fine-field__control">
-            <input type="range" className="koma-fine-field__range" min={6} max={160} step={1} value={renderModePresetForm.style.fontSize} onChange={(e) => handleRenderModePresetFieldChange("fontSize", Math.max(6, Number(e.target.value)))} />
+            <input type="range" className="koma-fine-field__range" min={6} max={FONT_SIZE_LIMIT} step={1} value={renderModePresetForm.style.fontSize} onChange={(e) => handleRenderModePresetFieldChange("fontSize", Math.max(6, Number(e.target.value)))} />
             <span className="koma-fine-field__value">{Math.round(renderModePresetForm.style.fontSize)}px</span>
           </div>
         </div>

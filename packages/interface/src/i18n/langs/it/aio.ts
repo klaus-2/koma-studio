@@ -1,4 +1,12 @@
 export const aioMessages: Readonly<Record<string, string>> = {
+  "renderPreview.context.matchOriginal": "Riprendi lo stile originale",
+  "renderPreview.globalSize": "Dimensione fissa per i nuovi testi AIO",
+  "fontPicker.wildWords": "Installa o importa la tua copia con licenza di Comicraft WildWords.",
+  "dashboard.aio.glossary.manage": "Glossari globale e per opera",
+  "dashboard.aio.glossary.preset": "Preimpostazione glossario",
+  "dashboard.aio.glossary.auto": "Automatico per capitolo",
+  "dashboard.aio.glossary.globalOnly": "Solo globale",
+  "dashboard.aio.glossary.priority": "L’opera selezionata si applica a tutto il lotto. I suoi termini hanno la precedenza su quelli globali.",
   "aio.review.title": "Revisione pagine",
   "aio.review.inpaint": "Ritocca",
   "aio.review.inpaintHint": "Passa il pennello sui residui dello sfondo pulito. La traduzione resta su un livello separato.",

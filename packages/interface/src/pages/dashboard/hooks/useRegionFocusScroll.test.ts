@@ -387,4 +387,14 @@ describe('useRegionFocusScroll.focusRegion', () => {
     await raf.flush(4);
     expect(document.querySelector('[data-region-id="r4"]')).toBeNull();
   });
+
+  it('focusSidebarPage activates the page and emits a start-aligned focus signal', async () => {
+    const { focusSidebarPage } = await import('./useRegionFocusScroll');
+    const { result } = renderHook(() => useRegionFocusSignal());
+    act(() => {
+      focusSidebarPage('img');
+    });
+    expect(useImageCollectionStore.getState().activeId).toBe('img');
+    expect(result.current).toMatchObject({ index: 0, align: 'start' });
+  });
 });

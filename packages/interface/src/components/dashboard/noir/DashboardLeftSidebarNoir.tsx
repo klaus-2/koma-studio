@@ -50,7 +50,7 @@ interface DashboardLeftSidebarProps {
   mode: string;
   processing: boolean;
   isExtractingUploads: boolean;
-  getRootProps: () => Record<string, unknown>;
+  getRootProps: (target?: 'sidebar') => Record<string, unknown>;
   getInputProps: () => Record<string, unknown>;
   isDragActive: boolean;
   setImages: (images: LoadedImage[]) => void;
@@ -367,6 +367,7 @@ export default function DashboardLeftSidebarNoir({
         !isCompactViewport && desktopSidebarCollapsed && 'w-0 -translate-x-full border-0',
       )}
       data-tour="dashboard-sidebar"
+      {...getRootProps('sidebar')}
       aria-hidden={!isCompactViewport && desktopSidebarCollapsed}
       style={!isCompactViewport && !desktopSidebarCollapsed ? { width: leftSidebarWidth } : undefined}
     >

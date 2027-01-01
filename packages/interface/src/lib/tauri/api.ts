@@ -346,11 +346,18 @@ const normalizeForwardedFilesPayload = (
   if (!value || typeof value !== "object") {
     return null;
   }
-  const paths = (value as { paths?: unknown }).paths;
-  if (!Array.isArray(paths) || paths.some((path) => typeof path !== "string")) {
+  if (!("paths" in value) || !Array.isArray(value.paths) || !value.paths.every((path): path is string => typeof path === "string")) {
     return null;
   }
-  return { paths: paths.filter((path): path is string => typeof path === "string") };
+  const { paths } = value;
+  if (!("dropPosition" in value)) return { paths };
+  const position: unknown = value.dropPosition;
+  if (!Array.isArray(position) || position.length !== 2) return null;
+  const horizontal: unknown = position[0];
+  const vertical: unknown = position[1];
+  if (typeof horizontal !== "number" || !Number.isFinite(horizontal) ||
+      typeof vertical !== "number" || !Number.isFinite(vertical)) return null;
+  return { paths, dropPosition: [horizontal, vertical] };
 };
 
 const normalizeBatchTrayAction = (

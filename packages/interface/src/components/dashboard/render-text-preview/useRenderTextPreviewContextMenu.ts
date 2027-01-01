@@ -3,7 +3,8 @@ import { useCallback, useEffect, useId } from 'react';
 import type React from 'react';
 import { useExclusiveOverlay } from '@koma/ui/stores/overlay-coordinator';
 import { getEffectiveCssRootZoom } from '@koma/ui/utils/applyUiScale';
-import type { AioTextRegion } from '../../../types/dashboard.types';
+import type { AioTextRegion, LoadedImage } from '../../../types/dashboard.types';
+import { matchOriginalStyle, readOriginalLettering } from '../../../typography/matchOriginal';
 import type { TypographyShapeKind } from '../../../typography/types';
 import type { useI18n } from '../../../i18n';
 import {
@@ -18,6 +19,7 @@ import type { RenderTextPreviewInlineEditorState } from './useRenderTextPreviewI
 type Translate = ReturnType<typeof useI18n>['t'];
 
 interface UseRenderTextPreviewContextMenuParams {
+  image: LoadedImage;
   overlayRef: React.RefObject<HTMLDivElement | null>;
   segBrushDataUrlRef: React.RefObject<string | null>;
   redrawSegBrushCanvas: () => void;
@@ -56,6 +58,7 @@ interface UseRenderTextPreviewContextMenuParams {
 }
 
 export const useRenderTextPreviewContextMenu = ({
+  image,
   overlayRef,
   segBrushDataUrlRef,
   redrawSegBrushCanvas,
@@ -193,7 +196,7 @@ export const useRenderTextPreviewContextMenu = ({
           ? window.innerHeight
           : 800) / cssZoom;
       const menuWidth = 232;
-      const menuHeight = 368;
+      const menuHeight = 420;
       const margin = 8;
       const x = clamp(
         event.clientX / cssZoom,
@@ -249,6 +252,20 @@ export const useRenderTextPreviewContextMenu = ({
     openInlineEditorForRegion,
     renderStageActive,
   ]);
+
+  const handleContextMatchOriginal = async () => {
+    if (!contextMenu || !editable || !renderStageActive) return;
+    const target = regionsWithDefaultsRef.current.find((region) => region.id === contextMenu.regionId);
+    if (!target || isRegionFieldLocked(target, 'style')) return;
+    setContextMenu(null);
+    setContextSubmenu(null);
+    const sample = await readOriginalLettering(image, target).catch((error: unknown) => {
+      console.warn('Could not sample the original lettering, using detection data.', error);
+      return null;
+    });
+    if (!overlayRef.current || !regionsWithDefaultsRef.current.includes(target)) return;
+    updateRegions((region) => region === target ? matchOriginalStyle(region, sample) : region);
+  };
 
   const handleContextApplyPresetById = useCallback(
     (presetId: string) => {
@@ -336,6 +353,7 @@ export const useRenderTextPreviewContextMenu = ({
     handleContextCopyRecognized,
     handleContextCopyTranslated,
     handleContextEditRendered,
+    handleContextMatchOriginal,
     handleContextApplyPresetById,
     handleContextConvertShape,
     removeRegionById,

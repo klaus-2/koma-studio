@@ -38,6 +38,7 @@ export interface VirtualizedLongStripBaseProps
 export interface FocusIndexSignal {
   readonly index: number;
   readonly nonce: number;
+  readonly align?: "start";
 }
 
 const defaultItemKey = (index: number): string => `item-${index}`;
@@ -118,6 +119,7 @@ export function VirtualizedLongStripBase({
     enabled,
     getScrollElement: () => scrollElementRef?.current ?? containerRef.current,
     scrollMargin,
+    scrollPaddingStart: focusIndexSignal?.align === "start" ? scrollMargin : 0,
     getItemKey: itemKey,
     estimateSize: () => estimatedItemHeight,
     overscan,
@@ -196,16 +198,11 @@ export function VirtualizedLongStripBase({
   useEffect(() => {
     const signal = focusIndexSignal;
     if (!enabled || signal === null || signal === undefined) return;
-    const index = signal.index;
-    if (!Number.isSafeInteger(index) || index < 0 || index >= itemCount) {
-      return;
-    }
-
-    virtualizer.scrollToIndex(index, { align: "center" });
-
-    const frame = requestAnimationFrame(() => {
-      virtualizer.scrollToIndex(index, { align: "center" });
-    });
+    const { index } = signal;
+    if (!Number.isSafeInteger(index) || index < 0 || index >= itemCount) return;
+    const align = signal.align ?? "center";
+    virtualizer.scrollToIndex(index, { align });
+    const frame = requestAnimationFrame(() => virtualizer.scrollToIndex(index, { align }));
     return () => cancelAnimationFrame(frame);
   }, [enabled, focusIndexSignal, itemCount, virtualizer]);
 

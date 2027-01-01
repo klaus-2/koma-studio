@@ -9,6 +9,7 @@
 
 export const RENDER_SIZE_MAX = 160;
 export const RENDER_SIZE_MIN = 6;
+export const FONT_SIZE_LIMIT = 512;
 
 /** Pre-migration defaults; used to spot styles that were never customized. */
 export const LEGACY_RENDER_SIZE_MAX = 40;

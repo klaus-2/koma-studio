@@ -28,7 +28,7 @@ import type {
   TypographyShapeKind,
 } from '../../../typography/types';
 import type { RenderTextStyle } from '../../../utils/renderText';
-import { DEFAULT_RENDER_STYLE } from '../../../constants/dashboard.constants';
+import { FONT_SIZE_LIMIT } from '../../../utils/renderSizeDefaults';
 import { useDeferredRange } from '../render-text-preview/useDeferredRange';
 import { buildDefaultRegionRenderText } from '../../../utils/dashboard.region.utils';
 import {
@@ -352,7 +352,7 @@ const RenderTextPreviewTypeDockNoir = ({
             <FineField label={t('renderPreview.autoFontSize')}>
               <FineToggle
                 checked={selectedRegionStyle.autoFontSize}
-                onChange={(v) => updateSelectedRegionStyle((s) => ({ ...s, autoFontSize: v, fontSize: DEFAULT_RENDER_STYLE.fontSize, minFontSize: DEFAULT_RENDER_STYLE.minFontSize }))}
+                onChange={(v) => updateSelectedRegionStyle((s) => ({ ...s, autoFontSize: v }))}
                 text={selectedRegionStyle.autoFontSize ? t('renderPreview.autoFit') : t('renderPreview.fixed')}
               />
             </FineField>
@@ -363,8 +363,8 @@ const RenderTextPreviewTypeDockNoir = ({
                 text={selectedRegionStyle.hyphenationEnabled ? t('renderPreview.enabled') : t('renderPreview.disabled')}
               />
             </FineField>
-            <FineField label={t('renderPreview.maxSize')}>
-              <FineRange min={8} max={160} step={1} value={Math.round(selectedRegionStyle.fontSize)}
+            <FineField label={t(selectedRegionStyle.autoFontSize ? 'renderPreview.maxSize' : 'renderPreview.fontSize')}>
+              <FineRange min={8} max={FONT_SIZE_LIMIT} step={1} value={Math.round(selectedRegionStyle.fontSize)}
                 onChange={(v) => updateSelectedRegionStyle((s) => ({ ...s, fontSize: v, minFontSize: Math.min(Math.round(s.minFontSize), v) }))}
                 display={`${Math.round(selectedRegionStyle.fontSize)}px`} />
             </FineField>

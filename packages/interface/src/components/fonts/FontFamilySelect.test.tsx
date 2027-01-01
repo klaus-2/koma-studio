@@ -345,4 +345,26 @@ describe('FontFamilySelect', () => {
     expect(onChange).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: ARIA_LABEL })).toHaveTextContent('Georgia');
   });
+
+  it('matches installed WildWords via CCWildWoods/CCWildWords queries', () => {
+    openPicker({
+      value: 'Cabin',
+      families: ['Cabin', 'CC Wild Words Roman'],
+      onChange: changeHandler([]),
+    });
+
+    fireEvent.change(searchField(), { target: { value: 'CCWildWoods' } });
+    expect(optionRows().map((row) => row.textContent)).toEqual(['CC Wild Words Roman']);
+  });
+
+  it('explains licensing when WildWords is searched but not installed', () => {
+    openPicker({
+      value: 'Cabin',
+      families: ['Cabin'],
+      onChange: changeHandler([]),
+    });
+    fireEvent.change(searchField(), { target: { value: 'cc wild words roman' } });
+    expect(within(listbox()).queryAllByRole('option')).toHaveLength(0);
+    expect(screen.getByText('fontPicker.wildWords')).toBeTruthy();
+  });
 });

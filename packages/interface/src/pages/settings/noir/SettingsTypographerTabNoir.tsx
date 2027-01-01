@@ -1,7 +1,6 @@
+import { FONT_SIZE_LIMIT } from '@/utils/renderSizeDefaults';
 import { m } from "framer-motion";
-import {
-  BookOpen, Check, ChevronDown, Copy, FolderPlus, Pencil, Plus, Star, Trash2, X,
-} from "lucide-react";
+import { BookOpen, Check, ChevronDown, Copy, FolderPlus, Pencil, Plus, Star, Trash2, X } from "lucide-react";
 import { FillStylePopover } from "../../../components/color/FillStylePopover";
 import { HexColorPopover } from "../../../components/color/HexColorPopover";
 import { FontFamilySelect } from "../../../components/fonts/FontFamilySelect";
@@ -215,7 +214,7 @@ export const renderSettingsTypographerTabNoir = ({ t, textFill, typography }: Se
                 </div>
 
                 <div className="mt-4 grid gap-4 sm:grid-cols-3">
-                  <RangeField label={t("renderPreview.fontSize")} min={6} max={160} step={1}
+                  <RangeField label={t("renderPreview.fontSize")} min={6} max={FONT_SIZE_LIMIT} step={1}
                     value={tf.style.fontSize} display={`${Math.round(tf.style.fontSize)}px`}
                     onChange={(v) => typography.handleTypographyPresetStyleChange("fontSize", Math.max(6, v))} />
                   <RangeField label={t("settings.typographerLibrary.lineSpacing")} min={0.65} max={2.2} step={0.05}

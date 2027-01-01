@@ -1,4 +1,12 @@
 export const aioMessages: Readonly<Record<string, string>> = {
+  "renderPreview.context.matchOriginal": "原文の書式に合わせる",
+  "renderPreview.globalSize": "新しい AIO テキストのサイズを固定",
+  "fontPicker.wildWords": "ライセンスをお持ちの Comicraft WildWords をインストールまたはインポートしてください。",
+  "dashboard.aio.glossary.manage": "共通・作品別用語集",
+  "dashboard.aio.glossary.preset": "用語集プリセット",
+  "dashboard.aio.glossary.auto": "章ごとに自動選択",
+  "dashboard.aio.glossary.globalOnly": "共通のみ",
+  "dashboard.aio.glossary.priority": "選択した作品はバッチ全体に適用されます。作品別の用語が共通の用語より優先されます。",
   "aio.review.title": "ページ確認",
   "aio.review.inpaint": "補修",
   "aio.review.inpaintHint": "消し残しをブラシでなぞります。翻訳文は別レイヤーに残ります。",

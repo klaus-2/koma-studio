@@ -35,7 +35,8 @@ export const applyModePresetBindingsToRegions = (
   input: ApplyModePresetBindingsInput,
 ): AioTextRegion[] =>
   input.regions.map((region) => {
-    const preset = hasRegionManualStyleEdits(region)
+    const manual = hasRegionManualStyleEdits(region);
+    const preset = manual
       ? null
       : resolveBoundTypographyPresetForMode(
         resolveRenderTextMode(region),
@@ -48,19 +49,24 @@ export const applyModePresetBindingsToRegions = (
       preset,
       input.targetLanguage,
     );
-    if (!preset) return enriched;
-    const normalizedTargetLanguage = String(input.targetLanguage ?? "")
-      .trim()
-      .toLowerCase();
-    return {
-      ...enriched,
-      renderStyle: input.applyDetectedGradientToStyle(region, {
-        ...createTypographyStyleFromPreset(
-          preset,
-          enriched.renderStyle ?? input.renderDefaultStyle,
-        ),
-        hyphenationLanguage: normalizedTargetLanguage || undefined,
-      }),
-      stylePresetId: preset.id,
-    };
+    if (manual) return enriched;
+    const style = enriched.renderStyle ?? input.renderDefaultStyle;
+    if (preset) {
+      enriched.renderStyle = input.applyDetectedGradientToStyle(region, {
+        ...createTypographyStyleFromPreset(preset, style),
+        hyphenationLanguage: style.hyphenationLanguage,
+      });
+      enriched.stylePresetId = preset.id;
+    }
+    const size = input.typographyPresetState.fixedFontSize;
+    if (size !== undefined) {
+      const baseStyle = enriched.renderStyle ?? style;
+      enriched.renderStyle = {
+        ...baseStyle,
+        autoFontSize: false,
+        fontSize: size,
+        minFontSize: Math.min(size, baseStyle.minFontSize),
+      };
+    }
+    return enriched;
   });

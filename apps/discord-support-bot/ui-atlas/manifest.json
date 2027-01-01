@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "1.9.2-beta.5",
-  "generatedAt": "2026-12-31T13:46:19.016Z",
+  "version": "1.9.2-beta.6",
+  "generatedAt": "2027-01-01T01:30:09.862Z",
   "theme": "noir-dark",
   "locale": "en",
   "shots": [
@@ -271,7 +271,7 @@
       "description": "Zoomed-in view of the right AIO sidebar around the stage model selector, highlighting the 'Manage Models' button that opens the Model Vault for downloading and configuring AI models.",
       "file": "images/aio-sidebar-manage-models.png",
       "width": 440,
-      "height": 609,
+      "height": 683,
       "keywords": [
         "manage models",
         "gerenciar modelos",
@@ -859,9 +859,9 @@
     },
     {
       "id": "settings-presets",
-      "title": "Settings -> Presets (AIO Pipeline Model Presets by Language)",
+      "title": "Settings -> Presets (AIO Presets, Glossaries & Fixed Global Font Size)",
       "category": "settings",
-      "description": "Settings Presets tab for creating, editing, and activating AIO pipeline presets that bind Detect, OCR, Translate, Segment, and Clean models per source language.",
+      "description": "Settings Presets tab for creating AIO pipeline presets per language, managing Global and per-work comic Glossaries, setting a custom Fixed global font size (up to 512px) for new AIO text, and customizing Render Mode presets.",
       "file": "images/settings-presets.png",
       "width": 2300,
       "height": 1250,
@@ -871,7 +871,13 @@
         "aio presets",
         "default models",
         "modelos padrao",
-        "salvar configuracao"
+        "salvar configuracao",
+        "glossary",
+        "glossario",
+        "comic glossary",
+        "global font size",
+        "tamanho fixo",
+        "font size 160"
       ],
       "relatedFiles": [
         "packages/interface/src/pages/settings/noir/SettingsPresetsTabNoir.tsx"
