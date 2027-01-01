@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.2-beta.8] - 2027-01-01
+
+This update is available through the beta channel. If you are installing KŌMA Studio for the first time or using an older build, install [1.9.2-beta.7](https://github.com/klaus-2/koma-studio/releases/tag/v1.9.2-beta.7) first, then check for updates on the beta channel.
+
+### Added
+
+- **Fit text to speech bubble.** AIO detection now computes the safe interior of detected speech bubbles (trimming spikes and tails and avoiding overlaps inside shared bubbles) and expands rendered text boxes to fit the bubble so longer English translations stay readable instead of shrinking to the tight original text bounds. Enabled by default and toggleable under **Settings -> Presets** and **Models & Config -> Render**. ([#69](https://github.com/klaus-2/koma-studio/issues/69))
+
+- **Tilt and size fitting in Match original lettering.** Right-clicking a text box and choosing **Match original lettering** now detects rotated or tilted lettering (such as angled phone screens or signs), measures the unrotated ink bounds, and auto-fits both the text rotation and box size without manual resizing. Still fully undoable with Ctrl+Z. ([#69](https://github.com/klaus-2/koma-studio/issues/69))
+
+### Fixed
+
+- **Index-Translate 9B context leakage and hallucinated words.** Multi-bubble pages now use Bilibili's structured JSON dialogue batch prompt with cross-bubble contamination guards and clean single-bubble fallback for any drifted slot, preventing neighbor lines from bleeding into other bubbles. Context cache keys were bumped so cached beta.7 outputs refresh automatically. ([#69](https://github.com/klaus-2/koma-studio/issues/69))
+
+- **Removed stray green QA boxes from canvas and exports.** Internal translation QA warnings no longer feed into Translator's Notes or render as green boxes on the canvas or exported PNGs. Legacy cached QA notes are filtered out automatically, and actual Translator's Notes only appear when the Translator's Notes setting is turned on. ([#69](https://github.com/klaus-2/koma-studio/issues/69))
+
+- **Translator's Notes now match the target language.** LLM prompts, note parsers, overlay badges (`TN:`, `NT:`, `訳注:`, `역주:`, etc.), and QA diagnostics now follow the selected target language instead of defaulting to Portuguese.
+
 ## [1.9.2-beta.7] - 2026-12-31
 
 This prerelease includes native desktop updates (with small binary deltas for existing beta testers) alongside frontend and Python backend improvements.
