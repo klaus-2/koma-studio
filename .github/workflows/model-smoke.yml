@@ -18,7 +18,7 @@ jobs:
           cache: pip
           cache-dependency-path: packages/mini-backend/requirements.txt
       - name: Cache HuggingFace model weights
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/huggingface
           key: hf-smoke-${{ runner.os }}-${{ hashFiles('packages/mini-backend/models/manifests/model-assets.json') }}
