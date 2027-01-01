@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.2-beta.9] - 2027-01-01
+
+This beta includes a desktop updater fix. Install the full update and restart KŌMA Studio. For pages processed on an earlier beta, run AIO again from Detect Text with "Fit text to speech bubble" enabled. You can keep your existing models.
+
+### Fixed
+
+- **Beta updates now keep the interface and local backend in sync.** An update could reload the interface while the previous translator and detector kept running. KŌMA now checks that the signed packages match and restarts when the backend changes. Thanks to @KudouEMA for the report. ([#69](https://github.com/klaus-2/koma-studio/issues/69), [`3697fb7`](https://github.com/klaus-2/koma-studio/commit/3697fb714577fa5349de2626059b0438fe173d0f))
+
+- **AIO fits styled text to detected speech bubbles.** Running Render again now uses the available space even when a text box already has a font or style. Boxes you moved or locked keep their positions. Detection also preserves bubble boundaries when it scales or rotates a page. ([#69](https://github.com/klaus-2/koma-studio/issues/69), [`3697fb7`](https://github.com/klaus-2/koma-studio/commit/3697fb714577fa5349de2626059b0438fe173d0f))
+
+- **Re-running translation refreshes automatic lettering and keeps manual corrections.** Index-Translate checks for repeated lines across different speech bubbles, retries suspicious results individually and ignores translations cached with the previous dialogue format. ([#69](https://github.com/klaus-2/koma-studio/issues/69), [`3697fb7`](https://github.com/klaus-2/koma-studio/commit/3697fb714577fa5349de2626059b0438fe173d0f))
+
 ## [1.9.2-beta.8] - 2027-01-01
 
 This update is available through the beta channel. If you are installing KŌMA Studio for the first time or using an older build, install [1.9.2-beta.7](https://github.com/klaus-2/koma-studio/releases/tag/v1.9.2-beta.7) first, then check for updates on the beta channel.
