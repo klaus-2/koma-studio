@@ -11,7 +11,7 @@
 # why the whole stack below is pinned to CUDA 11.8. Verified working on a
 # GTX 1050 Ti: CUDAExecutionProvider active with these exact versions.
 # ORT 1.18.1 also requires numpy<2 (compiled against the NumPy 1.x C-API).
-onnxruntime-gpu==1.18.1
+onnxruntime-gpu==1.32.0
 
 # CRITICAL: nvidia pip packages are pinned to CUDA 11.8 + cuDNN 8.x to match
 # onnxruntime-gpu 1.18.1. Windows wheels: cudnn 8.9.5.29 is the newest cuDNN 8
