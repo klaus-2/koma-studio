@@ -3,6 +3,7 @@ pub mod gc;
 pub mod install;
 pub mod manifest;
 pub mod overlay;
+pub(crate) mod paired_update;
 pub mod reconcile;
 pub mod tar_zst;
 

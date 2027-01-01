@@ -8,10 +8,9 @@ import logging
 import re
 import sqlite3
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
-from typing import Callable
 
 from core.config import GlossaryTerm, LLMRequestSettings, normalize_stage_model_key
 from core.languages import normalize_language_code
@@ -36,8 +35,12 @@ from models.translation.fallback import (
     translate_with_fallback,
     validate_translation_chain_keys,
 )
+from models.translation.index_translate import (
+    INDEX_CONTEXT_VERSION,
+    INDEX_KEY,
+    index_page_context,
+)
 from models.translation.local_base import LocalTranslatorBase
-from models.translation.index_translate import INDEX_KEY, index_page_context
 from models.translation.providers import (
     build_current_image_translation_context,
     build_request_scoped_custom_translation_engine,
@@ -665,13 +668,12 @@ async def run_cached_translation(
         index_context = index_page_context(
             (seed["text"] for seed in seeds), settings.glossary, settings.extra_context, request.neighbor_context
         )
+        namespace = INDEX_CONTEXT_VERSION
         if index_context:
             context_id = hashlib.sha256(index_context.encode("utf-8")).hexdigest()
-            cache_key_model = f"{cache_key_model}:dialogue-v2:{context_id}"
-            memory_prefix = f"{memory_prefix}dialogue-v2:{context_id}:"
-        else:
-            cache_key_model = f"{cache_key_model}:json-v2"
-            memory_prefix = f"{memory_prefix}json-v2:"
+            namespace = f"{namespace}:{context_id}"
+        cache_key_model = f"{cache_key_model}:{namespace}"
+        memory_prefix = f"{memory_prefix}{namespace}:"
     if request.prefer_cpu and not request_scoped:
         cache_key_model = f"cpu:{cache_key_model}"
     engine_key = provisional_engine_key

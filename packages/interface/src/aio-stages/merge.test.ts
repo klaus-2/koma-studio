@@ -220,6 +220,25 @@ describe('mergeOcrIntoRegions', () => {
 });
 
 describe('mergeTranslationIntoRegions', () => {
+  it('replaces automatic lettering on retranslation and preserves hand-edited text', () => {
+    const regions = ['Old output', 'Manual correction'].map((renderText) =>
+      region(renderText, { translatedText: 'Old output', renderText }),
+    );
+    const payload = { regions: regions.map(({ id }) => ({
+      id,
+      source_text: '안 나오면 뒤진다',
+      translated_text: 'New output',
+      source: 'model' as const,
+      detector_model_key: 'detect',
+      ocr_model_key: 'ocr',
+      translator_model_key: 'translate',
+    })) };
+    const [automatic, manual] = mergeTranslationIntoRegions(regions, payload);
+    expect(automatic?.translatedText).toBe('New output');
+    expect(automatic?.renderText).toBeUndefined();
+    expect(manual?.renderText).toBe('Manual correction');
+  });
+
   it('writes translation fields and clears note overlay', () => {
     const next = mergeTranslationIntoRegions(
       [region('a', { translationNoteOverlay: undefined })],

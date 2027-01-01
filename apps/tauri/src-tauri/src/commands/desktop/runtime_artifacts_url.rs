@@ -1,25 +1,29 @@
 //! Runtime artifacts feed normalization: a base feed URL is either used
 //! verbatim (manifest, GitHub release assets) or gets the channel appended.
 
+use super::RUNTIME_ARTIFACTS_ENV_KEYS;
 use super::config_sources::{ConfigSources, UpdateChannel};
 use super::url_validation::parse_https_url;
-use super::RUNTIME_ARTIFACTS_ENV_KEYS;
 
-pub(super) const DEFAULT_RUNTIME_ARTIFACTS_URL: &str =
-    "https://github.com/klaus-2/koma-studio/releases/latest/download/";
+const STABLE_RUNTIME_URL: &str = "https://github.com/klaus-2/koma-studio/releases/latest/download/";
+const BETA_RUNTIME_URL: &str = "https://github.com/klaus-2/koma-studio/releases/download/beta/";
 
 pub(super) fn resolve_runtime_artifacts_url(sources: &ConfigSources) -> String {
     RUNTIME_ARTIFACTS_ENV_KEYS
         .iter()
         .find_map(|key| sources.resolve(key))
         .map_or_else(
-            default_runtime_artifacts_url,
+            || default_runtime_artifacts_url(sources.channel),
             |raw| normalize_runtime_artifacts_url(&raw, sources.channel),
         )
 }
 
-pub(super) fn default_runtime_artifacts_url() -> String {
-    DEFAULT_RUNTIME_ARTIFACTS_URL.to_string()
+pub(super) fn default_runtime_artifacts_url(channel: UpdateChannel) -> String {
+    match channel {
+        UpdateChannel::Stable => STABLE_RUNTIME_URL,
+        UpdateChannel::Beta => BETA_RUNTIME_URL,
+    }
+    .to_owned()
 }
 
 pub(super) fn normalize_runtime_artifacts_url(raw_url: &str, channel: UpdateChannel) -> String {
@@ -31,7 +35,7 @@ pub(super) fn normalize_runtime_artifacts_url(raw_url: &str, channel: UpdateChan
             "invalid artifacts endpoint; using the default feed"
         );
 
-        return default_runtime_artifacts_url();
+        return default_runtime_artifacts_url(channel);
     };
 
     // A direct manifest URL is used verbatim.

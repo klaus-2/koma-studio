@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
-from typing import Annotated, Final, cast
+from typing import Annotated, Final
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from PIL import Image
 
 from core.cancellation import run_cancellable_request
@@ -16,13 +24,18 @@ from core.warmup_state import await_startup_warmup
 from models.detection.base_detector import TextDetection
 from models.detection.factory import get_detector, list_detection_models
 from models.execution import InferenceBusyError
+from pipelines.batch.records import normalize_bbox
 from routers._boundary import (
     execution_error_to_http,
     inference_busy_to_http,
     read_rgb_upload,
 )
 from schemas.detection import DetectionBox, DetectionResponse
-from services.device_fallback import ExecutionError, resolve_use_gpu, run_with_cpu_fallback
+from services.device_fallback import (
+    ExecutionError,
+    resolve_use_gpu,
+    run_with_cpu_fallback,
+)
 from utils.detection_fallback import detect_with_fallbacks
 
 router = APIRouter(tags=["detection"])
@@ -63,11 +76,8 @@ async def detect_text(
             nms_threshold=nms_threshold,
             device_info=execution_device,
         )
-        async def run_detection(variant_image: Image.Image) -> list[object]:
-            return list(await detector.detect(variant_image))
-
-        detections, variant = await detect_with_fallbacks(image, run_detection)
-        return list(cast("list[TextDetection]", detections)), variant, detector.key
+        detections, variant = await detect_with_fallbacks(image, detector.detect)
+        return detections, variant, detector.key
 
     try:
         outcome = await run_cancellable_request(
@@ -94,7 +104,7 @@ async def detect_text(
             id=f"det-{index}",
             bbox=[int(v) for v in det.bbox],
             bubble_bbox=(
-                None if det.bubble_bbox is None else [int(v) for v in det.bubble_bbox]
+                list(bounds) if (bounds := normalize_bbox(getattr(det, "bubble_bbox", None))) else None
             ),
             score=round(float(det.score), 4),
             label=det.label,

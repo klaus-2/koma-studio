@@ -28,11 +28,21 @@ use crate::runtime::{
 };
 
 use super::release_manifest::{
-    UPDATER_MINISIGN_PUBKEY, UiBundleDescriptor, current_native_abi_version, parse_semver_lenient,
-    verify_minisign_file_and_sha256, verify_minisign_trusted_version,
+    UPDATER_MINISIGN_PUBKEY, UiBundleDescriptor, current_native_abi_version, effective_version,
+    parse_semver_lenient, verify_minisign_file_and_sha256, verify_minisign_trusted_version,
 };
 
 const UI_STATE_FILE_NAME: &str = "ui-state.json";
+
+pub(crate) fn active_app_version<R: Runtime>(app: &AppHandle<R>) -> String {
+    let ui_version = app
+        .try_state::<HotswapHandle>()
+        .and_then(|handle| handle.active_version());
+    effective_version(
+        &app.package_info().version.to_string(),
+        ui_version.as_deref(),
+    )
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -511,16 +521,27 @@ pub fn apply_staged_ui_hotswap<R: Runtime>(
     Ok(())
 }
 
+#[derive(Clone)]
+pub enum StagedUiUpdate {
+    Reload(String),
+    Restart,
+}
+
 pub async fn download_and_stage_ui_bundle<R: Runtime, F>(
     app: &AppHandle<R>,
     manifest_url: &str,
     descriptor: &UiBundleDescriptor,
     version: &str,
+    overlay: Option<&super::release_manifest::BackendOverlayUpdateDescriptor>,
     on_progress: F,
-) -> Result<(), String>
+) -> Result<StagedUiUpdate, String>
 where
     F: FnMut(u64, u64, f64),
 {
+    let restart =
+        crate::runtime::layered::paired_update::stage_for_ui(app, manifest_url, version, overlay)
+            .await
+            .map_err(|error| error.to_string())?;
     download_and_stage_ui_bundle_with_cancel(
         app,
         manifest_url,
@@ -529,7 +550,12 @@ where
         None,
         on_progress,
     )
-    .await
+    .await?;
+    Ok(if restart {
+        StagedUiUpdate::Restart
+    } else {
+        StagedUiUpdate::Reload(version.to_owned())
+    })
 }
 
 pub async fn download_and_stage_ui_bundle_with_cancel<R: Runtime, F>(

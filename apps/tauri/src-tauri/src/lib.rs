@@ -96,7 +96,7 @@ pub fn run() {
         .manage(commands::api::auth::DesktopAuthStore::default())
         .manage(commands::logging::SessionLogSink::default())
         .manage(commands::desktop_updater::InstallerUpdaterStore::default())
-        .manage(hotswap_handle.clone())
+        .manage(hotswap_handle)
         .manage(
             commands::discord::DiscordPresence::spawn(commands::discord::resolve_client_id())
             .unwrap_or_else(|error| {
@@ -234,6 +234,8 @@ pub fn run() {
         ])
         .setup(|app| {
             log::info!("KŌMA Studio v2 booting");
+            app.state::<updater::ui_hotswap::HotswapHandle>()
+                .resolve_startup_if_needed(app.handle());
             protocol::media::init_static_roots(app.handle())?;
             services::panic_log::install(app.handle());
             let handle = app.handle().clone();
@@ -301,8 +303,6 @@ pub fn run() {
         })
         .build(context)
         .expect("error while building KŌMA Studio");
-
-    hotswap_handle.resolve_startup_if_needed(app.handle());
 
     app.run(|app_handle, event| {
             match event {

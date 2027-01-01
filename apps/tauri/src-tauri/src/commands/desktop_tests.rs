@@ -347,14 +347,18 @@
         );
         assert_eq!(
             normalize_runtime_artifacts_url("not a url", UpdateChannel::Beta),
-            default_runtime_artifacts_url()
+            default_runtime_artifacts_url(UpdateChannel::Beta)
         );
     }
 
     #[test]
     fn defaults_to_the_github_runtime_feed() {
         let expected = "https://github.com/klaus-2/koma-studio/releases/latest/download/";
-        assert_eq!(default_runtime_artifacts_url(), expected);
+        assert_eq!(default_runtime_artifacts_url(UpdateChannel::Stable), expected);
+        assert_eq!(
+            default_runtime_artifacts_url(UpdateChannel::Beta),
+            "https://github.com/klaus-2/koma-studio/releases/download/beta/"
+        );
         assert_eq!(UpdateChannel::from_version("1.2.3"), UpdateChannel::Stable);
         assert_eq!(
             UpdateChannel::from_version("1.2.3-beta.4"),
@@ -556,7 +560,7 @@
         assert_eq!(resolved.runtime.local_api_url, "http://127.0.0.1:8001");
         assert_eq!(
             resolved.runtime.runtime_artifacts_url,
-            "https://github.com/klaus-2/koma-studio/releases/latest/download/"
+            "https://github.com/klaus-2/koma-studio/releases/download/beta/"
         );
         assert!(resolved
             .allowed_external_hosts

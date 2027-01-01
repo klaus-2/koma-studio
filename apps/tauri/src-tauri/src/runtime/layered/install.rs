@@ -69,8 +69,16 @@ pub(crate) async fn fetch_layered_manifest<R: Runtime>(
     silent: bool,
 ) -> Result<LayeredManifestFetch, RuntimeError> {
     let raw_url = resolve_artifacts_url(app)?;
-    let Some(manifest_url) =
-        resolve_layered_manifest_url(raw_url.as_deref(), node_platform(), node_arch())
+    fetch_layered_manifest_from(app, store, raw_url.as_deref(), silent).await
+}
+
+pub(super) async fn fetch_layered_manifest_from<R: Runtime>(
+    app: &AppHandle<R>,
+    store: &MiniBackendRuntimeStore,
+    raw_url: Option<&str>,
+    silent: bool,
+) -> Result<LayeredManifestFetch, RuntimeError> {
+    let Some(manifest_url) = resolve_layered_manifest_url(raw_url, node_platform(), node_arch())
     else {
         return Ok(LayeredManifestFetch::NotFound);
     };
@@ -312,7 +320,7 @@ pub(crate) async fn ensure_remote_overlay_installed<R: Runtime>(
     manifest_url: &str,
     overlay: &LayeredOverlayDescriptor,
     profile: &str,
-    progress: OverlayProgressWindow,
+    progress: Option<OverlayProgressWindow>,
 ) -> Result<String, RuntimeError> {
     verify_overlay_download_url(manifest_url, overlay)?;
     let target_dir = super::manifest::overlay_install_dir(runtimes_root, &overlay.overlay_hash)?;
@@ -337,7 +345,7 @@ pub(crate) async fn ensure_remote_overlay_installed<R: Runtime>(
         false
     };
 
-    if !cached_valid {
+    if !cached_valid && let Some(progress) = progress {
         download_file_with_resume(
             app,
             store,
@@ -348,6 +356,24 @@ pub(crate) async fn ensure_remote_overlay_installed<R: Runtime>(
             overlay.size,
             progress.completed_bytes,
             progress.total_bytes,
+        )
+        .await?;
+    } else if !cached_valid {
+        let client = crate::security::cert_pinning::pinned_http_client(
+            app,
+            crate::runtime::shared::resolve_runtime_transfer_timeout(overlay.size),
+        )
+        .map_err(|error| RuntimeError::Message(error.to_string()))?;
+        download::download_file_with_resume_with_client(
+            &client,
+            &overlay.url,
+            &archive_path,
+            overlay.size,
+            download::DownloadRetryConfig::default(),
+            || store.is_cancelled(),
+            |_, _| Ok(()),
+            |_, _| Ok(()),
+            |_, _| Ok(()),
         )
         .await?;
     }
@@ -799,10 +825,10 @@ pub(crate) async fn install_layered_runtime_from_manifest<R: Runtime>(
             manifest_url,
             &manifest.overlay,
             profile,
-            OverlayProgressWindow {
+            Some(OverlayProgressWindow {
                 completed_bytes,
                 total_bytes,
-            },
+            }),
         )
         .await
         {

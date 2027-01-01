@@ -215,6 +215,32 @@ describe('applyModePresetBindingsToRegions', () => {
     expect(manual?.renderStyle?.fontSize).toBe(42);
   });
 
+  it('fits styled detections without resizing moved or locked boxes on a rerun', () => {
+    const { state } = preset('bubble', 'text_bubble');
+    const original = region({
+      textBbox: [10, 10, 110, 70],
+      bubbleBbox: [0, 0, 150, 120],
+      renderStyle: { ...DEFAULT_RENDER_STYLE, fontFamily: 'User font' },
+      translatedText: 'New translation',
+      detectedRenderMode: 'text_bubble',
+    });
+    const moved = region({ ...original, bbox: [12, 10, 112, 70] });
+    const locked = region({ ...original, lockedFields: { geometry: true } });
+    const apply = (regions: AioTextRegion[], fitTextToBubble: boolean) => applyModePresetBindingsToRegions({
+      regions,
+      renderDefaultStyle: DEFAULT_RENDER_STYLE,
+      typographyPresetState: { ...state, fitTextToBubble },
+      applyDetectedGradientToStyle: applyDetectedGradient,
+    });
+    const [expanded, repositioned, fixed] = apply([original, moved, locked], true);
+    expect(expanded?.bbox).toEqual(original.bubbleBbox);
+    expect(expanded?.renderStyle?.fontFamily).toBe('User font');
+    expect(repositioned?.bbox).toEqual(moved.bbox);
+    expect(fixed?.bbox).toEqual(locked.bbox);
+    expect(original.bbox).toEqual(original.textBbox);
+    expect(apply(expanded ? [expanded] : [], false)[0]?.bbox).toEqual(original.textBbox);
+  });
+
   it('expands speech bubble regions to bubbleBbox by default while preserving textBbox, and respects fitTextToBubble=false', () => {
     const { state } = preset('p-sfx', 'text_sfx');
     const bubbleRegion = region({

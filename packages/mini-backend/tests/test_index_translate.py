@@ -6,6 +6,10 @@ import pytest
 from core.config import GlossaryTerm, LLMRequestSettings
 from core.device import DeviceInfo
 from models.translation import local_gguf, local_storage
+from models.translation.base_translator import (
+    TranslationInputRegion,
+    TranslationRequest,
+)
 from models.translation.index_translate import (
     INDEX_KEY,
     index_batch_prompt,
@@ -77,7 +81,6 @@ def test_index_long_text_chunks_and_scales_output_budget(tmp_path: Path) -> None
     engine = local_gguf.GGUFLocalTranslator(INDEX_KEY, tmp_path, prefer_cpu=True)
     engine._llm = Chat()
     long_text = "\n".join(f"Line {i}: " + ("dialogue words " * 20) for i in range(18))
-    from models.translation.base_translator import TranslationInputRegion, TranslationRequest
 
     results = engine._infer(
         TranslationRequest(
@@ -114,7 +117,10 @@ async def test_index_glossary_bypasses_translation_memory(tmp_path: Path) -> Non
         ) -> JsonValue:
             return {"choices": [{"message": {"content": "Sunbae!"}}]}
 
-    from pipelines.translation_stage import CachedTranslationRequest, run_cached_translation
+    from pipelines.translation_stage import (
+        CachedTranslationRequest,
+        run_cached_translation,
+    )
 
     engine = local_gguf.GGUFLocalTranslator(INDEX_KEY, tmp_path, prefer_cpu=True)
     engine._llm = Chat()
@@ -294,6 +300,17 @@ async def test_index_dialogue_batch_json_separates_cache_and_falls_back_on_leak(
     assert any('"01"' in prompt and '"02"' in prompt for prompt in prompts)
 
 
+def test_index_detects_reordered_sentences_between_batch_slots() -> None:
+    first = "If you don't come out, you're screwed!"
+    second = "When will you grow up?"
+    assert is_suspect_batch_translation(
+        "야 XX", f"{first} {second}", ["안 나오면 뒤진다"], [f"{second} Hey XX! {first}"]
+    )
+    assert is_suspect_batch_translation("야 XX", first, ["안 나오면 뒤진다"], [first])
+    assert not is_suspect_batch_translation("야 XX", first, ["야 XX"], [first])
+    assert not is_suspect_batch_translation("야 XX", first, ["안 나오면 뒤진다"], [f"{second} {first}"])
+
+
 async def test_index_batch_leak_retranslates_only_contaminated_slot(tmp_path: Path) -> None:
     calls: list[str] = []
 
@@ -317,8 +334,6 @@ async def test_index_batch_leak_retranslates_only_contaminated_slot(tmp_path: Pa
                     ]
                 }
             return {"choices": [{"message": {"content": "If you don't come out, you're dead."}}]}
-
-    from models.translation.base_translator import TranslationInputRegion, TranslationRequest
 
     engine = local_gguf.GGUFLocalTranslator(INDEX_KEY, tmp_path, prefer_cpu=True)
     engine._llm = LeakyBatchChat()

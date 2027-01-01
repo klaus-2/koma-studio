@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable, Sequence
 from core.config import GlossaryTerm
 
 INDEX_KEY = "index_translate_9b"
-INDEX_CONTEXT_VERSION = "json-v2"
+INDEX_CONTEXT_VERSION = "json-v3"
 
 _TARGETS = {
     "ar": "阿拉伯语", "bg": "保加利亚语", "cs": "捷克语", "da": "丹麦语",
@@ -212,13 +212,13 @@ def parse_index_batch_json(
     parsed: object = None
     try:
         parsed = json.loads(cleaned)
-    except Exception:
+    except (ValueError, RecursionError):
         start = cleaned.find("{")
         end = cleaned.rfind("}")
         if start >= 0 and end > start:
             try:
                 parsed = json.loads(cleaned[start : end + 1])
-            except Exception:
+            except (ValueError, RecursionError):
                 parsed = None
     if not isinstance(parsed, dict):
         return {}
@@ -243,18 +243,27 @@ def is_suspect_batch_translation(
     tgt = _SPACE_RE.sub(" ", translated).strip()
     if not tgt:
         return True
-    if not peer_translations:
-        return False
     # Suspicious runaway expansion when translating a short bubble in a multi-bubble batch
     if len(tgt) > max(120, len(src) * 6):
         return True
     tgt_folded = tgt.casefold()
     src_folded = src.casefold()
+    sentences = _translated_sentences(translated)
     for peer_src, peer_tgt in zip(peer_sources, peer_translations, strict=False):
         if _SPACE_RE.sub(" ", peer_src).strip().casefold() == src_folded:
             continue
         p_clean = _SPACE_RE.sub(" ", peer_tgt).strip()
         p_folded = p_clean.casefold()
+        if len(tgt_folded) >= 16 and tgt_folded == p_folded:
+            return True
         if len(p_folded) >= 16 and p_folded in tgt_folded and len(tgt_folded) > len(p_folded) + 6:
             return True
+        if len(sentences) > 1 and sentences.intersection(_translated_sentences(peer_tgt)):
+            return True
     return False
+
+
+def _translated_sentences(text: str) -> set[str]:
+    parts = re.split(r"[.!?。！？\n]+", text.casefold())
+    normalized = (" ".join(re.findall(r"\w+", part)) for part in parts)
+    return {sentence for sentence in normalized if len(sentence) >= 16}

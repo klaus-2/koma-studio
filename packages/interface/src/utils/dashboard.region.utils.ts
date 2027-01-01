@@ -553,7 +553,7 @@ const areStringArraysEqual = (
   return true;
 };
 
-const areBboxesEqual = (
+export const areBboxesEqual = (
   a: [number, number, number, number] | null,
   b: [number, number, number, number] | null,
 ): boolean => {

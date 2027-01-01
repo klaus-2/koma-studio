@@ -66,12 +66,18 @@ _JA = frozenset({"ja"})
 _EN = frozenset({"en"})
 _ZH_CN = frozenset({"zh", "zh-cn"})
 _HUNYUAN_LANGUAGES = frozenset(
-    "zh zh-cn zh-tw en fr pt pt-br es ja tr ru ar ko th it de vi ms id tl hi pl nl "
-    "km my fa gu ur te mr he bn ta uk bo kk mn ug yue cs".split()
+    {
+        "zh", "zh-cn", "zh-tw", "en", "fr", "pt", "pt-br", "es", "ja", "tr", "ru", "ar", "ko",
+        "th", "it", "de", "vi", "ms", "id", "tl", "hi", "pl", "nl", "km", "my", "fa", "gu", "ur",
+        "te", "mr", "he", "bn", "ta", "uk", "bo", "kk", "mn", "ug", "yue", "cs",
+    }
 )
 _SOTA_MULTILINGUAL_LANGUAGES = _HUNYUAN_LANGUAGES | frozenset({"hu", "fi", "sv", "no", "da", "ro", "el"})
 _EUROLLM_LANGUAGES = frozenset(
-    "en pt pt-br es fr de it nl pl ru uk cs tr hu fi sv no da ro el ja zh zh-cn zh-tw ko ar".split()
+    {
+        "en", "pt", "pt-br", "es", "fr", "de", "it", "nl", "pl", "ru", "uk", "cs", "tr", "hu",
+        "fi", "sv", "no", "da", "ro", "el", "ja", "zh", "zh-cn", "zh-tw", "ko", "ar",
+    }
 )
 
 GGUF_MODEL_CONFIGS: dict[str, GGUFModelConfig] = {
@@ -316,8 +322,8 @@ def _run_chat_completion_cancellable(
         if callable(close_fn):
             try:
                 close_fn()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception:
+                logger.warning("translation.gguf.stream_close_failed", exc_info=True)
     return "".join(parts).strip()
 
 
@@ -440,7 +446,7 @@ class GGUFLocalTranslator(LocalTranslatorBase):
             return _create(requested_gpu_layers)
         except ExecutionCancelledError:
             raise
-        except Exception:  # noqa: BLE001
+        except Exception:
             if requested_gpu_layers == 0:
                 raise
             logger.warning(
@@ -542,7 +548,7 @@ class GGUFLocalTranslator(LocalTranslatorBase):
             raise LocalModelError("llama-cpp-python is not installed.") from exc
         except LocalModelError:
             raise
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise LocalModelError(
                 f"Failed to load GGUF model '{self.key}' in-process: {exc}"
             ) from exc
@@ -555,7 +561,7 @@ class GGUFLocalTranslator(LocalTranslatorBase):
             return
         try:
             close_fn()
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.warning("translation.gguf.close_failed", exc_info=True)
 
     def _exit_inference(self) -> None:
@@ -707,14 +713,10 @@ class GGUFLocalTranslator(LocalTranslatorBase):
                 disable_thinking=True,
             )
             parsed = parse_index_batch_json(raw_batch, expected_keys)
-            for idx, (key, region) in enumerate(zip(expected_keys, chunk.regions, strict=True)):
+            for key, region in zip(expected_keys, chunk.regions, strict=True):
                 candidate = parsed.get(key)
-                peer_sources = [
-                    r.text.strip() for j, r in enumerate(chunk.regions) if j != idx
-                ]
-                peer_translations = [
-                    parsed[k] for j, k in enumerate(expected_keys) if j != idx and k in parsed
-                ]
+                peer_sources = [peer.text for peer in chunk.regions if peer.id != region.id]
+                peer_translations = [parsed.get(peer_key, "") for peer_key in expected_keys if peer_key != key]
                 if candidate is not None and not is_suspect_batch_translation(
                     region.text.strip(),
                     candidate,

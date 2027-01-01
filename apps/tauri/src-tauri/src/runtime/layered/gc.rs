@@ -99,12 +99,14 @@ pub fn sweep_layered_runtimes(
 
     let overlays_root = runtimes_root.join("overlays");
     remove_tmp_dirs(&overlays_root, &mut report);
+    let staged = super::paired_update::staged_metadata(runtimes_root)?;
     let keep_set: HashSet<&str> = keep_overlays
         .iter()
         .map(String::as_str)
+        .chain(staged.as_ref().map(|metadata| metadata.overlay_hash.as_str()))
         .filter(|value| !value.trim().is_empty())
         .collect();
-    if !keep_set.is_empty()
+    if keep_overlays.iter().any(|hash| !hash.trim().is_empty())
         && let Ok(overlay_entries) = fs::read_dir(&overlays_root)
     {
         for entry in overlay_entries.flatten() {

@@ -10,6 +10,8 @@ use std::{
 
 use tauri::{AppHandle, Manager, Runtime};
 
+use crate::updater::ui_hotswap::active_app_version;
+
 use super::env_document::parse_env_document;
 use super::paths::{ancestor_dirs, dedupe_paths};
 use super::{
@@ -169,9 +171,7 @@ impl ConfigSources {
             process_values,
             runtime_config_documents,
             env_documents,
-            channel: UpdateChannel::from_version(
-                &app.package_info().version.to_string(),
-            ),
+            channel: UpdateChannel::from_version(&active_app_version(app)),
         }
     }
 

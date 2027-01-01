@@ -8,7 +8,7 @@ import {
 import { createTypographyStyleFromPreset, getTypographyPresetById } from "./presets";
 import { isRegionFieldLocked } from "../utils/region-lock";
 import { resolveRenderTextMode } from "../utils/renderModes";
-import { applyRenderDefaultsToRegion } from "../utils/dashboard.region.utils";
+import { applyRenderDefaultsToRegion, areBboxesEqual } from "../utils/dashboard.region.utils";
 
 export interface ApplyModePresetBindingsInput {
   readonly regions: ReadonlyArray<AioTextRegion>;
@@ -39,21 +39,23 @@ const applyBubbleBoundsIfEnabled = (
   region: AioTextRegion,
   fitTextToBubble: boolean,
 ): AioTextRegion => {
-  if (!fitTextToBubble || isRegionFieldLocked(region, "geometry")) return region;
+  if (region.source !== "model" || isRegionFieldLocked(region, "geometry")) return region;
   const bubble = region.bubbleBbox;
-  if (!bubble) return region;
+  if (!bubble || region.shape?.source === "converted" || region.shape?.source === "manual") return region;
   const mode = resolveRenderTextMode(region);
-  if (mode === "text_free" || mode === "text_narration") return region;
-  const bw = bubble[2] - bubble[0];
-  const bh = bubble[3] - bubble[1];
-  const tw = region.bbox[2] - region.bbox[0];
-  const th = region.bbox[3] - region.bbox[1];
-  if (bw <= tw && bh <= th) return region;
+  if (mode !== "text_bubble" && mode !== "text_inside_black_bubble") return region;
+  const text = region.textBbox ?? region.bbox;
+  const original = fitTextToBubble ? text : bubble;
+  const target = fitTextToBubble ? bubble : text;
+  if (!areBboxesEqual(region.bbox, original) || areBboxesEqual(original, target)) return region;
+  if (bubble[2] - bubble[0] < text[2] - text[0] || bubble[3] - bubble[1] < text[3] - text[1]) return region;
+  const width = target[2] - target[0];
+  const height = target[3] - target[1];
   return {
     ...region,
-    textBbox: region.textBbox ?? ([...region.bbox] as [number, number, number, number]),
-    bbox: [...bubble] as [number, number, number, number],
-    shape: createDefaultTypographyShape(bw, bh, "rounded", "detected"),
+    textBbox: [...text],
+    bbox: [...target],
+    shape: createDefaultTypographyShape(width, height, "rounded", "detected"),
   };
 };
 
@@ -63,7 +65,7 @@ export const applyModePresetBindingsToRegions = (
   const fitTextToBubble = input.typographyPresetState.fitTextToBubble !== false;
   return input.regions.map((rawRegion) => {
     const manual = hasRegionManualStyleEdits(rawRegion);
-    const region = manual ? rawRegion : applyBubbleBoundsIfEnabled(rawRegion, fitTextToBubble);
+    const region = applyBubbleBoundsIfEnabled(rawRegion, fitTextToBubble);
     const preset = manual
       ? null
       : resolveBoundTypographyPresetForMode(

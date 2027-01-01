@@ -11,10 +11,13 @@ use crate::updater::{
     delta::{cache_verified_installer, try_download_and_reconstruct_delta},
     release_manifest::{
         KomaReleaseManifest, ReleaseManifestFetch, UPDATER_MINISIGN_PUBKEY, UiBundleDescriptor,
-        UpdateStrategy, current_native_abi_version, decide_update_strategy, effective_version,
-        fetch_release_manifest, verify_minisign_bytes, verify_minisign_trusted_version,
+        UpdateStrategy, current_native_abi_version, decide_update_strategy, fetch_release_manifest,
+        verify_minisign_bytes, verify_minisign_trusted_version,
     },
-    ui_hotswap::{HotswapHandle, apply_staged_ui_hotswap, download_and_stage_ui_bundle},
+    ui_hotswap::{
+        HotswapHandle, StagedUiUpdate, active_app_version, apply_staged_ui_hotswap,
+        download_and_stage_ui_bundle,
+    },
 };
 
 pub const UPDATER_EVENT_CHANNEL: &str = "updater:event";
@@ -230,7 +233,7 @@ pub struct UpdaterSession {
     pub pending_manifest_url: Option<String>,
     pub pending_manifest: Option<KomaReleaseManifest>,
     pub pending_ui_bundle: Option<UiBundleDescriptor>,
-    pub staged_ui_version: Option<String>,
+    staged_ui: Option<StagedUiUpdate>,
     progress_emitted_at: Option<Instant>,
 }
 
@@ -247,7 +250,7 @@ impl UpdaterSession {
             pending_manifest_url: None,
             pending_manifest: None,
             pending_ui_bundle: None,
-            staged_ui_version: None,
+            staged_ui: None,
             progress_emitted_at: None,
         }
     }
@@ -307,11 +310,7 @@ fn ensure_session<'a, R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     guard: &'a mut Option<UpdaterSession>,
 ) -> Result<&'a mut UpdaterSession, String> {
-    let native_version = app.package_info().version.to_string();
-    let ui_version = app
-        .try_state::<HotswapHandle>()
-        .and_then(|handle| handle.active_version());
-    let current = effective_version(&native_version, ui_version.as_deref());
+    let current = active_app_version(app);
     if guard.is_none() {
         *guard = Some(UpdaterSession::new(current.clone()));
     }
@@ -366,7 +365,7 @@ pub fn install_on_quit_if_staged<R: tauri::Runtime>(
         {
             return;
         }
-        if session.staged_ui_version.is_some() {
+        if session.staged_ui.is_some() {
             return;
         }
         match (session.update.take(), session.downloaded_bytes.take()) {
@@ -433,7 +432,7 @@ pub async fn run_check<R: tauri::Runtime>(
                         session.update = None;
                         session.downloaded_bytes = None;
                         session.pending_ui_bundle = None;
-                        session.staged_ui_version = None;
+                        session.staged_ui = None;
                         session.state.mandatory = false;
                         session.state.blocking = false;
                         session.commit(
@@ -447,7 +446,7 @@ pub async fn run_check<R: tauri::Runtime>(
                     UpdateStrategy::UiHotswap(ui_bundle) => {
                         session.update = None;
                         session.downloaded_bytes = None;
-                        session.staged_ui_version = None;
+                        session.staged_ui = None;
                         session.pending_ui_bundle = Some(ui_bundle);
                         session.state.mandatory = manifest.mandatory;
                         session.state.blocking = manifest.mandatory;
@@ -463,7 +462,7 @@ pub async fn run_check<R: tauri::Runtime>(
                     }
                     UpdateStrategy::NativeInstaller => {
                         session.pending_ui_bundle = None;
-                        session.staged_ui_version = None;
+                        session.staged_ui = None;
                         session.state.mandatory = manifest.mandatory;
                         session.state.blocking = manifest.mandatory;
                     }
@@ -491,7 +490,7 @@ pub async fn run_check<R: tauri::Runtime>(
                     session.update = None;
                     session.downloaded_bytes = None;
                     session.pending_ui_bundle = None;
-                    session.staged_ui_version = None;
+                    session.staged_ui = None;
                     session.state.mandatory = false;
                     session.state.blocking = false;
                     session.commit(
@@ -505,7 +504,7 @@ pub async fn run_check<R: tauri::Runtime>(
                 UpdateStrategy::UiHotswap(ui_bundle) => {
                     session.update = None;
                     session.downloaded_bytes = None;
-                    session.staged_ui_version = None;
+                    session.staged_ui = None;
                     session.pending_ui_bundle = Some(ui_bundle);
                     session.state.mandatory = manifest.mandatory;
                     session.state.blocking = manifest.mandatory;
@@ -521,7 +520,7 @@ pub async fn run_check<R: tauri::Runtime>(
                 }
                 UpdateStrategy::NativeInstaller => {
                     session.pending_ui_bundle = None;
-                    session.staged_ui_version = None;
+                    session.staged_ui = None;
                     session.state.mandatory = manifest.mandatory;
                     session.state.blocking = manifest.mandatory;
                 }
@@ -626,7 +625,11 @@ pub async fn run_download<R: tauri::Runtime>(
             session.state.new_version.clone(),
         ) {
             (Some(bundle), Some(manifest_url), Some(version)) => {
-                Some((bundle, manifest_url, version))
+                let overlay = session
+                    .pending_manifest
+                    .as_ref()
+                    .and_then(|manifest| manifest.backend_overlay.clone());
+                Some((bundle, manifest_url, version, overlay))
             }
             _ => None,
         };
@@ -640,7 +643,7 @@ pub async fn run_download<R: tauri::Runtime>(
         (ui, native)
     };
 
-    if let Some((bundle, manifest_url, target_version)) = ui_task {
+    if let Some((bundle, manifest_url, target_version, overlay)) = ui_task {
         {
             let mut guard = store.lock();
             let session = ensure_session(app, &mut guard)?;
@@ -664,6 +667,7 @@ pub async fn run_download<R: tauri::Runtime>(
             &manifest_url,
             &bundle,
             &target_version,
+            overlay.as_ref(),
             move |transferred, total, speed| {
                 let mut guard = callback_store.lock();
                 let Some(session) = guard.as_mut() else {
@@ -687,8 +691,8 @@ pub async fn run_download<R: tauri::Runtime>(
         let mut guard = store.lock();
         let session = ensure_session(app, &mut guard)?;
         return match dl_result {
-            Ok(()) => {
-                session.staged_ui_version = Some(target_version);
+            Ok(staged) => {
+                session.staged_ui = Some(staged);
                 session.downloaded_bytes = None;
                 session.commit(
                     app,
@@ -881,7 +885,7 @@ pub fn run_install<R: tauri::Runtime>(
     let (staged_ui, native) = {
         let mut guard = store.lock();
         let session = ensure_session(app, &mut guard)?;
-        let has_ui = session.staged_ui_version.is_some();
+        let has_ui = session.staged_ui.is_some();
         let has_native = session.update.is_some() && session.downloaded_bytes.is_some();
         let status_ready = matches!(
             session.state.status,
@@ -893,7 +897,7 @@ pub fn run_install<R: tauri::Runtime>(
         if session.install_scheduled {
             return Err("Update installation is already in progress.".to_owned());
         }
-        if let Some(ui_ver) = session.staged_ui_version.clone() {
+        if let Some(ui_ver) = session.staged_ui.clone() {
             session.install_scheduled = true;
             (Some(ui_ver), None)
         } else {
@@ -908,7 +912,11 @@ pub fn run_install<R: tauri::Runtime>(
         }
     };
 
-    if let Some(staged_version) = staged_ui {
+    if let Some(staged) = staged_ui {
+        let StagedUiUpdate::Reload(staged_version) = staged else {
+            crate::commands::desktop::restart_app(app.clone());
+            return Ok(());
+        };
         let apply_res = match app.try_state::<HotswapHandle>() {
             Some(handle) => apply_staged_ui_hotswap(app, &handle, &staged_version),
             None => Err("UI hot-swap manager is unavailable.".to_owned()),
@@ -922,7 +930,7 @@ pub fn run_install<R: tauri::Runtime>(
                     session.state.new_version = None;
                     session.state.progress = None;
                     session.state.downloaded_at = None;
-                    session.staged_ui_version = None;
+                    session.staged_ui = None;
                     session.pending_ui_bundle = None;
                     session.state.status = UpdaterStatusValue::NotAvailable;
                     session.broadcast(app, "not-available");

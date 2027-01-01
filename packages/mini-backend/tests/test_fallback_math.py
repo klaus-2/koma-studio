@@ -4,8 +4,10 @@ import asyncio
 from dataclasses import dataclass
 
 import numpy as np
+import pytest
 from PIL import Image
 
+from models.detection.base_detector import TextDetection
 from utils import image_variants as iv
 from utils.detection_fallback import detect_with_fallbacks
 from utils.inpaint_heuristics import apply_need_inpaint_heuristic
@@ -54,6 +56,29 @@ def test_detection_short_circuits_after_original_when_enough_boxes() -> None:
     assert calls == 1
     assert variant == "original"
     assert len(detections) == 2
+
+
+@pytest.mark.parametrize(
+    ("variant_size", "variant_name", "text", "bubble"),
+    [
+        ((600, 1000), "upscale", (90, 120, 210, 300), (40, 60, 260, 360)),
+        ((500, 300), "rotate90", (350, 45, 440, 105), (320, 20, 470, 130)),
+    ],
+)
+def test_detection_restores_text_and_bubble_to_the_same_page_coordinates(
+    variant_size: iv.PixelSize, variant_name: str, text: iv.BBox, bubble: iv.BBox
+) -> None:
+    candidate = TextDetection(bbox=text, score=0.9, bubble_bbox=bubble)
+
+    async def detect(image: Image.Image) -> list[TextDetection]:
+        return [candidate] if image.size == variant_size else []
+
+    with Image.new("RGB", (300, 500), "white") as page:
+        detections, variant = asyncio.run(detect_with_fallbacks(page, detect))
+    assert variant == variant_name
+    assert detections[0].bbox == (45, 60, 105, 150)
+    assert detections[0].bubble_bbox == (20, 30, 130, 180)
+    assert candidate.bubble_bbox == bubble
 
 
 def test_box_regions_are_covered_and_single_dilation_grows_them() -> None:

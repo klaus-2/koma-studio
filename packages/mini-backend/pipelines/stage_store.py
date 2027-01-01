@@ -38,16 +38,16 @@ entry-size bound applies to the compressed byte length of v2 rows.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
 import hashlib
 import json
 import logging
 import os
-from pathlib import Path
 import sqlite3
 import threading
 import time
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -222,7 +222,7 @@ def fingerprint_detect_settings(
 ) -> str:
     """sha256 over the canonical JSON of the resolved detection settings."""
     payload: dict[str, object] = {
-        "version": 2,
+        "version": 3,
         "settings": {
             "conf_threshold": conf_threshold,
             "nms_threshold": nms_threshold,
@@ -633,7 +633,7 @@ class StageStore:
 class _StageStoreAccessor:
     """Thread-safe lazy singleton preserving ``functools.cache`` test hooks."""
 
-    __slots__ = ("_lock", "_instance")
+    __slots__ = ("_instance", "_lock")
 
     def __init__(self) -> None:
         self._lock = threading.Lock()

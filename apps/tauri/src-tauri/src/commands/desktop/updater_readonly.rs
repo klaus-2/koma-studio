@@ -46,7 +46,7 @@ pub(super) async fn run_check_readonly<R: Runtime>(
     session.update = None;
     session.downloaded_bytes = None;
     session.pending_ui_bundle = None;
-    session.staged_ui_version = None;
+    session.staged_ui = None;
     let is_newer = candidate.as_ref().is_some_and(|(version, _, _)| {
         matches!(
             (parse_semver_lenient(version), parse_semver_lenient(current_effective)),

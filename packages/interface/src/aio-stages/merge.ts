@@ -215,7 +215,8 @@ export function mergeTranslationIntoRegions(
     }
     return {
       ...region,
-      renderText: normalizedRenderText(region.renderText),
+      renderText: region.renderText === (region.translatedText ?? region.recognizedText)
+        ? undefined : normalizedRenderText(region.renderText),
       translatedText: match.translated_text,
       translationNotes: normalizeTranslationNotes(match.translation_notes),
       translationNoteOverlay: undefined,

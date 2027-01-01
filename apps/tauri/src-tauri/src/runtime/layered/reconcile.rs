@@ -9,10 +9,7 @@ use crate::runtime::shared::{
 
 use super::{
     gc::sweep_layered_runtimes,
-    install::{
-        LayeredManifestFetch, OverlayProgressWindow, ensure_remote_overlay_installed,
-        fetch_layered_manifest,
-    },
+    install::{LayeredManifestFetch, ensure_remote_overlay_installed, fetch_layered_manifest},
     manifest::{
         LayeredRuntimeManifest, LayeredStateLedger, overlay_install_dir, read_layered_state,
         runtimes_root_dir, write_layered_state,
@@ -109,16 +106,24 @@ pub(crate) async fn reconcile_startup_overlay<R: Runtime>(
     app: &AppHandle<R>,
     store: &MiniBackendRuntimeStore,
 ) -> Result<(), RuntimeError> {
+    let version = crate::updater::ui_hotswap::active_app_version(app);
+    let active_version = version.clone();
     let prep_app = app.clone();
     let (runtimes_root, state_opt) = tauri::async_runtime::spawn_blocking(move || {
         let runtimes_root = runtimes_root_dir(&prep_app)?;
-        let _ = ensure_bundled_overlay_seeded(&prep_app, &runtimes_root);
+        if let Err(error) = ensure_bundled_overlay_seeded(&prep_app, &runtimes_root) {
+            log::warn!("Could not seed bundled backend: {error}");
+        }
         let Some(mut state) = read_layered_state(&runtimes_root)? else {
             return Ok::<_, RuntimeError>((runtimes_root, None));
         };
-        if let Ok(Some((bundled_meta, _))) = read_bundled_overlay_metadata(&prep_app)
-            && promote_bundled_overlay_if_newer(&runtimes_root, &mut state, &bundled_meta)
-                .unwrap_or(false)
+        if let Err(error) =
+            super::paired_update::activate_for_ui(&runtimes_root, &mut state, &active_version)
+        {
+            log::warn!("Could not activate staged backend for {active_version}: {error}");
+        }
+        if let Some((bundled_meta, _)) = read_bundled_overlay_metadata(&prep_app)?
+            && promote_bundled_overlay_if_newer(&runtimes_root, &mut state, &bundled_meta)?
         {
             log::info!(
                 "mini-backend-runtime: promoted bundled overlay {} (appVersion={})",
@@ -166,40 +171,34 @@ pub(crate) async fn reconcile_startup_overlay<R: Runtime>(
     );
 
     let active_overlay_dir = overlay_install_dir(&runtimes_root, &state.active_overlay_hash)?;
-    if !should_apply_remote_overlay(&state, &manifest, &active_overlay_dir) {
+    if parse_semver_loose(&manifest.overlay.app_version) > parse_semver_loose(&version)
+        || !should_apply_remote_overlay(&state, &manifest, &active_overlay_dir)
+    {
         return Ok(());
     }
-    if let Ok(new_hash) = ensure_remote_overlay_installed(
+    let new_hash = ensure_remote_overlay_installed(
         app,
         store,
         &runtimes_root,
         &manifest_url,
         &manifest.overlay,
         &state.active_profile,
-        OverlayProgressWindow {
-            completed_bytes: 0,
-            total_bytes: manifest.overlay.size,
-        },
+        None,
     )
-    .await
-    {
-        state.active_overlay_hash = new_hash.clone();
-        state.overlay_app_version = manifest.overlay.app_version.clone();
-        state.updated_at = now_millis();
-        let _ = write_layered_state(&runtimes_root, &state);
-        let bundled = read_bundled_overlay_metadata(app)
-            .ok()
-            .flatten()
-            .map(|(m, _)| m.overlay_hash);
-        let mut keep = vec![new_hash];
-        if let Some(b) = bundled {
-            keep.push(b);
-        }
-        let abi = state.engine_abi.clone();
-        let ver = state.engine_version.clone();
-        let prof = sanitize_profile(&state.active_profile);
-        let _ = sweep_layered_runtimes(&runtimes_root, Some((&abi, &ver, &prof)), &keep);
+    .await?;
+    state.active_overlay_hash = new_hash.clone();
+    state.overlay_app_version = manifest.overlay.app_version.clone();
+    state.updated_at = now_millis();
+    write_layered_state(&runtimes_root, &state)?;
+    let bundled = read_bundled_overlay_metadata(app)?.map(|(metadata, _)| metadata.overlay_hash);
+    let mut keep = vec![new_hash];
+    if let Some(b) = bundled {
+        keep.push(b);
     }
+    let abi = state.engine_abi.clone();
+    let ver = state.engine_version.clone();
+    let prof = sanitize_profile(&state.active_profile);
+    let _ = sweep_layered_runtimes(&runtimes_root, Some((&abi, &ver, &prof)), &keep);
     Ok(())
 }
 
@@ -339,6 +338,71 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn ota_uses_only_the_backend_paired_with_the_activated_ui() {
+        use crate::runtime::layered::paired_update::{
+            activate_for_ui, paired_metadata, stage_metadata, staged_metadata,
+        };
+        use crate::runtime::shared::{node_arch, node_platform};
+        use crate::updater::release_manifest::BackendOverlayUpdateDescriptor;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let old = "1.9.2-beta.7";
+        let new = "1.9.2-beta.8";
+        let mut state = sample_state("cpu", "v1", "1.1.0", "ov7");
+        state.overlay_app_version = old.to_string();
+        let mut manifest = sample_manifest("cpu", "v1", "1.1.0", "ov8", new);
+        manifest.platform = node_platform().to_owned();
+        manifest.arch = node_arch().to_owned();
+        let expected = BackendOverlayUpdateDescriptor {
+            overlay_hash: manifest.overlay.overlay_hash.clone(),
+            app_version: new.to_owned(),
+            engine_abi: manifest.engine_abi.clone(),
+            file: manifest.overlay.file.clone(),
+            url: manifest.overlay.url.clone(),
+            size: manifest.overlay.size,
+            sha256: manifest.overlay.sha256.clone(),
+            sha512: manifest.overlay.sha512.clone(),
+        };
+        let metadata = paired_metadata(new, &expected, &manifest).unwrap();
+        assert!(paired_metadata(old, &expected, &manifest).is_err());
+        let mut mismatched = expected.clone();
+        mismatched.sha512 = base64::engine::general_purpose::STANDARD.encode([0xff_u8; 64]);
+        assert!(paired_metadata(new, &mismatched, &manifest).is_err());
+        manifest.overlay.sha256 = "ff".repeat(32);
+        assert!(paired_metadata(new, &expected, &manifest).is_err());
+        for (hash, version) in [("ov7", old), ("ov8", new)] {
+            let dir = overlay_install_dir(root, hash).unwrap();
+            fs::create_dir_all(dir.join("models/manifests")).unwrap();
+            fs::write(dir.join("app.py"), "pass").unwrap();
+            fs::write(
+                dir.join("overlay-manifest.json"),
+                serde_json::json!({"appVersion": version}).to_string(),
+            )
+            .unwrap();
+            fs::write(
+                dir.join("models/manifests/model-assets.json"),
+                r#"{"models":{"ocr":{"languages":{"ko":true}}}}"#,
+            )
+            .unwrap();
+        }
+        stage_metadata(root, &metadata).unwrap();
+        assert!(!activate_for_ui(root, &mut state, old).unwrap());
+        assert_eq!(state.active_overlay_hash, "ov7");
+        sweep_layered_runtimes(root, None, &["ov7".to_string()]).unwrap();
+        assert!(activate_for_ui(root, &mut state, new).unwrap());
+        assert_eq!(state.active_overlay_hash, "ov8");
+        assert_eq!(
+            read_layered_state(root)
+                .unwrap()
+                .unwrap()
+                .overlay_app_version,
+            new
+        );
+        assert!(staged_metadata(root).unwrap().is_none());
     }
 
     #[test]

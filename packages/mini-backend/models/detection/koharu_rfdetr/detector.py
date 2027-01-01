@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, ClassVar, Final
 
 import cv2
@@ -187,21 +187,7 @@ def decode_koharu_layout_outputs(
                     best_bubble, det.bbox, best_mask, peer_text_boxes=peers
                 )
                 if safe_bubble is not None:
-                    enriched.append(
-                        TextDetection(
-                            bbox=det.bbox,
-                            score=det.score,
-                            label="text_bubble" if det.label == "text" else det.label,
-                            source=det.source,
-                            model_key=det.model_key,
-                            foreground_rgb=det.foreground_rgb,
-                            structural_type=det.structural_type,
-                            structural_confidence=det.structural_confidence,
-                            structural_source=det.structural_source,
-                            matched_reference_image=det.matched_reference_image,
-                            bubble_bbox=safe_bubble,
-                        )
-                    )
+                    enriched.append(replace(det, bubble_bbox=safe_bubble))
                     continue
             enriched.append(det)
         kept_text = enriched

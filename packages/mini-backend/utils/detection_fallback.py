@@ -97,14 +97,21 @@ def _materialize(variant: DetectionVariant) -> Image.Image:
     return Image.fromarray(variant.build())
 
 
-def _copy_detection[T: BBoxDetection](detection: T, bbox: BBox) -> T:
+def _copy_detection[T: BBoxDetection](
+    detection: T, bbox: BBox, variant: DetectionVariant, size: PixelSize
+) -> T:
+    bounds: dict[str, BBox | None] = {"bbox": bbox}
+    bubble = getattr(detection, "bubble_bbox", None)
+    if bubble is not None:
+        bounds["bubble_bbox"] = iv.clip_bbox(variant.restore_bbox(bubble), size)
     if is_dataclass(detection) and not isinstance(detection, type):
-        return cast(T, replace(detection, bbox=bbox))
+        return cast(T, replace(detection, **bounds))
 
     cloned = copy.copy(detection)
     if cloned is detection:
         raise TypeError("Detection copy must produce an independent object")
-    setattr(cloned, "bbox", bbox)
+    for field, value in bounds.items():
+        setattr(cloned, field, value)
     return cloned
 
 
@@ -126,7 +133,6 @@ async def detect_with_fallbacks[T: BBoxDetection](
     """
     rgb = await run_native(to_rgb_array, image)
     size: PixelSize = rgb.shape[1], rgb.shape[0]
-    copier = copy_detection if copy_detection is not None else _copy_detection
 
     best: list[T] = []
     best_variant = "original"
@@ -156,8 +162,12 @@ async def detect_with_fallbacks[T: BBoxDetection](
             detections: list[T] = []
             for detection in candidates:
                 restored = iv.clip_bbox(variant.restore_bbox(detection.bbox), size)
-                if restored is not None:
-                    detections.append(copier(detection, restored))
+                if restored is None:
+                    continue
+                if copy_detection is None:
+                    detections.append(_copy_detection(detection, restored, variant, size))
+                else:
+                    detections.append(copy_detection(detection, restored))
         finally:
             variant_image.close()
 
